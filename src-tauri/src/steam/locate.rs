@@ -284,14 +284,14 @@ fn obj_str<'a>(obj: &'a Obj<'_>, key: &str) -> Option<&'a str> {
 }
 
 /// `"name"` from an `appmanifest_<appid>.acf`.
-pub fn parse_app_manifest(text: &str) -> Option<(u32, String)> {
+pub fn parse_app_manifest(text: &str) -> Option<(u64, String)> {
     let vdf = keyvalues_parser::parse(text).ok()?;
     let obj = vdf.value.get_obj()?;
     let appid = obj_str(obj, "appid")?.parse().ok()?;
     Some((appid, obj_str(obj, "name")?.to_owned()))
 }
 
-pub fn read_game_names(roots: &[PathBuf]) -> HashMap<u32, String> {
+pub fn read_game_names(roots: &[PathBuf]) -> HashMap<u64, String> {
     let mut names = HashMap::new();
     let mut seen = HashSet::new();
     for lib in roots.iter().flat_map(|r| library_paths(r)) {
@@ -317,10 +317,10 @@ pub fn read_game_names(roots: &[PathBuf]) -> HashMap<u32, String> {
     names
 }
 
-static NAME_CACHE: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
+static NAME_CACHE: Mutex<Option<HashMap<u64, String>>> = Mutex::new(None);
 
 /// appid → game name, cached in memory. `refresh` re-reads the manifests.
-pub fn game_names(roots: &[PathBuf], refresh: bool) -> HashMap<u32, String> {
+pub fn game_names(roots: &[PathBuf], refresh: bool) -> HashMap<u64, String> {
     let mut cache = NAME_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if refresh || cache.is_none() {
         *cache = Some(read_game_names(roots));
@@ -328,7 +328,7 @@ pub fn game_names(roots: &[PathBuf], refresh: bool) -> HashMap<u32, String> {
     cache.clone().unwrap_or_default()
 }
 
-pub fn game_name(names: &HashMap<u32, String>, appid: u32) -> String {
+pub fn game_name(names: &HashMap<u64, String>, appid: u64) -> String {
     names.get(&appid).cloned().unwrap_or_else(|| format!("App {appid}"))
 }
 

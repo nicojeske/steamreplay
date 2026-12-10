@@ -34,7 +34,7 @@ pub struct SessionSummary {
     pub id: String,
     pub kind: SessionKind,
     pub account_id: String,
-    pub app_id: u32,
+    pub app_id: String,
     pub game_name: String,
     /// ISO 8601 local time of video time 0 (the first chunk on disk).
     pub started_at: String,
@@ -81,7 +81,7 @@ pub struct SessionDetail {
 }
 
 /// `<prefix><appid>_<YYYYMMDD_HHMMSS>` → `(appid, local time)`. Used for `bg_` and `clip_` folders.
-pub fn parse_folder_name(name: &str, prefix: &str) -> Option<(u32, NaiveDateTime)> {
+pub fn parse_folder_name(name: &str, prefix: &str) -> Option<(u64, NaiveDateTime)> {
     let rest = name.get(..prefix.len()).filter(|p| p.eq_ignore_ascii_case(prefix)).map(|_| &name[prefix.len()..])?;
     let (appid, ts) = rest.split_once('_')?;
     Some((appid.parse().ok()?, NaiveDateTime::parse_from_str(ts, NAME_TS_FORMAT).ok()?))
@@ -163,8 +163,8 @@ pub fn markers_for(
 }
 
 /// Timelines in a folder by appid, sorted by start time.
-fn timelines_in(dir: &Path) -> HashMap<u32, Vec<(NaiveDateTime, PathBuf)>> {
-    let mut out: HashMap<u32, Vec<_>> = HashMap::new();
+fn timelines_in(dir: &Path) -> HashMap<u64, Vec<(NaiveDateTime, PathBuf)>> {
+    let mut out: HashMap<u64, Vec<_>> = HashMap::new();
     let Ok(rd) = std::fs::read_dir(dir) else { return out };
     for entry in rd.flatten() {
         let name = entry.file_name();
@@ -182,8 +182,8 @@ fn timelines_in(dir: &Path) -> HashMap<u32, Vec<(NaiveDateTime, PathBuf)>> {
 
 /// The latest timeline for `appid` that starts at or before `bg_ts`.
 fn match_timeline(
-    index: &HashMap<u32, Vec<(NaiveDateTime, PathBuf)>>,
-    appid: u32,
+    index: &HashMap<u64, Vec<(NaiveDateTime, PathBuf)>>,
+    appid: u64,
     bg_ts: NaiveDateTime,
 ) -> Option<(NaiveDateTime, PathBuf)> {
     index.get(&appid)?.iter().rev().find(|(ts, _)| *ts <= bg_ts).cloned()
@@ -192,7 +192,7 @@ fn match_timeline(
 struct Candidate {
     kind: SessionKind,
     id_name: String,
-    appid: u32,
+    appid: u64,
     bg_ts: NaiveDateTime,
     dir: PathBuf,
     timeline: Option<(NaiveDateTime, PathBuf)>,
@@ -249,7 +249,7 @@ fn candidates(root: &Path) -> Vec<Candidate> {
     out
 }
 
-fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u32, String>) -> SessionDetail {
+fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> SessionDetail {
     let (chunks, size_bytes) = inventory(&c.dir).unwrap_or_else(|e| {
         log::warn!("{e}");
         (ChunkInventory::default(), 0)
@@ -293,7 +293,7 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u32, String>) -> S
         id: format!("{}/{}/{}", account.account_id, kind_tag, c.id_name),
         kind: c.kind,
         account_id: account.account_id.clone(),
-        app_id: c.appid,
+        app_id: c.appid.to_string(),
         game_name: game_name(names, c.appid),
         started_at: started_at.format("%Y-%m-%dT%H:%M:%S").to_string(),
         duration_s,
@@ -316,7 +316,7 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u32, String>) -> S
 }
 
 /// All sessions of all accounts, newest first.
-pub fn list_sessions(accounts: &[SteamAccount], names: &HashMap<u32, String>) -> Vec<SessionSummary> {
+pub fn list_sessions(accounts: &[SteamAccount], names: &HashMap<u64, String>) -> Vec<SessionSummary> {
     let mut out: Vec<_> = accounts
         .iter()
         .flat_map(|a| candidates(&a.recordings_root).into_iter().map(move |c| scan(a, c, names).summary))
@@ -325,7 +325,7 @@ pub fn list_sessions(accounts: &[SteamAccount], names: &HashMap<u32, String>) ->
     out
 }
 
-pub fn get_session(accounts: &[SteamAccount], names: &HashMap<u32, String>, id: &str) -> AppResult<SessionDetail> {
+pub fn get_session(accounts: &[SteamAccount], names: &HashMap<u64, String>, id: &str) -> AppResult<SessionDetail> {
     let (account_id, rest) = id.split_once('/').ok_or_else(|| AppError::NotFound(format!("bad session id '{id}'")))?;
     let account = accounts
         .iter()
@@ -367,6 +367,11 @@ mod tests {
     fn folder_names() {
         assert_eq!(parse_folder_name("bg_1623730_20261010_164846", "bg_"), Some((1623730, ts(2026, 10, 10, 16, 48, 46))));
         assert_eq!(parse_folder_name("clip_1478500_20260913_011121", "clip_").unwrap().0, 1478500);
+        // Non-Steam games use u64 app IDs that exceed u32::MAX.
+        assert_eq!(
+            parse_folder_name("bg_17456775015620935680_20261210_230152", "bg_").unwrap().0,
+            17456775015620935680,
+        );
         assert!(parse_folder_name("bg_x_20261010_164846", "bg_").is_none());
         assert!(parse_folder_name("bg_1623730", "bg_").is_none());
         assert!(parse_folder_name("clip_1_20261010_164846", "bg_").is_none());

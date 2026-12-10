@@ -61,7 +61,7 @@ pub fn read_timeline(path: &Path) -> AppResult<Timeline> {
 
 /// `timeline_<appid><YYYYMMDD_HHMMSS>.json` → `(appid, local start time)`.
 /// There is no separator between appid and date, so the last 15 characters are the date.
-pub fn parse_timeline_filename(name: &str) -> Option<(u32, NaiveDateTime)> {
+pub fn parse_timeline_filename(name: &str) -> Option<(u64, NaiveDateTime)> {
     let lower = name.to_ascii_lowercase();
     let stem = lower.strip_prefix("timeline_")?.strip_suffix(".json")?;
     if stem.len() <= NAME_TS_LEN || !stem.is_char_boundary(stem.len() - NAME_TS_LEN) {

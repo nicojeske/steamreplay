@@ -16,7 +16,7 @@ type Prefs = {
   inspectorTab: InspectorTab;
   lastSessionId: string | null;
   /** App ids of the collapsed game groups in the library. */
-  collapsedGames: number[];
+  collapsedGames: string[];
   kindFilter: KindFilter;
   detectionOpen: boolean;
   loudnessLane: boolean;
@@ -31,7 +31,7 @@ type Prefs = {
 
 type UiState = Prefs & {
   set: (patch: Partial<Prefs>) => void;
-  toggleGame: (appId: number) => void;
+  toggleGame: (appId: string) => void;
 };
 
 export const LIMITS = {

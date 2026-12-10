@@ -14,11 +14,11 @@ type Props = {
   onSelect: (id: string) => void;
 };
 
-type Group = { appId: number; game: string; sessions: SessionSummary[]; bytes: number };
+type Group = { appId: string; game: string; sessions: SessionSummary[]; bytes: number };
 
 /** Groups by game. Sessions arrive newest first, so groups are ordered by their newest session. */
 function groupByGame(sessions: SessionSummary[]): Group[] {
-  const groups = new Map<number, Group>();
+  const groups = new Map<string, Group>();
   for (const s of sessions) {
     let g = groups.get(s.appId);
     if (!g) {
@@ -48,7 +48,7 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = (sessions ?? []).filter(
-      (s) => (kind === "all" || s.kind === kind) && (!q || s.gameName.toLowerCase().includes(q) || String(s.appId) === q),
+      (s) => (kind === "all" || s.kind === kind) && (!q || s.gameName.toLowerCase().includes(q) || s.appId === q),
     );
     return groupByGame(filtered);
   }, [sessions, query, kind]);

@@ -433,9 +433,9 @@ fn spike_defaults(app: &AppHandle) -> Option<SpikeParams> {
 /// The game's preset, else the user's defaults, else the built-in values.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_spike_params(app: AppHandle, app_id: u32) -> AppResult<SpikeParams> {
+pub async fn get_spike_params(app: AppHandle, app_id: String) -> AppResult<SpikeParams> {
     let preset = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY)
-        .and_then(|mut m| m.remove(&app_id.to_string()))
+        .and_then(|mut m| m.remove(&app_id))
         .and_then(spikes::params_from_json);
     Ok(spikes::resolve_spike_params(preset, spike_defaults(&app)))
 }
@@ -443,14 +443,14 @@ pub async fn get_spike_params(app: AppHandle, app_id: u32) -> AppResult<SpikePar
 /// `None` removes the game's preset, so it follows the defaults again.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_spike_params(app: AppHandle, app_id: u32, params: Option<SpikeParams>) -> AppResult<()> {
+pub async fn set_spike_params(app: AppHandle, app_id: String, params: Option<SpikeParams>) -> AppResult<()> {
     let mut presets = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY).unwrap_or_default();
     match params {
         Some(p) => presets.insert(
-            app_id.to_string(),
+            app_id.clone(),
             serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?,
         ),
-        None => presets.remove(&app_id.to_string()),
+        None => presets.remove(&app_id),
     };
     write_setting(&app, SPIKE_PRESETS_KEY, (!presets.is_empty()).then_some(presets))
 }

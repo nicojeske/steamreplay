@@ -124,9 +124,9 @@ export const commands = {
 	 */
 	getLoudness: (id: string, level: number, startBin: number, count: number) => typedError<Samples, AppError>(__TAURI_INVOKE("get_loudness", { id, level, startBin, count })),
 	/**  The game's preset, else the user's defaults, else the built-in values. */
-	getSpikeParams: (appId: number) => typedError<SpikeParams, AppError>(__TAURI_INVOKE("get_spike_params", { appId })),
+	getSpikeParams: (appId: string) => typedError<SpikeParams, AppError>(__TAURI_INVOKE("get_spike_params", { appId })),
 	/**  `None` removes the game's preset, so it follows the defaults again. */
-	setSpikeParams: (appId: number, params: {
+	setSpikeParams: (appId: string, params: {
 	/**  Window of the short-term loudness mean. */
 	shortMs: number,
 	/**  Window of the rolling-median baseline. */
@@ -529,7 +529,7 @@ export type SessionSummary = {
 	id: string,
 	kind: SessionKind,
 	accountId: string,
-	appId: number,
+	appId: string,
 	gameName: string,
 	/**  ISO 8601 local time of video time 0 (the first chunk on disk). */
 	startedAt: string,
