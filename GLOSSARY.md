@@ -25,11 +25,19 @@ A point in a recording's timeline that Steam itself stores, such as a game event
 _Avoid_: Bookmark, event
 
 **Highlight**:
-A moment that has been selected as worth keeping, by a person, a model or Claude, with the reason it was picked. The unit a recap is built from.
+A stretch of a recording selected as worth keeping, by a person or Claude, with its kind, its reason and its own clip. The unit a recap is built from.
 _Avoid_: Best moment, pick, clip
 
+**Rejected highlight**:
+A highlight a person turned down. It stays on record so it isn't proposed again, but it no longer has a clip and no recap uses it.
+_Avoid_: Deleted highlight, discarded pick
+
+**Highlight kind**:
+What makes a highlight worth keeping: funny, hype, fail, story or other.
+_Avoid_: Category, type, tag
+
 **Clip**:
-An MP4 cut from a recording and exported, or a clip the user saved in Steam.
+An MP4 cut from a recording: exported by the user, saved with a highlight, or saved in Steam by the user. A highlight's clip outlives its recording.
 _Avoid_: Highlight, export
 
 **Recap**:
