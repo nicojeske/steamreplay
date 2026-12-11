@@ -1,0 +1,5 @@
+# Claude Code reaches SteamReplay through a headless CLI, with transcription in Rust
+
+Claude Code gathers highlights through `steamreplay-cli`, a JSON CLI that a Claude Code skill drives. The CLI is built on a Tauri-free `steamreplay-core` crate, so it runs with the app closed and shares the app's settings and analysis cache. We chose this over an MCP server. MCP image results count against a 25k-token cap, and MCP needs wiring for each OS. Claude reads JPEG frame paths natively, and a skill is needed either way because MCP server instructions are capped at 4,096 characters. MCP inside the running app was rejected because it needs the GUI open. MCP may come later as a thin layer over the same core.
+
+German transcription lives in the core crate (Rust, on demand, cached), not in a dev-only Python step. This goes against the research's advice to start with faster-whisper in Python. The judge experiment showed that Claude needs transcripts alongside audio scores, so transcripts belong to the CLI itself rather than a side pipeline only the dev can run. Which engine to use is decided by measuring on our own sessions.

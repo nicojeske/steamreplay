@@ -12,6 +12,14 @@ _Avoid_: Session (in user-facing text), video, footage
 A candidate time range in a recording that a detector proposes as possibly good, such as a laugh or a loud part. A moment has not been chosen by anyone yet.
 _Avoid_: Spike (code-only legacy name), highlight, candidate
 
+**Dossier**:
+A moment presented for judging together with its evidence: detector scores, overlapping markers and what was said around it.
+_Avoid_: Candidate card, context
+
+**Transcript**:
+The machine-written text of what was said in a recording's voice chat, with times.
+_Avoid_: Subtitles, captions
+
 **Marker**:
 A point in a recording's timeline that Steam itself stores, such as a game event or a user bookmark.
 _Avoid_: Bookmark, event
