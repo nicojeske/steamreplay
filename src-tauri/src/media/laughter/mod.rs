@@ -31,7 +31,8 @@ const SHIFT: usize = 2;
 /// The sha256 of the bundled `mn10_as.onnx` (scripts/fetch-model.ts pins the same value).
 pub const MODEL_SHA256: &str = "b59b560b0d64f5a094bb5b2b40fb20a65eeb4c9a3e5cd8b183c66f4265d0f978";
 /// The audio goes through 16 kHz on its way to 32 kHz, as in M14 (its dump was 16 kHz): the model
-/// only hears up to 8 kHz. See docs/specs/15-laughter.md §6 for why.
+/// only hears up to 8 kHz. M14 validated the band-limited input; full band ranked worse on its
+/// sessions (mean P@10 0.67 vs 0.72). Full results: `git show e84784a:docs/specs/15-laughter.md` §6.
 const DECODE_FILTER: &str = "aresample=16000,aresample=32000";
 /// Curves kept in memory.
 const LOADED_CAPACITY: usize = 4;
@@ -568,7 +569,7 @@ mod tests {
         assert_eq!(decode(&encode(&[0.25])[..HEADER_LEN + 2]), None);
     }
 
-    // --- M15 parity and quality checks (manual, see docs/specs/15-laughter.md §6) ---------------
+    // --- M15 parity and quality checks (manual; results in `git show e84784a:docs/specs/15-laughter.md` §6)
 
     fn experiments() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../experiments/moments")

@@ -62,7 +62,7 @@ You can clear the caches in *Settings → Storage*. Uninstalling does not delete
 
 ## Development
 
-Tauri 2 (Rust) with a React and TypeScript frontend, plus ffmpeg as an external process. The design notes are in [`docs/specs/`](docs/specs/00-overview.md).
+Tauri 2 (Rust) with a React and TypeScript frontend, plus ffmpeg as an external process.
 
 You need Rust (stable), Node (LTS), pnpm and the [Tauri prerequisites](https://tauri.app/start/prerequisites/). On Linux you also need a system ffmpeg.
 

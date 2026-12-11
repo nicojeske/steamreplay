@@ -1,6 +1,6 @@
 # M14 moment-detection experiments
 
-Throwaway research for [`docs/specs/14-ml-moments.md`](../../docs/specs/14-ml-moments.md). Python is fine here; nothing in this folder ships, and the app never runs it.
+Throwaway research for M14 (spec removed; see `git show e84784a:docs/specs/14-ml-moments.md`). Python is fine here; nothing in this folder ships, and the app never runs it.
 
 Needs [uv](https://docs.astral.sh/uv/), ffmpeg, and an NVIDIA GPU for reasonable speed. Everything also runs on CPU, just slower.
 

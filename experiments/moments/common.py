@@ -1,6 +1,6 @@
 """Shared helpers for the M14 experiments: sessions, audio, labels and peak picking.
 
-Data layout (see docs/specs/14-ml-moments.md):
+Data layout (spec: `git show e84784a:docs/specs/14-ml-moments.md`):
   data/<stem>/audio.wav        16 kHz mono f32, sample 0 = video time 0 (from the Rust dump test)
   data/<stem>/baseline.json    today's spikes (default and loose params)
   out/<stem>/<method>.npz      score curve: `curve` (float32), `hz`, optional `classes` + `probs`

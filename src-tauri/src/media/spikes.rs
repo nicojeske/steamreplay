@@ -15,7 +15,8 @@ const HIST_MIN_DB: f32 = -100.0;
 const HIST_STEP_DB: f32 = 0.5;
 const HIST_BUCKETS: usize = 200;
 
-/// Default laughter threshold (M15, picked on the M14 sessions; see docs/specs/15-laughter.md §6).
+/// Default laughter threshold (M15, picked on the M14 sessions): it keeps M14's P@10 on all three and
+/// still gives a quiet session about a dozen moments. See `git show e84784a:docs/specs/15-laughter.md` §6.
 pub const DEFAULT_LAUGH_THRESHOLD: f32 = 0.01;
 /// The range of the laughter Sensitivity slider.
 pub const LAUGH_THRESHOLD_MIN: f32 = 0.0004;
