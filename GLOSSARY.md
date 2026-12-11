@@ -44,6 +44,14 @@ _Avoid_: Highlight, export
 A video assembled from several highlights, possibly from several recordings.
 _Avoid_: Montage, compilation, highlight reel
 
+**Judge**:
+Whoever rates moments to measure detection, as opposed to gathering highlights: a fixed, versioned Claude setup whose ratings compare detectors rather than count as exact truth.
+_Avoid_: Labeller, grader, operator
+
+**Eval snapshot**:
+What is kept of a recording so detection can still be measured on it after Steam deletes the recording: its sound, markers, transcript, detector results and the judge's ratings, without the picture.
+_Avoid_: Eval set entry, backup, archive
+
 **Label**:
 A person's rating of a moment (good, meh, bad, or missed) used to measure and improve detection.
 _Avoid_: Annotation, rating (as a noun for the stored thing)
