@@ -1,7 +1,7 @@
 //! `steamreplay-cli`: SteamReplay as JSON on the command line, for Claude Code. Works with the app closed.
 //!
 //! Contract shared by every command:
-//! - the result is JSON on stdout, exit code 0, nothing on stderr (unless `--verbose`);
+//! - the result is JSON on stdout (`highlights list --lines` prints text lines), exit code 0, nothing on stderr (unless `--verbose`);
 //! - an error is `{kind, message}` JSON on stderr with exit code 1, `kind` being a core error kind
 //!   or `invalid` (input that was understood but is not acceptable);
 //! - an argument mistake is the same shape with kind `usage` and exit code 2.
@@ -160,6 +160,9 @@ enum HighlightsCommand {
         /// Keep only records created at or after this time (RFC 3339 with an offset, like `date -Iseconds`).
         #[arg(long)]
         since: Option<String>,
+        /// Print one plain-text line per record instead of JSON: `mm:ss–mm:ss | kind | rank | title`, in time order (`h:mm:ss` from an hour on). No records, no output.
+        #[arg(long)]
+        lines: bool,
     },
     /// Adds suggestions, a JSON list on stdin, to a recording's highlights. Never changes or removes existing records.
     Suggest {
@@ -201,8 +204,9 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
         Command::Frames { recording, at, span, tiles } => {
             commands::frames(env, &recording, at, span, tiles).map(|r| json(&r))
         }
-        Command::Highlights { command: HighlightsCommand::List { recording, since } } => {
-            commands::highlights_list(env, &recording, since.as_deref()).map(|r| json(&r))
+        Command::Highlights { command: HighlightsCommand::List { recording, since, lines } } => {
+            commands::highlights_list(env, &recording, since.as_deref())
+                .map(|r| if lines { r.lines() } else { json(&r) })
         }
         Command::Highlights { command: HighlightsCommand::Suggest { recording, model, done } } => {
             commands::highlights_suggest(env, &recording, &model, done, stdin).map(|r| json(&r))

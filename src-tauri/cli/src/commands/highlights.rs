@@ -3,6 +3,7 @@ use std::io::Read;
 use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use steamreplay_core::app::Settings;
+use steamreplay_core::context::format_time;
 use steamreplay_core::highlights::{self, HighlightRecord, Kind, KindCounts, Overlap, Run, Suggested};
 
 use super::find_recording;
@@ -27,6 +28,21 @@ pub fn list(env: &Env, recording: &str, since: Option<&str>) -> CliResult<Listed
         records.retain(|r| DateTime::parse_from_rfc3339(&r.created_at).is_ok_and(|t| t >= since));
     }
     Ok(Listed { records, runs: file.runs })
+}
+
+impl Listed {
+    /// The records as plain text, one `mm:ss–mm:ss | kind | rank | title` line each, in the order held.
+    pub fn lines(&self) -> String {
+        self.records
+            .iter()
+            .map(|r| {
+                let kind =
+                    serde_json::to_value(r.kind).ok().and_then(|k| k.as_str().map(str::to_owned)).unwrap_or_default();
+                let (start, end) = (format_time(r.start_s), format_time(r.end_s));
+                format!("{start}–{end} | {kind} | {} | {}\n", r.rank, r.title)
+            })
+            .collect()
+    }
 }
 
 /// Reads `--since`: an RFC 3339 time with an offset, as `date -Iseconds` prints it.
