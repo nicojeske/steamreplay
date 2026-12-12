@@ -209,7 +209,7 @@ fn pages_left_from_a_longer_layout_are_removed() {
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names.len(), 3, "two pages and the overview: {names:?}");
 }
 
 #[test]
