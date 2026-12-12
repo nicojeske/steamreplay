@@ -163,6 +163,13 @@ export const commands = {
 	 *  can't be read is an error, never an empty list.
 	 */
 	getHighlights: (id: string) => typedError<Listing_Serialize, AppError>(__TAURI_INVOKE("get_highlights", { id })),
+	/**
+	 *  Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
+	 *  status no longer allows it is `conflict`.
+	 */
+	ignoreHighlight: (recording: string, highlight: string) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
+	/**  Puts ignored record `highlight` of `recording` back among the suggestions (Undo of an ignore). */
+	restoreHighlight: (recording: string, highlight: string) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
@@ -211,7 +218,7 @@ export type AppError = {
 	message: string,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "cancelled";
 
 /**  How a segment is decoded, scaled and encoded. */
 export type Backend = 
