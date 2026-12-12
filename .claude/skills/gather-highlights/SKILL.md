@@ -1,0 +1,49 @@
+---
+name: gather-highlights
+description: Gather run - pick recent SteamReplay recordings, warm them up and have highlight-reader subagents suggest highlights, then report every suggestion.
+disable-model-invocation: true
+argument-hint: "[night, game or date] [again]"
+---
+
+A gather run: the dev picks recordings, you warm each one up, one `highlight-reader` subagent per recording reads it and stores suggestions, and you report what came out. Everything goes through `steamreplay-cli`; each call prints JSON on stdout, or `{kind, message}` on stderr with a non-zero exit code. Write to the dev in the language of the chat.
+
+## 1. Preflight
+
+1. Run `date -Iseconds` and keep the result as the **run start**.
+2. Run `steamreplay-cli info`. Stop and quote the error when the command is not found, or when `ffmpeg`, `laughterModel`, `asrModel` or `vadModel` is `{"error": …}`. Point the dev at the README paragraph "Gathering highlights with Claude Code" for setup.
+
+## 2. Pick
+
+1. List the candidates: `steamreplay-cli recordings --kind background --days 14 --min-length 120`. When the dev's hint names an older night or a game, swap `--days 14` for `--since YYYY-MM-DD --until YYYY-MM-DD` (gaming-night dates) or add `--game <text>`.
+2. Keep entries with `gathered: false`. With "again" in the hint, or for a recording the dev names outright, keep gathered ones too.
+3. If nothing is left, say so in one line and stop.
+4. Show the table, newest first as the CLI lists them, grouped under one heading per `gamingNight` (weekday and date). Number rows across the whole table:
+
+   | # | Start | Game | Length |
+   |---|---|---|---|
+   | 1 | 23:32 | Slay the Spire 2 | 1:22 |
+
+   Start is `startedAt` as `HH:MM`, length is `durationS` as `h:mm`.
+5. The dev answers with numbers, ranges or a night ("1-4", "3, 5", "all of Friday"). The picks, in table order, are the run's recordings. A pick is **"again"** when its `gathered` is true or its `counts` show any records; otherwise it is a **"first run"**.
+
+## 3. Warm up and read
+
+The warm-up runs one recording at a time, because transcription takes every core. Readers run alongside it and alongside each other.
+
+For each pick, in table order:
+
+1. Run `steamreplay-cli analyze --recording <id>` as a background Bash job, and wait for its notification. If it fails, run it once more. After a second failure, note the error and skip the recording.
+2. As soon as it succeeds, start a `highlight-reader` subagent in the background with only: the recording id and "first run" or "again". Then go straight on to the next pick's warm-up.
+
+The step is done when every pick is skipped or its reader has returned, with the JSON summary defined in the reader's "Summary" section or without one (killed or crashed).
+
+## 4. Report
+
+For each recording, run `steamreplay-cli highlights list --recording <id>`. This run's suggestions are the `records` whose `createdAt` is at or after the run start.
+
+Write, per recording in table order:
+
+1. One line: game, start, length, suggestions by kind (from `added`), overlaps dropped, and the error if any. Name a recording **not gathered** when it was skipped at warm-up, its reader returned `closed: false`, or its reader returned no JSON summary, with the reason. For a reader without a summary, still list the suggestions created in this run from `highlights list`, marked as partial; the line's counts and drops are unknown.
+2. Then every suggestion of this run, in time order: `mm:ss–mm:ss` from `startS`/`endS` (`h:mm:ss` past an hour), kind, rank and the German `title`.
+
+End with one line: scrub to these times in the app's recording timeline; a Highlights tab to approve or ignore them arrives in M5.

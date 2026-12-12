@@ -144,6 +144,34 @@ pub fn format_time(seconds: f64) -> String {
     if h == 0 { format!("{m}:{s:02}") } else { format!("{h}:{m:02}:{s:02}") }
 }
 
+/// The inverse of [`format_time`]: seconds (`754`, `754.5`), `m:ss` (minutes may pass 59) or
+/// `h:mm:ss`, with an optional fraction on the seconds. Spaces around the value are ignored.
+/// Rejects empty input, negative values, more than three parts, and seconds or `mm` of 60 or more.
+pub fn parse_time(text: &str) -> Result<f64, String> {
+    let bad = |why: &str| format!("not a time: {text:?} ({why}); use seconds, m:ss or h:mm:ss");
+    // Digits only, with one optional dot when `fraction`.
+    let field = |p: &str, fraction: bool| -> Result<f64, String> {
+        let dots = p.bytes().filter(|&b| b == b'.').count();
+        let valid = p.bytes().any(|b| b.is_ascii_digit())
+            && p.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            && dots <= usize::from(fraction);
+        if !valid {
+            return Err(bad("each part is a plain non-negative number"));
+        }
+        p.parse::<f64>().map_err(|_| bad("not a number"))
+    };
+    let below_60 = |v: f64, what: &str| if v < 60.0 { Ok(v) } else { Err(bad(&format!("{what} must be under 60"))) };
+    let parts: Vec<&str> = text.trim().split(':').collect();
+    match parts.as_slice() {
+        [secs] => field(secs, true),
+        [m, s] => Ok(field(m, false)? * 60.0 + below_60(field(s, true)?, "seconds")?),
+        [h, m, s] => Ok(field(h, false)? * 3600.0
+            + below_60(field(m, false)?, "minutes")? * 60.0
+            + below_60(field(s, true)?, "seconds")?),
+        _ => Err(bad("more than three parts")),
+    }
+}
+
 /// Every page of `rec`, in order.
 pub fn pages(rec: &Recording) -> Vec<Page> {
     let ranges = page_ranges(rec.duration_s);

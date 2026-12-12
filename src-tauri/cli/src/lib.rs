@@ -91,11 +91,11 @@ enum Command {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]
         recording: String,
-        /// Range start in seconds from the recording's start (default: 0).
-        #[arg(long, allow_negative_numbers = true)]
+        /// Range start from the recording's start: seconds, m:ss or h:mm:ss (default: 0).
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         from: Option<f64>,
-        /// Range end in seconds from the recording's start (default: the end).
-        #[arg(long, allow_negative_numbers = true)]
+        /// Range end from the recording's start: seconds, m:ss or h:mm:ss (default: the end).
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         to: Option<f64>,
         /// Worker threads (default: cores minus 2, at most 8).
         #[arg(long)]
@@ -118,11 +118,11 @@ enum Command {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]
         recording: String,
-        /// Range start in seconds from the recording's start.
-        #[arg(long, allow_negative_numbers = true)]
+        /// Range start from the recording's start: seconds, m:ss or h:mm:ss.
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         from: f64,
-        /// Range end in seconds from the recording's start.
-        #[arg(long, allow_negative_numbers = true)]
+        /// Range end from the recording's start: seconds, m:ss or h:mm:ss.
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         to: f64,
         /// Worker threads for any missing cache (default: cores minus 2, at most 8).
         #[arg(long)]
@@ -133,11 +133,11 @@ enum Command {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]
         recording: String,
-        /// The time to look at, in seconds from the recording's start.
-        #[arg(long, allow_negative_numbers = true)]
+        /// The time to look at, from the recording's start: seconds, m:ss or h:mm:ss.
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         at: f64,
-        /// Seconds the sheet covers, centred on `--at` (1 to 600, default 30).
-        #[arg(long, allow_negative_numbers = true)]
+        /// Time the sheet covers, centred on `--at`: seconds, m:ss or h:mm:ss (1 to 600 s, default 30 s).
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         span: Option<f64>,
         /// Frames on the sheet, three per row (1 to 12, default 6).
         #[arg(long)]

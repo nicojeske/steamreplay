@@ -234,3 +234,14 @@ fn a_real_recording_gets_a_sheet_at_a_mid_chunk_time() {
     assert_eq!(tiles(&r).len(), 6);
     eprintln!("{}x{} sheet at {}", w, h, sheet.display());
 }
+
+#[test]
+fn clock_times_for_at_and_span_give_the_same_sheet_as_seconds() {
+    let Some(paths) = ffmpeg_or_skip() else { return };
+    let (t, id) = synthetic_recording(&paths);
+    let secs = t.run(&["frames", "--recording", &id, "--at", "9", "--span", "12", "--tiles", "6"]).ok();
+    let clock = t.run(&["frames", "--recording", &id, "--at", "0:09", "--span", "0:12", "--tiles", "6"]).ok();
+    assert_eq!(clock["cached"], true, "same cache key as the seconds form: {clock}");
+    assert_eq!(tiles(&secs), tiles(&clock));
+    assert_eq!(path_of(&secs), path_of(&clock));
+}

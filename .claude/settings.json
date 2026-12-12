@@ -1,4 +1,12 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash(steamreplay-cli *)",
+      "Bash(date -Iseconds)",
+      "Read(~/.cache/de.steamreplay.app/steamreplay/context/**)",
+      "Read(~/.cache/de.steamreplay.app/steamreplay/frames/**)"
+    ]
+  },
   "worktree": {
     "symlinkDirectories": ["src-tauri/asr-models"]
   }
