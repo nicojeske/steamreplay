@@ -603,9 +603,12 @@ struct RecordEdit<'a> {
     clip: ClipChange,
     /// The people to save (replacing the earlier ones); `None` keeps them.
     people: Option<&'a [String]>,
+    /// The Fireshare link to save (replacing an earlier one); `None` keeps it.
+    fireshare_url: Option<&'a str>,
 }
 
-const NO_EDIT: RecordEdit<'static> = RecordEdit { saved: None, clip: ClipChange::Keep, people: None };
+const NO_EDIT: RecordEdit<'static> =
+    RecordEdit { saved: None, clip: ClipChange::Keep, people: None, fireshare_url: None };
 
 /// The record `id` of `recording` as the file has it now, with the file as read.
 struct FoundRecord {
@@ -640,7 +643,7 @@ fn allow(record: &HighlightRecord, verb: &str, from: &[Status]) -> AppResult<()>
     )))
 }
 
-/// Moves record `id` of `recording` to status `to` with `change`, if `check` allows it for the
+/// Moves record `id` of `recording` to status `to` (`None` keeps it) with `change`, if `check` allows it for the
 /// record as it is on disk now, and returns it as written. Read-modify-write: the file is read
 /// just before writing, so records a gather run added meanwhile survive; every other record, the
 /// runs and unknown fields (also the record's own) stay as their exact text. A missing record is
@@ -651,14 +654,21 @@ fn decide(
     recording: &str,
     id: &str,
     check: impl FnOnce(&HighlightRecord) -> AppResult<()>,
-    to: Status,
+    to: Option<Status>,
     change: &RecordEdit,
 ) -> AppResult<HighlightRecord> {
     let FoundRecord { path, mut stored, index, record } = find(data_dir, recording, id)?;
     check(&record)?;
     let mut fields: Fields = serde_json::from_str(stored.records[index].get()).map_err(|e| parse_error(&path, e))?;
-    let mut after = HighlightRecord { status: to, ..record.clone() };
-    fields.set("status", &to)?;
+    let mut after = record.clone();
+    if let Some(to) = to {
+        fields.set("status", &to)?;
+        after.status = to;
+    }
+    if let Some(url) = change.fireshare_url {
+        fields.set("fireshareUrl", &url)?;
+        after.fireshare_url = Some(url.to_owned());
+    }
     if let Some(saved) = change.saved {
         fields.set("startS", &saved.start_s)?;
         fields.set("endS", &saved.end_s)?;
@@ -746,8 +756,8 @@ pub fn approve(
                 recording,
                 id,
                 check,
-                Status::Kept,
-                &RecordEdit { saved: Some(saved), clip, people: Some(people) },
+                Some(Status::Kept),
+                &RecordEdit { saved: Some(saved), clip, people: Some(people), fireshare_url: None },
             )
         });
     if decided.is_err() {
@@ -761,7 +771,7 @@ pub fn approve(
 /// See [`decide`] for errors.
 pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
     let check = |r: &HighlightRecord| allow(r, "ignored", &[Status::Suggested]);
-    decide(data_dir, recording, id, check, Status::Ignored, &NO_EDIT)
+    decide(data_dir, recording, id, check, Some(Status::Ignored), &NO_EDIT)
 }
 
 /// Un-approves kept highlight `id`: it becomes ignored with the range and title the person saved,
@@ -773,8 +783,8 @@ pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<Highli
         recording,
         id,
         check,
-        Status::Ignored,
-        &RecordEdit { saved: None, clip: ClipChange::Delete, people: None },
+        Some(Status::Ignored),
+        &RecordEdit { saved: None, clip: ClipChange::Delete, people: None, fireshare_url: None },
     )
 }
 
@@ -793,9 +803,17 @@ pub fn restore(
         recording,
         id,
         check,
-        Status::Suggested,
-        &RecordEdit { saved: put_back, clip: ClipChange::Delete, people: None },
+        Some(Status::Suggested),
+        &RecordEdit { saved: put_back, clip: ClipChange::Delete, people: None, fireshare_url: None },
     )
+}
+
+/// Records that record `id`'s clip is on Fireshare at `url`, replacing an earlier link. Allowed
+/// on any status, since an upload can finish after the record was un-approved or restored; it
+/// changes nothing but the link. See [`decide`] for errors.
+pub fn record_upload(data_dir: &Path, recording: &str, id: &str, url: &str) -> AppResult<HighlightRecord> {
+    let edit = RecordEdit { fireshare_url: Some(url), ..NO_EDIT };
+    decide(data_dir, recording, id, |_| Ok(()), None, &edit)
 }
 
 /// The overlap rule: the ranges' intersection is more than half of the shorter range.

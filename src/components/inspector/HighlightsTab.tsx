@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { Sparkles, TriangleAlert } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { ExternalLink, Sparkles, TriangleAlert } from "lucide-react";
 import type { HighlightRecord, SessionDetail, Status } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
@@ -7,13 +8,15 @@ import {
   ignoreSelected,
   selectedRecord,
   openApproveFor,
-  savingFraction,
+  inFlightOf,
   selectHighlight,
   stepHighlight,
   unapprove,
   useHighlights,
   useIsSelected,
 } from "../../state/highlights";
+import { isConfigured, useFireshare } from "../../state/fireshare";
+import { toast } from "../../state/toasts";
 import { useUi, type HighlightsSort } from "../../state/ui";
 import { useView } from "../../state/view";
 import { Button } from "../ui/Button";
@@ -100,20 +103,25 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
       </div>
       <ul className="highlights">
         {rows.map((r) => (
-          <HighlightRow key={r.id} r={r} />
+          <HighlightRow key={r.id} r={r} gameName={detail.summary.gameName} />
         ))}
       </ul>
     </div>
   );
 }
 
-function HighlightRow({ r }: { r: HighlightRecord }) {
+function HighlightRow({ r, gameName }: { r: HighlightRecord; gameName: string }) {
   const selected = useIsSelected(r);
   const approving = useHighlights((s) => s.approvingId === r.id);
-  const saving = useHighlights((s) => (s.id ? savingFraction(s.saving, s.id, r.id) : undefined));
+  const inFlight = useHighlights((s) => (s.id ? inFlightOf(s.inFlight, s.id, r.id) : undefined));
   const hasSelection = useView((s) => s.inS !== null && s.outS !== null);
-  const status =
-    saving !== undefined ? `saving… ${Math.round(saving * 100)}%` : r.status === "suggested" ? "pending" : r.status;
+  const connected = useFireshare((s) => isConfigured(s.config));
+  const status = inFlight
+    ? `${inFlight.phase}… ${Math.round(inFlight.fraction * 100)}%`
+    : r.status === "suggested"
+      ? "pending"
+      : r.status;
+  const link = connected && r.status === "kept" ? r.fireshareUrl : null;
   return (
     <li
       className={`highlight status-${r.status}${selected ? " selected" : ""}`}
@@ -132,15 +140,28 @@ function HighlightRow({ r }: { r: HighlightRecord }) {
           {formatTimecode(r.startS)}–{formatTimecode(r.endS)}
         </span>
       </div>
-      {approving ? <ApproveRow r={r} /> : <div className="highlight-title">{r.title}</div>}
+      {approving ? <ApproveRow r={r} gameName={gameName} /> : <div className="highlight-title">{r.title}</div>}
       <div className="highlight-reason muted">{r.reason}</div>
       {r.quote && <blockquote className="highlight-quote">{r.quote}</blockquote>}
-      {saving === undefined && !approving && r.status !== "suggested" && (
+      {!inFlight && !approving && r.status !== "suggested" && (
         <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
           {r.status === "kept" ? (
-            <Button size="sm" variant="ghost" onClick={() => void unapprove(r)} title="Ignore it again and delete its clip">
-              Un-approve
-            </Button>
+            <>
+              {link && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<ExternalLink size={14} />}
+                  onClick={() => void openUrl(link).catch(toast.error)}
+                  title="Open it on Fireshare"
+                >
+                  Open
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => void unapprove(r)} title="Ignore it again and delete its clip">
+                Un-approve
+              </Button>
+            </>
           ) : (
             <Button
               size="sm"

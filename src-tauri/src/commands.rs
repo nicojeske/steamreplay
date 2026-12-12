@@ -574,6 +574,19 @@ pub async fn unapprove_highlight(recording: String, highlight: String) -> AppRes
     blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
 }
 
+/// Records that record `highlight` of `recording` is on Fireshare at `url`, whatever its status.
+/// A record that is gone is `notFound`.
+#[tauri::command]
+#[specta::specta]
+pub async fn record_highlight_upload(
+    recording: String,
+    highlight: String,
+    url: String,
+) -> AppResult<highlights::HighlightRecord> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::record_upload(&dir, &recording, &highlight, &url)).await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn cancel_job(state: State<'_, MediaState>, job_id: String) -> AppResult<()> {

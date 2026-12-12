@@ -188,6 +188,11 @@ export const commands = {
 	approveHighlight: (recording: string, highlight: string, expected: Status, saved: TitledRange, people: string[], jobId: string, progress: Channel<Progress>) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("approve_highlight", { recording, highlight, expected, saved, people, jobId, progress })),
 	/**  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted. */
 	unapproveHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
+	/**
+	 *  Records that record `highlight` of `recording` is on Fireshare at `url`, whatever its status.
+	 *  A record that is gone is `notFound`.
+	 */
+	recordHighlightUpload: (recording: string, highlight: string, url: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("record_highlight_upload", { recording, highlight, url })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),

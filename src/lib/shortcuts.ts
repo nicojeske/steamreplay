@@ -47,7 +47,7 @@ const DEFS = [
   { id: "ignoreHighlight", keys: "X", action: "Ignore the selected suggestion (Highlights tab)", group: "Highlights", match: onHighlights(plain("x")) },
   { id: "pickerTitle", keys: "Enter / Tab", action: "In the approve picker: from the title to the people", group: "Highlights", match: widgetKeys },
   { id: "pickerPeople", keys: "1–9", action: "In the approve picker: toggle the person with that number", group: "Highlights", match: widgetKeys },
-  { id: "pickerConfirm", keys: "Enter", action: "In the approve picker's people step: keep it", group: "Highlights", match: widgetKeys },
+  { id: "pickerConfirm", keys: "Enter", action: "In the approve picker: keep it (from the people, first to the game when it is asked)", group: "Highlights", match: widgetKeys },
   { id: "pickerCancel", keys: "Esc", action: "In the approve picker: cancel", group: "Highlights", match: widgetKeys },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
   { id: "zoomOut", keys: "−", action: "Zoom out", group: "Timeline", match: symbol("-") },

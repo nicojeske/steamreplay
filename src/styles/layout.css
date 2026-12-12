@@ -638,5 +638,6 @@
 .highlight-approve-title,
 .highlight-approve-people { display: flex; flex-direction: column; gap: 4px; }
 .highlight-approve-people:focus { outline: none; }
+.highlight-approve-game { display: flex; flex-direction: column; gap: 2px; }
 .tag-chip .tag-num { margin-right: 6px; opacity: 0.7; }
 .highlight-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
