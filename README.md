@@ -83,6 +83,8 @@ pnpm tsc --noEmit
 
 Without the model, the app falls back to loud moments and the model tests are skipped. `cargo test` regenerates `src/bindings.ts`. Commit it when it changes.
 
+The Rust code is a workspace: the app in `src-tauri`, the Tauri-free `steamreplay-core` in `src-tauri/core`, and `steamreplay-cli` in `src-tauri/cli`, a JSON command line for Claude Code that works with the app closed. Install it with `cargo install --path src-tauri/cli`, then run `steamreplay-cli info` to see which folders, ffmpeg and model it finds.
+
 Every push to `main` runs the checks on Linux and Windows and builds the Windows installer as a workflow artifact (`.github/workflows/build.yml`). That build also warms the Rust cache that the Windows release job restores.
 
 ## Releasing

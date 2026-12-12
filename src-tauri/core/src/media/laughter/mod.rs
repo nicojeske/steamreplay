@@ -28,6 +28,8 @@ pub const CURVE_HZ: f64 = 1.0;
 /// `curve[i]` is the window that starts at `i − SHIFT` s, so each score sits at its window's
 /// centre. taggers.py: `round(2.5)`, which Python rounds to 2.
 const SHIFT: usize = 2;
+/// File name of the bundled model, for [`crate::app::find_model`].
+pub const MODEL_FILE: &str = "mn10_as.onnx";
 /// The sha256 of the bundled `mn10_as.onnx` (scripts/fetch-model.ts pins the same value).
 pub const MODEL_SHA256: &str = "b59b560b0d64f5a094bb5b2b40fb20a65eeb4c9a3e5cd8b183c66f4265d0f978";
 /// The audio goes through 16 kHz on its way to 32 kHz, as in M14 (its dump was 16 kHz): the model

@@ -1,0 +1,148 @@
+//! Test setup for driving the CLI through `run`: temp data and cache folders, no Steam roots,
+//! a fixed "now", and optionally a fake recordings tree that `settings.json` points at.
+//! Each test file includes this with `mod common;`.
+#![allow(dead_code)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use chrono::DateTime;
+use serde_json::{Map, Value};
+use steamreplay_cli::{Env, run};
+use tempfile::TempDir;
+
+/// "Now" in every test: a Tuesday noon, a few days after the fake recordings.
+pub const NOW: &str = "2026-10-20T12:00:00+02:00";
+
+/// Id of the main background recording in [`TestEnv::with_recordings`] (62 min, 2 markers, "Make Way").
+pub const MAIN_ID: &str = "custom/bg/bg_1445790_20261015_210120";
+/// A pruned background recording (game without a name, 9 s).
+pub const PRUNED_ID: &str = "custom/bg/bg_1623730_20261010_164846";
+/// A background recording folder without chunks (0 s).
+pub const EMPTY_ID: &str = "custom/bg/bg_1623730_20261016_100000";
+/// A Steam-saved clip (6 s).
+pub const CLIP_ID: &str = "custom/clip/clip_1478500_20260913_011121";
+
+pub struct TestEnv {
+    dir: TempDir,
+    pub env: Env,
+}
+
+/// What one CLI call produced.
+#[derive(Debug)]
+pub struct Ran {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Ran {
+    /// The result JSON. Panics unless the call succeeded quietly.
+    pub fn ok(&self) -> Value {
+        assert_eq!(self.code, 0, "exit code; stderr: {}", self.stderr);
+        assert_eq!(self.stderr, "", "stderr on success");
+        serde_json::from_str(&self.stdout).unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {}", self.stdout))
+    }
+
+    /// The `{kind, message}` error JSON. Panics unless the call failed with `code` and empty stdout.
+    pub fn err(&self, code: i32) -> Value {
+        assert_eq!(self.code, code, "exit code; stdout: {} stderr: {}", self.stdout, self.stderr);
+        assert_eq!(self.stdout, "", "stdout on error");
+        serde_json::from_str(&self.stderr).unwrap_or_else(|e| panic!("stderr is not JSON ({e}): {}", self.stderr))
+    }
+}
+
+impl TestEnv {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env {
+            data_dir: dir.path().join("data"),
+            cache_root: dir.path().join("cache"),
+            steam_candidates: Vec::new(),
+            now: DateTime::parse_from_rfc3339(NOW).unwrap(),
+        };
+        Self { dir, env }
+    }
+
+    /// A new env with the fake recordings tree as the recordings folder override.
+    pub fn with_recordings() -> Self {
+        let t = Self::new();
+        let root = t.recordings_root();
+        build_recordings_tree(&root);
+        t.set_setting("recordingsRootOverride", Value::String(root.to_string_lossy().into_owned()));
+        t
+    }
+
+    /// Scratch folder for anything else a test needs (outside the data and cache folders).
+    pub fn scratch(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Where [`Self::with_recordings`] puts the fake tree.
+    pub fn recordings_root(&self) -> PathBuf {
+        self.dir.path().join("gamerecordings")
+    }
+
+    pub fn settings_file(&self) -> PathBuf {
+        self.env.data_dir.join("settings.json")
+    }
+
+    /// Sets one key in the app's `settings.json`, keeping the others.
+    pub fn set_setting(&self, key: &str, value: Value) {
+        let path = self.settings_file();
+        let mut map: Map<String, Value> = fs::read_to_string(&path)
+            .ok()
+            .map(|s| serde_json::from_str(&s).unwrap())
+            .unwrap_or_default();
+        map.insert(key.to_owned(), value);
+        fs::create_dir_all(&self.env.data_dir).unwrap();
+        fs::write(path, serde_json::to_string_pretty(&map).unwrap()).unwrap();
+    }
+
+    pub fn run(&self, args: &[&str]) -> Ran {
+        self.run_with_stdin(args, "")
+    }
+
+    /// `args` without the program name.
+    pub fn run_with_stdin(&self, args: &[&str], stdin: &str) -> Ran {
+        let argv = std::iter::once("steamreplay-cli").chain(args.iter().copied()).map(Into::into);
+        let out = run(argv, &mut stdin.as_bytes(), &self.env);
+        Ran { code: out.exit_code, stdout: out.stdout, stderr: out.stderr }
+    }
+}
+
+fn fixture(name: &str) -> String {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
+    fs::read_to_string(dir.join(name)).unwrap()
+}
+
+fn touch_chunks(dir: &Path, numbers: impl IntoIterator<Item = u32>) {
+    fs::create_dir_all(dir).unwrap();
+    for n in numbers {
+        fs::write(dir.join(format!("chunk-stream0-{n:05}.m4s")), b"v").unwrap();
+        fs::write(dir.join(format!("chunk-stream1-{n:05}.m4s")), b"a").unwrap();
+    }
+}
+
+/// The recording scanner's fake tree (see `scans_tree` in core): two background recordings
+/// with timelines, a pruned one, a just-created empty one and a Steam clip.
+/// No Steam roots exist, so game names come out as "App <id>" except where noted.
+pub fn build_recordings_tree(root: &Path) {
+    let bg = root.join("video/bg_1445790_20261015_210120");
+    touch_chunks(&bg, 1..=1240);
+    fs::write(bg.join("session.mpd"), fixture("session_1445790.mpd")).unwrap();
+    let pruned = root.join("video/bg_1623730_20261010_164846");
+    touch_chunks(&pruned, 3418..=3420);
+    fs::write(pruned.join("session.mpd"), fixture("session_1623730_pruned.mpd")).unwrap();
+    fs::create_dir_all(root.join("video/bg_1623730_20261016_100000")).unwrap();
+    fs::create_dir_all(root.join("video/not_a_session")).unwrap();
+    fs::create_dir_all(root.join("timelines")).unwrap();
+    fs::write(root.join("timelines/timeline_144579020261015_210113.json"), fixture("timeline_144579020261015_210113.json"))
+        .unwrap();
+    let clip = root.join("clips/clip_1478500_20260913_011121");
+    touch_chunks(&clip.join("video/bg_1478500_20260912_225341"), 1..=2);
+    fs::write(clip.join("video/bg_1478500_20260912_225341/session.mpd"), fixture("session_clip_1478500.mpd")).unwrap();
+    fs::create_dir_all(clip.join("timelines")).unwrap();
+    fs::write(clip.join("timelines/timeline_147850020260912_225333.json"), fixture("timeline_147850020260912_225333.json"))
+        .unwrap();
+}
