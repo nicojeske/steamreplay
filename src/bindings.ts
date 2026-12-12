@@ -168,8 +168,25 @@ export const commands = {
 	 *  status no longer allows it is `conflict`.
 	 */
 	ignoreHighlight: (recording: string, highlight: string) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
-	/**  Puts ignored record `highlight` of `recording` back among the suggestions (Undo of an ignore). */
-	restoreHighlight: (recording: string, highlight: string) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight })),
+	/**
+	 *  Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
+	 *  approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
+	 */
+	restoreHighlight: (recording: string, highlight: string, putBack: {
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	title: string,
+} | null) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
+	/**
+	 *  Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
+	 *  highlight with `saved` as its range and title. Its clip is a Fast export (stream copy snapped to
+	 *  chunk boundaries) into the app's highlights folder, run as job `job_id` for `cancel_job`; the
+	 *  record is kept only once the clip is written. A failed or cancelled export changes nothing.
+	 */
+	approveHighlight: (recording: string, highlight: string, expected: Status, saved: TitledRange, jobId: string, progress: Channel<Progress>) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("approve_highlight", { recording, highlight, expected, saved, jobId, progress })),
+	/**  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted. */
+	unapproveHighlight: (recording: string, highlight: string) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
@@ -667,6 +684,17 @@ export type Tag = {
 	name: string,
 	/**  CSS colour, e.g. `#ff5500`. */
 	color: string | null,
+};
+
+/**
+ *  A range and title a person saves on a record: the selection and title confirmed on approve,
+ *  or the ones a record had before, put back by Undo.
+ */
+export type TitledRange = {
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	title: string,
 };
 
 export type UploadMeta = {
