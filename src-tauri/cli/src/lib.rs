@@ -93,6 +93,9 @@ enum HighlightsCommand {
         /// The model that found the suggestions.
         #[arg(long)]
         model: String,
+        /// Closes the gather run after this batch (an empty batch is allowed with it).
+        #[arg(long)]
+        done: bool,
     },
 }
 
@@ -112,8 +115,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
         Command::Highlights { command: HighlightsCommand::List { recording } } => {
             commands::highlights_list(env, &recording).map(|r| json(&r))
         }
-        Command::Highlights { command: HighlightsCommand::Suggest { recording, model } } => {
-            commands::highlights_suggest(env, &recording, &model, stdin).map(|r| json(&r))
+        Command::Highlights { command: HighlightsCommand::Suggest { recording, model, done } } => {
+            commands::highlights_suggest(env, &recording, &model, done, stdin).map(|r| json(&r))
         }
     };
     match result {
