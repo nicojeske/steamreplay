@@ -35,6 +35,15 @@ pub const FRAMES_CACHE_DIR: &str = "frames";
 pub const TRANSCRIPT_CACHE_DIR: &str = "transcript";
 /// Context pages the CLI writes for Claude to read (see [`crate::context`]); rewritten on every call.
 pub const CONTEXT_DIR: &str = "context";
+/// Lock files the CLI holds while it makes a recording's caches (see [`cache_lock_path`]).
+pub const CACHE_LOCKS_DIR: &str = "locks";
+
+/// The lock file of recording `session_id`'s caches under `cache_root`: one per recording, so
+/// different recordings never wait for each other. Only an OS lock on it counts; the file itself
+/// stays on disk and means nothing.
+pub fn cache_lock_path(cache_root: &Path, session_id: &str) -> PathBuf {
+    cache_root.join(CACHE_LOCKS_DIR).join(format!("{}.lock", crate::media::pyramid::cache_stem(session_id)))
+}
 
 /// The settings file's name in the data folder.
 pub const SETTINGS_FILE: &str = "settings.json";
