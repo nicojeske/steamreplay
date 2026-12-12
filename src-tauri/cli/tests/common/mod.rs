@@ -188,6 +188,65 @@ impl TestEnv {
     }
 }
 
+/// Crafted per-second curves of a recording, one value per second of its length: the sound level
+/// (dB) the waveform cache gets, and the laugh, shout and crash probabilities.
+pub struct Curves {
+    pub level_db: Vec<f32>,
+    pub laugh: Vec<f32>,
+    pub shout: Vec<f32>,
+    pub crash: Vec<f32>,
+}
+
+/// The steady sound level of [`TestEnv::quiet_curves`]: not digital silence, so it is a baseline.
+pub const QUIET_DB: f32 = -40.0;
+
+impl TestEnv {
+    /// Curves for recording `id`: a steady [`QUIET_DB`] and no laugh, shout or crash.
+    pub fn quiet_curves(&self, id: &str) -> Curves {
+        let n = self.detail(id).1 as usize;
+        Curves { level_db: vec![QUIET_DB; n], laugh: vec![0.0; n], shout: vec![0.0; n], crash: vec![0.0; n] }
+    }
+
+    /// Writes the waveform, laughter and sounds caches of recording `id` from `c` through core's
+    /// save functions.
+    pub fn place_curves(&self, id: &str, c: &Curves) {
+        use steamreplay_core::app;
+        use steamreplay_core::media::{self, audio, laughter as laugh, pyramid};
+        let (detail, _) = self.detail(id);
+        let (first, last) = (detail.chunks.first, detail.chunks.last);
+        let bins_per_s = audio::BINS_PER_S as usize;
+        let bin = |db: f32| {
+            let r = 10f32.powf(db / 20.0);
+            [-r * 1.4, r * 1.4, r]
+        };
+        let mut level0: Vec<[f32; 3]> =
+            c.level_db.iter().flat_map(|&db| std::iter::repeat_n(bin(db), bins_per_s)).collect();
+        // A fraction of a second at the end keeps the last second's level.
+        level0.resize(audio::total_bins(&detail.chunks, media::segment_s(&detail)), bin(QUIET_DB));
+        let root = &self.env.cache_root;
+        pyramid::save(&pyramid::cache_path(&root.join(app::WAVEFORM_CACHE_DIR), id, first, last), &level0).unwrap();
+        laugh::save(&laugh::cache_path(&root.join(app::LAUGHTER_CACHE_DIR), id, first, last), &c.laugh).unwrap();
+        let s = sounds::Sounds { shout: c.shout.clone(), crash: c.crash.clone() };
+        sounds::save(&sounds::cache_path(&root.join(app::SOUNDS_CACHE_DIR), id, first, last), &s).unwrap();
+    }
+
+    /// Quiet waveform, laughter and sounds caches for recording `id` (see [`Self::quiet_curves`]).
+    pub fn place_quiet(&self, id: &str) {
+        self.place_curves(id, &self.quiet_curves(id));
+    }
+
+    /// Recording `id`'s detail as core finds it, and its length in seconds.
+    fn detail(&self, id: &str) -> (steamreplay_core::steam::recordings::SessionDetail, f64) {
+        use steamreplay_core::steam::{locate, recordings};
+        use steamreplay_core::{app, media};
+        let settings = app::Settings::read(&self.env.data_dir).unwrap();
+        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
+        let detail = recordings::get_session(&found.accounts, &Default::default(), id).unwrap();
+        let duration = media::duration_s(&detail);
+        (detail, duration)
+    }
+}
+
 impl TestEnv {
     /// Writes a transcript cache for recording `id` through core's save function: four 4 s
     /// segments at 0, 10, 20 and 30 s with two words each. Returns its path.
