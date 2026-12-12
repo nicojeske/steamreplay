@@ -7,9 +7,9 @@
 //! - Percentiles within the recording over [`BIN_S`] bins: a bin's value is its max (talk: its
 //!   word count), its percentile the share of the recording's bins below it. Bins in missing
 //!   footage have neither.
-//! - Events: top stretches of laugh, shout and crash (bins at or above [`TOP_PCT`], plus the
-//!   recording's highest bin, since a recording under 100 bins never reaches that percentile), loudness spikes, markers, speech gaps and
-//!   missing footage.
+//! - Events: top stretches of laugh, shout, crash and loudness (bins at or above [`TOP_PCT`],
+//!   plus the recording's highest bin, since a recording under 100 bins never reaches that
+//!   percentile), markers, speech gaps and missing footage.
 
 use crate::media::audio::{BINS_PER_S, Bin, Gap};
 use crate::media::spikes::{self, SpikeParams};
@@ -18,14 +18,16 @@ use crate::transcript::Word;
 
 /// Length of a percentile bin in seconds.
 pub const BIN_S: usize = 10;
-/// A laugh, shout or crash bin at or above this percentile is a top bin; so is the recording's
-/// highest bin of that signal.
+/// A laugh, shout, crash or loudness bin at or above this percentile is a top bin; so is the
+/// recording's highest bin of that signal.
 pub const TOP_PCT: f64 = 99.0;
 /// The raw probability a top stretch must reach to be an event: the app's default laughter
 /// threshold for laugh; shout and crash run lower on our footage (#15). Starting values.
 pub const LAUGH_FLOOR: f32 = spikes::DEFAULT_LAUGH_THRESHOLD;
 pub const SHOUT_FLOOR: f32 = 0.005;
 pub const CRASH_FLOOR: f32 = 0.02;
+/// The excess in dB a loudness top stretch must reach: the spike detector's default threshold.
+pub const LOUD_FLOOR_DB: f32 = 10.0;
 /// A stretch without a word starting, this long or longer, is a speech gap.
 pub const SPEECH_GAP_S: f64 = 30.0;
 
@@ -59,7 +61,8 @@ impl Signal {
             Signal::Laugh => Some(LAUGH_FLOOR),
             Signal::Shout => Some(SHOUT_FLOOR),
             Signal::Crash => Some(CRASH_FLOOR),
-            Signal::Loud | Signal::Talk => None,
+            Signal::Loud => Some(LOUD_FLOOR_DB),
+            Signal::Talk => None,
         }
     }
 
@@ -87,10 +90,9 @@ pub struct Sources<'a> {
 /// Something that happens at a time, for an event line.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// A stretch of consecutive top bins of laugh, shout or crash, at its peak second.
+    /// A stretch of consecutive top bins of laugh, shout, crash or loudness, at its peak second;
+    /// `raw` is the peak's value (loudness: its excess in dB).
     Top { signal: Signal, at_s: f64, pct: f64, raw: f32, len_s: f64 },
-    /// A loudness spike at its peak, `excess_db` over the local level.
-    Loud { at_s: f64, excess_db: f32, len_s: f64 },
     /// A Steam marker: its `type` and title.
     Marker { at_s: f64, kind: String, title: String },
     /// No word starts for `len_s` (footage only).
@@ -103,7 +105,6 @@ impl Event {
     pub fn at_s(&self) -> f64 {
         match self {
             Event::Top { at_s, .. }
-            | Event::Loud { at_s, .. }
             | Event::Marker { at_s, .. }
             | Event::NoSpeech { at_s, .. }
             | Event::NoFootage { at_s, .. } => *at_s,
@@ -121,7 +122,6 @@ pub struct Signals {
     bins: [Vec<Option<(f32, f64)>>; 5],
     gaps: Vec<Gap>,
     word_starts: Vec<f64>,
-    spikes: Vec<spikes::Spike>,
     markers: Vec<Marker>,
     duration_s: f64,
 }
@@ -160,16 +160,7 @@ impl Signals {
         });
         let mut markers = src.markers.to_vec();
         markers.sort_by(|a, b| a.video_time_s.total_cmp(&b.video_time_s));
-        Self {
-            raw,
-            missing,
-            bins,
-            gaps: src.gaps.to_vec(),
-            word_starts,
-            spikes: spikes::regions(&curves, &p),
-            markers,
-            duration_s: src.duration_s,
-        }
+        Self { raw, missing, bins, gaps: src.gaps.to_vec(), word_starts, markers, duration_s: src.duration_s }
     }
 
     /// The recording's length in seconds.
@@ -245,14 +236,9 @@ impl Signals {
     /// Every event, in time order.
     pub fn events(&self) -> Vec<Event> {
         let mut out = Vec::new();
-        for signal in [Signal::Laugh, Signal::Shout, Signal::Crash] {
+        for signal in [Signal::Laugh, Signal::Shout, Signal::Crash, Signal::Loud] {
             out.extend(self.top_stretches(signal));
         }
-        out.extend(self.spikes.iter().map(|s| Event::Loud {
-            at_s: s.peak_s,
-            excess_db: s.peak_excess_db,
-            len_s: s.end_s - s.start_s,
-        }));
         out.extend(self.markers.iter().map(|m| Event::Marker {
             at_s: m.video_time_s,
             kind: m.kind.clone(),

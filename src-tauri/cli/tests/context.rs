@@ -273,7 +273,34 @@ fn shout_crash_and_loudness_events_appear_where_crafted() {
     assert_eq!(events(&r, "shout"), ["[33:20] ~shout p99.7 (0.030) 10s"]);
     // Two top bins in a row (one below the other) make one 20 s stretch.
     assert_eq!(events(&r, "crash"), ["[50:01] ~crash p99.7 (0.120) 20s"]);
-    assert_eq!(events(&r, "loud"), ["[8:20] ~loud +20 dB 5s"]);
+    // 371 of 372 bins are below bin 50's.
+    assert_eq!(events(&r, "loud"), ["[8:20] ~loud p99.7 +20 dB 10s"]);
+}
+
+#[test]
+fn only_the_top_one_percent_of_loudness_bins_gives_loud_lines() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    let mut c = t.quiet_curves(MAIN_ID);
+    // Six spikes the spike detector would each report: five at +15 dB, far apart, in bins 10,
+    // 60, 110, 160 and 210, and one at +30 dB at 30:05 (bin 180).
+    for s in [100, 600, 1100, 1600, 2100] {
+        c.level_db[s] = common::QUIET_DB + 15.0;
+    }
+    c.level_db[1805] = common::QUIET_DB + 30.0;
+    t.place_curves(MAIN_ID, &c);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    // The +15 dB bins have 366 of 372 below them (p98.4): not top 1 %.
+    assert_eq!(events(&r, "loud"), ["[30:05] ~loud p99.7 +30 dB 10s"]);
+}
+
+#[test]
+fn a_steady_level_gives_no_loud_line() {
+    // Every bin ties for the highest, but none rises over the 10 dB floor.
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(events(&r, "loud"), Vec::<String>::new());
 }
 
 #[test]
@@ -353,7 +380,15 @@ fn the_legend_explains_event_lines() {
     warm(&t, MAIN_ID);
     let r = t.run(&["context", "--recording", MAIN_ID]).ok();
     let page = read(&r["pages"][0]);
-    for needle in ["relative to this recording", "raw probability", "~loud", "~marker", "~no speech", "~no footage"] {
+    for needle in [
+        "relative to this recording",
+        "raw probability",
+        "~loud p99.4 +14 dB 10s",
+        "at least 10 dB",
+        "~marker",
+        "~no speech",
+        "~no footage",
+    ] {
         assert!(page.contains(needle), "{needle:?} missing in the legend:\n{page}");
     }
 }
@@ -383,6 +418,18 @@ fn a_short_recordings_highest_laugh_bin_is_an_event_though_it_is_below_p99() {
     // 59 of 60 bins are below the peak's bin.
     assert_eq!(events(&r, "laugh"), ["[5:00] ~laugh p98.3 (0.290) 10s"]);
     assert_eq!(events(&r, "shout"), Vec::<String>::new());
+}
+
+#[test]
+fn a_short_recordings_loudest_bin_is_a_loud_line_though_it_is_below_p99() {
+    let t = TestEnv::with_recordings();
+    t.remove_chunks(201..=1240); // 10 min, 60 bins
+    t.place_transcript(MAIN_ID);
+    let mut c = t.quiet_curves(MAIN_ID);
+    c.level_db[300] = common::QUIET_DB + 20.0;
+    t.place_curves(MAIN_ID, &c);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(events(&r, "loud"), ["[5:00] ~loud p98.3 +20 dB 10s"]);
 }
 
 #[test]
