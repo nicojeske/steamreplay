@@ -9,4 +9,6 @@ Steam rotates background recordings out (the M14/M15 labelled sessions' videos a
 
 ## Consequences
 
-The CLI needs ffmpeg outside Tauri, and highlight clips take disk space that the user didn't ask for one at a time.
+The CLI needs ffmpeg outside Tauri, and highlight clips take disk space.
+
+Claude's suggestions are not highlights and have no clip. Approving one in the app saves it as a highlight, so the export, and the failure when it fails, happens at approval. Claude can suggest many moments without filling the disk.
