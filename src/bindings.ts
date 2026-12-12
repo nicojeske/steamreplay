@@ -181,9 +181,9 @@ export const commands = {
 	/**
 	 *  Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
 	 *  highlight with `saved` as its range and title and `people` (Fireshare tag names) as the people
-	 *  in it. Its clip is a Fast export (stream copy snapped to
-	 *  chunk boundaries) into the app's highlights folder, run as job `job_id` for `cancel_job`; the
-	 *  record is kept only once the clip is written. A failed or cancelled export changes nothing.
+	 *  in it. Its clip is a Fast export (stream copy snapped to chunk boundaries) into the app's
+	 *  highlights folder, run as job `job_id` for `cancel_job`; the record is kept only once the clip
+	 *  is written. A failed or cancelled export changes nothing.
 	 */
 	approveHighlight: (recording: string, highlight: string, expected: Status, saved: TitledRange, people: string[], jobId: string, progress: Channel<Progress>) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("approve_highlight", { recording, highlight, expected, saved, people, jobId, progress })),
 	/**  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted. */

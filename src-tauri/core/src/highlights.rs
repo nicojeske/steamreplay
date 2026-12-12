@@ -643,12 +643,13 @@ fn allow(record: &HighlightRecord, verb: &str, from: &[Status]) -> AppResult<()>
     )))
 }
 
-/// Moves record `id` of `recording` to status `to` (`None` keeps it) with `change`, if `check` allows it for the
-/// record as it is on disk now, and returns it as written. Read-modify-write: the file is read
-/// just before writing, so records a gather run added meanwhile survive; every other record, the
-/// runs and unknown fields (also the record's own) stay as their exact text. A missing record is
-/// [`AppError::NotFound`]; a status `check` refuses (also when it changed on disk since the caller
-/// read it) is [`AppError::Conflict`]. Either way, and for a broken or newer file, nothing is written.
+/// Moves record `id` of `recording` to status `to` (`None` keeps it) with `change`, if `check`
+/// allows it for the record as it is on disk now, and returns it as written. Read-modify-write:
+/// the file is read just before writing, so records a gather run added meanwhile survive; every
+/// other record, the runs and unknown fields (also the record's own) stay as their exact text. A
+/// missing record is [`AppError::NotFound`]; a status `check` refuses (also when it changed on
+/// disk since the caller read it) is [`AppError::Conflict`]. Either way, and for a broken or
+/// newer file, nothing is written.
 fn decide(
     data_dir: &Path,
     recording: &str,
@@ -719,11 +720,12 @@ fn status_name(status: Status) -> String {
 
 /// Approves record `id`, a suggestion or an ignored one, into a kept highlight with `saved` as
 /// its range and title and `people` (Fireshare tag names, possibly none) as the people in it,
-/// replacing the earlier ones. `export` writes the clip (see [`ClipRequest`]); only when it succeeds does
-/// the record become `kept`, with `clip` naming the file. Kind, rank, reason, quote, model and
-/// creation time stay as they are. `expected` is the status the caller read: a record whose
-/// status differs now is a [`AppError::Conflict`], checked before exporting and again before
-/// writing. On any error, the exporter's included, the file is unchanged and no clip is left behind.
+/// replacing the earlier ones. `export` writes the clip (see [`ClipRequest`]); only when it
+/// succeeds does the record become `kept`, with `clip` naming the file. Kind, rank, reason,
+/// quote, model and creation time stay as they are. `expected` is the status the caller read: a
+/// record whose status differs now is a [`AppError::Conflict`], checked before exporting and
+/// again before writing. On any error, the exporter's included, the file is unchanged and no
+/// clip is left behind.
 pub fn approve(
     data_dir: &Path,
     recording: &str,
@@ -778,14 +780,7 @@ pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<Highlight
 /// and its clip is deleted. See [`decide`] for errors.
 pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
     let check = |r: &HighlightRecord| allow(r, "un-approved", &[Status::Kept]);
-    decide(
-        data_dir,
-        recording,
-        id,
-        check,
-        Some(Status::Ignored),
-        &RecordEdit { saved: None, clip: ClipChange::Delete, people: None, fireshare_url: None },
-    )
+    decide(data_dir, recording, id, check, Some(Status::Ignored), &RecordEdit { clip: ClipChange::Delete, ..NO_EDIT })
 }
 
 /// Puts record `id` back among the suggestions: Undo of an ignore, or of an approve, which also
@@ -804,7 +799,7 @@ pub fn restore(
         id,
         check,
         Some(Status::Suggested),
-        &RecordEdit { saved: put_back, clip: ClipChange::Delete, people: None, fireshare_url: None },
+        &RecordEdit { saved: put_back, clip: ClipChange::Delete, ..NO_EDIT },
     )
 }
 
