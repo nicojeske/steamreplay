@@ -85,6 +85,15 @@ enum HighlightsCommand {
         #[arg(long)]
         recording: String,
     },
+    /// Adds suggestions, a JSON list on stdin, to a recording's highlights. Never changes or removes existing records.
+    Suggest {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// The model that found the suggestions.
+        #[arg(long)]
+        model: String,
+    },
 }
 
 /// Runs one CLI call. `args` include the program name. `stdin` is only read by commands that take input.
@@ -97,12 +106,14 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
         logger::enable();
     }
     // Commands that take input read `stdin` themselves, so the others never block on it.
-    let _ = stdin;
     let result = match cli.command {
         Command::Info => commands::info(env).map(|r| json(&r)),
         Command::Recordings(args) => commands::recordings(env, &args).map(|r| json(&r)),
         Command::Highlights { command: HighlightsCommand::List { recording } } => {
             commands::highlights_list(env, &recording).map(|r| json(&r))
+        }
+        Command::Highlights { command: HighlightsCommand::Suggest { recording, model } } => {
+            commands::highlights_suggest(env, &recording, &model, stdin).map(|r| json(&r))
         }
     };
     match result {

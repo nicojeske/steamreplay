@@ -1,0 +1,316 @@
+mod common;
+
+use common::{MAIN_ID, TestEnv};
+use serde_json::{Value, json};
+
+const MODEL: &str = "opus-test";
+
+fn suggestion(start_s: f64, end_s: f64) -> Value {
+    json!({"startS": start_s, "endS": end_s, "kind": "funny", "title": "Titel", "reason": "Grund", "rank": 3})
+}
+
+fn suggest(t: &TestEnv, recording: &str, batch: &[Value]) -> common::Ran {
+    t.run_with_stdin(
+        &["highlights", "suggest", "--recording", recording, "--model", MODEL],
+        &serde_json::to_string(batch).unwrap(),
+    )
+}
+
+fn file_path(t: &TestEnv, id: &str) -> std::path::PathBuf {
+    t.env.data_dir.join("highlights").join(format!("{}.highlights.json", id.replace('/', "__")))
+}
+
+#[test]
+fn a_valid_batch_adds_suggested_records_visible_on_disk_and_in_list() {
+    let t = TestEnv::with_recordings();
+    let mut with_quote = suggestion(100.0, 130.5);
+    with_quote["quote"] = json!("Das war knapp");
+    with_quote["kind"] = json!("fail");
+    let out = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0), with_quote]).ok();
+
+    let added = out["added"].as_array().unwrap();
+    assert_eq!(added.len(), 2);
+    assert_eq!(out["dropped"], json!([]));
+    assert_ne!(added[0]["id"], added[1]["id"]);
+    assert_eq!(added[0]["status"], "suggested");
+    assert_eq!(added[0]["recording"], MAIN_ID);
+    assert_eq!(added[0]["model"], MODEL);
+    assert_eq!(added[0]["createdAt"], "2026-10-20T12:00:00+02:00");
+    assert_eq!((added[0]["startS"].as_f64(), added[0]["endS"].as_f64()), (Some(10.0), Some(40.0)));
+    assert_eq!(added[0]["title"], "Titel");
+    assert_eq!(added[0]["reason"], "Grund");
+    assert_eq!(added[0]["rank"], 3);
+    assert_eq!(added[1]["quote"], "Das war knapp");
+    assert_eq!(added[1]["kind"], "fail");
+    assert_eq!(added[0]["people"], json!([]));
+
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap()).unwrap();
+    assert_eq!(on_disk["version"], 1);
+    assert_eq!(on_disk["records"], json!(added));
+    assert_eq!(on_disk["runs"], json!([]));
+    let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(listed["records"], json!(added));
+    assert!(!file_path(&t, MAIN_ID).with_extension("json.tmp").exists());
+}
+
+#[test]
+fn a_later_batch_gets_ids_that_are_new_in_the_file() {
+    let t = TestEnv::with_recordings();
+    let first = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0)]).ok();
+    let second = suggest(&t, MAIN_ID, &[suggestion(200.0, 230.0)]).ok();
+    assert_ne!(first["added"][0]["id"], second["added"][0]["id"]);
+    let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(listed["records"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn an_unknown_recording_is_not_found_and_writes_nothing() {
+    let t = TestEnv::with_recordings();
+    let err = suggest(&t, "custom/bg/bg_1_20200101_000000", &[suggestion(1.0, 2.0)]).err(1);
+    assert_eq!(err["kind"], "notFound");
+    assert!(!t.env.data_dir.join("highlights").exists());
+}
+
+#[test]
+fn the_range_may_reach_the_end_of_the_recording_but_not_pass_it() {
+    let t = TestEnv::with_recordings();
+    // The Steam clip is 6 s long.
+    suggest(&t, common::CLIP_ID, &[suggestion(0.0, 6.0)]).ok();
+    let err = suggest(&t, common::CLIP_ID, &[suggestion(3.0, 6.5)]).err(2);
+    assert_eq!(err["kind"], "usage");
+}
+
+#[test]
+fn a_bad_item_rejects_the_whole_batch_naming_the_item_and_writes_nothing() {
+    let bad = |field: &str, value: Value| {
+        let mut s = suggestion(100.0, 130.0);
+        s[field] = value;
+        s
+    };
+    let mut no_title = suggestion(100.0, 130.0);
+    no_title.as_object_mut().unwrap().remove("title");
+    let cases = [
+        ("kind", bad("kind", json!("scary"))),
+        ("rank", bad("rank", json!(0))),
+        ("rank", bad("rank", json!(6))),
+        ("rank", bad("rank", json!(-1))),
+        ("rank", bad("rank", json!(300))),
+        ("title", bad("title", json!(""))),
+        ("title", bad("title", json!("  "))),
+        ("reason", bad("reason", json!(""))),
+        ("endS", bad("endS", json!(100.0))),
+        ("endS", bad("endS", json!(90.0))),
+        ("startS", bad("startS", json!(-1.0))),
+        ("endS", bad("endS", json!(1.0e6))),
+        ("title", no_title),
+        ("startS", bad("startS", json!("100"))),
+    ];
+    for (field, item) in cases {
+        let t = TestEnv::with_recordings();
+        // The bad item comes second: the valid first one must not be written either.
+        let err = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0), item.clone()]).err(2);
+        assert_eq!(err["kind"], "usage", "{item}");
+        let message = err["message"].as_str().unwrap();
+        assert!(message.contains("suggestions[1]"), "{message}");
+        assert!(message.contains(field), "{field} not named: {message}");
+        assert!(!t.env.data_dir.join("highlights").exists(), "{item}");
+    }
+}
+
+#[test]
+fn input_that_is_not_a_list_of_objects_is_a_usage_error() {
+    let t = TestEnv::with_recordings();
+    for input in ["{ not json", r#"{"startS": 1}"#, "[1, 2]", "null"] {
+        let args = ["highlights", "suggest", "--recording", MAIN_ID, "--model", MODEL];
+        assert_eq!(t.run_with_stdin(&args, input).err(2)["kind"], "usage", "{input}");
+    }
+    assert!(!t.env.data_dir.join("highlights").exists());
+}
+
+#[test]
+fn an_empty_model_is_a_usage_error() {
+    let t = TestEnv::with_recordings();
+    let args = ["highlights", "suggest", "--recording", MAIN_ID, "--model", " "];
+    let err = t.run_with_stdin(&args, &json!([suggestion(1.0, 2.0)]).to_string()).err(2);
+    assert_eq!(err["kind"], "usage");
+}
+
+#[test]
+fn empty_stdin_or_an_empty_list_is_an_error() {
+    let t = TestEnv::with_recordings();
+    for input in ["", "  \n", "[]"] {
+        let args = ["highlights", "suggest", "--recording", MAIN_ID, "--model", MODEL];
+        assert_eq!(t.run_with_stdin(&args, input).err(2)["kind"], "usage", "{input:?}");
+    }
+    assert!(!t.env.data_dir.join("highlights").exists());
+}
+
+// ---- Overlap ----
+
+fn write_file(t: &TestEnv, content: &str) -> std::path::PathBuf {
+    let path = file_path(t, MAIN_ID);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+fn existing(id: &str, start_s: f64, end_s: f64, status: &str) -> Value {
+    json!({
+        "id": id, "recording": MAIN_ID, "startS": start_s, "endS": end_s, "kind": "funny",
+        "title": "Alt", "reason": "Grund", "rank": 3, "status": status, "model": "opus",
+        "createdAt": "2026-10-16T10:00:00+02:00"
+    })
+}
+
+fn file_with(records: &[Value]) -> String {
+    json!({"version": 1, "records": records, "runs": []}).to_string()
+}
+
+fn count_added(out: &Value) -> usize {
+    out["added"].as_array().unwrap().len()
+}
+
+#[test]
+fn more_than_half_overlap_with_a_record_of_any_status_drops_the_suggestion() {
+    for status in ["suggested", "kept", "ignored"] {
+        let t = TestEnv::with_recordings();
+        write_file(&t, &file_with(&[existing("h7", 100.0, 140.0, status)]));
+        let batch = [suggestion(110.0, 150.0), suggestion(300.0, 330.0)];
+        let out = suggest(&t, MAIN_ID, &batch).ok();
+        assert_eq!(count_added(&out), 1, "{status}");
+        assert_eq!(out["added"][0]["startS"], 300.0);
+        assert_eq!(out["dropped"], json!([{"suggestion": batch[0], "overlaps": {"record": "h7"}}]), "{status}");
+    }
+}
+
+#[test]
+fn overlap_is_measured_against_the_shorter_range() {
+    let t = TestEnv::with_recordings();
+    write_file(&t, &file_with(&[existing("h1", 100.0, 110.0, "kept"), existing("h2", 500.0, 600.0, "ignored")]));
+    // A long suggestion that swallows a short record, and a short one inside a long record.
+    let out = suggest(&t, MAIN_ID, &[suggestion(90.0, 200.0), suggestion(540.0, 560.0)]).ok();
+    assert_eq!(count_added(&out), 0);
+    assert_eq!(out["dropped"][0]["overlaps"], json!({"record": "h1"}));
+    assert_eq!(out["dropped"][1]["overlaps"], json!({"record": "h2"}));
+}
+
+#[test]
+fn exactly_half_overlap_is_kept_and_a_little_more_is_not() {
+    // The shorter range is 20 s: 10 s inside the record is exactly half, 11 s is more.
+    let records = file_with(&[existing("h1", 0.0, 100.0, "suggested")]);
+    let t = TestEnv::with_recordings();
+    write_file(&t, &records);
+    let out = suggest(&t, MAIN_ID, &[suggestion(90.0, 110.0)]).ok();
+    assert_eq!((count_added(&out), out["dropped"].as_array().unwrap().len()), (1, 0));
+
+    let t = TestEnv::with_recordings();
+    write_file(&t, &records);
+    let out = suggest(&t, MAIN_ID, &[suggestion(89.0, 109.0)]).ok();
+    assert_eq!(count_added(&out), 0);
+    assert_eq!(out["dropped"][0]["overlaps"], json!({"record": "h1"}));
+}
+
+#[test]
+fn ranges_that_only_touch_do_not_overlap() {
+    let t = TestEnv::with_recordings();
+    write_file(&t, &file_with(&[existing("h1", 100.0, 140.0, "kept")]));
+    let out = suggest(&t, MAIN_ID, &[suggestion(140.0, 170.0), suggestion(60.0, 100.0)]).ok();
+    assert_eq!(count_added(&out), 2);
+}
+
+#[test]
+fn overlap_inside_the_batch_drops_the_later_item_and_names_the_batch_index() {
+    let t = TestEnv::with_recordings();
+    let batch = [
+        suggestion(0.0, 40.0),  // 0: accepted
+        suggestion(10.0, 50.0), // 1: 30 s of 40 inside item 0, dropped
+        suggestion(41.0, 50.0), // 2: overlaps only the dropped item 1, so accepted
+        suggestion(42.0, 49.0), // 3: inside accepted item 2, dropped
+    ];
+    let out = suggest(&t, MAIN_ID, &batch).ok();
+    let starts: Vec<f64> = out["added"].as_array().unwrap().iter().map(|r| r["startS"].as_f64().unwrap()).collect();
+    assert_eq!(starts, [0.0, 41.0]);
+    assert_eq!(out["dropped"][0], json!({"suggestion": batch[1], "overlaps": {"batchIndex": 0}}));
+    assert_eq!(out["dropped"][1], json!({"suggestion": batch[3], "overlaps": {"batchIndex": 2}}));
+}
+
+#[test]
+fn exactly_half_overlap_inside_the_batch_is_kept() {
+    let t = TestEnv::with_recordings();
+    let out = suggest(&t, MAIN_ID, &[suggestion(0.0, 40.0), suggestion(30.0, 50.0)]).ok();
+    assert_eq!(count_added(&out), 2);
+}
+
+// ---- Existing data and ids ----
+
+#[test]
+fn existing_records_and_runs_come_out_byte_for_byte_untouched() {
+    let t = TestEnv::with_recordings();
+    // Hand-written and not what serde would print: an integer time, an exponent, a float that
+    // doesn't round trip as written, escapes, an unknown field, odd spacing.
+    let first = r#"{"id":"h1","recording":"custom/bg/bg_1445790_20261015_210120","startS":10,"endS":1.5e2,"kind":"funny","title":"Käse \"Rolle\"","reason":"Grund","rank":3,"status":"kept","model":"opus","createdAt":"2026-10-16T10:00:00+02:00","clip":"clips/a.mp4","future":{"a":[1,2.50,null]}}"#;
+    let second = r#"{ "id" : "h2", "recording": "custom/bg/bg_1445790_20261015_210120", "startS": 300.1000000000000001, "endS": 320.0,
+        "kind": "story", "title": "T", "reason": "R", "rank": 5, "status": "ignored", "model": "opus",
+        "createdAt": "2026-10-16T10:00:00+02:00", "people": [] }"#;
+    let run = r#"{"finishedAt":"2026-10-16T10:05:00+02:00",  "model":"opus","suggestions":2,"note":"x"}"#;
+    write_file(&t, &format!(r#"{{"version":1,"records":[{first},{second}],"runs":[{run}]}}"#));
+
+    let out = suggest(&t, MAIN_ID, &[suggestion(1000.0, 1030.0)]).ok();
+    assert_eq!(out["added"][0]["id"], "h3");
+
+    let after = std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap();
+    for original in [first, second, run] {
+        assert!(after.contains(original), "changed: {original}\nin: {after}");
+    }
+    // The old records still come first, in order.
+    assert!(after.find(first).unwrap() < after.find(second).unwrap());
+    assert!(after.find(second).unwrap() < after.find("\"h3\"").unwrap());
+    let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(listed["records"].as_array().unwrap().len(), 3);
+    assert_eq!(listed["runs"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn ids_continue_after_the_highest_and_are_never_reused_after_a_removal() {
+    let t = TestEnv::with_recordings();
+    // No counter in the file: continue after the highest `h<number>`, ignoring other ids.
+    write_file(&t, &file_with(&[existing("h5", 0.0, 10.0, "kept"), existing("custom", 20.0, 30.0, "kept")]));
+    let out = suggest(&t, MAIN_ID, &[suggestion(100.0, 130.0)]).ok();
+    assert_eq!(out["added"][0]["id"], "h6");
+
+    // Remove the newest record by hand, as a later version of the app might: its id stays taken.
+    let path = file_path(&t, MAIN_ID);
+    let mut file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    file["records"].as_array_mut().unwrap().retain(|r| r["id"] != "h6");
+    std::fs::write(&path, file.to_string()).unwrap();
+    let out = suggest(&t, MAIN_ID, &[suggestion(200.0, 230.0), suggestion(300.0, 330.0)]).ok();
+    assert_eq!((out["added"][0]["id"].as_str(), out["added"][1]["id"].as_str()), (Some("h7"), Some("h8")));
+}
+
+#[test]
+fn a_corrupt_or_newer_file_is_a_parse_error_and_stays_unchanged() {
+    for content in [
+        "{ not json",
+        "",
+        r#"{"version": 2, "records": [], "runs": []}"#,
+        r#"{"version": 1, "records": [{"id": "h1"}], "runs": []}"#,
+        r#"{"version": 1}"#,
+    ] {
+        let t = TestEnv::with_recordings();
+        let path = write_file(&t, content);
+        let err = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0)]).err(1);
+        assert_eq!(err["kind"], "parse", "{content}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        assert!(!path.with_extension("json.tmp").exists());
+    }
+}
+
+#[test]
+fn a_batch_that_adds_nothing_leaves_the_file_as_it_was() {
+    let t = TestEnv::with_recordings();
+    let content = format!("{}\n", file_with(&[existing("h1", 100.0, 140.0, "kept")]));
+    let path = write_file(&t, &content);
+    let out = suggest(&t, MAIN_ID, &[suggestion(100.0, 140.0)]).ok();
+    assert_eq!(count_added(&out), 0);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), content);
+}

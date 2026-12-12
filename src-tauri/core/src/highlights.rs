@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::file_stem;
@@ -104,13 +105,26 @@ pub fn path(data_dir: &Path, id: &str) -> PathBuf {
 /// A file that can't be read as such, or is from a newer version, is an error.
 pub fn load(data_dir: &Path, id: &str) -> AppResult<HighlightsFile> {
     let path = path(data_dir, id);
-    let data = match std::fs::read(&path) {
-        Ok(data) => data,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HighlightsFile::default()),
-        Err(e) => return Err(AppError::io(path.display(), e)),
-    };
-    let parse_err = |e: serde_json::Error| AppError::Parse(format!("{}: {e}", path.display()));
-    let value: serde_json::Value = serde_json::from_slice(&data).map_err(parse_err)?;
+    match read(&path)? {
+        Some(data) => parse(&path, &data),
+        None => Ok(HighlightsFile::default()),
+    }
+}
+
+fn read(path: &Path) -> AppResult<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(data) => Ok(Some(data)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AppError::io(path.display(), e)),
+    }
+}
+
+fn parse_error(path: &Path, e: serde_json::Error) -> AppError {
+    AppError::Parse(format!("{}: {e}", path.display()))
+}
+
+fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
+    let value: serde_json::Value = serde_json::from_slice(data).map_err(|e| parse_error(path, e))?;
     if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
         && version > u64::from(VERSION)
     {
@@ -119,5 +133,258 @@ pub fn load(data_dir: &Path, id: &str) -> AppResult<HighlightsFile> {
             path.display()
         )));
     }
-    serde_json::from_value(value).map_err(parse_err)
+    serde_json::from_value(value).map_err(|e| parse_error(path, e))
+}
+
+// ---- Writing ----
+
+/// One suggestion as Claude sends it: a cut range in seconds from the recording's start.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suggestion {
+    pub start_s: f64,
+    pub end_s: f64,
+    pub kind: Kind,
+    pub title: String,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    /// 1 to 5.
+    pub rank: u8,
+}
+
+impl Suggestion {
+    /// Reads and checks one suggestion for a recording of `duration_s` seconds. The error names
+    /// the offending field.
+    pub fn from_json(value: &serde_json::Value, duration_s: f64) -> Result<Self, String> {
+        let object = value.as_object().ok_or("must be an object")?;
+        let number = |field: &str| -> Result<f64, String> {
+            object.get(field).and_then(serde_json::Value::as_f64).ok_or_else(|| format!("{field} must be a number"))
+        };
+        let text = |field: &str| -> Result<String, String> {
+            let text = object.get(field).and_then(serde_json::Value::as_str).ok_or_else(|| format!("{field} must be text"))?;
+            if text.trim().is_empty() {
+                return Err(format!("{field} must not be empty"));
+            }
+            Ok(text.to_owned())
+        };
+        let start_s = number("startS")?;
+        let end_s = number("endS")?;
+        if start_s < 0.0 {
+            return Err(format!("startS must not be negative (got {start_s})"));
+        }
+        if end_s <= start_s {
+            return Err(format!("endS must be after startS (got {start_s} to {end_s})"));
+        }
+        if end_s > duration_s {
+            return Err(format!("endS is past the end of the recording ({end_s} > {duration_s})"));
+        }
+        let kind = object
+            .get("kind")
+            .and_then(|v| serde_json::from_value::<Kind>(v.clone()).ok())
+            .ok_or("kind must be one of funny, hype, fail, story, other")?;
+        let rank = match object.get("rank").and_then(serde_json::Value::as_i64) {
+            Some(rank @ 1..=5) => rank as u8,
+            _ => return Err("rank must be a whole number from 1 to 5".to_owned()),
+        };
+        let quote = match object.get("quote") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(v) => Some(v.as_str().ok_or("quote must be text")?.to_owned()),
+        };
+        Ok(Self { start_s, end_s, kind, title: text("title")?, reason: text("reason")?, quote, rank })
+    }
+}
+
+/// Reads a JSON list of suggestions for a recording of `duration_s` seconds. One bad item
+/// rejects the batch; the error names it as `suggestions[<index>]`.
+pub fn parse_batch(input: &str, duration_s: f64) -> Result<Vec<Suggestion>, String> {
+    let value: serde_json::Value = serde_json::from_str(input).map_err(|e| format!("not JSON: {e}"))?;
+    let items = value.as_array().ok_or("expected a JSON list of suggestions")?;
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| Suggestion::from_json(item, duration_s).map_err(|e| format!("suggestions[{i}]: {e}")))
+        .collect()
+}
+
+/// What a dropped suggestion overlapped by more than half of the shorter range.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Overlap {
+    /// An existing record, of any status.
+    Record(String),
+    /// An earlier suggestion of the same batch that was accepted, by its position in the batch.
+    BatchIndex(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Dropped {
+    pub suggestion: Suggestion,
+    pub overlaps: Overlap,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Suggested {
+    pub added: Vec<Record>,
+    pub dropped: Vec<Dropped>,
+}
+
+/// The file as it is on disk, with records and runs kept as their exact text, so that a write
+/// never alters what is already there (number formatting, fields this build doesn't know).
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Stored {
+    records: Vec<Box<RawValue>>,
+    runs: Vec<Box<RawValue>>,
+    /// The next number to try for an id (`h<number>`). Counting up from here, not from the
+    /// records present, keeps an id from coming back after its record was removed.
+    #[serde(default)]
+    next_id: Option<u32>,
+}
+
+impl Stored {
+    fn render(&self) -> String {
+        fn array(out: &mut String, items: &[Box<RawValue>]) {
+            if items.is_empty() {
+                out.push_str("[]");
+                return;
+            }
+            out.push_str("[\n");
+            for (i, item) in items.iter().enumerate() {
+                out.push_str("    ");
+                out.push_str(item.get());
+                out.push_str(if i + 1 < items.len() { ",\n" } else { "\n" });
+            }
+            out.push_str("  ]");
+        }
+        let mut out = format!("{{\n  \"version\": {VERSION},\n  \"records\": ");
+        array(&mut out, &self.records);
+        out.push_str(",\n  \"runs\": ");
+        array(&mut out, &self.runs);
+        if let Some(next_id) = self.next_id {
+            out.push_str(&format!(",\n  \"nextId\": {next_id}"));
+        }
+        out.push_str("\n}\n");
+        out
+    }
+}
+
+/// The id number of `h<number>` ids; other ids (hand-written files) don't take part in counting.
+fn id_number(id: &str) -> Option<u32> {
+    id.strip_prefix('h')?.parse().ok()
+}
+
+fn to_raw(value: &impl Serialize) -> AppResult<Box<RawValue>> {
+    let text = serde_json::to_string(value).map_err(|e| AppError::Parse(e.to_string()))?;
+    RawValue::from_string(text).map_err(|e| AppError::Parse(e.to_string()))
+}
+
+/// Writes `text` to `path` through a `.tmp` file next to it and a rename, so a crash leaves
+/// either the old file or the new one.
+fn write_atomic(path: &Path, text: &str) -> AppResult<()> {
+    use std::io::Write;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let write = || -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)
+    };
+    write().map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        AppError::io(path.display(), e)
+    })
+}
+
+/// Adds `batch` to the highlights of `recording` as `suggested` records and returns what was
+/// added. Read-modify-write, last writer wins. Existing records and runs are written back
+/// exactly as they were read. A broken or newer file is an error and stays as it is.
+pub fn add_suggestions(
+    data_dir: &Path,
+    recording: &str,
+    model: &str,
+    created_at: &str,
+    batch: &[Suggestion],
+) -> AppResult<Suggested> {
+    let path = path(data_dir, recording);
+    let data = read(&path)?;
+    let (file, mut stored) = match &data {
+        None => (HighlightsFile::default(), Stored::default()),
+        Some(data) => {
+            let file = parse(&path, data)?;
+            (file, serde_json::from_slice(data).map_err(|e| parse_error(&path, e))?)
+        }
+    };
+
+    let mut next = stored.next_id.unwrap_or(1).max(file.records.iter().filter_map(|r| id_number(&r.id)).max().map_or(1, |n| n + 1));
+    let mut taken: Vec<String> = file.records.iter().map(|r| r.id.clone()).collect();
+    let mut added: Vec<Record> = Vec::new();
+    // The batch position of each added record, to name it when a later item overlaps it.
+    let mut added_at: Vec<usize> = Vec::new();
+    let mut dropped: Vec<Dropped> = Vec::new();
+    for (index, s) in batch.iter().enumerate() {
+        let hit = file
+            .records
+            .iter()
+            .find(|r| overlaps_too_much(s.start_s, s.end_s, r.start_s, r.end_s))
+            .map(|r| Overlap::Record(r.id.clone()))
+            .or_else(|| {
+                added
+                    .iter()
+                    .zip(&added_at)
+                    .find(|(r, _)| overlaps_too_much(s.start_s, s.end_s, r.start_s, r.end_s))
+                    .map(|(_, &at)| Overlap::BatchIndex(at))
+            });
+        if let Some(overlaps) = hit {
+            dropped.push(Dropped { suggestion: s.clone(), overlaps });
+            continue;
+        }
+        let id = loop {
+            let id = format!("h{next}");
+            next += 1;
+            if !taken.contains(&id) {
+                break id;
+            }
+        };
+        added.push(Record {
+            id,
+            recording: recording.to_owned(),
+            start_s: s.start_s,
+            end_s: s.end_s,
+            kind: s.kind,
+            title: s.title.clone(),
+            reason: s.reason.clone(),
+            quote: s.quote.clone(),
+            rank: s.rank,
+            status: Status::Suggested,
+            model: model.to_owned(),
+            created_at: created_at.to_owned(),
+            clip: None,
+            people: Vec::new(),
+            fireshare_url: None,
+        });
+        taken.push(added[added.len() - 1].id.clone());
+        added_at.push(index);
+    }
+
+    if !added.is_empty() {
+        for record in &added {
+            stored.records.push(to_raw(record)?);
+        }
+        stored.next_id = Some(next);
+        write_atomic(&path, &stored.render())?;
+    }
+    Ok(Suggested { added, dropped })
+}
+
+/// The overlap rule: the ranges' intersection is more than half of the shorter range.
+/// Exactly half is not too much; ranges that only touch don't overlap at all.
+fn overlaps_too_much(a_start: f64, a_end: f64, b_start: f64, b_end: f64) -> bool {
+    let intersection = a_end.min(b_end) - a_start.max(b_start);
+    let shorter = (a_end - a_start).min(b_end - b_start);
+    intersection > 0.0 && intersection * 2.0 > shorter
 }
