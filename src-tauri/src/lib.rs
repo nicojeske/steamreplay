@@ -100,7 +100,7 @@ pub fn run() {
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             app.manage(commands::init_preview(app.handle())?);
-            commands::clean_export_cache(app.handle());
+            commands::clean_export_cache();
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("replay", |ctx, request, responder| {
