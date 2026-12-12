@@ -3,7 +3,7 @@ use std::io::Read;
 use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use steamreplay_core::app::Settings;
-use steamreplay_core::highlights::{self, HighlightRecord, Run, Suggested};
+use steamreplay_core::highlights::{self, HighlightRecord, Kind, KindCounts, Overlap, Run, Suggested};
 
 use super::find_recording;
 use crate::{CliError, CliResult, Env};
@@ -36,9 +36,65 @@ fn parse_since(since: &str) -> CliResult<DateTime<FixedOffset>> {
     })
 }
 
+/// A stored suggestion as `suggest` reports it: the caller sent the title, reason and quote
+/// itself, so only what the store decided (the id) and what places the record come back.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddedRecord {
+    id: String,
+    start_s: f64,
+    end_s: f64,
+    kind: Kind,
+    rank: u8,
+}
+
+/// A suggestion that was not stored, by its position in the batch.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DroppedSuggestion {
+    index: usize,
+    start_s: f64,
+    end_s: f64,
+    overlaps: Overlap,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestReply {
+    added: Vec<AddedRecord>,
+    dropped: Vec<DroppedSuggestion>,
+    /// The run this call closed, as stored, if it was given `--done`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run: Option<Run>,
+    /// With `--done`: the records the closed run counts, by kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_added: Option<KindCounts>,
+}
+
+impl From<Suggested> for SuggestReply {
+    fn from(s: Suggested) -> Self {
+        let added = s
+            .added
+            .into_iter()
+            .map(|r| AddedRecord { id: r.id, start_s: r.start_s, end_s: r.end_s, kind: r.kind, rank: r.rank })
+            .collect();
+        let dropped = s
+            .dropped
+            .into_iter()
+            .map(|d| DroppedSuggestion {
+                index: d.index,
+                start_s: d.suggestion.start_s,
+                end_s: d.suggestion.end_s,
+                overlaps: d.overlaps,
+            })
+            .collect();
+        Self { added, dropped, run: s.run, run_added: s.run_added }
+    }
+}
+
 /// Adds the suggestions on `stdin` to a recording as `suggested` records. With `done`, closes the
 /// gather run afterwards, and the suggestions may be empty.
-pub fn suggest(env: &Env, recording: &str, model: &str, done: bool, stdin: &mut dyn Read) -> CliResult<Suggested> {
+pub fn suggest(env: &Env, recording: &str, model: &str, done: bool, stdin: &mut dyn Read) -> CliResult<SuggestReply> {
     let settings = Settings::read(&env.data_dir)?;
     let rec = find_recording(env, &settings, recording)?;
     if model.trim().is_empty() {
@@ -56,5 +112,5 @@ pub fn suggest(env: &Env, recording: &str, model: &str, done: bool, stdin: &mut 
         return Err(CliError::Invalid("no suggestions on stdin (an empty list is only allowed with --done)".into()));
     }
     let created_at = env.now.to_rfc3339_opts(SecondsFormat::AutoSi, false);
-    Ok(highlights::add_suggestions(&env.data_dir, &rec.id, model, &created_at, &batch, done)?)
+    Ok(highlights::add_suggestions(&env.data_dir, &rec.id, model, &created_at, &batch, done)?.into())
 }

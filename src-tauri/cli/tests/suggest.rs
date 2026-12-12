@@ -28,28 +28,33 @@ fn a_valid_batch_adds_suggested_records_visible_on_disk_and_in_list() {
     with_quote["kind"] = json!("fail");
     let out = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0), with_quote]).ok();
 
+    // The reply names each stored record without echoing the text the caller just sent.
     let added = out["added"].as_array().unwrap();
     assert_eq!(added.len(), 2);
     assert_eq!(out["dropped"], json!([]));
     assert_ne!(added[0]["id"], added[1]["id"]);
-    assert_eq!(added[0]["status"], "suggested");
-    assert_eq!(added[0]["recording"], MAIN_ID);
-    assert_eq!(added[0]["model"], MODEL);
-    assert_eq!(added[0]["createdAt"], "2026-10-20T12:00:00+02:00");
-    assert_eq!((added[0]["startS"].as_f64(), added[0]["endS"].as_f64()), (Some(10.0), Some(40.0)));
-    assert_eq!(added[0]["title"], "Titel");
-    assert_eq!(added[0]["reason"], "Grund");
-    assert_eq!(added[0]["rank"], 3);
-    assert_eq!(added[1]["quote"], "Das war knapp");
-    assert_eq!(added[1]["kind"], "fail");
-    assert_eq!(added[0]["people"], json!([]));
+    assert_eq!(added[1], json!({"id": added[1]["id"], "startS": 100.0, "endS": 130.5, "kind": "fail", "rank": 3}));
+    assert!(out.get("run").is_none() && out.get("runAdded").is_none());
 
     let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap()).unwrap();
     assert_eq!(on_disk["version"], 1);
-    assert_eq!(on_disk["records"], json!(added));
     assert_eq!(on_disk["runs"], json!([]));
+    let records = on_disk["records"].as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["id"], added[0]["id"]);
+    assert_eq!(records[0]["status"], "suggested");
+    assert_eq!(records[0]["recording"], MAIN_ID);
+    assert_eq!(records[0]["model"], MODEL);
+    assert_eq!(records[0]["createdAt"], "2026-10-20T12:00:00+02:00");
+    assert_eq!((records[0]["startS"].as_f64(), records[0]["endS"].as_f64()), (Some(10.0), Some(40.0)));
+    assert_eq!(records[0]["title"], "Titel");
+    assert_eq!(records[0]["reason"], "Grund");
+    assert_eq!(records[0]["rank"], 3);
+    assert_eq!(records[1]["quote"], "Das war knapp");
+    assert_eq!(records[1]["kind"], "fail");
+    assert_eq!(records[0]["people"], json!([]));
     let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
-    assert_eq!(listed["records"], json!(added));
+    assert_eq!(listed["records"], on_disk["records"]);
     assert!(!file_path(&t, MAIN_ID).with_extension("json.tmp").exists());
 }
 
@@ -179,7 +184,11 @@ fn more_than_half_overlap_with_a_record_of_any_status_drops_the_suggestion() {
         let out = suggest(&t, MAIN_ID, &batch).ok();
         assert_eq!(count_added(&out), 1, "{status}");
         assert_eq!(out["added"][0]["startS"], 300.0);
-        assert_eq!(out["dropped"], json!([{"suggestion": batch[0], "overlaps": {"record": "h7"}}]), "{status}");
+        assert_eq!(
+            out["dropped"],
+            json!([{"index": 0, "startS": 110.0, "endS": 150.0, "overlaps": {"record": "h7"}}]),
+            "{status}"
+        );
     }
 }
 
@@ -230,8 +239,8 @@ fn overlap_inside_the_batch_drops_the_later_item_and_names_the_batch_index() {
     let out = suggest(&t, MAIN_ID, &batch).ok();
     let starts: Vec<f64> = out["added"].as_array().unwrap().iter().map(|r| r["startS"].as_f64().unwrap()).collect();
     assert_eq!(starts, [0.0, 41.0]);
-    assert_eq!(out["dropped"][0], json!({"suggestion": batch[1], "overlaps": {"batchIndex": 0}}));
-    assert_eq!(out["dropped"][1], json!({"suggestion": batch[3], "overlaps": {"batchIndex": 2}}));
+    assert_eq!(out["dropped"][0], json!({"index": 1, "startS": 10.0, "endS": 50.0, "overlaps": {"batchIndex": 0}}));
+    assert_eq!(out["dropped"][1], json!({"index": 3, "startS": 42.0, "endS": 49.0, "overlaps": {"batchIndex": 2}}));
 }
 
 #[test]
@@ -387,6 +396,26 @@ fn a_second_run_counts_only_the_records_added_since_the_first_run() {
 
     assert_eq!(runs_on_disk(&t, MAIN_ID), json!([first["run"], second_done["run"], third["run"]]));
     assert_eq!(recording_item(&t, MAIN_ID)["lastRunAt"], "2026-10-20T14:00:00+02:00");
+}
+
+#[test]
+fn done_reports_the_runs_records_by_kind_across_its_batches_but_not_earlier_runs() {
+    let mut t = TestEnv::with_recordings();
+    let first = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0)]).to_string()).ok();
+    assert_eq!(first["runAdded"], json!({"funny": 1, "hype": 0, "fail": 0, "story": 0, "other": 0}));
+
+    at(&mut t, "2026-10-20T13:00:00+02:00");
+    let mut fail = suggestion(200.0, 230.0);
+    fail["kind"] = json!("fail");
+    suggest(&t, MAIN_ID, &[fail, suggestion(300.0, 330.0)]).ok();
+    let mut story = suggestion(400.0, 430.0);
+    story["kind"] = json!("story");
+    // The second item is dropped and counts for nothing.
+    let done = suggest_done(&t, MAIN_ID, &json!([story, suggestion(405.0, 430.0)]).to_string()).ok();
+    assert_eq!(done["run"]["suggestions"], 3);
+    assert_eq!(done["runAdded"], json!({"funny": 1, "hype": 0, "fail": 1, "story": 1, "other": 0}));
+    // The by-kind counts are only in the reply; the stored run keeps its format.
+    assert_eq!(runs_on_disk(&t, MAIN_ID)[1], done["run"]);
 }
 
 #[test]

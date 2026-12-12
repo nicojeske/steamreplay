@@ -85,12 +85,13 @@ fn list_shows_a_suggestion_the_app_ignored_with_everything_claude_proposed() {
         .run_with_stdin(&["highlights", "suggest", "--recording", MAIN_ID, "--model", "opus"], &batch.to_string())
         .ok();
     let id = suggested["added"][0]["id"].as_str().unwrap();
+    let before = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
 
     // The app decides through the core.
     steamreplay_core::highlights::ignore(&t.env.data_dir, MAIN_ID, id).unwrap();
 
     let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
-    let mut expected = suggested["added"][0].clone();
+    let mut expected = before["records"][0].clone();
     expected["status"] = json!("ignored");
     assert_eq!(out["records"], json!([expected]));
 }
@@ -104,6 +105,7 @@ fn list_shows_a_suggestion_the_app_approved_with_its_clip_path() {
         .run_with_stdin(&["highlights", "suggest", "--recording", MAIN_ID, "--model", "opus"], &batch.to_string())
         .ok();
     let id = suggested["added"][0]["id"].as_str().unwrap();
+    let before = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
 
     // The app approves through the core; its exporter writes the clip.
     let saved = steamreplay_core::highlights::TitledRange { start_s: 8.0, end_s: 42.0, title: "Mein Titel".into() };
@@ -116,7 +118,7 @@ fn list_shows_a_suggestion_the_app_approved_with_its_clip_path() {
 
     let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
     let clip = steamreplay_core::highlights::clip_path(&t.env.data_dir, MAIN_ID, id);
-    let mut expected = suggested["added"][0].clone();
+    let mut expected = before["records"][0].clone();
     expected["status"] = json!("kept");
     expected["startS"] = json!(8.0);
     expected["endS"] = json!(42.0);

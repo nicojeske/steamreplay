@@ -81,7 +81,7 @@ EOF
 ```
 
 - `--model` is your own exact model id as your system prompt states it (for example `claude-opus-4-…`); use `claude-opus` if you can't tell.
-- The reply has `added` (the stored records), `dropped` (suggestions overlapping an existing record or an earlier item of the batch by more than half, each with `overlaps`) and, with `--done`, `run`. Count the dropped ones and leave them dropped; the overlapping record already covers that moment.
+- The reply has `added` (each stored record's `id`, range, kind and rank), `dropped` (suggestions overlapping an existing record or an earlier item of the batch by more than half, each with its batch `index`, range and `overlaps`) and, with `--done`, `run` and `runAdded` (this run's stored records by kind). Count the dropped ones and leave them dropped; the overlapping record already covers that moment.
 
 ## Errors
 
@@ -96,4 +96,4 @@ Your final message has two parts. First, up to five short lines on the strongest
 {"recording": "<id>", "pagesRead": 4, "pagesTotal": 4, "added": {"funny": 0, "hype": 0, "fail": 0, "story": 0, "other": 0}, "dropped": 0, "sheets": 0, "closed": true, "error": null}
 ```
 
-`added` counts the records the CLI stored, by kind. `dropped` counts every dropped suggestion. `sheets` counts the contact sheets you read. `closed` is true only when the `--done` reply carried `run`. `error` is the message that stopped you, or `null`.
+`added` is `runAdded` from the `--done` reply, copied as it is; without one (a stop on an error), count the `added` entries of your replies by kind. `dropped` counts every dropped suggestion. `sheets` counts the contact sheets you read. `closed` is true only when the `--done` reply carried `run`. `error` is the message that stopped you, or `null`.

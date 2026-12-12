@@ -282,17 +282,49 @@ pub enum Overlap {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Dropped {
+    /// The suggestion's position in its batch.
+    pub index: usize,
     pub suggestion: Suggestion,
     pub overlaps: Overlap,
 }
 
+/// How many records there are of each kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct KindCounts {
+    pub funny: u32,
+    pub hype: u32,
+    pub fail: u32,
+    pub story: u32,
+    pub other: u32,
+}
+
+impl KindCounts {
+    pub fn of<'a>(records: impl IntoIterator<Item = &'a HighlightRecord>) -> Self {
+        let mut counts = Self::default();
+        for record in records {
+            *match record.kind {
+                Kind::Funny => &mut counts.funny,
+                Kind::Hype => &mut counts.hype,
+                Kind::Fail => &mut counts.fail,
+                Kind::Story => &mut counts.story,
+                Kind::Other => &mut counts.other,
+            } += 1;
+        }
+        counts
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Suggested {
     pub added: Vec<HighlightRecord>,
     pub dropped: Vec<Dropped>,
     /// The run this call closed, if it was given `done`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<Run>,
+    /// With `done`: the records the closed run counts (`run.suggestions`), by kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_added: Option<KindCounts>,
 }
 
 /// The file as it is on disk, with records, runs and fields this build doesn't know kept as
@@ -419,7 +451,7 @@ pub fn add_suggestions(
                     .map(|(_, &at)| Overlap::BatchIndex(at))
             });
         if let Some(overlaps) = hit {
-            dropped.push(Dropped { suggestion: s.clone(), overlaps });
+            dropped.push(Dropped { index, suggestion: s.clone(), overlaps });
             continue;
         }
         let id = format!("h{next}");
@@ -444,7 +476,7 @@ pub fn add_suggestions(
         added_at.push(index);
     }
 
-    let run = done.then(|| {
+    let closed = done.then(|| {
         // Records made after the last run finished. A last run with an unreadable time counts everything.
         let since = file.runs.last().and_then(|r| DateTime::parse_from_rfc3339(&r.finished_at).ok());
         let created_after = |created: &str| match (since, DateTime::parse_from_rfc3339(created)) {
@@ -452,9 +484,12 @@ pub fn add_suggestions(
             (None, _) => true,
             (Some(_), Err(_)) => false,
         };
-        let suggestions = file.records.iter().chain(&added).filter(|r| created_after(&r.created_at)).count();
-        Run { finished_at: created_at.to_owned(), model: model.to_owned(), suggestions: suggestions as u32 }
+        let in_run: Vec<&HighlightRecord> =
+            file.records.iter().chain(&added).filter(|r| created_after(&r.created_at)).collect();
+        let run = Run { finished_at: created_at.to_owned(), model: model.to_owned(), suggestions: in_run.len() as u32 };
+        (run, KindCounts::of(in_run))
     });
+    let (run, run_added) = closed.unzip();
 
     if !added.is_empty() || run.is_some() {
         for record in &added {
@@ -465,7 +500,7 @@ pub fn add_suggestions(
         }
         write_atomic(&path, &stored.render())?;
     }
-    Ok(Suggested { added, dropped, run })
+    Ok(Suggested { added, dropped, run, run_added })
 }
 
 // ---- Decisions ----
