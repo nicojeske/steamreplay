@@ -27,6 +27,8 @@ pub const LAUGHTER_CACHE_DIR: &str = "laughter";
 pub const THUMBS_CACHE_DIR: &str = "thumbs";
 pub const PREVIEW_CACHE_DIR: &str = "preview";
 pub const EXPORT_CACHE_DIR: &str = "export";
+/// Contact sheets made by the CLI. Not cleared by the app's "clear cache".
+pub const FRAMES_CACHE_DIR: &str = "frames";
 /// Not cleared by the app's "clear cache": transcripts are expensive to make.
 pub const TRANSCRIPT_CACHE_DIR: &str = "transcript";
 
