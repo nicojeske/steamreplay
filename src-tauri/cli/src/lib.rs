@@ -33,7 +33,7 @@ use steamreplay_core::steam::locate;
 pub struct Env {
     /// The app's data folder (settings, labels, highlights).
     pub data_dir: PathBuf,
-    /// The app's cache root (waveform, laughter, preview, export).
+    /// The app's cache root (waveform, laughter, sounds, preview, export).
     pub cache_root: PathBuf,
     /// Steam install folders to look in, not checked for existence.
     pub steam_candidates: Vec<PathBuf>,
@@ -77,7 +77,7 @@ enum Command {
     Info,
     /// The recordings the app would show, newest first, with their gathered state.
     Recordings(commands::RecordingsArgs),
-    /// Warms a recording up: caches its waveform, laughter curve and transcript, skipping what is cached.
+    /// Warms a recording up: caches its waveform, sounds (laughter, shout, crash) and transcript, skipping what is cached.
     Analyze {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]

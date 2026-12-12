@@ -12,6 +12,11 @@ use crate::error::{AppError, AppResult};
 pub const CLASSES: usize = 527;
 /// Laughter, Baby laughter, Giggle, Snicker, Belly laugh, "Chuckle, chortle" (AudioSet order).
 pub const LAUGH_CLASSES: [usize; 6] = [16, 17, 18, 19, 20, 21];
+/// Shout, Bellow, Whoop, Yell, Battle cry, Children shouting, Screaming, Cheering (AudioSet order).
+pub const SHOUT_CLASSES: [usize; 8] = [8, 9, 10, 11, 12, 13, 14, 66];
+/// Explosion, Boom, Smash/crash, Bang, Breaking, Shatter (AudioSet order). Bump
+/// [`super::sounds::CLASS_GROUPS_VERSION`] when this or [`SHOUT_CLASSES`] changes.
+pub const CRASH_CLASSES: [usize; 6] = [426, 436, 469, 466, 470, 443];
 /// Windows per model call; the last batch is padded with silence.
 pub const BATCH: usize = 8;
 
@@ -49,6 +54,11 @@ impl Model {
         Ok(self.logits(mels)?.iter().map(|l| laughter(l)).collect())
     }
 
+    /// The three group scores of up to [`BATCH`] mel spectrograms.
+    pub fn sounds(&self, mels: &[Vec<f32>]) -> AppResult<Vec<Sounds>> {
+        Ok(self.logits(mels)?.iter().map(|l| Sounds::from_logits(l)).collect())
+    }
+
     /// Raw logits, one row per input.
     pub fn logits(&self, mels: &[Vec<f32>]) -> AppResult<Vec<Vec<f32>>> {
         assert!(mels.len() <= BATCH, "at most {BATCH} windows per call");
@@ -62,6 +72,21 @@ impl Model {
         let view = out[0].try_as_plain_ram().map_err(model_err)?;
         let logits = view.as_slice::<f32>().map_err(model_err)?;
         Ok(logits.chunks(CLASSES).take(mels.len()).map(<[f32]>::to_vec).collect())
+    }
+}
+
+/// One window's score per class group: the max sigmoid probability within the group.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Sounds {
+    pub laugh: f32,
+    pub shout: f32,
+    pub crash: f32,
+}
+
+impl Sounds {
+    pub fn from_logits(logits: &[f32]) -> Self {
+        let group = |classes: &[usize]| classes.iter().map(|&i| sigmoid(logits[i])).fold(0.0, f32::max);
+        Self { laugh: group(&LAUGH_CLASSES), shout: group(&SHOUT_CLASSES), crash: group(&CRASH_CLASSES) }
     }
 }
 

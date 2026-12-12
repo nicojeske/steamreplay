@@ -76,6 +76,7 @@ pub(crate) struct Work<'a> {
     pub runtime: tokio::runtime::Runtime,
     pub ffmpeg_dir: Option<PathBuf>,
     pub asr_dir: Option<PathBuf>,
+    pub models_dir: Option<PathBuf>,
     pub threads: usize,
 }
 
@@ -87,6 +88,7 @@ impl<'a> Work<'a> {
             runtime: runtime()?,
             ffmpeg_dir: settings.ffmpeg_dir.clone(),
             asr_dir: settings.asr_models_dir.clone(),
+            models_dir: settings.models_dir.clone(),
             threads,
         })
     }
