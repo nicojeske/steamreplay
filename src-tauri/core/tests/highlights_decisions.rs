@@ -85,6 +85,7 @@ fn approving_a_suggestion_keeps_it_with_the_saved_range_title_and_its_clip() {
         &before.id,
         Status::Suggested,
         &titled(98.5, 125.0, "Mein Titel"),
+        &[],
         exporter,
     )
     .unwrap();
@@ -111,18 +112,104 @@ fn approving_a_suggestion_keeps_it_with_the_saved_range_title_and_its_clip() {
 }
 
 #[test]
+fn approving_with_people_saves_them_on_the_kept_record_and_leaves_the_other_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0, 300.0]);
+    let before = added[0].clone();
+    let people = vec!["Nico".to_owned(), "Jonas".to_owned()];
+
+    let kept = highlights::approve(
+        dir.path(),
+        ID,
+        &before.id,
+        Status::Suggested,
+        &titled(98.5, 125.0, "Mein Titel"),
+        &people,
+        exporter,
+    )
+    .unwrap();
+
+    let clip = kept.clip.clone().expect("a kept highlight has a clip");
+    let expected = HighlightRecord {
+        status: Status::Kept,
+        start_s: 98.5,
+        end_s: 125.0,
+        title: "Mein Titel".into(),
+        clip: Some(clip),
+        people: people.clone(),
+        ..before
+    };
+    assert_eq!(kept, expected);
+    assert_eq!(listed(dir.path(), &kept.id), expected);
+    assert_eq!(listed(dir.path(), &added[1].id), added[1]);
+}
+
+#[test]
+fn approving_with_no_people_saves_an_empty_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+
+    let kept =
+        highlights::approve(dir.path(), ID, &added[0].id, Status::Suggested, &titled(90.0, 130.0, "T"), &[], exporter)
+            .unwrap();
+
+    assert_eq!(kept.people, Vec::<String>::new());
+    assert_eq!(listed(dir.path(), &kept.id).people, Vec::<String>::new());
+}
+
+#[test]
+fn approving_again_replaces_the_people_of_the_earlier_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let id = &added[0].id;
+    let range = titled(90.0, 130.0, "T");
+    let first = ["Nico".to_owned()];
+    highlights::approve(dir.path(), ID, id, Status::Suggested, &range, &first, exporter).unwrap();
+    highlights::unapprove(dir.path(), ID, id).unwrap();
+
+    let again = ["Jonas".to_owned()];
+    let kept = highlights::approve(dir.path(), ID, id, Status::Ignored, &range, &again, exporter).unwrap();
+
+    assert_eq!(kept.people, again);
+}
+
+#[test]
+fn a_failing_export_with_people_leaves_the_file_byte_identical() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let before = on_disk(dir.path());
+
+    let people = ["Nico".to_owned()];
+    let err = highlights::approve(
+        dir.path(),
+        ID,
+        &added[0].id,
+        Status::Suggested,
+        &titled(90.0, 130.0, "T"),
+        &people,
+        failing_exporter,
+    )
+    .err()
+    .unwrap();
+
+    assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
+    assert_eq!(on_disk(dir.path()), before);
+}
+
+#[test]
 fn a_failing_export_leaves_the_file_byte_identical_and_no_clip() {
     let dir = tempfile::tempdir().unwrap();
     let added = gathered(dir.path(), &[100.0]);
     let before = on_disk(dir.path());
 
-    let err = highlights::approve(dir.path(), ID, &added[0].id, Status::Suggested, &titled(90.0, 130.0, "T"), |req| {
-        // A failed export may leave a partial file behind.
-        std::fs::write(req.out, "half").unwrap();
-        failing_exporter(req)
-    })
-    .err()
-    .unwrap();
+    let err =
+        highlights::approve(dir.path(), ID, &added[0].id, Status::Suggested, &titled(90.0, 130.0, "T"), &[], |req| {
+            // A failed export may leave a partial file behind.
+            std::fs::write(req.out, "half").unwrap();
+            failing_exporter(req)
+        })
+        .err()
+        .unwrap();
 
     assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
     assert_eq!(on_disk(dir.path()), before);
@@ -134,7 +221,7 @@ fn un_approving_deletes_the_clip_and_keeps_the_saved_range_and_title() {
     let dir = tempfile::tempdir().unwrap();
     let added = gathered(dir.path(), &[100.0]);
     let saved = titled(95.0, 128.0, "Gespeichert");
-    let kept = highlights::approve(dir.path(), ID, &added[0].id, Status::Suggested, &saved, exporter).unwrap();
+    let kept = highlights::approve(dir.path(), ID, &added[0].id, Status::Suggested, &saved, &[], exporter).unwrap();
     let clip = kept.clip.clone().unwrap();
 
     let ignored = highlights::unapprove(dir.path(), ID, &added[0].id).unwrap();
@@ -151,12 +238,12 @@ fn approving_again_with_a_new_range_replaces_the_clip() {
     let dir = tempfile::tempdir().unwrap();
     let added = gathered(dir.path(), &[100.0]);
     let id = &added[0].id;
-    let first =
-        highlights::approve(dir.path(), ID, id, Status::Suggested, &titled(95.0, 128.0, "Eins"), exporter).unwrap();
+    let first = highlights::approve(dir.path(), ID, id, Status::Suggested, &titled(95.0, 128.0, "Eins"), &[], exporter)
+        .unwrap();
     highlights::unapprove(dir.path(), ID, id).unwrap();
 
     let again =
-        highlights::approve(dir.path(), ID, id, Status::Ignored, &titled(90.0, 140.0, "Zwei"), exporter).unwrap();
+        highlights::approve(dir.path(), ID, id, Status::Ignored, &titled(90.0, 140.0, "Zwei"), &[], exporter).unwrap();
 
     assert_eq!(again.clip, first.clip);
     assert_eq!(clip_text(&again), "90..140 Zwei");
@@ -172,7 +259,8 @@ fn restoring_a_kept_highlight_deletes_its_clip_and_puts_back_the_range_and_title
     let before = on_disk(dir.path());
     let r = &added[0];
     let kept =
-        highlights::approve(dir.path(), ID, &r.id, Status::Suggested, &titled(95.0, 128.0, "Neu"), exporter).unwrap();
+        highlights::approve(dir.path(), ID, &r.id, Status::Suggested, &titled(95.0, 128.0, "Neu"), &[], exporter)
+            .unwrap();
 
     let earlier = titled(r.start_s, r.end_s, &r.title);
     let restored = highlights::restore(dir.path(), ID, &r.id, Some(&earlier)).unwrap();
@@ -215,7 +303,8 @@ fn a_decision_the_status_does_not_allow_is_a_conflict_and_changes_nothing() {
     std::fs::create_dir_all(clip.parent().unwrap()).unwrap();
     std::fs::write(&clip, "kept clip").unwrap();
     let range = titled(1.0, 2.0, "T");
-    let approve = |id: &str, expected: Status| highlights::approve(dir.path(), ID, id, expected, &range, no_export);
+    let approve =
+        |id: &str, expected: Status| highlights::approve(dir.path(), ID, id, expected, &range, &[], no_export);
 
     let refused = [
         ("restore h1", highlights::restore(dir.path(), ID, "h1", None)),
@@ -243,7 +332,7 @@ fn a_record_decided_elsewhere_while_its_clip_exports_is_a_conflict_and_leaves_no
     let added = gathered(dir.path(), &[100.0]);
     let id = &added[0].id;
 
-    let result = highlights::approve(dir.path(), ID, id, Status::Suggested, &titled(90.0, 130.0, "T"), |req| {
+    let result = highlights::approve(dir.path(), ID, id, Status::Suggested, &titled(90.0, 130.0, "T"), &[], |req| {
         exporter(req)?;
         // Another window ignores it meanwhile.
         highlights::ignore(dir.path(), ID, id).map(drop)
@@ -268,7 +357,7 @@ fn a_record_that_is_gone_is_not_found_and_changes_nothing() {
         highlights::ignore(dir.path(), ID, "h99"),
         highlights::restore(dir.path(), ID, "h99", Some(&range)),
         highlights::unapprove(dir.path(), ID, "h99"),
-        highlights::approve(dir.path(), ID, "h99", Status::Suggested, &range, no_export),
+        highlights::approve(dir.path(), ID, "h99", Status::Suggested, &range, &[], no_export),
     ] {
         assert!(matches!(result, Err(AppError::NotFound(_))), "{result:?}");
     }
@@ -311,18 +400,27 @@ fn decisions_keep_other_records_runs_and_unknown_fields_as_they_were() {
     highlights::ignore(dir.path(), ID, "h2").unwrap();
     assert_eq!(on_disk_json(), with_h2(serde_json::json!({"status": "ignored"})));
 
-    let kept =
-        highlights::approve(dir.path(), ID, "h2", Status::Ignored, &titled(99.0, 125.5, "Neu"), exporter).unwrap();
-    let approved =
-        serde_json::json!({"status": "kept", "startS": 99.0, "endS": 125.5, "title": "Neu", "clip": kept.clip});
+    let kept = highlights::approve(
+        dir.path(),
+        ID,
+        "h2",
+        Status::Ignored,
+        &titled(99.0, 125.5, "Neu"),
+        &["Nico".to_owned()],
+        exporter,
+    )
+    .unwrap();
+    let approved = serde_json::json!({"status": "kept", "startS": 99.0, "endS": 125.5, "title": "Neu", "clip": kept.clip, "people": ["Nico"]});
     assert_eq!(on_disk_json(), with_h2(approved));
 
     highlights::unapprove(dir.path(), ID, "h2").unwrap();
-    let unapproved = serde_json::json!({"status": "ignored", "startS": 99.0, "endS": 125.5, "title": "Neu"});
+    let unapproved =
+        serde_json::json!({"status": "ignored", "startS": 99.0, "endS": 125.5, "title": "Neu", "people": ["Nico"]});
     assert_eq!(on_disk_json(), with_h2(unapproved));
 
     highlights::restore(dir.path(), ID, "h2", Some(&titled(100.5, 120.0, "Titel"))).unwrap();
-    assert_eq!(on_disk_json(), expected);
+    // Un-approving and restoring keep the people the approval saved.
+    assert_eq!(on_disk_json(), with_h2(serde_json::json!({"people": ["Nico"]})));
     // Deciding never closes or opens a run: the gathered state is as before.
     assert_eq!(highlights::list(dir.path(), ID).unwrap().gathered, listed_before.gathered);
 }
@@ -338,7 +436,7 @@ fn a_broken_or_newer_file_is_refused_and_not_rewritten() {
             highlights::ignore(dir.path(), ID, "h1"),
             highlights::restore(dir.path(), ID, "h1", None),
             highlights::unapprove(dir.path(), ID, "h1"),
-            highlights::approve(dir.path(), ID, "h1", Status::Suggested, &range, no_export),
+            highlights::approve(dir.path(), ID, "h1", Status::Suggested, &range, &[], no_export),
         ] {
             assert!(matches!(result, Err(AppError::Parse(_))), "{result:?}");
         }
