@@ -137,6 +137,40 @@ impl TestEnv {
     }
 }
 
+impl TestEnv {
+    /// Writes a transcript cache for recording `id` through core's save function: four 4 s
+    /// segments at 0, 10, 20 and 30 s with two words each. Returns its path.
+    pub fn place_transcript(&self, id: &str) -> PathBuf {
+        use steamreplay_core::steam::{locate, recordings};
+        use steamreplay_core::transcript::{self, Segment, Transcript};
+        use steamreplay_core::{app, asr, media};
+        let settings = app::Settings::read(&self.env.data_dir).unwrap();
+        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
+        let detail = recordings::get_session(&found.accounts, &Default::default(), id).unwrap();
+        let segment = |start: f64, text: &str, (a, b): (&str, &str)| Segment {
+            start_s: start,
+            end_s: start + 4.0,
+            text: text.to_owned(),
+            words: vec![(start, start + 2.0, a.to_owned()), (start + 2.0, start + 4.0, b.to_owned())],
+        };
+        let t = Transcript {
+            model: asr::model_id(),
+            duration_s: media::duration_s(&detail),
+            speech_s: 16.0,
+            segments: vec![
+                segment(0.0, "first", ("fi", "rst")),
+                segment(10.0, "second", ("sec", "ond")),
+                segment(20.0, "third", ("thi", "rd")),
+                segment(30.0, "fourth", ("fou", "rth")),
+            ],
+        };
+        let dir = self.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
+        let path = transcript::cache_path(&dir, id, detail.chunks.first, detail.chunks.last);
+        transcript::save(&path, &t).unwrap();
+        path
+    }
+}
+
 fn fixture(name: &str) -> String {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     fs::read_to_string(dir.join(name)).unwrap()
