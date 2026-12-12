@@ -77,6 +77,15 @@ enum Command {
     Info,
     /// The recordings the app would show, newest first, with their gathered state.
     Recordings(commands::RecordingsArgs),
+    /// Warms a recording up: caches its waveform and laughter curve (the app's own caches), skipping what is cached.
+    Analyze {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// Worker threads for the laughter model (default: cores minus 2, at most 8).
+        #[arg(long)]
+        threads: Option<usize>,
+    },
     /// A recording's highlights.
     Highlights {
         #[command(subcommand)]
@@ -119,6 +128,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
     let result = match cli.command {
         Command::Info => commands::info(env).map(|r| json(&r)),
         Command::Recordings(args) => commands::recordings(env, &args).map(|r| json(&r)),
+        Command::Analyze { recording, threads } => commands::analyze(env, &recording, threads).map(|r| json(&r)),
         Command::Highlights { command: HighlightsCommand::List { recording } } => {
             commands::highlights_list(env, &recording).map(|r| json(&r))
         }
