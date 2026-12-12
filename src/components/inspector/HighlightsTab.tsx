@@ -1,11 +1,13 @@
 import { useMemo } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink, Sparkles, TriangleAlert } from "lucide-react";
+import { ExternalLink, Sparkles, TriangleAlert, Upload } from "lucide-react";
 import type { HighlightRecord, SessionDetail, Status } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
 import {
+  fireshareRowState,
   ignoreSelected,
+  uploadKept,
   selectedRecord,
   openApproveFor,
   inFlightOf,
@@ -121,7 +123,9 @@ function HighlightRow({ r, gameName }: { r: HighlightRecord; gameName: string })
     : r.status === "suggested"
       ? "pending"
       : r.status;
-  const link = connected && r.status === "kept" ? r.fireshareUrl : null;
+  const fireshare = fireshareRowState(r, connected);
+  const link = fireshare && fireshare.kind !== "notOnFireshare" ? fireshare.url : null;
+  const showActions = !inFlight && !approving && (r.status !== "suggested" || link !== null);
   return (
     <li
       className={`highlight status-${r.status}${selected ? " selected" : ""}`}
@@ -143,26 +147,42 @@ function HighlightRow({ r, gameName }: { r: HighlightRecord; gameName: string })
       {approving ? <ApproveRow r={r} gameName={gameName} /> : <div className="highlight-title">{r.title}</div>}
       <div className="highlight-reason muted">{r.reason}</div>
       {r.quote && <blockquote className="highlight-quote">{r.quote}</blockquote>}
-      {!inFlight && !approving && r.status !== "suggested" && (
+      {showActions && (
         <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
-          {r.status === "kept" ? (
-            <>
-              {link && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<ExternalLink size={14} />}
-                  onClick={() => void openUrl(link).catch(toast.error)}
-                  title="Open it on Fireshare"
-                >
-                  Open
-                </Button>
-              )}
-              <Button size="sm" variant="ghost" onClick={() => void unapprove(r)} title="Ignore it again and delete its clip">
-                Un-approve
-              </Button>
-            </>
-          ) : (
+          {fireshare?.kind === "notOnFireshare" && <span className="highlight-fireshare muted">not on Fireshare</span>}
+          {fireshare?.kind === "stillOnFireshare" && (
+            <span className="highlight-fireshare muted" title="Undoing or un-approving doesn't delete the video on Fireshare">
+              Still on Fireshare
+            </span>
+          )}
+          {link && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<ExternalLink size={14} />}
+              onClick={() => void openUrl(link).catch(toast.error)}
+              title="Open it on Fireshare"
+            >
+              Open
+            </Button>
+          )}
+          {fireshare?.kind === "notOnFireshare" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Upload size={14} />}
+              onClick={() => uploadKept(r, gameName)}
+              title="Upload it to Fireshare with its title and people"
+            >
+              Upload
+            </Button>
+          )}
+          {r.status === "kept" && (
+            <Button size="sm" variant="ghost" onClick={() => void unapprove(r)} title="Ignore it again and delete its clip">
+              Un-approve
+            </Button>
+          )}
+          {r.status === "ignored" && (
             <Button
               size="sm"
               variant="ghost"

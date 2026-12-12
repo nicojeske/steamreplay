@@ -640,4 +640,5 @@
 .highlight-approve-people:focus { outline: none; }
 .highlight-approve-game { display: flex; flex-direction: column; gap: 2px; }
 .tag-chip .tag-num { margin-right: 6px; opacity: 0.7; }
-.highlight-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+.highlight-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 4px; }
+.highlight-fireshare { margin-right: auto; font-size: var(--text-xs); }
