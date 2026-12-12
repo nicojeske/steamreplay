@@ -41,7 +41,7 @@ pub enum Status {
 /// One suggested moment and what became of it. `id` is unique in its file and never reused or changed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct Record {
+pub struct HighlightRecord {
     pub id: String,
     /// The recording id this record belongs to.
     pub recording: String,
@@ -83,7 +83,7 @@ pub struct Run {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HighlightsFile {
     pub version: u32,
-    pub records: Vec<Record>,
+    pub records: Vec<HighlightRecord>,
     pub runs: Vec<Run>,
 }
 
@@ -125,7 +125,7 @@ impl HighlightsFile {
     }
 
     /// The records in time order (stable for equal start times).
-    pub fn records_by_time(&self) -> Vec<Record> {
+    pub fn records_by_time(&self) -> Vec<HighlightRecord> {
         let mut records = self.records.clone();
         records.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
         records
@@ -137,7 +137,7 @@ impl HighlightsFile {
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
     /// In time order.
-    pub records: Vec<Record>,
+    pub records: Vec<HighlightRecord>,
     pub counts: StatusCounts,
     /// Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions".
     pub gathered: bool,
@@ -288,7 +288,7 @@ pub struct Dropped {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Suggested {
-    pub added: Vec<Record>,
+    pub added: Vec<HighlightRecord>,
     pub dropped: Vec<Dropped>,
     /// The run this call closed, if it was given `done`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -401,7 +401,7 @@ pub fn add_suggestions(
 
     // Records are never deleted, so the highest number in use is the most that was ever handed out.
     let mut next = file.records.iter().filter_map(|r| id_number(&r.id)).max().map_or(1, |n| n + 1);
-    let mut added: Vec<Record> = Vec::new();
+    let mut added: Vec<HighlightRecord> = Vec::new();
     // The batch position of each added record, to name it when a later item overlaps it.
     let mut added_at: Vec<usize> = Vec::new();
     let mut dropped: Vec<Dropped> = Vec::new();
@@ -424,7 +424,7 @@ pub fn add_suggestions(
         }
         let id = format!("h{next}");
         next += 1;
-        added.push(Record {
+        added.push(HighlightRecord {
             id,
             recording: recording.to_owned(),
             start_s: s.start_s,
@@ -563,23 +563,23 @@ enum ClipChange {
 }
 
 /// The fields a decision writes besides `status`.
-struct Change<'a> {
+struct RecordEdit<'a> {
     saved: Option<&'a TitledRange>,
     clip: ClipChange,
 }
 
-const STATUS_ONLY: Change<'static> = Change { saved: None, clip: ClipChange::Keep };
+const NO_EDIT: RecordEdit<'static> = RecordEdit { saved: None, clip: ClipChange::Keep };
 
 /// The record `id` of `recording` as the file has it now, with the file as read.
-struct Found {
+struct FoundRecord {
     path: PathBuf,
     stored: Stored,
     index: usize,
-    record: Record,
+    record: HighlightRecord,
 }
 
 /// A missing file or record is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
-fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<Found> {
+fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundRecord> {
     let path = path(data_dir, recording);
     let not_found = || AppError::NotFound(format!("highlight {id} of {recording} is not on record (any more)"));
     let data = read(&path)?.ok_or_else(not_found)?;
@@ -587,11 +587,11 @@ fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<Found> {
     let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
     // `file.records` and `stored.records` are the same array, read twice.
     let index = file.records.iter().position(|r| r.id == id).ok_or_else(not_found)?;
-    Ok(Found { path, stored, index, record: file.records.swap_remove(index) })
+    Ok(FoundRecord { path, stored, index, record: file.records.swap_remove(index) })
 }
 
 /// [`AppError::Conflict`] unless `record`'s status is one of `from`.
-fn allow(record: &Record, verb: &str, from: &[Status]) -> AppResult<()> {
+fn allow(record: &HighlightRecord, verb: &str, from: &[Status]) -> AppResult<()> {
     if from.contains(&record.status) {
         return Ok(());
     }
@@ -613,14 +613,14 @@ fn decide(
     data_dir: &Path,
     recording: &str,
     id: &str,
-    check: impl FnOnce(&Record) -> AppResult<()>,
+    check: impl FnOnce(&HighlightRecord) -> AppResult<()>,
     to: Status,
-    change: &Change,
-) -> AppResult<Record> {
-    let Found { path, mut stored, index, record } = find(data_dir, recording, id)?;
+    change: &RecordEdit,
+) -> AppResult<HighlightRecord> {
+    let FoundRecord { path, mut stored, index, record } = find(data_dir, recording, id)?;
     check(&record)?;
     let mut fields: Fields = serde_json::from_str(stored.records[index].get()).map_err(|e| parse_error(&path, e))?;
-    let mut after = Record { status: to, ..record.clone() };
+    let mut after = HighlightRecord { status: to, ..record.clone() };
     fields.set("status", &to)?;
     if let Some(saved) = change.saved {
         fields.set("startS", &saved.start_s)?;
@@ -658,11 +658,11 @@ fn delete_clip(data_dir: &Path, clip: &str) {
     }
 }
 
-fn status_name(status: Status) -> &'static str {
-    match status {
-        Status::Suggested => "suggested",
-        Status::Kept => "kept",
-        Status::Ignored => "ignored",
+/// The status as the file spells it, so messages say what the file says.
+fn status_name(status: Status) -> String {
+    match serde_json::to_value(status) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => unreachable!("a status serializes to its name"),
     }
 }
 
@@ -679,8 +679,8 @@ pub fn approve(
     expected: Status,
     saved: &TitledRange,
     export: impl FnOnce(&ClipRequest) -> AppResult<()>,
-) -> AppResult<Record> {
-    let check = |record: &Record| {
+) -> AppResult<HighlightRecord> {
+    let check = |record: &HighlightRecord| {
         allow(record, "approved", &[Status::Suggested, Status::Ignored])?;
         if record.status != expected {
             return Err(AppError::Conflict(format!(
@@ -698,7 +698,7 @@ pub fn approve(
     let decided = export(&ClipRequest { out: &out, start_s: saved.start_s, end_s: saved.end_s, title: &saved.title })
         .and_then(|()| {
             let clip = ClipChange::Set(out.to_string_lossy().into_owned());
-            decide(data_dir, recording, id, check, Status::Kept, &Change { saved: Some(saved), clip })
+            decide(data_dir, recording, id, check, Status::Kept, &RecordEdit { saved: Some(saved), clip })
         });
     if decided.is_err() {
         let _ = std::fs::remove_file(&out);
@@ -709,24 +709,29 @@ pub fn approve(
 /// Ignores suggestion `id`: it stays on record with Claude's range and title, so a gather run
 /// doesn't suggest it again. Only a suggested record can be ignored (a kept one is un-approved).
 /// See [`decide`] for errors.
-pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<Record> {
-    let check = |r: &Record| allow(r, "ignored", &[Status::Suggested]);
-    decide(data_dir, recording, id, check, Status::Ignored, &STATUS_ONLY)
+pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
+    let check = |r: &HighlightRecord| allow(r, "ignored", &[Status::Suggested]);
+    decide(data_dir, recording, id, check, Status::Ignored, &NO_EDIT)
 }
 
 /// Un-approves kept highlight `id`: it becomes ignored with the range and title the person saved,
 /// and its clip is deleted. See [`decide`] for errors.
-pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<Record> {
-    let check = |r: &Record| allow(r, "un-approved", &[Status::Kept]);
-    decide(data_dir, recording, id, check, Status::Ignored, &Change { saved: None, clip: ClipChange::Delete })
+pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
+    let check = |r: &HighlightRecord| allow(r, "un-approved", &[Status::Kept]);
+    decide(data_dir, recording, id, check, Status::Ignored, &RecordEdit { saved: None, clip: ClipChange::Delete })
 }
 
 /// Puts record `id` back among the suggestions: Undo of an ignore, or of an approve, which also
 /// deletes the clip. `put_back` is the range and title the record had before the decision; `None`
 /// keeps the ones it has. See [`decide`] for errors.
-pub fn restore(data_dir: &Path, recording: &str, id: &str, put_back: Option<&TitledRange>) -> AppResult<Record> {
-    let check = |r: &Record| allow(r, "restored", &[Status::Ignored, Status::Kept]);
-    decide(data_dir, recording, id, check, Status::Suggested, &Change { saved: put_back, clip: ClipChange::Delete })
+pub fn restore(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    put_back: Option<&TitledRange>,
+) -> AppResult<HighlightRecord> {
+    let check = |r: &HighlightRecord| allow(r, "restored", &[Status::Ignored, Status::Kept]);
+    decide(data_dir, recording, id, check, Status::Suggested, &RecordEdit { saved: put_back, clip: ClipChange::Delete })
 }
 
 /// The overlap rule: the ranges' intersection is more than half of the shorter range.

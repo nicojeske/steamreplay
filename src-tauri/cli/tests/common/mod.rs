@@ -124,7 +124,7 @@ impl TestEnv {
 
     /// Writes the highlights file of `MAIN_ID` through core's types, so tests can have kept and
     /// ignored records (there is no CLI command that makes them).
-    pub fn place_records(&self, records: Vec<steamreplay_core::highlights::Record>) {
+    pub fn place_records(&self, records: Vec<steamreplay_core::highlights::HighlightRecord>) {
         use steamreplay_core::highlights::{self, HighlightsFile};
         let path = highlights::path(&self.env.data_dir, MAIN_ID);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

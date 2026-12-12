@@ -3,14 +3,14 @@ use std::io::Read;
 use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use steamreplay_core::app::Settings;
-use steamreplay_core::highlights::{self, Record, Run, Suggested};
+use steamreplay_core::highlights::{self, HighlightRecord, Run, Suggested};
 
 use super::find_recording;
 use crate::{CliError, CliResult, Env};
 
 #[derive(Serialize)]
 pub struct Listed {
-    records: Vec<Record>,
+    records: Vec<HighlightRecord>,
     runs: Vec<Run>,
 }
 
