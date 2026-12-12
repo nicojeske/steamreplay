@@ -2,6 +2,7 @@
 //! serialisable, or a [`CliError`](crate::CliError).
 
 mod analyze;
+mod context;
 mod highlights;
 mod info;
 mod recordings;
@@ -18,6 +19,7 @@ use steamreplay_core::steam::recordings::{self as core_recordings, SessionDetail
 use crate::{CliError, CliResult, Env};
 
 pub use analyze::analyze;
+pub use context::context;
 pub use highlights::{list as highlights_list, suggest as highlights_suggest};
 pub use info::info;
 pub use recordings::{RecordingsArgs, recordings};
@@ -66,7 +68,7 @@ pub(crate) fn ensure_chunks(detail: &SessionDetail, action: &str) -> CliResult<(
     Ok(())
 }
 
-/// What the media-heavy commands (`analyze`, `transcript`) work with: one recording and the
+/// What the media-heavy commands (`analyze`, `transcript`, `context`) work with: one recording and the
 /// settings and runtime its steps share.
 pub(crate) struct Work<'a> {
     pub env: &'a Env,

@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod asr;
+pub mod context;
 pub mod error;
 pub mod highlights;
 pub mod media;

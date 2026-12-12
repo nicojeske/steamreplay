@@ -101,6 +101,18 @@ enum Command {
         #[arg(long)]
         threads: Option<usize>,
     },
+    /// Writes a recording as context pages (30-min text files for Claude to read) and lists them. Transcribes first when needed.
+    Context {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// Rewrite and list only this page (from 1).
+        #[arg(long)]
+        page: Option<usize>,
+        /// Worker threads for the transcription (default: cores minus 2, at most 8).
+        #[arg(long)]
+        threads: Option<usize>,
+    },
     /// A recording's highlights.
     Highlights {
         #[command(subcommand)]
@@ -146,6 +158,9 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
         Command::Analyze { recording, threads } => commands::analyze(env, &recording, threads).map(|r| json(&r)),
         Command::Transcript { recording, from, to, threads } => {
             commands::transcript(env, &recording, from, to, threads).map(|r| json(&r))
+        }
+        Command::Context { recording, page, threads } => {
+            commands::context(env, &recording, page, threads).map(|r| json(&r))
         }
         Command::Highlights { command: HighlightsCommand::List { recording } } => {
             commands::highlights_list(env, &recording).map(|r| json(&r))
