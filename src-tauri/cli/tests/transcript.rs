@@ -9,12 +9,14 @@ fn texts(r: &serde_json::Value) -> Vec<String> {
 #[test]
 fn a_cached_transcript_is_returned_whole() {
     let t = TestEnv::with_recordings();
+    t.set_segment_duration(MAIN_ID, "3333333");
     t.place_transcript(MAIN_ID);
     let r = t.run(&["transcript", "--recording", MAIN_ID]).ok();
     assert_eq!(r["recording"], MAIN_ID);
     assert_eq!(r["cached"], true);
     assert_eq!(r["transcript"]["model"], "4ff87b71bed2f2fd");
-    assert!(r["transcript"]["durationS"].as_f64().unwrap() > 3000.0, "{r}");
+    let duration = r["transcript"]["durationS"].as_f64().unwrap();
+    assert_eq!(duration, 4133.33, "1240 segments of 3.333333 s, rounded to 0.01 s");
     assert_eq!(r["transcript"]["speechS"], 16.0);
     assert_eq!(texts(&r), ["first", "second", "third", "fourth"]);
     assert_eq!(r["transcript"]["segments"][1]["startS"], 10.0);
@@ -54,14 +56,19 @@ fn an_unknown_recording_is_not_found_and_a_pruned_one_fails_clearly() {
 
 #[test]
 fn without_a_cache_and_without_the_models_it_fails_with_a_model_error() {
-    if common::asr_models_findable() {
-        eprintln!("the ASR models are findable through a fallback, skipping");
-        return;
-    }
     let t = TestEnv::with_recordings();
+    t.hide_asr_models();
     let e = t.run(&["transcript", "--recording", CLIP_ID]).err(1);
     assert_eq!(e["kind"], "model", "{e}");
     assert!(e["message"].as_str().unwrap().contains("pnpm fetch-asr-model"), "{e}");
+}
+
+#[test]
+fn zero_threads_is_a_usage_error() {
+    let t = TestEnv::with_recordings();
+    t.place_transcript(MAIN_ID);
+    let e = t.run(&["transcript", "--recording", MAIN_ID, "--threads", "0"]).err(2);
+    assert_eq!(e["kind"], "usage", "{e}");
 }
 
 #[test]

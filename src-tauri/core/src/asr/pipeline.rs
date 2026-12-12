@@ -336,9 +336,7 @@ impl TimeMap {
     }
 }
 
-fn round2(x: f64) -> f64 {
-    (x * 100.0).round() / 100.0
-}
+use crate::media::round_s as round2;
 
 /// A recognized chunk as a segment: a token starting with a space starts a word, others extend
 /// the previous one; empty words are dropped. `None` without words.

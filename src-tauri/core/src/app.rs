@@ -33,6 +33,9 @@ pub const SETTINGS_FILE: &str = "settings.json";
 pub const RECORDINGS_ROOT_OVERRIDE_KEY: &str = "recordingsRootOverride";
 /// Settings key: the folder with ffmpeg and ffprobe chosen in the app's settings.
 pub const FFMPEG_DIR_KEY: &str = "ffmpegDir";
+/// Settings key: the only folder to look for the ASR models in (an `asr-models/` layout), instead
+/// of the usual places. For tests and odd installs; the app never writes it.
+pub const ASR_MODELS_DIR_KEY: &str = "asrModelsDir";
 
 /// The settings file the app writes through `tauri-plugin-store`.
 pub fn settings_file(data_dir: &Path) -> PathBuf {
@@ -46,6 +49,8 @@ pub struct Settings {
     pub recordings_root_override: Option<PathBuf>,
     /// `ffmpegDir`: the folder with ffmpeg and ffprobe chosen in the app's settings.
     pub ffmpeg_dir: Option<PathBuf>,
+    /// `asrModelsDir`: look for the ASR models only here, see [`ASR_MODELS_DIR_KEY`].
+    pub asr_models_dir: Option<PathBuf>,
 }
 
 impl Settings {
@@ -64,6 +69,7 @@ impl Settings {
         Ok(Self {
             recordings_root_override: path_of(RECORDINGS_ROOT_OVERRIDE_KEY),
             ffmpeg_dir: path_of(FFMPEG_DIR_KEY),
+            asr_models_dir: path_of(ASR_MODELS_DIR_KEY),
         })
     }
 }

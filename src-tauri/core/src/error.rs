@@ -50,6 +50,21 @@ impl AppError {
         Self::Io(format!("{context}: {err}"))
     }
 
+    /// The error with `prefix: ` in front of its message, keeping its kind. `Cancelled` stays as it is.
+    pub fn prefixed(self, prefix: &str) -> Self {
+        let m = |s: String| format!("{prefix}: {s}");
+        match self {
+            Self::NotFound(s) => Self::NotFound(m(s)),
+            Self::Io(s) => Self::Io(m(s)),
+            Self::Parse(s) => Self::Parse(m(s)),
+            Self::Store(s) => Self::Store(m(s)),
+            Self::Ffmpeg(s) => Self::Ffmpeg(m(s)),
+            Self::Fireshare(s) => Self::Fireshare(m(s)),
+            Self::Model(s) => Self::Model(m(s)),
+            Self::Cancelled => Self::Cancelled,
+        }
+    }
+
     fn payload(&self) -> AppErrorPayload {
         let kind = match self {
             Self::NotFound(_) => AppErrorKind::NotFound,
@@ -78,3 +93,15 @@ impl Type for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prefix_goes_in_front_of_the_message_and_keeps_the_kind() {
+        let e = AppError::Model("gone".into()).prefixed("laughter");
+        assert!(matches!(&e, AppError::Model(m) if m == "laughter: gone"), "{e:?}");
+        assert!(matches!(AppError::Cancelled.prefixed("x"), AppError::Cancelled));
+    }
+}

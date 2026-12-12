@@ -91,16 +91,17 @@ pub fn save(path: &Path, transcript: &Transcript) -> AppResult<()> {
 /// Transcribes the recording's speech with Parakeet (see [`asr::pipeline`]), using the ffmpeg
 /// in `ffmpeg_dir` or the usual places. `cancel` stops it.
 ///
-/// Finds the ASR and VAD files first: a missing one is a `model` error naming
-/// `pnpm fetch-asr-model`, whatever else is missing.
+/// Finds the ASR and VAD files first (in `asr_dir` only when given, see
+/// [`asr::find_asr_files`]): a missing one is a `model` error naming `pnpm fetch-asr-model`,
+/// whatever else is missing.
 pub async fn transcribe(
     detail: &SessionDetail,
     ffmpeg_dir: Option<&Path>,
+    asr_dir: Option<&Path>,
     threads: usize,
     cancel: &CancellationToken,
 ) -> AppResult<Transcript> {
-    let parakeet_dir = asr::find_asr_dir(None)?;
-    let vad = asr::find_vad_model(None)?;
+    let (parakeet_dir, vad) = asr::find_asr_files(asr_dir)?;
     #[cfg(feature = "transcription")]
     {
         let paths = crate::media::ffmpeg::locate(ffmpeg_dir)?;
@@ -116,7 +117,12 @@ pub async fn transcribe(
             cancel,
         )
         .await?;
-        Ok(Transcript { model: asr::model_id(), duration_s: media::duration_s(detail), speech_s, segments })
+        Ok(Transcript {
+            model: asr::model_id(),
+            duration_s: media::round_s(media::duration_s(detail)),
+            speech_s,
+            segments,
+        })
     }
     #[cfg(not(feature = "transcription"))]
     {

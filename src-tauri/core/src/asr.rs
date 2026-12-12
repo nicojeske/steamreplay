@@ -108,6 +108,18 @@ pub fn find_vad_model(given_dir: Option<&Path>) -> AppResult<PathBuf> {
     find_vad_in(&search_dirs(ASR_DIR, &source_dir(), given_dir))
 }
 
+/// The Parakeet folder and the VAD file together. With `only_dir` (an [`ASR_DIR`]-like folder),
+/// only that folder is searched, none of the usual places; otherwise like [`find_asr_dir`].
+pub fn find_asr_files(only_dir: Option<&Path>) -> AppResult<(PathBuf, PathBuf)> {
+    match only_dir {
+        Some(dir) => {
+            let dirs = [dir.to_path_buf()];
+            Ok((find_asr_dir_in(&dirs)?, find_vad_in(&dirs)?))
+        }
+        None => Ok((find_asr_dir(None)?, find_vad_model(None)?)),
+    }
+}
+
 /// The version of the onnxruntime this build links, or `None` when the `transcription` feature is off.
 pub fn onnxruntime_version() -> Option<String> {
     #[cfg(feature = "transcription")]
