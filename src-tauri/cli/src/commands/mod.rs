@@ -7,6 +7,7 @@ mod frames;
 mod highlights;
 mod info;
 mod recordings;
+mod scores;
 mod transcript;
 
 use std::path::PathBuf;
@@ -25,6 +26,7 @@ pub use frames::frames;
 pub use highlights::{list as highlights_list, suggest as highlights_suggest};
 pub use info::info;
 pub use recordings::{RecordingsArgs, recordings};
+pub use scores::scores;
 pub use transcript::transcript;
 
 /// The recording with this id, or `notFound`. Shared by every command that works on one recording.
