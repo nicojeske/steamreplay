@@ -78,6 +78,24 @@ fn list_finds_every_recording_of_the_fake_tree() {
 }
 
 #[test]
+fn list_shows_a_suggestion_the_app_ignored_with_everything_claude_proposed() {
+    let t = TestEnv::with_recordings();
+    let batch = json!([{"startS": 10.0, "endS": 40.5, "kind": "fail", "title": "Titel", "reason": "Grund", "quote": "Oh nein", "rank": 4}]);
+    let suggested = t
+        .run_with_stdin(&["highlights", "suggest", "--recording", MAIN_ID, "--model", "opus"], &batch.to_string())
+        .ok();
+    let id = suggested["added"][0]["id"].as_str().unwrap();
+
+    // The app decides through the core.
+    steamreplay_core::highlights::ignore(&t.env.data_dir, MAIN_ID, id).unwrap();
+
+    let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    let mut expected = suggested["added"][0].clone();
+    expected["status"] = json!("ignored");
+    assert_eq!(out["records"], json!([expected]));
+}
+
+#[test]
 fn list_without_recording_is_a_usage_error() {
     let t = TestEnv::with_recordings();
     assert_eq!(t.run(&["highlights", "list"]).err(2)["kind"], "usage");

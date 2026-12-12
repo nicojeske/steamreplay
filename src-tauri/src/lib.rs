@@ -43,6 +43,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::set_spike_defaults,
         commands::clear_spike_presets,
         commands::get_highlights,
+        commands::ignore_highlight,
+        commands::restore_highlight,
         commands::get_export_dir_override,
         commands::set_export_dir_override,
         commands::get_recent_exports,

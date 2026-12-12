@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useUi } from "../state/ui";
 
-export type ShortcutGroup = "Playback" | "Navigation" | "Selection" | "Timeline" | "General";
+export type ShortcutGroup = "Playback" | "Navigation" | "Selection" | "Highlights" | "Timeline" | "General";
 
 type Match = (e: KeyboardEvent) => boolean;
 
@@ -40,6 +40,7 @@ const DEFS = [
   { id: "clearSelection", keys: "Esc", action: "Clear the selection", group: "Selection", match: plain("escape") },
   { id: "loop", keys: "Ctrl+L", action: "Loop playback inside the selection", group: "Selection", match: ctrl("l") },
   { id: "export", keys: "Ctrl+E", action: "Export the selection", group: "Selection", match: ctrl("e") },
+  { id: "ignoreHighlight", keys: "X", action: "Ignore the selected suggestion (Highlights tab)", group: "Highlights", match: onHighlights(plain("x")) },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
   { id: "zoomOut", keys: "−", action: "Zoom out", group: "Timeline", match: symbol("-") },
   { id: "zoomFit", keys: "0", action: "Show the whole recording", group: "Timeline", match: symbol("0") },
@@ -55,7 +56,7 @@ export type ShortcutId = (typeof DEFS)[number]["id"];
 /** Every shortcut, for the `?` overlay and the tooltips. The handlers register with `useShortcut`. */
 export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS;
 
-export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Timeline", "General"];
+export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "General"];
 
 export function shortcutKeys(id: ShortcutId): string {
   return DEFS.find((d) => d.id === id)?.keys ?? "";

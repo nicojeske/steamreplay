@@ -468,6 +468,108 @@ pub fn add_suggestions(
     Ok(Suggested { added, dropped, run })
 }
 
+// ---- Decisions ----
+
+/// One record's fields as their exact text, in file order, so a decision changes only the
+/// fields it sets.
+struct Fields(Vec<(String, Box<RawValue>)>);
+
+impl<'de> Deserialize<'de> for Fields {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Fields;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a record object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Fields, A::Error> {
+                let mut fields = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    fields.push(entry);
+                }
+                Ok(Fields(fields))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+impl Fields {
+    /// Replaces `key`'s value where it stands, or appends it.
+    fn set(&mut self, key: &str, value: &impl Serialize) -> AppResult<()> {
+        let value = to_raw(value)?;
+        match self.0.iter_mut().find(|(k, _)| k == key) {
+            Some((_, v)) => *v = value,
+            None => self.0.push((key.to_owned(), value)),
+        }
+        Ok(())
+    }
+
+    fn render(&self) -> AppResult<Box<RawValue>> {
+        let mut out = String::from("{");
+        for (i, (key, value)) in self.0.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&serde_json::to_string(key).expect("a string is JSON"));
+            out.push(':');
+            out.push_str(value.get());
+        }
+        out.push('}');
+        RawValue::from_string(out).map_err(|e| AppError::Parse(e.to_string()))
+    }
+}
+
+/// Moves record `id` of `recording` from one of the statuses in `from` to `to` and returns it
+/// as written. Read-modify-write: the file is read just before writing, so records a gather run
+/// added meanwhile survive; every other record, the runs and unknown fields stay as their exact
+/// text. A missing record is [`AppError::NotFound`]; a record whose status doesn't allow the
+/// decision (also when it changed on disk since the caller read it) is [`AppError::Conflict`].
+/// Either way, and for a broken or newer file, nothing is written.
+fn decide(data_dir: &Path, recording: &str, id: &str, verb: &str, from: &[Status], to: Status) -> AppResult<Record> {
+    let path = path(data_dir, recording);
+    let not_found = || AppError::NotFound(format!("highlight {id} of {recording} is not on record (any more)"));
+    let data = read(&path)?.ok_or_else(not_found)?;
+    let file = parse(&path, &data)?;
+    let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    // `file.records` and `stored.records` are the same array, read twice.
+    let index = file.records.iter().position(|r| r.id == id).ok_or_else(not_found)?;
+    let record = &file.records[index];
+    if !from.contains(&record.status) {
+        return Err(AppError::Conflict(format!(
+            "highlight {id} is {}; only a {} one can be {verb}",
+            status_name(record.status),
+            from.iter().map(|&s| status_name(s)).collect::<Vec<_>>().join(" or ")
+        )));
+    }
+    let mut fields: Fields = serde_json::from_str(stored.records[index].get()).map_err(|e| parse_error(&path, e))?;
+    fields.set("status", &to)?;
+    stored.records[index] = fields.render()?;
+    write_atomic(&path, &stored.render())?;
+    Ok(Record { status: to, ..record.clone() })
+}
+
+fn status_name(status: Status) -> &'static str {
+    match status {
+        Status::Suggested => "suggested",
+        Status::Kept => "kept",
+        Status::Ignored => "ignored",
+    }
+}
+
+/// Ignores suggestion `id`: it stays on record with Claude's range and title, so a gather run
+/// doesn't suggest it again. Only a suggested record can be ignored (a kept one is un-approved).
+/// See [`decide`] for errors.
+pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<Record> {
+    decide(data_dir, recording, id, "ignored", &[Status::Suggested], Status::Ignored)
+}
+
+/// Puts ignored record `id` back among the suggestions (Undo of an ignore). A kept one is
+/// un-approved first. See [`decide`] for errors.
+pub fn restore(data_dir: &Path, recording: &str, id: &str) -> AppResult<Record> {
+    decide(data_dir, recording, id, "restored", &[Status::Ignored], Status::Suggested)
+}
+
 /// The overlap rule: the ranges' intersection is more than half of the shorter range.
 /// Exactly half is not too much; ranges that only touch don't overlap at all.
 fn overlaps_too_much(a_start: f64, a_end: f64, b_start: f64, b_end: f64) -> bool {

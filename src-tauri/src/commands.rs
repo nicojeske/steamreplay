@@ -485,6 +485,23 @@ pub async fn get_highlights(id: String) -> AppResult<highlights::Listing> {
     blocking(move || highlights::list(&dir, &id)).await
 }
 
+/// Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
+/// status no longer allows it is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult<highlights::Record> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
+}
+
+/// Puts ignored record `highlight` of `recording` back among the suggestions (Undo of an ignore).
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_highlight(recording: String, highlight: String) -> AppResult<highlights::Record> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::restore(&dir, &recording, &highlight)).await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn cancel_job(state: State<'_, MediaState>, job_id: String) -> AppResult<()> {

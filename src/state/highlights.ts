@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { commands, type Listing, type Record as Highlight } from "../bindings";
 import { errorMessage, unwrap } from "../lib/ipc";
-import { adjacent, inTimeOrder } from "../lib/suggestions";
+import { adjacent, inTimeOrder, nextPending } from "../lib/suggestions";
+import { toast } from "./toasts";
 import { reveal, useView } from "./view";
 
 /** What the Highlights tab shows of the open recording. `loading` is only the first read of a recording. */
@@ -57,6 +58,56 @@ export function selectHighlight(r: Highlight) {
 export function stepHighlight(dir: 1 | -1) {
   const next = adjacent(inTimeOrder(currentRecords()), useHighlights.getState().selectedId, dir);
   if (next) selectHighlight(next);
+}
+
+/** One decision at a time: a key pressed again while one runs would act on the old list. */
+let deciding = false;
+
+/** Reads `recording`'s file again if it is still the open one. */
+async function refresh(recording: string) {
+  if (useHighlights.getState().id === recording) await useHighlights.getState().load(recording);
+}
+
+/**
+ * Ignores the selected pending suggestion, then selects and plays the next pending one (none
+ * left: stays put) and offers Undo. False when nothing pending is selected, so the key does nothing.
+ */
+export function ignoreSelected(): boolean {
+  const { id: recording, selectedId } = useHighlights.getState();
+  const r = currentRecords().find((x) => x.id === selectedId && x.status === "suggested");
+  if (!recording || !r) return false;
+  if (deciding) return true;
+  deciding = true;
+  void (async () => {
+    try {
+      await unwrap(commands.ignoreHighlight(recording, r.id));
+    } catch (e) {
+      // Gone or changed on disk (or unreadable): say so and show what is there now.
+      toast.error(e);
+      return;
+    } finally {
+      await refresh(recording);
+      deciding = false;
+    }
+    toast.success(`Ignored “${r.title}”`, [{ label: "Undo", run: () => void restoreIgnored(recording, r) }]);
+    if (useHighlights.getState().id !== recording) return;
+    const next = nextPending(currentRecords(), r);
+    if (next) selectHighlight(next);
+  })();
+  return true;
+}
+
+/** Undo of an ignore: `r` is pending again, and selected if its recording is still open. */
+async function restoreIgnored(recording: string, r: Highlight) {
+  try {
+    await unwrap(commands.restoreHighlight(recording, r.id));
+  } catch (e) {
+    toast.error(e);
+    return;
+  } finally {
+    await refresh(recording);
+  }
+  if (useHighlights.getState().id === recording) selectHighlight(r);
 }
 
 /** True while `r` is the suggestion the dev selected and nobody moved the handles since. */
