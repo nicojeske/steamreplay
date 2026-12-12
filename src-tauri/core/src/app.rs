@@ -21,6 +21,12 @@ pub fn cache_root() -> AppResult<PathBuf> {
     Ok(dir.join(IDENTIFIER).join("steamreplay"))
 }
 
+/// Cache sub-folders under [`cache_root`] that hold analysis results, shared by the app and the CLI.
+pub const WAVEFORM_CACHE_DIR: &str = "waveform";
+pub const LAUGHTER_CACHE_DIR: &str = "laughter";
+/// Not cleared by the app's "clear cache": transcripts are expensive to make.
+pub const TRANSCRIPT_CACHE_DIR: &str = "transcript";
+
 /// The settings file's name in the data folder.
 pub const SETTINGS_FILE: &str = "settings.json";
 /// Settings key: use this recordings folder instead of Steam's.

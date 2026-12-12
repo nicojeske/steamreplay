@@ -113,6 +113,30 @@ impl TestEnv {
     }
 }
 
+impl TestEnv {
+    /// Writes a waveform and/or laughter cache for recording `id` through core's save functions,
+    /// the same files the app reads. Returns their paths (waveform, laughter).
+    pub fn place_caches(&self, id: &str, waveform: bool, laughter: bool) -> (PathBuf, PathBuf) {
+        use steamreplay_core::app;
+        use steamreplay_core::media::{self, audio, laughter as laugh, pyramid};
+        use steamreplay_core::steam::{locate, recordings};
+        let settings = app::Settings::read(&self.env.data_dir).unwrap();
+        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
+        let detail = recordings::get_session(&found.accounts, &Default::default(), id).unwrap();
+        let seg = media::segment_s(&detail);
+        let (first, last) = (detail.chunks.first, detail.chunks.last);
+        let w = pyramid::cache_path(&self.env.cache_root.join(app::WAVEFORM_CACHE_DIR), id, first, last);
+        let l = laugh::cache_path(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), id, first, last);
+        if waveform {
+            pyramid::save(&w, &vec![[0.0; 3]; audio::total_bins(&detail.chunks, seg)]).unwrap();
+        }
+        if laughter {
+            laugh::save(&l, &vec![0.0; media::duration_s(&detail) as usize]).unwrap();
+        }
+        (w, l)
+    }
+}
+
 fn fixture(name: &str) -> String {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     fs::read_to_string(dir.join(name)).unwrap()

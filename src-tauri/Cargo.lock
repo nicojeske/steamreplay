@@ -4561,6 +4561,8 @@ dependencies = [
  "serde_json",
  "steamreplay-core",
  "tempfile",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
