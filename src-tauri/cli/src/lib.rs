@@ -113,6 +113,21 @@ enum Command {
         #[arg(long)]
         threads: Option<usize>,
     },
+    /// Per-second laugh, shout, crash, loudness and talk values of a stretch (at most 600 s), raw and as percentile.
+    Scores {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// Range start in seconds from the recording's start.
+        #[arg(long, allow_negative_numbers = true)]
+        from: f64,
+        /// Range end in seconds from the recording's start.
+        #[arg(long, allow_negative_numbers = true)]
+        to: f64,
+        /// Worker threads for any missing cache (default: cores minus 2, at most 8).
+        #[arg(long)]
+        threads: Option<usize>,
+    },
     /// A contact sheet (JPEG) of frames around a time of a recording, to see what the game did.
     Frames {
         /// The recording id, as `recordings` prints it.
@@ -176,6 +191,9 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
         }
         Command::Context { recording, page, threads } => {
             commands::context(env, &recording, page, threads).map(|r| json(&r))
+        }
+        Command::Scores { recording, from, to, threads } => {
+            commands::scores(env, &recording, from, to, threads).map(|r| json(&r))
         }
         Command::Frames { recording, at, span, tiles } => {
             commands::frames(env, &recording, at, span, tiles).map(|r| json(&r))
