@@ -27,6 +27,7 @@ Each method writes `out/<stem>/<method>.{json,npz}`: the ranked regions and a sc
 | `vocals.py` | Demucs vocal stem; the `--input vocals` runs add a `_voc` suffix |
 | `eval.py --fusion` | `fusion`: logistic regression over all curves, leave-one-session-out |
 | `combo.py name m1 m2…` | rank average of existing curves, no training |
+| `transcribe.py`, `asr_bench.py` | German transcripts (faster-whisper large-v3) and the transcription engine comparison, see `asr-results.md` |
 
 ## 3. Label
 ```sh

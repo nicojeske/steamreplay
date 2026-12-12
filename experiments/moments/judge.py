@@ -145,14 +145,14 @@ def parse_ratings(text: str) -> list[dict]:
     return json.loads(m.group(0))
 
 
-def rate(run: str, model: str, cond: str, batch: int, workers: int) -> None:
+def rate(run: str, model: str, cond: str, batch: int, workers: int, transcript: str = TRANSCRIPT) -> None:
     system = SYSTEM.replace("{scores}", SCORES_NOTE if cond == "full" else "")
     outdir = JUDGE / run
     outdir.mkdir(parents=True, exist_ok=True)
     jobs = []
     for stem in sessions():
         cands = json.loads((OUT / stem / "judge_pool.json").read_text())["candidates"]
-        segs = json.loads((OUT / stem / TRANSCRIPT).read_text())["segments"]
+        segs = json.loads((OUT / stem / transcript).read_text())["segments"]
         scores = Scores(stem) if cond == "full" else None
         for i in range(0, len(cands), batch):
             chunk = cands[i : i + batch]
@@ -203,8 +203,9 @@ if __name__ == "__main__":
     r.add_argument("--cond", choices=["full", "text"], default="full")
     r.add_argument("--batch", type=int, default=25)
     r.add_argument("--workers", type=int, default=4)
+    r.add_argument("--transcript", default=TRANSCRIPT, help="out/<stem>/ file name, e.g. transcript.turbo.json")
     a = ap.parse_args()
     if a.cmd == "pool":
         build_pool()
     else:
-        rate(a.run, a.model, a.cond, a.batch, a.workers)
+        rate(a.run, a.model, a.cond, a.batch, a.workers, a.transcript)
