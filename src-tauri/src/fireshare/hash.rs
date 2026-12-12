@@ -3,7 +3,7 @@
 use std::io::Read;
 use std::path::Path;
 
-use crate::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult};
 
 const HASHED_BYTES: u64 = 16 * 1024 * 1024;
 

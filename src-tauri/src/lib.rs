@@ -1,9 +1,7 @@
 mod commands;
-mod error;
 mod fireshare;
 mod labels;
 mod media;
-mod steam;
 
 use tauri::{Manager, RunEvent};
 use tauri_specta::{Builder, collect_commands};
@@ -97,7 +95,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_process::init())
         .manage(media::MediaState::default())
-        .manage(media::laughter::LaughState::default())
+        .manage(steamreplay_core::media::laughter::LaughState::default())
         .setup(|app| {
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;

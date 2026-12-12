@@ -86,7 +86,7 @@ pub(crate) mod tests {
 
     /// The fetched model, or `None` (the test is then skipped) if `pnpm fetch-model` was not run.
     pub fn model_path() -> Option<PathBuf> {
-        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/models/mn10_as.onnx");
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/models/mn10_as.onnx");
         if p.is_file() {
             Some(p)
         } else {

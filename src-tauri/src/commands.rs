@@ -11,22 +11,23 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_store::StoreExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult};
 use crate::labels::{self, Label, PoolCandidate};
 use crate::fireshare::{self, ConnectInfo, FireshareConfig, FireshareOptions, UploadMeta, UploadResult};
-use crate::media::ffmpeg::{self, FfmpegPaths};
-use crate::media::pyramid::Samples;
-use crate::media::spikes::{self, Spike, SpikeParams};
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
+use steamreplay_core::media::pyramid::Samples;
+use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{
     self, ExportMode, ExportModeKind, ExportPrefs, ExportRequest, ExportResult, RecentEntry, RecentExport, Snap,
 };
-use crate::media::laughter::{self, LaughState};
-use crate::media::{self, Analysis, MediaState, Progress, WaveformMeta, chunks, thumbs};
-use crate::steam::locate::{self, RootCheck, SteamAccount};
-use crate::steam::recordings::{self, SessionDetail, SessionSummary};
-use crate::steam::diagnostics;
+use steamreplay_core::media::laughter::{self, LaughState};
+use crate::media::{MediaState, thumbs};
+use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, chunks};
+use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
+use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
+use steamreplay_core::steam::diagnostics;
 
 const SETTINGS_STORE: &str = "settings.json";
 const OVERRIDE_KEY: &str = "recordingsRootOverride";

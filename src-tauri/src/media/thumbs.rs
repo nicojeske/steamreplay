@@ -11,11 +11,11 @@ use percent_encoding::percent_decode_str;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-use super::chunks::{self, VIDEO_INIT};
-use super::ffmpeg::{self, FfmpegPaths};
-use super::pyramid::cache_stem;
-use crate::error::{AppError, AppResult};
-use crate::steam::recordings::{ChunkInventory, SessionDetail, SessionKind};
+use steamreplay_core::media::chunks::{self, VIDEO_INIT};
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
+use steamreplay_core::media::pyramid::cache_stem;
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::steam::recordings::{ChunkInventory, SessionDetail, SessionKind};
 
 /// Thumbnail width in pixels; the library shows them at 96 px (192 px on HiDPI).
 const WIDTH: u32 = 320;
@@ -215,7 +215,7 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let (inv, _) = crate::steam::recordings::inventory(&dir).unwrap();
+        let (inv, _) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let cache = tempfile::tempdir().unwrap();
         let t = std::time::Instant::now();

@@ -572,7 +572,7 @@ mod tests {
     // --- M15 parity and quality checks (manual; results in `git show e84784a:docs/specs/15-laughter.md` §6)
 
     fn experiments() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../experiments/moments")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../experiments/moments")
     }
 
     /// numpy's default (linear) quantile.
@@ -665,7 +665,7 @@ mod tests {
         let dir = PathBuf::from(dir);
         let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
         let id = format!("{}/bg/{}", name(dir.ancestors().nth(3).unwrap()), name(&dir));
-        let stem = crate::labels::file_stem(&id);
+        let stem = crate::steam::recordings::file_stem(&id);
         let (inv, _) = crate::steam::recordings::inventory(&dir).unwrap();
         let paths = crate::media::ffmpeg::locate(None).unwrap();
         let model = Arc::new(Model::load(&path).unwrap());

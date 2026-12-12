@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio_util::sync::CancellationToken;
 
-use super::ffmpeg::{self, FfmpegPaths};
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use super::preview::Backend;
-use crate::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult};
 
 /// Audio bitrate of a precise export, in kbit/s.
 pub const AUDIO_KBPS: u32 = 160;
