@@ -1,0 +1,63 @@
+use std::path::PathBuf;
+
+use serde::Serialize;
+use steamreplay_core::app::{self, Settings};
+use steamreplay_core::context::{self, Recording};
+use steamreplay_core::highlights;
+use steamreplay_core::media;
+
+use super::{Work, ensure_chunks, find_detail, threads_or_default};
+use crate::{CliError, CliResult, Env};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Written {
+    recording: String,
+    duration_s: f64,
+    pages: Vec<WrittenPage>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WrittenPage {
+    page: usize,
+    from_s: f64,
+    to_s: f64,
+    path: PathBuf,
+    lines: usize,
+}
+
+/// Writes the recording's context pages (or only page `page`) and lists them. The transcript is
+/// made first when it isn't cached.
+pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<usize>) -> CliResult<Written> {
+    let threads = threads_or_default(threads)?;
+    let settings = Settings::read(&env.data_dir)?;
+    let detail = find_detail(env, &settings, recording)?;
+    ensure_chunks(&detail, "read")?;
+    let duration_s = media::round_s(media::duration_s(&detail));
+    let count = context::page_ranges(duration_s).len();
+    if let Some(n) = page
+        && !(1..=count).contains(&n)
+    {
+        return Err(CliError::Usage(format!("--page {n} is not a page of this recording (1 to {count})")));
+    }
+    let records = highlights::load(&env.data_dir, &detail.summary.id)?.records;
+    let work = Work::new(env, &settings, detail, threads)?;
+    let (transcript, _) = work.load_or_transcribe()?;
+    let summary = &work.detail.summary;
+    let rec = Recording {
+        id: &summary.id,
+        game: &summary.game_name,
+        duration_s,
+        words: transcript.segments.iter().flat_map(|s| &s.words).collect(),
+        records: &records,
+    };
+    let dir = context::dir(&env.cache_root.join(app::CONTEXT_DIR), &summary.id);
+    context::remove_stale_pages(&dir, count);
+    let mut pages = Vec::new();
+    for p in context::pages(&rec).into_iter().filter(|p| page.is_none_or(|n| n == p.number)) {
+        let path = context::write_page(&dir, &p)?;
+        pages.push(WrittenPage { page: p.number, from_s: p.from_s, to_s: p.to_s, path, lines: p.lines });
+    }
+    Ok(Written { recording: summary.id.clone(), duration_s, pages })
+}

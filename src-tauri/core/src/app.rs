@@ -29,6 +29,8 @@ pub const PREVIEW_CACHE_DIR: &str = "preview";
 pub const EXPORT_CACHE_DIR: &str = "export";
 /// Not cleared by the app's "clear cache": transcripts are expensive to make.
 pub const TRANSCRIPT_CACHE_DIR: &str = "transcript";
+/// Context pages the CLI writes for Claude to read (see [`crate::context`]); rewritten on every call.
+pub const CONTEXT_DIR: &str = "context";
 
 /// The settings file's name in the data folder.
 pub const SETTINGS_FILE: &str = "settings.json";

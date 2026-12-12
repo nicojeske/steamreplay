@@ -185,6 +185,30 @@ impl TestEnv {
         transcript::save(&path, &t).unwrap();
         path
     }
+
+    /// Writes a transcript cache for recording `id` through core's save function with these words
+    /// (start time, text; each 0.5 s long), all in one segment as given.
+    pub fn place_words(&self, id: &str, words: &[(f64, &str)]) {
+        use steamreplay_core::steam::{locate, recordings};
+        use steamreplay_core::transcript::{self, Segment, Transcript, Word};
+        use steamreplay_core::{app, asr, media};
+        let settings = app::Settings::read(&self.env.data_dir).unwrap();
+        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
+        let detail = recordings::get_session(&found.accounts, &Default::default(), id).unwrap();
+        let words: Vec<Word> = words.iter().map(|&(start, text)| Word::new(start, start + 0.5, text)).collect();
+        let segments = match (words.first(), words.last()) {
+            (Some(first), Some(last)) => vec![Segment {
+                start_s: first.start_s,
+                end_s: last.end_s,
+                text: words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "),
+                words: words.clone(),
+            }],
+            _ => Vec::new(),
+        };
+        let t = Transcript { model: asr::model_id(), duration_s: media::duration_s(&detail), speech_s: 0.0, segments };
+        let dir = self.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
+        transcript::save(&transcript::cache_path(&dir, id, detail.chunks.first, detail.chunks.last), &t).unwrap();
+    }
 }
 
 /// Whether core's lookup finds the Parakeet and VAD files without a caller folder, as the CLI does

@@ -1,0 +1,247 @@
+//! Context pages: a recording written out as text for Claude to read in time order. This module
+//! is the one place the page format is defined; the gather skill's instructions describe it.
+//!
+//! # Format
+//!
+//! A recording is cut into pages of [`PAGE_S`] from 0; a remainder under [`MIN_LAST_PAGE_S`]
+//! joins the previous page. Each page is UTF-8 text with `\n` line endings:
+//!
+//! - a header: recording id, game, `page n of N` and the page's range;
+//! - the legend ([`LEGEND`]): how the lines below read;
+//! - then one line per entry, in time order, each starting with a time stamp in brackets
+//!   (see [`format_time`]):
+//!   - transcript lines `[12:34] what was said`: words grouped by their start times, a new line
+//!     at a pause over [`LINE_PAUSE_S`] or once the line spans [`LINE_SPAN_S`];
+//!   - marked lines `[12:34] ~…`: anything that is not speech. The mark is [`MARK`], which no
+//!     transcript line starts with. Records read `[12:30–12:55] ~record h3 kept fail "title"`,
+//!     with the record's range as the time stamp.
+//!
+//!   At the same second a marked line comes before a transcript line.
+//!
+//! A line belongs to the page its time falls in (a record: its start).
+
+use std::path::{Path, PathBuf};
+
+use crate::error::{AppError, AppResult};
+use crate::highlights::{Kind, Record, Status};
+use crate::steam::recordings::file_stem;
+use crate::transcript::Word;
+
+/// A page's length in seconds.
+pub const PAGE_S: f64 = 30.0 * 60.0;
+/// A last page shorter than this joins the page before it.
+pub const MIN_LAST_PAGE_S: f64 = 5.0 * 60.0;
+/// A pause from one word's start to the next over this starts a new transcript line.
+pub const LINE_PAUSE_S: f64 = 2.0;
+/// A transcript line that already spans this long ends before the next word.
+pub const LINE_SPAN_S: f64 = 30.0;
+/// What a marked (non-transcript) line starts with after its time stamp.
+pub const MARK: char = '~';
+
+/// The legend under each page's header, one entry per line. Kinds of marked lines add an entry.
+pub const LEGEND: &[&str] = &[
+    "Legend:",
+    "- [m:ss] or [h:mm:ss]: seconds from the recording's start, on every line.",
+    "- [time] text: what was said (machine transcript); a line starts after a pause over 2 s and spans at most 30 s.",
+    "- [time] ~...: not speech; something that happens at that time.",
+    "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again.",
+];
+
+/// A recording as the pages show it.
+pub struct Recording<'a> {
+    pub id: &'a str,
+    pub game: &'a str,
+    pub duration_s: f64,
+    /// The transcript's words, in any order.
+    pub words: Vec<&'a Word>,
+    /// The recording's records, every status.
+    pub records: &'a [Record],
+}
+
+/// One page's range and text. `number` counts from 1.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    pub number: usize,
+    pub from_s: f64,
+    pub to_s: f64,
+    pub text: String,
+    /// The timed lines on the page (header and legend not counted).
+    pub lines: usize,
+}
+
+/// The pages' ranges for a recording of `duration_s`: [`PAGE_S`] stretches from 0, a remainder
+/// under [`MIN_LAST_PAGE_S`] joined to the previous page. Always at least one page.
+pub fn page_ranges(duration_s: f64) -> Vec<(f64, f64)> {
+    let full = (duration_s / PAGE_S).floor() as usize;
+    let rest = duration_s - full as f64 * PAGE_S;
+    let count = if full == 0 || rest >= MIN_LAST_PAGE_S { full + 1 } else { full };
+    (0..count)
+        .map(|i| {
+            let from = i as f64 * PAGE_S;
+            let to = if i + 1 == count { duration_s } else { from + PAGE_S };
+            (from, to)
+        })
+        .collect()
+}
+
+/// `m:ss` under an hour, `h:mm:ss` from an hour on; whole seconds, cut down.
+pub fn format_time(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h == 0 { format!("{m}:{s:02}") } else { format!("{h}:{m:02}:{s:02}") }
+}
+
+/// Every page of `rec`, in order.
+pub fn pages(rec: &Recording) -> Vec<Page> {
+    let ranges = page_ranges(rec.duration_s);
+    let lines = lines(rec);
+    let total = ranges.len();
+    let mut pages: Vec<Page> = ranges
+        .iter()
+        .enumerate()
+        .map(|(i, &(from_s, to_s))| Page {
+            number: i + 1,
+            from_s,
+            to_s,
+            text: header(rec, i + 1, total, from_s, to_s),
+            lines: 0,
+        })
+        .collect();
+    for line in lines {
+        let i = ranges.iter().rposition(|&(from, _)| line.at_s >= from).unwrap_or(0);
+        let page = &mut pages[i];
+        page.text.push_str(&line.text);
+        page.text.push('\n');
+        page.lines += 1;
+    }
+    pages
+}
+
+/// A timed line of a page.
+struct Line {
+    at_s: f64,
+    /// Marked lines sort before transcript lines of the same second.
+    marked: bool,
+    text: String,
+}
+
+fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) -> String {
+    let mut text = format!(
+        "Recording {}\nGame: {}\nPage {number} of {total}: {}–{}\n\n",
+        rec.id,
+        rec.game,
+        format_time(from_s),
+        format_time(to_s)
+    );
+    for entry in LEGEND {
+        text.push_str(entry);
+        text.push('\n');
+    }
+    text.push('\n');
+    text
+}
+
+/// All of the recording's timed lines, in page order.
+fn lines(rec: &Recording) -> Vec<Line> {
+    let mut lines = transcript_lines(&rec.words);
+    lines.extend(rec.records.iter().map(record_line));
+    lines.sort_by(|a, b| (a.at_s.floor(), !a.marked).partial_cmp(&(b.at_s.floor(), !b.marked)).expect("finite times"));
+    lines
+}
+
+fn transcript_lines(words: &[&Word]) -> Vec<Line> {
+    let mut words = words.to_vec();
+    words.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
+    let mut groups: Vec<Vec<&Word>> = Vec::new();
+    for w in words {
+        match groups.last_mut() {
+            Some(g)
+                if w.start_s - g.last().expect("non-empty").start_s <= LINE_PAUSE_S
+                    && w.start_s - g[0].start_s < LINE_SPAN_S =>
+            {
+                g.push(w);
+            }
+            _ => groups.push(vec![w]),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|g| {
+            let text = g.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+            // A transcript line never starts with the mark.
+            let text = text.trim_start_matches(MARK).trim_start();
+            Line { at_s: g[0].start_s, marked: false, text: format!("[{}] {text}", format_time(g[0].start_s)) }
+        })
+        .collect()
+}
+
+fn record_line(r: &Record) -> Line {
+    let text = format!(
+        "[{}–{}] {MARK}record {} {} {} \"{}\"",
+        format_time(r.start_s),
+        format_time(r.end_s),
+        r.id,
+        status_name(r.status),
+        kind_name(r.kind),
+        r.title
+    );
+    Line { at_s: r.start_s, marked: true, text }
+}
+
+fn status_name(s: Status) -> &'static str {
+    match s {
+        Status::Suggested => "suggested",
+        Status::Kept => "kept",
+        Status::Ignored => "ignored",
+    }
+}
+
+fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Funny => "funny",
+        Kind::Hype => "hype",
+        Kind::Fail => "fail",
+        Kind::Story => "story",
+        Kind::Other => "other",
+    }
+}
+
+/// The folder of recording `id`'s pages under the `context` cache folder.
+pub fn dir(context_dir: &Path, id: &str) -> PathBuf {
+    context_dir.join(file_stem(id))
+}
+
+/// Page `number`'s file in a recording's pages folder: `page-01.txt`, …
+pub fn page_path(dir: &Path, number: usize) -> PathBuf {
+    dir.join(format!("page-{number:02}.txt"))
+}
+
+/// Writes `page` into `dir` through a temp file and a rename. Returns its path.
+pub fn write_page(dir: &Path, page: &Page) -> AppResult<PathBuf> {
+    std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
+    let path = page_path(dir, page.number);
+    let tmp = path.with_extension("tmp");
+    let result = std::fs::write(&tmp, &page.text).and_then(|()| std::fs::rename(&tmp, &path));
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(AppError::io(path.display(), e));
+    }
+    Ok(path)
+}
+
+/// Removes page files numbered beyond `count` (left from an earlier, longer layout) and leftover temp files.
+pub fn remove_stale_pages(dir: &Path, count: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(rest) = name.strip_prefix("page-") else { continue };
+        let stale = match rest.strip_suffix(".txt") {
+            Some(n) => n.parse::<usize>().is_ok_and(|n| n == 0 || n > count),
+            None => rest.ends_with(".tmp"),
+        };
+        if stale && let Err(e) = std::fs::remove_file(entry.path()) {
+            log::warn!("removing stale context page {name}: {e}");
+        }
+    }
+}
