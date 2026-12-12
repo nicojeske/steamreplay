@@ -524,3 +524,30 @@ fn un_approve_ignore_restore_and_approving_again_keep_the_link() {
     assert_eq!(listed(dir.path(), a), restored);
     assert_eq!(listed(dir.path(), b), ignored);
 }
+
+#[test]
+fn re_approving_a_record_with_a_link_keeps_it_until_a_new_upload_replaces_it() {
+    const NEW_LINK: &str = "https://fireshare.example/w/new";
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let a = &added[0].id;
+    let first = titled(95.0, 128.0, "Erst");
+    highlights::approve(dir.path(), ID, a, Status::Suggested, &first, &[], exporter).unwrap();
+    highlights::record_upload(dir.path(), ID, a, LINK).unwrap();
+    let unapproved = highlights::unapprove(dir.path(), ID, a).unwrap();
+
+    let again =
+        highlights::approve(dir.path(), ID, a, Status::Ignored, &titled(96.0, 130.0, "Neu"), &[], exporter).unwrap();
+    let replaced = highlights::record_upload(dir.path(), ID, a, NEW_LINK).unwrap();
+    let (clip, clip_before_undo) = (again.clip.clone().expect("a clip"), clip_text(&again));
+    let undone = highlights::restore(dir.path(), ID, a, Some(&first)).unwrap();
+
+    assert_eq!((unapproved.clip, unapproved.fireshare_url.as_deref()), (None, Some(LINK)));
+    assert_eq!(again.fireshare_url.as_deref(), Some(LINK));
+    assert_eq!(clip_before_undo, "96..130 Neu");
+    assert_eq!(replaced, HighlightRecord { fireshare_url: Some(NEW_LINK.into()), ..again });
+    assert_eq!((undone.status, undone.clip.as_deref()), (Status::Suggested, None));
+    assert_eq!(undone.fireshare_url.as_deref(), Some(NEW_LINK));
+    assert!(!std::path::Path::new(&clip).exists());
+    assert_eq!(listed(dir.path(), a), undone);
+}

@@ -188,9 +188,25 @@ export function ignoreSelected(): boolean {
  * Undo of an ignore or an approve: `r` is pending again with `putBack` as its range and title
  * (`null`: the ones it has), and selected if its recording is still open.
  */
-async function restore(recording: string, r: HighlightRecord, putBack: TitledRange | null) {
-  if (!(await decide(recording, commands.restoreHighlight(recording, r.id, putBack)))) return;
-  if (useHighlights.getState().id === recording) selectHighlight({ ...r, ...(putBack ?? {}) });
+async function restore(recording: string, r: HighlightRecord, putBack: TitledRange | null): Promise<HighlightRecord | null> {
+  const restored = await decide(recording, commands.restoreHighlight(recording, r.id, putBack));
+  if (restored && useHighlights.getState().id === recording) selectHighlight({ ...r, ...(putBack ?? {}) });
+  return restored;
+}
+
+/**
+ * Undo of an approve whose clip was kept: cancels its upload if one still runs and waits for it
+ * to end (an upload the server already finished records its link), then restores `r` with
+ * `before` (its clip is deleted). Says so when the video is on Fireshare anyway.
+ */
+async function undoKept(recording: string, r: HighlightRecord, before: TitledRange, title: string) {
+  const running = uploads.get(uploadKey(recording, r.id));
+  if (running) {
+    running.cancel();
+    await running.done;
+  }
+  const restored = await restore(recording, r, before);
+  if (restored?.fireshareUrl) toast.info(`Undone; “${title}” is still on Fireshare`);
 }
 
 /**
@@ -269,7 +285,7 @@ function approve(recording: string, r: HighlightRecord, saved: TitledRange, peop
     {
       label: "Undo",
       run: () => {
-        if (outcome === "kept") void restore(recording, r, before);
+        if (outcome === "kept") void undoKept(recording, r, before, saved.title);
         else if (outcome === "running") {
           undone = true;
           void commands.cancelJob(jobId);
@@ -300,28 +316,79 @@ function approve(recording: string, r: HighlightRecord, saved: TitledRange, peop
   })();
 }
 
+/** An upload still running: `cancel` stops it, `done` settles once it has ended either way. */
+type RunningUpload = { cancel: () => void; done: Promise<void> };
+
+/** The uploads still running, by recording and record (see {@link uploadKey}). */
+const uploads = new Map<string, RunningUpload>();
+const uploadKey = (recording: string, id: string) => `${recording}\n${id}`;
+
 /**
  * Uploads kept highlight `id`'s `clip` to Fireshare as its own cancellable job and records the
- * link on it (also when the server already had the clip). A failure leaves the record kept
- * without a link and is logged.
+ * link on it (also when the server already had the clip, or the record was un-approved or
+ * restored meanwhile). A failure leaves the record kept without a link ("not on Fireshare") and
+ * shows the server's reason with Retry; a cancelled upload is quiet.
  */
-async function upload(recording: string, id: string, clip: string, title: string, people: string[], fireshare: FireshareChoice) {
+function upload(recording: string, id: string, clip: string, title: string, people: string[], fireshare: FireshareChoice) {
   const jobId = crypto.randomUUID();
+  let cancelled = false;
   setInFlight(recording, id, "uploading");
   const progress = progressOf(recording, id, "uploading");
-  try {
-    const meta = await uploadMeta(title, people, fireshare);
-    const result = await unwrap(commands.fireshareUpload(clip, meta, jobId, progress));
-    await unwrap(commands.recordHighlightUpload(recording, id, result.url));
-  } catch (e) {
-    console.warn(`could not upload highlight ${id} of ${recording} to Fireshare`, e);
-    if (!(e instanceof IpcError && e.kind === "cancelled")) {
-      toast.error(new Error(`Could not upload “${title}” to Fireshare: ${errorMessage(e)}`));
+  const done = (async () => {
+    try {
+      const meta = await uploadMeta(title, people, fireshare);
+      // Undo came while the options loaded, before the job existed to be cancelled.
+      if (cancelled) return;
+      const result = await unwrap(commands.fireshareUpload(clip, meta, jobId, progress));
+      await recordLink(recording, id, result.url);
+    } catch (e) {
+      console.warn(`could not upload highlight ${id} of ${recording} to Fireshare`, e);
+      if (cancelled || (e instanceof IpcError && e.kind === "cancelled")) return;
+      // The retry asks for the game remembered by then, as an upload from the row does.
+      const retry = { gameName: fireshare.gameName, people };
+      toast.error(new Error(`Could not upload “${title}” to Fireshare: ${errorMessage(e)}`), [
+        {
+          label: "Retry",
+          run: () => {
+            if (!isInFlight(recording, id)) void upload(recording, id, clip, title, people, retry);
+          },
+        },
+      ]);
+    } finally {
+      uploads.delete(uploadKey(recording, id));
+      setInFlight(recording, id, null);
+      await refresh(recording);
     }
-  } finally {
-    setInFlight(recording, id, null);
-    await refresh(recording);
+  })();
+  const cancel = () => {
+    cancelled = true;
+    void commands.cancelJob(jobId);
+  };
+  uploads.set(uploadKey(recording, id), { cancel, done });
+  return done;
+}
+
+/** Stores `url` on record `id`. A record that is gone by now is logged and dropped: the upload itself went through. */
+async function recordLink(recording: string, id: string, url: string) {
+  try {
+    await unwrap(commands.recordHighlightUpload(recording, id, url));
+  } catch (e) {
+    if (!(e instanceof IpcError && e.kind === "notFound")) throw e;
+    console.warn(`highlight ${id} of ${recording} is gone; not storing its Fireshare link ${url}`, e);
   }
+}
+
+/**
+ * Uploads kept highlight `r` of the open recording from its row: with its title and people and
+ * the Fireshare game remembered for `gameName`, with no picker. Does nothing when Fireshare isn't
+ * connected, `r` has no clip or is already saving or uploading.
+ */
+export function uploadKept(r: HighlightRecord, gameName: string) {
+  const { id: recording } = useHighlights.getState();
+  if (!recording || r.status !== "kept" || !r.clip || isInFlight(recording, r.id)) return;
+  if (!isConfigured(useFireshare.getState().config)) return;
+  const people = r.people ?? [];
+  void upload(recording, r.id, r.clip, r.title, people, { gameName, people });
 }
 
 /**
@@ -343,13 +410,34 @@ async function uploadMeta(title: string, people: string[], fireshare: FireshareC
   return { title, gameId, tagIds, folder };
 }
 
-/** Un-approves kept highlight `r`: it is ignored again and its clip is deleted. */
+/** Un-approves kept highlight `r`: it is ignored again and its clip is deleted; a video on Fireshare stays there. */
 export async function unapprove(r: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
-  if (await decide(recording, commands.unapproveHighlight(recording, r.id))) {
-    toast.info(`Un-approved “${r.title}”; its clip is deleted`);
-  }
+  const ignored = await decide(recording, commands.unapproveHighlight(recording, r.id));
+  if (!ignored) return;
+  toast.info(
+    ignored.fireshareUrl
+      ? `Un-approved “${r.title}”; its clip is deleted, but the video is still on Fireshare`
+      : `Un-approved “${r.title}”; its clip is deleted`,
+  );
+}
+
+/** What a row shows of Fireshare; `null`: nothing (Fireshare not connected, or a record never uploaded). */
+export type FireshareRowState =
+  | { kind: "open"; url: string }
+  | { kind: "notOnFireshare" }
+  | { kind: "stillOnFireshare"; url: string };
+
+/**
+ * A row's Fireshare state, from the record alone: kept with a link is on Fireshare; kept without
+ * one is not (also an upload cut off by closing the app); pending or ignored with a link is still
+ * on Fireshare after an Undo or un-approve.
+ */
+export function fireshareRowState(r: HighlightRecord, connected: boolean): FireshareRowState | null {
+  if (!connected) return null;
+  if (r.status === "kept") return r.fireshareUrl ? { kind: "open", url: r.fireshareUrl } : { kind: "notOnFireshare" };
+  return r.fireshareUrl ? { kind: "stillOnFireshare", url: r.fireshareUrl } : null;
 }
 
 /** True while `r` is the suggestion the dev selected. */
