@@ -372,8 +372,17 @@ pub async fn analyze_laughter(
     });
     let t = std::time::Instant::now();
     let seg = media::segment_s(&detail);
-    let curve =
-        laughter::analyze(&paths, &detail.summary.dir, &detail.chunks, seg, model, laughter::default_threads(), on_progress, &job.token).await?;
+    let curve = laughter::analyze(
+        &paths,
+        &detail.summary.dir,
+        &detail.chunks,
+        seg,
+        model,
+        laughter::default_threads(),
+        on_progress,
+        &job.token,
+    )
+    .await?;
     let duration_s = media::duration_s(&detail);
     log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
     let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
@@ -1292,7 +1301,8 @@ pub async fn get_cache_sizes() -> AppResult<CacheSizes> {
     let root = app_dirs::cache_root()?;
     blocking(move || {
         Ok(CacheSizes {
-            waveform: dir_size(&root.join(app_dirs::WAVEFORM_CACHE_DIR)) + dir_size(&root.join(app_dirs::LAUGHTER_CACHE_DIR)),
+            waveform: dir_size(&root.join(app_dirs::WAVEFORM_CACHE_DIR))
+                + dir_size(&root.join(app_dirs::LAUGHTER_CACHE_DIR)),
             preview: dir_size(&root.join("preview")),
             export: dir_size(&root.join("export")),
             thumbs: dir_size(&root.join("thumbs")),

@@ -276,6 +276,7 @@ pub fn curve(scores: &[f32]) -> Vec<f32> {
 }
 
 /// Decodes the session at 32 kHz and returns its laughter curve. `cancel` stops it.
+#[allow(clippy::too_many_arguments)]
 pub async fn analyze(
     paths: &FfmpegPaths,
     dir: &Path,
@@ -649,7 +650,8 @@ mod tests {
             });
             let t = std::time::Instant::now();
             let progress: ProgressFn = Arc::new(|_| {});
-            let scores = score_windows(rx, total, &model, default_threads(), &progress, &CancellationToken::new()).unwrap();
+            let scores =
+                score_windows(rx, total, &model, default_threads(), &progress, &CancellationToken::new()).unwrap();
             let runtime = t.elapsed().as_secs_f64();
             reader.join().unwrap();
             let c = curve(&scores);
