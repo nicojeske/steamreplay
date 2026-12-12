@@ -505,6 +505,10 @@ impl Fields {
         Ok(())
     }
 
+    fn remove(&mut self, key: &str) {
+        self.0.retain(|(k, _)| k != key);
+    }
+
     fn render(&self) -> AppResult<Box<RawValue>> {
         let mut out = String::from("{");
         for (i, (key, value)) in self.0.iter().enumerate() {
@@ -520,33 +524,138 @@ impl Fields {
     }
 }
 
-/// Moves record `id` of `recording` from one of the statuses in `from` to `to` and returns it
-/// as written. Read-modify-write: the file is read just before writing, so records a gather run
-/// added meanwhile survive; every other record, the runs and unknown fields stay as their exact
-/// text. A missing record is [`AppError::NotFound`]; a record whose status doesn't allow the
-/// decision (also when it changed on disk since the caller read it) is [`AppError::Conflict`].
-/// Either way, and for a broken or newer file, nothing is written.
-fn decide(data_dir: &Path, recording: &str, id: &str, verb: &str, from: &[Status], to: Status) -> AppResult<Record> {
+/// A range and title a person saves on a record: the selection and title confirmed on approve,
+/// or the ones a record had before, put back by Undo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TitledRange {
+    /// Seconds from the recording's start.
+    #[specta(type = specta_typescript::Number)]
+    pub start_s: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub end_s: f64,
+    pub title: String,
+}
+
+/// What [`approve`] asks its exporter for: the clip of `start_s..end_s` written to `out`.
+#[derive(Debug)]
+pub struct ClipRequest<'a> {
+    /// The clip file. Its folder exists; a file already there is to be replaced.
+    pub out: &'a Path,
+    pub start_s: f64,
+    pub end_s: f64,
+    /// The highlight's title, for the clip's metadata.
+    pub title: &'a str,
+}
+
+/// Where the clip of record `id` of `recording` is written: the `clips` folder next to the
+/// highlights files, named after both, so approving again replaces it.
+pub fn clip_path(data_dir: &Path, recording: &str, id: &str) -> PathBuf {
+    data_dir.join("highlights").join("clips").join(format!("{}.{}.mp4", file_stem(recording), file_stem(id)))
+}
+
+/// What a decision does to the record's `clip`.
+enum ClipChange {
+    Keep,
+    Set(String),
+    /// Removes the field and, once the file is written, the clip file it named.
+    Delete,
+}
+
+/// The fields a decision writes besides `status`.
+struct Change<'a> {
+    saved: Option<&'a TitledRange>,
+    clip: ClipChange,
+}
+
+const STATUS_ONLY: Change<'static> = Change { saved: None, clip: ClipChange::Keep };
+
+/// The record `id` of `recording` as the file has it now, with the file as read.
+struct Found {
+    path: PathBuf,
+    stored: Stored,
+    index: usize,
+    record: Record,
+}
+
+/// A missing file or record is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
+fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<Found> {
     let path = path(data_dir, recording);
     let not_found = || AppError::NotFound(format!("highlight {id} of {recording} is not on record (any more)"));
     let data = read(&path)?.ok_or_else(not_found)?;
-    let file = parse(&path, &data)?;
-    let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    let mut file = parse(&path, &data)?;
+    let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
     // `file.records` and `stored.records` are the same array, read twice.
     let index = file.records.iter().position(|r| r.id == id).ok_or_else(not_found)?;
-    let record = &file.records[index];
-    if !from.contains(&record.status) {
-        return Err(AppError::Conflict(format!(
-            "highlight {id} is {}; only a {} one can be {verb}",
-            status_name(record.status),
-            from.iter().map(|&s| status_name(s)).collect::<Vec<_>>().join(" or ")
-        )));
+    Ok(Found { path, stored, index, record: file.records.swap_remove(index) })
+}
+
+/// [`AppError::Conflict`] unless `record`'s status is one of `from`.
+fn allow(record: &Record, verb: &str, from: &[Status]) -> AppResult<()> {
+    if from.contains(&record.status) {
+        return Ok(());
     }
+    Err(AppError::Conflict(format!(
+        "highlight {} is {}; only {} ones can be {verb}",
+        record.id,
+        status_name(record.status),
+        from.iter().map(|&s| status_name(s)).collect::<Vec<_>>().join(" or ")
+    )))
+}
+
+/// Moves record `id` of `recording` to status `to` with `change`, if `check` allows it for the
+/// record as it is on disk now, and returns it as written. Read-modify-write: the file is read
+/// just before writing, so records a gather run added meanwhile survive; every other record, the
+/// runs and unknown fields (also the record's own) stay as their exact text. A missing record is
+/// [`AppError::NotFound`]; a status `check` refuses (also when it changed on disk since the caller
+/// read it) is [`AppError::Conflict`]. Either way, and for a broken or newer file, nothing is written.
+fn decide(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    check: impl FnOnce(&Record) -> AppResult<()>,
+    to: Status,
+    change: &Change,
+) -> AppResult<Record> {
+    let Found { path, mut stored, index, record } = find(data_dir, recording, id)?;
+    check(&record)?;
     let mut fields: Fields = serde_json::from_str(stored.records[index].get()).map_err(|e| parse_error(&path, e))?;
+    let mut after = Record { status: to, ..record.clone() };
     fields.set("status", &to)?;
+    if let Some(saved) = change.saved {
+        fields.set("startS", &saved.start_s)?;
+        fields.set("endS", &saved.end_s)?;
+        fields.set("title", &saved.title)?;
+        (after.start_s, after.end_s, after.title) = (saved.start_s, saved.end_s, saved.title.clone());
+    }
+    match &change.clip {
+        ClipChange::Keep => {}
+        ClipChange::Set(clip) => {
+            fields.set("clip", clip)?;
+            after.clip = Some(clip.clone());
+        }
+        ClipChange::Delete => {
+            fields.remove("clip");
+            after.clip = None;
+        }
+    }
     stored.records[index] = fields.render()?;
     write_atomic(&path, &stored.render())?;
-    Ok(Record { status: to, ..record.clone() })
+    // Only once the record no longer names it, so a failed write never leaves a kept highlight without footage.
+    if let (ClipChange::Delete, Some(clip)) = (&change.clip, &record.clip) {
+        delete_clip(data_dir, clip);
+    }
+    Ok(after)
+}
+
+/// Deletes a clip a record named; a relative path is taken from the highlights folder. A clip
+/// that is already gone is fine; one that can't be deleted stays behind as a stray file.
+fn delete_clip(data_dir: &Path, clip: &str) {
+    let path = data_dir.join("highlights").join(clip);
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => log::warn!("could not delete {}: {e}", path.display()),
+        _ => {}
+    }
 }
 
 fn status_name(status: Status) -> &'static str {
@@ -557,17 +666,67 @@ fn status_name(status: Status) -> &'static str {
     }
 }
 
+/// Approves record `id`, a suggestion or an ignored one, into a kept highlight with `saved` as
+/// its range and title. `export` writes the clip (see [`ClipRequest`]); only when it succeeds does
+/// the record become `kept`, with `clip` naming the file. Kind, rank, reason, quote, model and
+/// creation time stay as they are. `expected` is the status the caller read: a record whose
+/// status differs now is a [`AppError::Conflict`], checked before exporting and again before
+/// writing. On any error, the exporter's included, the file is unchanged and no clip is left behind.
+pub fn approve(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    expected: Status,
+    saved: &TitledRange,
+    export: impl FnOnce(&ClipRequest) -> AppResult<()>,
+) -> AppResult<Record> {
+    let check = |record: &Record| {
+        allow(record, "approved", &[Status::Suggested, Status::Ignored])?;
+        if record.status != expected {
+            return Err(AppError::Conflict(format!(
+                "highlight {id} is {} now, not {} as it was read",
+                status_name(record.status),
+                status_name(expected)
+            )));
+        }
+        Ok(())
+    };
+    check(&find(data_dir, recording, id)?.record)?;
+    let out = clip_path(data_dir, recording, id);
+    let dir = out.parent().expect("a clip path has a folder");
+    std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
+    let decided = export(&ClipRequest { out: &out, start_s: saved.start_s, end_s: saved.end_s, title: &saved.title })
+        .and_then(|()| {
+            let clip = ClipChange::Set(out.to_string_lossy().into_owned());
+            decide(data_dir, recording, id, check, Status::Kept, &Change { saved: Some(saved), clip })
+        });
+    if decided.is_err() {
+        let _ = std::fs::remove_file(&out);
+    }
+    decided
+}
+
 /// Ignores suggestion `id`: it stays on record with Claude's range and title, so a gather run
 /// doesn't suggest it again. Only a suggested record can be ignored (a kept one is un-approved).
 /// See [`decide`] for errors.
 pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<Record> {
-    decide(data_dir, recording, id, "ignored", &[Status::Suggested], Status::Ignored)
+    let check = |r: &Record| allow(r, "ignored", &[Status::Suggested]);
+    decide(data_dir, recording, id, check, Status::Ignored, &STATUS_ONLY)
 }
 
-/// Puts ignored record `id` back among the suggestions (Undo of an ignore). A kept one is
-/// un-approved first. See [`decide`] for errors.
-pub fn restore(data_dir: &Path, recording: &str, id: &str) -> AppResult<Record> {
-    decide(data_dir, recording, id, "restored", &[Status::Ignored], Status::Suggested)
+/// Un-approves kept highlight `id`: it becomes ignored with the range and title the person saved,
+/// and its clip is deleted. See [`decide`] for errors.
+pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<Record> {
+    let check = |r: &Record| allow(r, "un-approved", &[Status::Kept]);
+    decide(data_dir, recording, id, check, Status::Ignored, &Change { saved: None, clip: ClipChange::Delete })
+}
+
+/// Puts record `id` back among the suggestions: Undo of an ignore, or of an approve, which also
+/// deletes the clip. `put_back` is the range and title the record had before the decision; `None`
+/// keeps the ones it has. See [`decide`] for errors.
+pub fn restore(data_dir: &Path, recording: &str, id: &str, put_back: Option<&TitledRange>) -> AppResult<Record> {
+    let check = |r: &Record| allow(r, "restored", &[Status::Ignored, Status::Kept]);
+    decide(data_dir, recording, id, check, Status::Suggested, &Change { saved: put_back, clip: ClipChange::Delete })
 }
 
 /// The overlap rule: the ranges' intersection is more than half of the shorter range.

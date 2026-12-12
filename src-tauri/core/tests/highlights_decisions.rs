@@ -1,7 +1,7 @@
 //! A person's decisions on a recording's records, through `highlights::ignore` and `restore`.
 
-use steamreplay_core::error::AppError;
-use steamreplay_core::highlights::{self, Record, Status, Suggestion};
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::highlights::{self, ClipRequest, Record, Status, Suggestion, TitledRange};
 
 const ID: &str = "clip_1";
 const AT: &str = "2026-10-16T10:00:00+02:00";
@@ -48,10 +48,137 @@ fn restoring_an_ignored_suggestion_returns_the_file_to_what_it_was() {
     let before = on_disk(dir.path());
 
     highlights::ignore(dir.path(), ID, &added[1].id).unwrap();
-    let restored = highlights::restore(dir.path(), ID, &added[1].id).unwrap();
+    let restored = highlights::restore(dir.path(), ID, &added[1].id, None).unwrap();
 
     assert_eq!(restored, added[1]);
     assert_eq!(restored.status, Status::Suggested);
+    assert_eq!(on_disk(dir.path()), before);
+}
+
+fn titled(start_s: f64, end_s: f64, title: &str) -> TitledRange {
+    TitledRange { start_s, end_s, title: title.to_owned() }
+}
+
+/// Writes a small clip that names its range, as the app's export would write the real one.
+fn exporter(req: &ClipRequest) -> AppResult<()> {
+    std::fs::write(req.out, format!("{}..{} {}", req.start_s, req.end_s, req.title)).unwrap();
+    Ok(())
+}
+
+fn failing_exporter(_: &ClipRequest) -> AppResult<()> {
+    Err(AppError::NotFound("part of the selection was removed by Steam".into()))
+}
+
+fn clip_text(record: &Record) -> String {
+    std::fs::read_to_string(record.clip.as_deref().expect("a clip")).unwrap()
+}
+
+#[test]
+fn approving_a_suggestion_keeps_it_with_the_saved_range_title_and_its_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0, 300.0]);
+    let before = added[0].clone();
+
+    let kept = highlights::approve(
+        dir.path(),
+        ID,
+        &before.id,
+        Status::Suggested,
+        &titled(98.5, 125.0, "Mein Titel"),
+        exporter,
+    )
+    .unwrap();
+
+    let clip = kept.clip.clone().expect("a kept highlight has a clip");
+    assert_eq!(
+        kept,
+        Record {
+            status: Status::Kept,
+            start_s: 98.5,
+            end_s: 125.0,
+            title: "Mein Titel".into(),
+            clip: Some(clip.clone()),
+            ..before.clone()
+        }
+    );
+    assert_eq!(listed(dir.path(), &before.id), kept);
+    assert_eq!(clip_text(&kept), "98.5..125 Mein Titel");
+    // The clip lives in the app-owned highlights folder, named after the recording and the record.
+    let clip = std::path::Path::new(&clip);
+    assert_eq!(clip.parent().unwrap(), dir.path().join("highlights").join("clips"));
+    assert!(clip.file_name().unwrap().to_str().unwrap().contains(&before.id));
+    assert_eq!(listed(dir.path(), &added[1].id), added[1]);
+}
+
+#[test]
+fn a_failing_export_leaves_the_file_byte_identical_and_no_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let before = on_disk(dir.path());
+
+    let err = highlights::approve(dir.path(), ID, &added[0].id, Status::Suggested, &titled(90.0, 130.0, "T"), |req| {
+        // A failed export may leave a partial file behind.
+        std::fs::write(req.out, "half").unwrap();
+        failing_exporter(req)
+    })
+    .err()
+    .unwrap();
+
+    assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
+    assert_eq!(on_disk(dir.path()), before);
+    assert!(!highlights::clip_path(dir.path(), ID, &added[0].id).exists());
+}
+
+#[test]
+fn un_approving_deletes_the_clip_and_keeps_the_saved_range_and_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let saved = titled(95.0, 128.0, "Gespeichert");
+    let kept = highlights::approve(dir.path(), ID, &added[0].id, Status::Suggested, &saved, exporter).unwrap();
+    let clip = kept.clip.clone().unwrap();
+
+    let ignored = highlights::unapprove(dir.path(), ID, &added[0].id).unwrap();
+
+    assert_eq!(ignored, Record { status: Status::Ignored, clip: None, ..kept });
+    assert_eq!((ignored.start_s, ignored.end_s, ignored.title.as_str()), (95.0, 128.0, "Gespeichert"));
+    assert_eq!(listed(dir.path(), &added[0].id), ignored);
+    assert!(!std::path::Path::new(&clip).exists());
+    assert!(!on_disk(dir.path()).contains("\"clip\""));
+}
+
+#[test]
+fn approving_again_with_a_new_range_replaces_the_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let id = &added[0].id;
+    let first =
+        highlights::approve(dir.path(), ID, id, Status::Suggested, &titled(95.0, 128.0, "Eins"), exporter).unwrap();
+    highlights::unapprove(dir.path(), ID, id).unwrap();
+
+    let again =
+        highlights::approve(dir.path(), ID, id, Status::Ignored, &titled(90.0, 140.0, "Zwei"), exporter).unwrap();
+
+    assert_eq!(again.clip, first.clip);
+    assert_eq!(clip_text(&again), "90..140 Zwei");
+    assert_eq!((again.status, again.start_s, again.end_s, again.title.as_str()), (Status::Kept, 90.0, 140.0, "Zwei"));
+    let clips = std::fs::read_dir(dir.path().join("highlights").join("clips")).unwrap().count();
+    assert_eq!(clips, 1);
+}
+
+#[test]
+fn restoring_a_kept_highlight_deletes_its_clip_and_puts_back_the_range_and_title_passed() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0, 300.0]);
+    let before = on_disk(dir.path());
+    let r = &added[0];
+    let kept =
+        highlights::approve(dir.path(), ID, &r.id, Status::Suggested, &titled(95.0, 128.0, "Neu"), exporter).unwrap();
+
+    let earlier = titled(r.start_s, r.end_s, &r.title);
+    let restored = highlights::restore(dir.path(), ID, &r.id, Some(&earlier)).unwrap();
+
+    assert_eq!(&restored, r);
+    assert!(!std::path::Path::new(&kept.clip.unwrap()).exists());
     assert_eq!(on_disk(dir.path()), before);
 }
 
@@ -69,6 +196,11 @@ fn record(id: &str, status: &str) -> serde_json::Value {
     })
 }
 
+/// An exporter for decisions that must fail before anything is exported.
+fn no_export(req: &ClipRequest) -> AppResult<()> {
+    panic!("exported {} although the decision is refused", req.out.display())
+}
+
 #[test]
 fn a_decision_the_status_does_not_allow_is_a_conflict_and_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -79,18 +211,47 @@ fn a_decision_the_status_does_not_allow_is_a_conflict_and_changes_nothing() {
     });
     let content = serde_json::to_string_pretty(&file).unwrap();
     write_file(dir.path(), &content);
+    let clip = dir.path().join("highlights").join("clips").join("h3.mp4");
+    std::fs::create_dir_all(clip.parent().unwrap()).unwrap();
+    std::fs::write(&clip, "kept clip").unwrap();
+    let range = titled(1.0, 2.0, "T");
+    let approve = |id: &str, expected: Status| highlights::approve(dir.path(), ID, id, expected, &range, no_export);
 
     let refused = [
-        ("restore h1", highlights::restore(dir.path(), ID, "h1")),
+        ("restore h1", highlights::restore(dir.path(), ID, "h1", None)),
         ("ignore h2", highlights::ignore(dir.path(), ID, "h2")),
         ("ignore h3", highlights::ignore(dir.path(), ID, "h3")),
-        ("restore h3", highlights::restore(dir.path(), ID, "h3")),
+        ("unapprove h1", highlights::unapprove(dir.path(), ID, "h1")),
+        ("unapprove h2", highlights::unapprove(dir.path(), ID, "h2")),
+        ("approve h3", approve("h3", Status::Kept)),
+        // The app read a status the record no longer has.
+        ("approve h1 read as ignored", approve("h1", Status::Ignored)),
+        ("approve h2 read as suggested", approve("h2", Status::Suggested)),
+        ("approve h3 read as suggested", approve("h3", Status::Suggested)),
     ];
     for (what, result) in refused {
         let err = result.err().unwrap_or_else(|| panic!("{what} was allowed"));
         assert!(matches!(err, AppError::Conflict(_)), "{what}: {err:?}");
     }
     assert_eq!(on_disk(dir.path()), content);
+    assert_eq!(std::fs::read_to_string(&clip).unwrap(), "kept clip");
+}
+
+#[test]
+fn a_record_decided_elsewhere_while_its_clip_exports_is_a_conflict_and_leaves_no_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let id = &added[0].id;
+
+    let result = highlights::approve(dir.path(), ID, id, Status::Suggested, &titled(90.0, 130.0, "T"), |req| {
+        exporter(req)?;
+        // Another window ignores it meanwhile.
+        highlights::ignore(dir.path(), ID, id).map(drop)
+    });
+
+    assert!(matches!(result, Err(AppError::Conflict(_))), "{result:?}");
+    assert_eq!(listed(dir.path(), id), Record { status: Status::Ignored, ..added[0].clone() });
+    assert!(!highlights::clip_path(dir.path(), ID, id).exists());
 }
 
 #[test]
@@ -102,7 +263,13 @@ fn a_record_that_is_gone_is_not_found_and_changes_nothing() {
 
     let added = gathered(dir.path(), &[100.0]);
     let content = on_disk(dir.path());
-    for result in [highlights::ignore(dir.path(), ID, "h99"), highlights::restore(dir.path(), ID, "h99")] {
+    let range = titled(1.0, 2.0, "T");
+    for result in [
+        highlights::ignore(dir.path(), ID, "h99"),
+        highlights::restore(dir.path(), ID, "h99", Some(&range)),
+        highlights::unapprove(dir.path(), ID, "h99"),
+        highlights::approve(dir.path(), ID, "h99", Status::Suggested, &range, no_export),
+    ] {
         assert!(matches!(result, Err(AppError::NotFound(_))), "{result:?}");
     }
     assert_eq!(on_disk(dir.path()), content);
@@ -110,7 +277,7 @@ fn a_record_that_is_gone_is_not_found_and_changes_nothing() {
 }
 
 #[test]
-fn a_decision_keeps_other_records_runs_and_unknown_fields_as_they_were() {
+fn decisions_keep_other_records_runs_and_unknown_fields_as_they_were() {
     let dir = tempfile::tempdir().unwrap();
     let mut target = record("h2", "suggested");
     target["laterField"] = serde_json::json!({"from": "a newer build"});
@@ -121,18 +288,41 @@ fn a_decision_keeps_other_records_runs_and_unknown_fields_as_they_were() {
         "notes": "hand-written"
     });
     write_file(dir.path(), &serde_json::to_string(&file).unwrap());
-    // A gather run adds a record after the app read the file and before the decision.
+    // A gather run adds a record after the app read the file and before the decisions.
     let listed_before = highlights::list(dir.path(), ID).unwrap();
     let added = gathered(dir.path(), &[2000.0]);
+    let on_disk_json = || serde_json::from_str::<serde_json::Value>(&on_disk(dir.path())).unwrap();
+    let mut expected = file.clone();
+    expected["records"].as_array_mut().unwrap().push(serde_json::to_value(&added[0]).unwrap());
+    expected["runs"].as_array_mut().unwrap().push(on_disk_json()["runs"][1].clone());
+    let with_h2 = |changes: serde_json::Value| {
+        let mut e = expected.clone();
+        let h2 = e["records"][1].as_object_mut().unwrap();
+        for (k, v) in changes.as_object().unwrap() {
+            if v.is_null() {
+                h2.remove(k);
+            } else {
+                h2.insert(k.clone(), v.clone());
+            }
+        }
+        e
+    };
 
     highlights::ignore(dir.path(), ID, "h2").unwrap();
+    assert_eq!(on_disk_json(), with_h2(serde_json::json!({"status": "ignored"})));
 
-    let after: serde_json::Value = serde_json::from_str(&on_disk(dir.path())).unwrap();
-    let mut expected = file.clone();
-    expected["records"][1]["status"] = serde_json::json!("ignored");
-    expected["records"].as_array_mut().unwrap().push(serde_json::to_value(&added[0]).unwrap());
-    expected["runs"].as_array_mut().unwrap().push(after["runs"][1].clone());
-    assert_eq!(after, expected);
+    let kept =
+        highlights::approve(dir.path(), ID, "h2", Status::Ignored, &titled(99.0, 125.5, "Neu"), exporter).unwrap();
+    let approved =
+        serde_json::json!({"status": "kept", "startS": 99.0, "endS": 125.5, "title": "Neu", "clip": kept.clip});
+    assert_eq!(on_disk_json(), with_h2(approved));
+
+    highlights::unapprove(dir.path(), ID, "h2").unwrap();
+    let unapproved = serde_json::json!({"status": "ignored", "startS": 99.0, "endS": 125.5, "title": "Neu"});
+    assert_eq!(on_disk_json(), with_h2(unapproved));
+
+    highlights::restore(dir.path(), ID, "h2", Some(&titled(100.5, 120.0, "Titel"))).unwrap();
+    assert_eq!(on_disk_json(), expected);
     // Deciding never closes or opens a run: the gathered state is as before.
     assert_eq!(highlights::list(dir.path(), ID).unwrap().gathered, listed_before.gathered);
 }
@@ -140,10 +330,16 @@ fn a_decision_keeps_other_records_runs_and_unknown_fields_as_they_were() {
 #[test]
 fn a_broken_or_newer_file_is_refused_and_not_rewritten() {
     let newer = serde_json::json!({"version": 2, "records": [record("h1", "suggested")], "runs": []}).to_string();
+    let range = titled(1.0, 2.0, "T");
     for content in ["{ not json", &newer] {
         let dir = tempfile::tempdir().unwrap();
         write_file(dir.path(), content);
-        for result in [highlights::ignore(dir.path(), ID, "h1"), highlights::restore(dir.path(), ID, "h1")] {
+        for result in [
+            highlights::ignore(dir.path(), ID, "h1"),
+            highlights::restore(dir.path(), ID, "h1", None),
+            highlights::unapprove(dir.path(), ID, "h1"),
+            highlights::approve(dir.path(), ID, "h1", Status::Suggested, &range, no_export),
+        ] {
             assert!(matches!(result, Err(AppError::Parse(_))), "{result:?}");
         }
         assert_eq!(on_disk(dir.path()), content);

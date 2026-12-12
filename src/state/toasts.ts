@@ -19,9 +19,9 @@ function push(kind: ToastKind, text: string, actions?: ToastAction[]) {
 }
 
 export const toast = {
-  error: (e: unknown) => {
+  error: (e: unknown, actions?: ToastAction[]) => {
     console.warn(e);
-    push("error", errorMessage(e));
+    push("error", errorMessage(e), actions);
   },
   success: (text: string, actions?: ToastAction[]) => push("success", text, actions),
   info: (text: string) => push("info", text),

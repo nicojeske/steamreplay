@@ -96,6 +96,37 @@ fn list_shows_a_suggestion_the_app_ignored_with_everything_claude_proposed() {
 }
 
 #[test]
+fn list_shows_a_suggestion_the_app_approved_with_its_clip_path() {
+    let t = TestEnv::with_recordings();
+    let batch =
+        json!([{"startS": 10.0, "endS": 40.5, "kind": "funny", "title": "Titel", "reason": "Grund", "rank": 5}]);
+    let suggested = t
+        .run_with_stdin(&["highlights", "suggest", "--recording", MAIN_ID, "--model", "opus"], &batch.to_string())
+        .ok();
+    let id = suggested["added"][0]["id"].as_str().unwrap();
+
+    // The app approves through the core; its exporter writes the clip.
+    let saved = steamreplay_core::highlights::TitledRange { start_s: 8.0, end_s: 42.0, title: "Mein Titel".into() };
+    let expected_status = steamreplay_core::highlights::Status::Suggested;
+    steamreplay_core::highlights::approve(&t.env.data_dir, MAIN_ID, id, expected_status, &saved, |req| {
+        std::fs::write(req.out, "clip").unwrap();
+        Ok(())
+    })
+    .unwrap();
+
+    let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    let clip = steamreplay_core::highlights::clip_path(&t.env.data_dir, MAIN_ID, id);
+    let mut expected = suggested["added"][0].clone();
+    expected["status"] = json!("kept");
+    expected["startS"] = json!(8.0);
+    expected["endS"] = json!(42.0);
+    expected["title"] = json!("Mein Titel");
+    expected["clip"] = json!(clip.to_str().unwrap());
+    assert_eq!(out["records"], json!([expected]));
+    assert!(clip.exists());
+}
+
+#[test]
 fn list_without_recording_is_a_usage_error() {
     let t = TestEnv::with_recordings();
     assert_eq!(t.run(&["highlights", "list"]).err(2)["kind"], "usage");

@@ -494,12 +494,82 @@ pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult
     blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
 }
 
-/// Puts ignored record `highlight` of `recording` back among the suggestions (Undo of an ignore).
+/// Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
+/// approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
 #[tauri::command]
 #[specta::specta]
-pub async fn restore_highlight(recording: String, highlight: String) -> AppResult<highlights::Record> {
+pub async fn restore_highlight(
+    recording: String,
+    highlight: String,
+    put_back: Option<highlights::TitledRange>,
+) -> AppResult<highlights::Record> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::restore(&dir, &recording, &highlight)).await
+    blocking(move || highlights::restore(&dir, &recording, &highlight, put_back.as_ref())).await
+}
+
+/// Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
+/// highlight with `saved` as its range and title. Its clip is a Fast export (stream copy snapped to
+/// chunk boundaries) into the app's highlights folder, run as job `job_id` for `cancel_job`; the
+/// record is kept only once the clip is written. A failed or cancelled export changes nothing.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+#[specta::specta]
+pub async fn approve_highlight(
+    app: AppHandle,
+    state: State<'_, MediaState>,
+    recording: String,
+    highlight: String,
+    expected: highlights::Status,
+    saved: highlights::TitledRange,
+    job_id: String,
+    progress: Channel<Progress>,
+) -> AppResult<highlights::Record> {
+    let job = state.start_job(&job_id);
+    let dir = app_dirs::data_dir()?;
+    let detail = {
+        let (app, id) = (app.clone(), recording.clone());
+        blocking(move || session(&app, &id)).await?
+    };
+    let paths = ffmpeg_paths(&app, &state).await?;
+    let job_dir = export_cache_dir()?.join(&job_id);
+    let cancel = job.token.clone();
+    let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
+        let _ = progress.send(Progress { fraction });
+    });
+    blocking(move || {
+        highlights::approve(&dir, &recording, &highlight, expected, &saved, |req| {
+            export_highlight_clip(&paths, &detail, req, &job_dir, on_progress, &cancel)
+        })
+    })
+    .await
+}
+
+/// A highlight's clip: the Fast export (stream copy, snapped to chunk boundaries) of the
+/// requested range. Runs on a blocking thread, as [`highlights::approve`] calls its exporter there.
+fn export_highlight_clip(
+    paths: &FfmpegPaths,
+    detail: &SessionDetail,
+    req: &highlights::ClipRequest,
+    job_dir: &Path,
+    progress: ffmpeg::ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<()> {
+    let snap = snap(detail, req.start_s, req.end_s)?;
+    let seg = detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s);
+    let (src, plan) = (&detail.summary.dir, export::Plan::Copy);
+    tauri::async_runtime::block_on(export::export(
+        paths, src, &snap, seg, req.title, req.out, job_dir, &plan, progress, cancel,
+    ))?;
+    log::info!("saved a highlight clip ({} chunks) to {}", snap.chunks(), req.out.display());
+    Ok(())
+}
+
+/// Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted.
+#[tauri::command]
+#[specta::specta]
+pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::Record> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
 }
 
 #[tauri::command]
