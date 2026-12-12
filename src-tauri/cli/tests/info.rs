@@ -74,3 +74,21 @@ fn info_without_settings_or_steam_finds_no_recordings_roots() {
     let info = TestEnv::new().run(&["info"]).ok();
     assert_eq!(info["recordingsRoots"], serde_json::json!([]));
 }
+
+#[test]
+fn info_reports_the_asr_and_vad_models_as_a_path_or_an_error_and_the_onnxruntime_version() {
+    let info = TestEnv::new().run(&["info"]).ok();
+    // Whether `pnpm fetch-asr-model` ran on this machine is unknown: each is a path or an {error}.
+    for key in ["asrModel", "vadModel"] {
+        let v = &info[key];
+        if let Some(path) = v.as_str() {
+            assert!(std::path::Path::new(path).exists(), "{key}: {v}");
+        } else {
+            let msg = v["error"].as_str().unwrap_or_else(|| panic!("{key}: {v}"));
+            assert!(msg.contains("pnpm fetch-asr-model"), "{key}: {msg}");
+        }
+    }
+    // The version the CLI was built with, e.g. "1.31.0"; the CLI always has the feature on.
+    let ort = info["onnxruntime"].as_str().unwrap_or_else(|| panic!("{}", info["onnxruntime"]));
+    assert!(ort.chars().next().is_some_and(|c| c.is_ascii_digit()), "{ort}");
+}

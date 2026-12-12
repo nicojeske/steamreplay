@@ -2,7 +2,9 @@
 //! The app and the CLI both build on it.
 
 pub mod app;
+pub mod asr;
 pub mod error;
 pub mod highlights;
 pub mod media;
 pub mod steam;
+pub mod transcript;

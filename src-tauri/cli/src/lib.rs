@@ -77,6 +77,30 @@ enum Command {
     Info,
     /// The recordings the app would show, newest first, with their gathered state.
     Recordings(commands::RecordingsArgs),
+    /// Warms a recording up: caches its waveform, laughter curve and transcript, skipping what is cached.
+    Analyze {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// Worker threads for the laughter model and the transcription (default: cores minus 2, at most 8).
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+    /// A recording's transcript (words with times), made and cached when missing; optionally only the part overlapping a range.
+    Transcript {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// Range start in seconds from the recording's start (default: 0).
+        #[arg(long, allow_negative_numbers = true)]
+        from: Option<f64>,
+        /// Range end in seconds from the recording's start (default: the end).
+        #[arg(long, allow_negative_numbers = true)]
+        to: Option<f64>,
+        /// Worker threads (default: cores minus 2, at most 8).
+        #[arg(long)]
+        threads: Option<usize>,
+    },
     /// A recording's highlights.
     Highlights {
         #[command(subcommand)]
@@ -119,6 +143,10 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
     let result = match cli.command {
         Command::Info => commands::info(env).map(|r| json(&r)),
         Command::Recordings(args) => commands::recordings(env, &args).map(|r| json(&r)),
+        Command::Analyze { recording, threads } => commands::analyze(env, &recording, threads).map(|r| json(&r)),
+        Command::Transcript { recording, from, to, threads } => {
+            commands::transcript(env, &recording, from, to, threads).map(|r| json(&r))
+        }
         Command::Highlights { command: HighlightsCommand::List { recording } } => {
             commands::highlights_list(env, &recording).map(|r| json(&r))
         }

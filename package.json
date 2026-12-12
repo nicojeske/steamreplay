@@ -15,6 +15,7 @@
     "check": "pnpm check:rust && git diff --exit-code -- src/bindings.ts && pnpm lint && pnpm typecheck",
     "fetch-ffmpeg": "node scripts/fetch-ffmpeg.ts",
     "fetch-model": "node scripts/fetch-model.ts",
+    "fetch-asr-model": "node scripts/fetch-asr-model.ts",
     "bump": "node scripts/bump.ts"
   },
   "dependencies": {

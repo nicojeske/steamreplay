@@ -47,7 +47,7 @@ pub fn window_count(total: usize) -> usize {
 }
 
 /// Worker threads: leave two cores for the UI and the preview, at most 8.
-fn threads() -> usize {
+pub fn default_threads() -> usize {
     std::thread::available_parallelism().map_or(1, NonZeroUsize::get).saturating_sub(2).clamp(1, 8)
 }
 
@@ -276,12 +276,14 @@ pub fn curve(scores: &[f32]) -> Vec<f32> {
 }
 
 /// Decodes the session at 32 kHz and returns its laughter curve. `cancel` stops it.
+#[allow(clippy::too_many_arguments)]
 pub async fn analyze(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
     model: Arc<Model>,
+    threads: usize,
     on_progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<f32>> {
@@ -290,7 +292,7 @@ pub async fn analyze(
     let (tx, rx) = mpsc::channel::<Block>(16);
     let compute = {
         let job = job.clone();
-        tokio::task::spawn_blocking(move || score_windows(rx, total, &model, threads(), &on_progress, &job))
+        tokio::task::spawn_blocking(move || score_windows(rx, total, &model, threads, &on_progress, &job))
     };
     let decoded = audio::stream_placed(paths, dir, inv, segment_s, SAMPLE_RATE, Some(DECODE_FILTER), &tx, &job).await;
     if decoded.is_err() {
@@ -648,7 +650,8 @@ mod tests {
             });
             let t = std::time::Instant::now();
             let progress: ProgressFn = Arc::new(|_| {});
-            let scores = score_windows(rx, total, &model, threads(), &progress, &CancellationToken::new()).unwrap();
+            let scores =
+                score_windows(rx, total, &model, default_threads(), &progress, &CancellationToken::new()).unwrap();
             let runtime = t.elapsed().as_secs_f64();
             reader.join().unwrap();
             let c = curve(&scores);
@@ -659,7 +662,7 @@ mod tests {
                 "{stem}: {} windows in {runtime:.1} s ({:.0} s per audio hour, {} threads), q97 {thr:.4}, {} regions",
                 c.len(),
                 runtime * 3600.0 / (total as f64 / f64::from(SAMPLE_RATE)),
-                threads(),
+                default_threads(),
                 regs.len()
             );
         }
@@ -684,7 +687,7 @@ mod tests {
         let paths = crate::media::ffmpeg::locate(None).unwrap();
         let model = Arc::new(Model::load(&path).unwrap());
         let t = std::time::Instant::now();
-        let c = analyze(&paths, &dir, &inv, 3.0, model, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        let c = analyze(&paths, &dir, &inv, 3.0, model, 2, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
         let runtime = t.elapsed().as_secs_f64();
         let duration = audio::total_samples(&inv, 3.0, SAMPLE_RATE) as f64 / f64::from(SAMPLE_RATE);
         let p = crate::media::spikes::SpikeParams::default();
@@ -694,7 +697,7 @@ mod tests {
         eprintln!(
             "{stem}: {duration:.0} s in {runtime:.1} s ({:.0} s per audio hour, {} threads), q97 {:.4}, {} regions",
             runtime * 3600.0 / duration,
-            threads(),
+            default_threads(),
             quantile(&c, 0.97),
             regs.len()
         );

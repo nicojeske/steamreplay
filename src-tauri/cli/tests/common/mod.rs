@@ -77,6 +77,22 @@ impl TestEnv {
         t
     }
 
+    /// Rewrites the segment duration (microseconds, as in the MPD) of the `MAIN_ID` recording.
+    pub fn set_segment_duration(&self, id: &str, micros: &str) {
+        assert_eq!(id, MAIN_ID, "only the main recording's MPD is rewritten");
+        let mpd = self.recordings_root().join("video/bg_1445790_20261015_210120/session.mpd");
+        let text = fs::read_to_string(&mpd).unwrap();
+        fs::write(&mpd, text.replace("duration=\"3000000\"", &format!("duration=\"{micros}\""))).unwrap();
+    }
+
+    /// Makes the ASR and VAD files unfindable for this env, even on a machine that has them:
+    /// the `asrModelsDir` setting points at an empty folder, which is then the only place looked in.
+    pub fn hide_asr_models(&self) {
+        let empty = self.scratch().join("no-asr-models");
+        fs::create_dir_all(&empty).unwrap();
+        self.set_setting("asrModelsDir", Value::String(empty.to_string_lossy().into_owned()));
+    }
+
     /// Scratch folder for anything else a test needs (outside the data and cache folders).
     pub fn scratch(&self) -> &Path {
         self.dir.path()
@@ -110,6 +126,111 @@ impl TestEnv {
         let argv = std::iter::once("steamreplay-cli").chain(args.iter().copied()).map(Into::into);
         let out = run(argv, &mut stdin.as_bytes(), &self.env);
         Ran { code: out.exit_code, stdout: out.stdout, stderr: out.stderr }
+    }
+}
+
+impl TestEnv {
+    /// Writes a waveform and/or laughter cache for recording `id` through core's save functions,
+    /// the same files the app reads. Returns their paths (waveform, laughter).
+    pub fn place_caches(&self, id: &str, waveform: bool, laughter: bool) -> (PathBuf, PathBuf) {
+        use steamreplay_core::app;
+        use steamreplay_core::media::{self, audio, laughter as laugh, pyramid};
+        use steamreplay_core::steam::{locate, recordings};
+        let settings = app::Settings::read(&self.env.data_dir).unwrap();
+        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
+        let detail = recordings::get_session(&found.accounts, &Default::default(), id).unwrap();
+        let seg = media::segment_s(&detail);
+        let (first, last) = (detail.chunks.first, detail.chunks.last);
+        let w = pyramid::cache_path(&self.env.cache_root.join(app::WAVEFORM_CACHE_DIR), id, first, last);
+        let l = laugh::cache_path(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), id, first, last);
+        if waveform {
+            pyramid::save(&w, &vec![[0.0; 3]; audio::total_bins(&detail.chunks, seg)]).unwrap();
+        }
+        if laughter {
+            laugh::save(&l, &vec![0.0; media::duration_s(&detail) as usize]).unwrap();
+        }
+        (w, l)
+    }
+}
+
+impl TestEnv {
+    /// Writes a transcript cache for recording `id` through core's save function: four 4 s
+    /// segments at 0, 10, 20 and 30 s with two words each. Returns its path.
+    pub fn place_transcript(&self, id: &str) -> PathBuf {
+        use steamreplay_core::steam::{locate, recordings};
+        use steamreplay_core::transcript::{self, Segment, Transcript, Word};
+        use steamreplay_core::{app, asr, media};
+        let settings = app::Settings::read(&self.env.data_dir).unwrap();
+        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
+        let detail = recordings::get_session(&found.accounts, &Default::default(), id).unwrap();
+        let segment = |start: f64, text: &str, (a, b): (&str, &str)| Segment {
+            start_s: start,
+            end_s: start + 4.0,
+            text: text.to_owned(),
+            words: vec![Word::new(start, start + 2.0, a), Word::new(start + 2.0, start + 4.0, b)],
+        };
+        let t = Transcript {
+            model: asr::model_id(),
+            duration_s: media::duration_s(&detail),
+            speech_s: 16.0,
+            segments: vec![
+                segment(0.0, "first", ("fi", "rst")),
+                segment(10.0, "second", ("sec", "ond")),
+                segment(20.0, "third", ("thi", "rd")),
+                segment(30.0, "fourth", ("fou", "rth")),
+            ],
+        };
+        let dir = self.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
+        let path = transcript::cache_path(&dir, id, detail.chunks.first, detail.chunks.last);
+        transcript::save(&path, &t).unwrap();
+        path
+    }
+}
+
+/// Whether core's lookup finds the Parakeet and VAD files without a caller folder, as the CLI does
+/// (e.g. after `pnpm fetch-asr-model` in the source tree). Tests can't make them unfindable then.
+pub fn asr_models_findable() -> bool {
+    use steamreplay_core::asr;
+    asr::find_asr_dir(None).is_ok() && asr::find_vad_model(None).is_ok()
+}
+
+/// Asserts that a call without a usable transcript cache went on to transcribe: without the ASR
+/// files it fails as `model`; with them it fails on the fake (non-audio) chunks as `ffmpeg`.
+pub fn assert_transcription_attempted(e: &Value) {
+    let want = if asr_models_findable() { "ffmpeg" } else { "model" };
+    assert_eq!(e["kind"], want, "{e}");
+}
+
+/// The real recording of the opt-in tests, `STEAMREPLAY_SESSION_DIR=<…/gamerecordings/video/bg_…>`.
+/// `None` (with a note) when it is not set or the ASR files are missing.
+pub fn real_recording() -> Option<PathBuf> {
+    let Ok(dir) = std::env::var("STEAMREPLAY_SESSION_DIR") else {
+        eprintln!("STEAMREPLAY_SESSION_DIR not set, skipping");
+        return None;
+    };
+    if !asr_models_findable() {
+        eprintln!("ASR models missing (run `pnpm fetch-asr-model`), skipping");
+        return None;
+    }
+    Some(PathBuf::from(dir))
+}
+
+impl TestEnv {
+    /// A new env whose recordings folder override is `root` (a `gamerecordings` folder).
+    pub fn with_recordings_root(root: &Path) -> Self {
+        let t = Self::new();
+        t.set_setting("recordingsRootOverride", Value::String(root.to_string_lossy().into_owned()));
+        t
+    }
+}
+
+impl TestEnv {
+    /// The id `recordings` gives the bg folder `dir`.
+    pub fn id_of(&self, dir: &Path) -> String {
+        let suffix = format!("/bg/{}", dir.file_name().unwrap().to_string_lossy());
+        let all = self.run(&["recordings"]).ok();
+        let found = all.as_array().unwrap().iter().filter_map(|r| r["id"].as_str()).find(|id| id.ends_with(&suffix));
+        found.unwrap_or_else(|| panic!("no recording {suffix}: {all}")).to_owned()
     }
 }
 

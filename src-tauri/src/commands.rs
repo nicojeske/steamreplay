@@ -140,7 +140,7 @@ fn session(app: &AppHandle, id: &str) -> AppResult<recordings::SessionDetail> {
 }
 
 fn waveform_cache_dir() -> AppResult<PathBuf> {
-    Ok(app_dirs::cache_root()?.join("waveform"))
+    Ok(app_dirs::cache_root()?.join(app_dirs::WAVEFORM_CACHE_DIR))
 }
 
 async fn ffmpeg_paths(app: &AppHandle, state: &MediaState) -> AppResult<FfmpegPaths> {
@@ -295,7 +295,7 @@ pub async fn get_loudness(
 // --- laughter (M15) -------------------------------------------------------------------------------
 
 fn laughter_cache_dir() -> AppResult<PathBuf> {
-    Ok(app_dirs::cache_root()?.join("laughter"))
+    Ok(app_dirs::cache_root()?.join(app_dirs::LAUGHTER_CACHE_DIR))
 }
 
 /// The bundled model: `models/` in Tauri's resource folder first, then core's other places
@@ -372,8 +372,17 @@ pub async fn analyze_laughter(
     });
     let t = std::time::Instant::now();
     let seg = media::segment_s(&detail);
-    let curve =
-        laughter::analyze(&paths, &detail.summary.dir, &detail.chunks, seg, model, on_progress, &job.token).await?;
+    let curve = laughter::analyze(
+        &paths,
+        &detail.summary.dir,
+        &detail.chunks,
+        seg,
+        model,
+        laughter::default_threads(),
+        on_progress,
+        &job.token,
+    )
+    .await?;
     let duration_s = media::duration_s(&detail);
     log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
     let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
@@ -590,7 +599,7 @@ fn write_setting<T: Serialize>(app: &AppHandle, key: &str, value: Option<T>) -> 
 /// Builds the preview state at startup: cache folder and size limit from the settings.
 pub fn init_preview(app: &AppHandle) -> AppResult<PreviewState> {
     let limit = read_setting(app, PREVIEW_CACHE_KEY).unwrap_or(preview::cache::DEFAULT_LIMIT_MB);
-    Ok(PreviewState::new(PreviewCache::new(app_dirs::cache_root()?.join("preview"), limit)))
+    Ok(PreviewState::new(PreviewCache::new(app_dirs::cache_root()?.join(app_dirs::PREVIEW_CACHE_DIR), limit)))
 }
 
 /// The settings override, else the detected backend, else detects it now (a 1-chunk transcode
@@ -794,7 +803,7 @@ pub async fn clear_preview_cache(preview: State<'_, PreviewState>) -> AppResult<
 // --- export (M3, M5) --------------------------------------------------------------------------------
 
 fn export_cache_dir() -> AppResult<PathBuf> {
-    Ok(app_dirs::cache_root()?.join("export"))
+    Ok(app_dirs::cache_root()?.join(app_dirs::EXPORT_CACHE_DIR))
 }
 
 /// Removes job folders left behind by a crash.
@@ -1210,7 +1219,7 @@ pub async fn fireshare_upload(
 
 /// The thumbnail of a session for the `replay://` protocol, created on the first request.
 pub async fn thumbnail(app: &AppHandle, id: String) -> AppResult<PathBuf> {
-    let dir = app_dirs::cache_root()?.join("thumbs");
+    let dir = app_dirs::cache_root()?.join(app_dirs::THUMBS_CACHE_DIR);
     if let Some(p) = thumbs::cached(&dir, &id) {
         return Ok(p);
     }
@@ -1229,7 +1238,7 @@ pub async fn hover_frame(app: &AppHandle, id: &str, k: u32) -> AppResult<PathBuf
         .state::<PreviewState>()
         .get(id)
         .ok_or_else(|| AppError::NotFound(format!("preview of {id} is not open")))?;
-    let dir = app_dirs::cache_root()?.join("thumbs");
+    let dir = app_dirs::cache_root()?.join(app_dirs::THUMBS_CACHE_DIR);
     thumbs::frame(session.paths(), &dir, id, session.dir(), &session.inv, k).await
 }
 
@@ -1292,10 +1301,11 @@ pub async fn get_cache_sizes() -> AppResult<CacheSizes> {
     let root = app_dirs::cache_root()?;
     blocking(move || {
         Ok(CacheSizes {
-            waveform: dir_size(&root.join("waveform")) + dir_size(&root.join("laughter")),
-            preview: dir_size(&root.join("preview")),
-            export: dir_size(&root.join("export")),
-            thumbs: dir_size(&root.join("thumbs")),
+            waveform: dir_size(&root.join(app_dirs::WAVEFORM_CACHE_DIR))
+                + dir_size(&root.join(app_dirs::LAUGHTER_CACHE_DIR)),
+            preview: dir_size(&root.join(app_dirs::PREVIEW_CACHE_DIR)),
+            export: dir_size(&root.join(app_dirs::EXPORT_CACHE_DIR)),
+            thumbs: dir_size(&root.join(app_dirs::THUMBS_CACHE_DIR)),
         })
     })
     .await
@@ -1314,13 +1324,13 @@ pub async fn clear_caches(
     let running = state.running_jobs();
     let cache = preview.cache.clone();
     let skipped = blocking(move || {
-        let mut skipped = remove_contents(&root.join("waveform"), &|_| false);
-        skipped += remove_contents(&root.join("laughter"), &|_| false);
-        skipped += remove_contents(&root.join("thumbs"), &|_| false);
+        let mut skipped = remove_contents(&root.join(app_dirs::WAVEFORM_CACHE_DIR), &|_| false);
+        skipped += remove_contents(&root.join(app_dirs::LAUGHTER_CACHE_DIR), &|_| false);
+        skipped += remove_contents(&root.join(app_dirs::THUMBS_CACHE_DIR), &|_| false);
         cache.clear();
         // `tmp` holds the files of running transcodes.
         skipped += remove_contents(&cache.root, &|n| n == "tmp");
-        let export = root.join("export");
+        let export = root.join(app_dirs::EXPORT_CACHE_DIR);
         let busy = |n: &std::ffi::OsStr| n.to_str().is_some_and(|n| running.contains(n));
         if let Ok(rd) = std::fs::read_dir(&export) {
             skipped += rd.flatten().filter(|e| busy(&e.file_name())).count() as u32;
