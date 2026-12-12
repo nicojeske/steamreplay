@@ -68,6 +68,8 @@ struct Cli {
 enum Command {
     /// Where the CLI finds the data folder, cache, settings, recordings, ffmpeg and the laughter model.
     Info,
+    /// The recordings the app would show, newest first, with their gathered state.
+    Recordings(commands::RecordingsArgs),
     /// A recording's highlights.
     Highlights {
         #[command(subcommand)]
@@ -98,6 +100,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
     let _ = stdin;
     let result = match cli.command {
         Command::Info => commands::info(env).map(|r| json(&r)),
+        Command::Recordings(args) => commands::recordings(env, &args).map(|r| json(&r)),
         Command::Highlights { command: HighlightsCommand::List { recording } } => {
             commands::highlights_list(env, &recording).map(|r| json(&r))
         }
