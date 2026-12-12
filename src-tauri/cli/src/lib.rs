@@ -113,6 +113,21 @@ enum Command {
         #[arg(long)]
         threads: Option<usize>,
     },
+    /// A contact sheet (JPEG) of frames around a time of a recording, to see what the game did.
+    Frames {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// The time to look at, in seconds from the recording's start.
+        #[arg(long, allow_negative_numbers = true)]
+        at: f64,
+        /// Seconds the sheet covers, centred on `--at` (1 to 600, default 30).
+        #[arg(long, allow_negative_numbers = true)]
+        span: Option<f64>,
+        /// Frames on the sheet, three per row (1 to 12, default 6).
+        #[arg(long)]
+        tiles: Option<u32>,
+    },
     /// A recording's highlights.
     Highlights {
         #[command(subcommand)]
@@ -161,6 +176,9 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
         }
         Command::Context { recording, page, threads } => {
             commands::context(env, &recording, page, threads).map(|r| json(&r))
+        }
+        Command::Frames { recording, at, span, tiles } => {
+            commands::frames(env, &recording, at, span, tiles).map(|r| json(&r))
         }
         Command::Highlights { command: HighlightsCommand::List { recording } } => {
             commands::highlights_list(env, &recording).map(|r| json(&r))

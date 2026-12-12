@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod chunks;
 pub mod ffmpeg;
+pub mod frames;
 pub mod laughter;
 pub mod pyramid;
 pub mod spikes;

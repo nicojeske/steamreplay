@@ -3,6 +3,7 @@
 
 mod analyze;
 mod context;
+mod frames;
 mod highlights;
 mod info;
 mod recordings;
@@ -20,6 +21,7 @@ use crate::{CliError, CliResult, Env};
 
 pub use analyze::analyze;
 pub use context::context;
+pub use frames::frames;
 pub use highlights::{list as highlights_list, suggest as highlights_suggest};
 pub use info::info;
 pub use recordings::{RecordingsArgs, recordings};
