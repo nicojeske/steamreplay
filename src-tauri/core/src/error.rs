@@ -24,6 +24,7 @@ pub enum AppError {
     Cancelled,
 }
 
+// Exported to the frontend: a new variant changes the app's `src/bindings.ts`.
 #[derive(Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum AppErrorKind {

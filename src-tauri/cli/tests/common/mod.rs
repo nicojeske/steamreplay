@@ -1,6 +1,10 @@
 //! Test setup for driving the CLI through `run`: temp data and cache folders, no Steam roots,
 //! a fixed "now", and optionally a fake recordings tree that `settings.json` points at.
 //! Each test file includes this with `mod common;`.
+//!
+//! CLI tests assert only on the exit code, the stdout and stderr JSON and the files on disk, so
+//! the store and the commands can be reshaped without rewriting them. Highlights files a test
+//! needs up front are written by hand into `<data dir>/highlights/`.
 #![allow(dead_code)]
 
 use std::fs;

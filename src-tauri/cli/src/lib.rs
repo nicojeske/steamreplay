@@ -7,6 +7,12 @@
 //! - an argument mistake is the same shape with kind `usage` and exit code 2.
 //!
 //! [`run`] is the whole program; `main` only wires the real process into it.
+//!
+//! Adding a command: a variant on [`Command`] (or a subcommand enum) with its flags, a module
+//! under `commands/` that returns `Result<impl Serialize, CliError>`, and one match arm in
+//! [`run`]. Its tests go in `tests/<command>.rs` through `run` only (see `tests/common/mod.rs`).
+//! A new error kind for bad input belongs in [`CliError`]: a new core `AppErrorKind` variant
+//! changes the app's `bindings.ts`.
 
 mod commands;
 

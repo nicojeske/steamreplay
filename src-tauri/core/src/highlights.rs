@@ -3,7 +3,8 @@
 //!
 //! Unlike labels, a broken file is never treated as empty: a file that fails to parse or has a
 //! newer `version` than [`VERSION`] is an [`AppError::Parse`], so nothing is overwritten by accident.
-//! Writers (read-modify-write with a `.tmp` file and a rename) build on [`load`] and [`path`].
+//! Writes are read-modify-write with a `.tmp` file and a rename, through `Stored`, which keeps
+//! existing records, runs and unknown fields as their exact text.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
