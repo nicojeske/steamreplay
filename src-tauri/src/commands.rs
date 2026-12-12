@@ -20,6 +20,7 @@ use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMod
 use crate::media::{MediaState, thumbs};
 use steamreplay_core::app as app_dirs;
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::highlights;
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use steamreplay_core::media::laughter::{self, LaughState};
 use steamreplay_core::media::pyramid::Samples;
@@ -473,6 +474,15 @@ pub async fn set_spike_defaults(app: AppHandle, params: Option<SpikeParams>) -> 
 #[specta::specta]
 pub async fn clear_spike_presets(app: AppHandle) -> AppResult<()> {
     write_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY, None)
+}
+
+/// The highlights of a recording (records in time order, counts, gathered or not). A file that
+/// can't be read is an error, never an empty list.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_highlights(id: String) -> AppResult<highlights::Listing> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::list(&dir, &id)).await
 }
 
 #[tauri::command]

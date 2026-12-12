@@ -158,6 +158,11 @@ export const commands = {
 } | null) => typedError<null, AppError>(__TAURI_INVOKE("set_spike_defaults", { params })),
 	/**  Removes every game's preset. */
 	clearSpikePresets: () => typedError<null, AppError>(__TAURI_INVOKE("clear_spike_presets")),
+	/**
+	 *  The highlights of a recording (records in time order, counts, gathered or not). A file that
+	 *  can't be read is an error, never an empty list.
+	 */
+	getHighlights: (id: string) => typedError<Listing_Serialize, AppError>(__TAURI_INVOKE("get_highlights", { id })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
@@ -356,9 +361,32 @@ export type Gap = {
 	endS: number,
 };
 
+export type Kind = "funny" | "hype" | "fail" | "story" | "other";
+
 export type LevelInfo = {
 	bins: number,
 	binMs: number,
+};
+
+/**  What the app shows of a recording's highlights. */
+export type Listing = Listing_Serialize | Listing_Deserialize;
+
+/**  What the app shows of a recording's highlights. */
+export type Listing_Deserialize = {
+	/**  In time order. */
+	records: Record_Deserialize[],
+	counts: StatusCounts,
+	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
+	gathered: boolean,
+};
+
+/**  What the app shows of a recording's highlights. */
+export type Listing_Serialize = {
+	/**  In time order. */
+	records: Record_Serialize[],
+	counts: StatusCounts,
+	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
+	gathered: boolean,
 };
 
 export type Marker = {
@@ -468,6 +496,57 @@ export type RecentExport = {
 	name?: string | null,
 };
 
+/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
+export type Record = Record_Serialize | Record_Deserialize;
+
+/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
+export type Record_Deserialize = {
+	id: string,
+	/**  The recording id this record belongs to. */
+	recording: string,
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	kind: Kind,
+	title: string,
+	reason: string,
+	quote?: string | null,
+	/**  1 to 5. */
+	rank: number,
+	status: Status,
+	/**  The model that suggested it. */
+	model: string,
+	createdAt: string,
+	/**  The exported clip; set only on `kept`. */
+	clip?: string | null,
+	people?: string[],
+	fireshareUrl?: string | null,
+};
+
+/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
+export type Record_Serialize = {
+	id: string,
+	/**  The recording id this record belongs to. */
+	recording: string,
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	kind: Kind,
+	title: string,
+	reason: string,
+	quote?: string | null,
+	/**  1 to 5. */
+	rank: number,
+	status: Status,
+	/**  The model that suggested it. */
+	model: string,
+	createdAt: string,
+	/**  The exported clip; set only on `kept`. */
+	clip?: string | null,
+	people: string[],
+	fireshareUrl?: string | null,
+};
+
 /**  A Steam root candidate and what was found there (for the empty state and diagnostics). */
 export type RootCheck = {
 	path: string,
@@ -549,6 +628,15 @@ export type SpikeParams = {
 	maxResults: number,
 	/**  Laughter probability a moment must exceed (M15). Merge gap, padding and max results are shared. */
 	laughThreshold: number,
+};
+
+export type Status = "suggested" | "kept" | "ignored";
+
+/**  How many records of a file have each status. */
+export type StatusCounts = {
+	suggested: number,
+	kept: number,
+	ignored: number,
 };
 
 export type SteamAccount = {

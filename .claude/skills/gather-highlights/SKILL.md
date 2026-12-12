@@ -48,4 +48,4 @@ Write, per recording in table order:
 2. Then every suggestion of this run, in time order: `mm:ss–mm:ss` from `startS`/`endS` (`h:mm:ss` past an hour), kind, rank and the German `title`.
 3. Then the reader's lines on its strongest picks, in the chat's language.
 
-End with one line: scrub to these times in the app's recording timeline; a Highlights tab to approve or ignore them arrives in M5.
+End with one line: per recording, the counts above and its rank 4–5 picks.

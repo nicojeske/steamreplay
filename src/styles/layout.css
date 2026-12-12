@@ -614,3 +614,20 @@
 .settings-advanced { margin-top: var(--space-3); }
 .settings-advanced > summary { cursor: pointer; color: var(--muted); font-size: var(--text-sm); padding: var(--space-2) 0; }
 .callout .row { margin-top: var(--space-2); }
+
+/* Highlights tab */
+.highlights-note { padding: var(--space-3) var(--space-4); }
+.highlights-counts { margin: 0; padding: var(--space-3) var(--space-4) 0; font-size: var(--text-sm); color: var(--muted); }
+.highlights-filter { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.highlights { margin: 0; padding: 0 var(--space-2) var(--space-3); list-style: none; }
+.highlight { padding: 8px 10px; border-radius: var(--radius); font-size: var(--text-sm); cursor: pointer; outline-offset: -2px; }
+.highlight:hover { background: var(--surface-hover); }
+.highlight-head { display: flex; align-items: center; gap: 8px; }
+.highlight-kind { text-transform: capitalize; font-weight: 600; }
+.highlight-rank { color: var(--accent); letter-spacing: 1px; }
+.highlight-title { margin-top: 2px; font-weight: 600; }
+.highlight-reason { margin-top: 2px; }
+.highlight-quote { margin: 4px 0 0; padding-left: 8px; border-left: 2px solid var(--border); font-style: italic; }
+.highlight.status-suggested { box-shadow: inset 2px 0 var(--accent); }
+.highlight.status-kept { box-shadow: inset 2px 0 var(--spike); }
+.highlight.status-ignored { opacity: 0.55; }
