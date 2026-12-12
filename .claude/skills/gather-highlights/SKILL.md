@@ -10,11 +10,7 @@ A gather run: the dev picks recordings, you warm each one up, one `highlight-rea
 ## 1. Preflight
 
 1. Run `date -Iseconds` and keep the result as the **run start**.
-2. Run `steamreplay-cli info`. Stop and show the setup pointer below when:
-   - the command is not found;
-   - `ffmpeg`, `laughterModel`, `asrModel` or `vadModel` is `{"error": …}` (quote the error).
-
-   Setup pointer: install the CLI with `cargo install --path src-tauri/cli` from the repo root, fetch the laughter model with `pnpm fetch-model` and the ASR model with `pnpm fetch-asr-model`, install a system ffmpeg, then check `steamreplay-cli info` again (see README, Development).
+2. Run `steamreplay-cli info`. Stop and quote the error when the command is not found, or when `ffmpeg`, `laughterModel`, `asrModel` or `vadModel` is `{"error": …}`. Point the dev at the README paragraph "Gathering highlights with Claude Code" for setup.
 
 ## 2. Pick
 
@@ -39,7 +35,7 @@ For each pick, in table order:
 1. Run `steamreplay-cli analyze --recording <id>` as a background Bash job, and wait for its notification. If it fails, run it once more. After a second failure, note the error and skip the recording.
 2. As soon as it succeeds, start a `highlight-reader` subagent in the background with only: the recording id and "first run" or "again". Then go straight on to the next pick's warm-up.
 
-The step is done when every pick is skipped or its reader has returned its JSON summary: `{recording, pagesRead, pagesTotal, added, dropped, sheets, closed, error}`.
+The step is done when every pick is skipped or its reader has returned, with the JSON summary defined in the reader's "Summary" section or without one (killed or crashed).
 
 ## 4. Report
 
@@ -47,7 +43,7 @@ For each recording, run `steamreplay-cli highlights list --recording <id>`. This
 
 Write, per recording in table order:
 
-1. One line: game, start, length, suggestions by kind (from `added`), overlaps dropped, and the error if any. Name a recording **not gathered** when it was skipped at warm-up or its reader returned `closed: false`, with the reason.
+1. One line: game, start, length, suggestions by kind (from `added`), overlaps dropped, and the error if any. Name a recording **not gathered** when it was skipped at warm-up, its reader returned `closed: false`, or its reader returned no JSON summary, with the reason. For a reader without a summary, still list the suggestions created in this run from `highlights list`, marked as partial; the line's counts and drops are unknown.
 2. Then every suggestion of this run, in time order: `mm:ss–mm:ss` from `startS`/`endS` (`h:mm:ss` past an hour), kind, rank and the German `title`.
 
 End with one line: scrub to these times in the app's recording timeline; a Highlights tab to approve or ignore them arrives in M5.
