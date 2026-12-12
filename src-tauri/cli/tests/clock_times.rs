@@ -39,12 +39,6 @@ fn suggest_takes_seconds_or_clock_times_and_stores_seconds() {
     assert_eq!(listed(&t), [(1.0, 20.0), (25.0, 28.0), (100.0, 130.5), (754.0, 3663.0), (3670.0, 3700.5)]);
 }
 
-/// A second 10 s after a stamp, worked out here by hand-free arithmetic on the fields.
-fn parse_end(stamp: &str) -> f64 {
-    let n: Vec<f64> = stamp.split(':').map(|p| p.parse().unwrap()).collect();
-    n.iter().fold(0.0, |acc, v| acc * 60.0 + v) + 10.0
-}
-
 #[test]
 fn the_time_stamps_of_page_lines_parse_back_to_the_second_they_were_built_from() {
     let t = TestEnv::with_recordings();
@@ -62,7 +56,9 @@ fn the_time_stamps_of_page_lines_parse_back_to_the_second_they_were_built_from()
         }
     }
     assert_eq!(stamps, ["12:34", "1:00:00", "1:00:50"]);
-    let batch: Vec<Value> = stamps.iter().map(|s| item(json!(s), json!(parse_end(s)))).collect();
+    // Each range ends 10 s after the second its stamp was built from.
+    let batch: Vec<Value> =
+        stamps.iter().zip([754.0, 3600.0, 3650.0]).map(|(s, at)| item(json!(s), json!(at + 10.0))).collect();
     suggest(&t, &batch).ok();
     let starts: Vec<f64> = listed(&t).iter().map(|r| r.0).collect();
     assert_eq!(starts, [754.0, 3600.0, 3650.0]);

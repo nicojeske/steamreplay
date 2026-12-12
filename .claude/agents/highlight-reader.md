@@ -19,7 +19,7 @@ A person sweeps your suggestions in the app and keeps or ignores each one. Ignor
   - Percentiles are relative to this recording: `p99` in a quiet recording can be a chuckle, in a loud one a roar.
   - `~shout` and `~crash` are weak on this footage; hype mostly shows in `~loud` and in what is said.
   - A `~marker usermarker` is set by a player after the moment happened: look before it.
-- A `~record … ignored` line means "already decided", not "bad taste". Skip that range, and keep suggesting similar moments elsewhere.
+- Every earlier record on the pages (suggested, kept or ignored) is already decided. Don't suggest those moments again. Similar moments elsewhere are new: suggest them as you would any other.
 - The voice chat is German. Read jokes, slang and quotes in German.
 
 ## Steps
@@ -30,15 +30,15 @@ A person sweeps your suggestions in the app and keeps or ignores each one. Ignor
    2. Check what is unclear with frames and scores (see below).
    3. Send the page's suggestions as one batch (see "Sending a batch"). A page with no moments sends nothing.
 3. After the last page, close the run: send the last page's batch with `--done`, or an empty list `[]` with `--done`. Close only after every page was read; the run entry marks the recording as gathered.
-4. Return the summary (see the end) and nothing else.
+4. Return the summary (see the end).
 
 ## Frames and scores
 
-- `steamreplay-cli frames --recording <id> --at <time> [--span <time>] [--tiles <n>]` makes a contact sheet around `--at` (default span 30 s, 6 tiles; span 1 s to 10 min, tiles 1 to 12). Read the image at the reply's `path`.
+- `steamreplay-cli frames --recording <id> --at <time> [--span <time>] [--tiles <n>]` makes a contact sheet around `--at` (see `--help` for span and tiles). Read the image at the reply's `path`.
   - Look at a sheet **before every `fail`**: a fail is something seen on screen, not guessed from words.
   - Look at one whenever words and signals leave a moment unclear, such as a `~laugh` or `~loud` line with no explanation in the transcript.
   - Budget: about 10 sheets per audio hour. It is a guide; spend more on a wild stretch.
-- `steamreplay-cli scores --recording <id> --from <time> --to <time>` gives per-second `raw` and `pct` values for `laugh`, `shout`, `crash`, `loud` and `talk` (at most 600 s per call, `null` in missing footage). Use it when the peak of a disputed stretch decides where a range starts or ends.
+- `steamreplay-cli scores --recording <id> --from <time> --to <time>` gives per-second `raw` and `pct` values for each signal (see `--help` for limits). Use it when the peak of a disputed stretch decides where a range starts or ends.
 
 Times are copied from the pages as written, `m:ss` or `h:mm:ss`; plain seconds work too.
 
@@ -82,7 +82,7 @@ EOF
 
 ## Summary
 
-Your final message is only this JSON block:
+Your final message is this JSON block:
 
 ```json
 {"recording": "<id>", "pagesRead": 4, "pagesTotal": 4, "added": {"funny": 0, "hype": 0, "fail": 0, "story": 0, "other": 0}, "dropped": 0, "sheets": 0, "closed": true, "error": null}

@@ -92,10 +92,10 @@ enum Command {
         #[arg(long)]
         recording: String,
         /// Range start from the recording's start: seconds, m:ss or h:mm:ss (default: 0).
-        #[arg(long, allow_negative_numbers = true, value_parser = time_arg)]
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         from: Option<f64>,
         /// Range end from the recording's start: seconds, m:ss or h:mm:ss (default: the end).
-        #[arg(long, allow_negative_numbers = true, value_parser = time_arg)]
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         to: Option<f64>,
         /// Worker threads (default: cores minus 2, at most 8).
         #[arg(long)]
@@ -119,10 +119,10 @@ enum Command {
         #[arg(long)]
         recording: String,
         /// Range start from the recording's start: seconds, m:ss or h:mm:ss.
-        #[arg(long, allow_negative_numbers = true, value_parser = time_arg)]
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         from: f64,
         /// Range end from the recording's start: seconds, m:ss or h:mm:ss.
-        #[arg(long, allow_negative_numbers = true, value_parser = time_arg)]
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         to: f64,
         /// Worker threads for any missing cache (default: cores minus 2, at most 8).
         #[arg(long)]
@@ -134,10 +134,10 @@ enum Command {
         #[arg(long)]
         recording: String,
         /// The time to look at, from the recording's start: seconds, m:ss or h:mm:ss.
-        #[arg(long, allow_negative_numbers = true, value_parser = time_arg)]
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         at: f64,
         /// Time the sheet covers, centred on `--at`: seconds, m:ss or h:mm:ss (1 to 600 s, default 30 s).
-        #[arg(long, allow_negative_numbers = true, value_parser = time_arg)]
+        #[arg(long, allow_negative_numbers = true, value_parser = steamreplay_core::context::parse_time)]
         span: Option<f64>,
         /// Frames on the sheet, three per row (1 to 12, default 6).
         #[arg(long)]
@@ -170,11 +170,6 @@ enum HighlightsCommand {
         #[arg(long)]
         done: bool,
     },
-}
-
-/// A time flag: seconds, `m:ss` or `h:mm:ss`, as the context pages write them.
-fn time_arg(text: &str) -> Result<f64, String> {
-    steamreplay_core::context::parse_time(text)
 }
 
 /// Runs one CLI call. `args` include the program name. `stdin` is only read by commands that take input.
