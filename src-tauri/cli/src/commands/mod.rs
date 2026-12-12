@@ -13,7 +13,7 @@ use steamreplay_core::steam::recordings::{self, SessionSummary};
 
 use crate::Env;
 
-pub use highlights::list as highlights_list;
+pub use highlights::{list as highlights_list, suggest as highlights_suggest};
 pub use info::info;
 
 /// The recording with this id, or `notFound`. Shared by every command that works on one recording.
