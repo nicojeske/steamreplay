@@ -12,9 +12,9 @@ _Avoid_: Session (in user-facing text), video, footage
 A candidate time range in a recording that a detector proposes as possibly good, such as a laugh or a loud part, with a guess at its highlight kind. A moment has not been chosen by anyone yet.
 _Avoid_: Spike (code-only legacy name), highlight, candidate
 
-**Dossier**:
-A moment presented for judging together with its evidence: detector scores, overlapping markers and what was said around it.
-_Avoid_: Candidate card, context
+**Context page**:
+A 30-minute stretch of a recording written out for Claude to read in time order: what was said, plus the signal and marker events where they happen.
+_Avoid_: Dossier, chunk, excerpt
 
 **Transcript**:
 The machine-written text of what was said in a recording's voice chat, with times.
