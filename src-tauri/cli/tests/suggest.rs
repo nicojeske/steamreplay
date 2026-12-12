@@ -70,3 +70,77 @@ fn an_unknown_recording_is_not_found_and_writes_nothing() {
     assert_eq!(err["kind"], "notFound");
     assert!(!t.env.data_dir.join("highlights").exists());
 }
+
+#[test]
+fn the_range_may_reach_the_end_of_the_recording_but_not_pass_it() {
+    let t = TestEnv::with_recordings();
+    // The Steam clip is 6 s long.
+    suggest(&t, common::CLIP_ID, &[suggestion(0.0, 6.0)]).ok();
+    let err = suggest(&t, common::CLIP_ID, &[suggestion(3.0, 6.5)]).err(2);
+    assert_eq!(err["kind"], "usage");
+}
+
+#[test]
+fn a_bad_item_rejects_the_whole_batch_naming_the_item_and_writes_nothing() {
+    let bad = |field: &str, value: Value| {
+        let mut s = suggestion(100.0, 130.0);
+        s[field] = value;
+        s
+    };
+    let mut no_title = suggestion(100.0, 130.0);
+    no_title.as_object_mut().unwrap().remove("title");
+    let cases = [
+        ("kind", bad("kind", json!("scary"))),
+        ("rank", bad("rank", json!(0))),
+        ("rank", bad("rank", json!(6))),
+        ("rank", bad("rank", json!(-1))),
+        ("rank", bad("rank", json!(300))),
+        ("title", bad("title", json!(""))),
+        ("title", bad("title", json!("  "))),
+        ("reason", bad("reason", json!(""))),
+        ("endS", bad("endS", json!(100.0))),
+        ("endS", bad("endS", json!(90.0))),
+        ("startS", bad("startS", json!(-1.0))),
+        ("endS", bad("endS", json!(1.0e6))),
+        ("title", no_title),
+        ("startS", bad("startS", json!("100"))),
+    ];
+    for (field, item) in cases {
+        let t = TestEnv::with_recordings();
+        // The bad item comes second: the valid first one must not be written either.
+        let err = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0), item.clone()]).err(2);
+        assert_eq!(err["kind"], "usage", "{item}");
+        let message = err["message"].as_str().unwrap();
+        assert!(message.contains("suggestions[1]"), "{message}");
+        assert!(message.contains(field), "{field} not named: {message}");
+        assert!(!t.env.data_dir.join("highlights").exists(), "{item}");
+    }
+}
+
+#[test]
+fn input_that_is_not_a_list_of_objects_is_a_usage_error() {
+    let t = TestEnv::with_recordings();
+    for input in ["{ not json", r#"{"startS": 1}"#, "[1, 2]", "null"] {
+        let args = ["highlights", "suggest", "--recording", MAIN_ID, "--model", MODEL];
+        assert_eq!(t.run_with_stdin(&args, input).err(2)["kind"], "usage", "{input}");
+    }
+    assert!(!t.env.data_dir.join("highlights").exists());
+}
+
+#[test]
+fn an_empty_model_is_a_usage_error() {
+    let t = TestEnv::with_recordings();
+    let args = ["highlights", "suggest", "--recording", MAIN_ID, "--model", " "];
+    let err = t.run_with_stdin(&args, &json!([suggestion(1.0, 2.0)]).to_string()).err(2);
+    assert_eq!(err["kind"], "usage");
+}
+
+#[test]
+fn empty_stdin_or_an_empty_list_is_an_error() {
+    let t = TestEnv::with_recordings();
+    for input in ["", "  \n", "[]"] {
+        let args = ["highlights", "suggest", "--recording", MAIN_ID, "--model", MODEL];
+        assert_eq!(t.run_with_stdin(&args, input).err(2)["kind"], "usage", "{input:?}");
+    }
+    assert!(!t.env.data_dir.join("highlights").exists());
+}

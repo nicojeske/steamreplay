@@ -139,7 +139,7 @@ fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
 // ---- Writing ----
 
 /// One suggestion as Claude sends it: a cut range in seconds from the recording's start.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
     pub start_s: f64,
@@ -147,10 +147,64 @@ pub struct Suggestion {
     pub kind: Kind,
     pub title: String,
     pub reason: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub quote: Option<String>,
     /// 1 to 5.
     pub rank: u8,
+}
+
+impl Suggestion {
+    /// Reads and checks one suggestion for a recording of `duration_s` seconds. The error names
+    /// the offending field.
+    pub fn from_json(value: &serde_json::Value, duration_s: f64) -> Result<Self, String> {
+        let object = value.as_object().ok_or("must be an object")?;
+        let number = |field: &str| -> Result<f64, String> {
+            object.get(field).and_then(serde_json::Value::as_f64).ok_or_else(|| format!("{field} must be a number"))
+        };
+        let text = |field: &str| -> Result<String, String> {
+            let text = object.get(field).and_then(serde_json::Value::as_str).ok_or_else(|| format!("{field} must be text"))?;
+            if text.trim().is_empty() {
+                return Err(format!("{field} must not be empty"));
+            }
+            Ok(text.to_owned())
+        };
+        let start_s = number("startS")?;
+        let end_s = number("endS")?;
+        if start_s < 0.0 {
+            return Err(format!("startS must not be negative (got {start_s})"));
+        }
+        if end_s <= start_s {
+            return Err(format!("endS must be after startS (got {start_s} to {end_s})"));
+        }
+        if end_s > duration_s {
+            return Err(format!("endS is past the end of the recording ({end_s} > {duration_s})"));
+        }
+        let kind = object
+            .get("kind")
+            .and_then(|v| serde_json::from_value::<Kind>(v.clone()).ok())
+            .ok_or("kind must be one of funny, hype, fail, story, other")?;
+        let rank = match object.get("rank").and_then(serde_json::Value::as_i64) {
+            Some(rank @ 1..=5) => rank as u8,
+            _ => return Err("rank must be a whole number from 1 to 5".to_owned()),
+        };
+        let quote = match object.get("quote") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(v) => Some(v.as_str().ok_or("quote must be text")?.to_owned()),
+        };
+        Ok(Self { start_s, end_s, kind, title: text("title")?, reason: text("reason")?, quote, rank })
+    }
+}
+
+/// Reads a JSON list of suggestions for a recording of `duration_s` seconds. One bad item
+/// rejects the batch; the error names it as `suggestions[<index>]`.
+pub fn parse_batch(input: &str, duration_s: f64) -> Result<Vec<Suggestion>, String> {
+    let value: serde_json::Value = serde_json::from_str(input).map_err(|e| format!("not JSON: {e}"))?;
+    let items = value.as_array().ok_or("expected a JSON list of suggestions")?;
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| Suggestion::from_json(item, duration_s).map_err(|e| format!("suggestions[{i}]: {e}")))
+        .collect()
 }
 
 /// What a dropped suggestion overlapped by more than half of the shorter range.
