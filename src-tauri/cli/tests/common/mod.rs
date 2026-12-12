@@ -158,7 +158,7 @@ impl TestEnv {
     /// segments at 0, 10, 20 and 30 s with two words each. Returns its path.
     pub fn place_transcript(&self, id: &str) -> PathBuf {
         use steamreplay_core::steam::{locate, recordings};
-        use steamreplay_core::transcript::{self, Segment, Transcript};
+        use steamreplay_core::transcript::{self, Segment, Transcript, Word};
         use steamreplay_core::{app, asr, media};
         let settings = app::Settings::read(&self.env.data_dir).unwrap();
         let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
@@ -167,7 +167,7 @@ impl TestEnv {
             start_s: start,
             end_s: start + 4.0,
             text: text.to_owned(),
-            words: vec![(start, start + 2.0, a.to_owned()), (start + 2.0, start + 4.0, b.to_owned())],
+            words: vec![Word::new(start, start + 2.0, a), Word::new(start + 2.0, start + 4.0, b)],
         };
         let t = Transcript {
             model: asr::model_id(),

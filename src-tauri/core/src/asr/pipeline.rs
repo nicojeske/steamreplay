@@ -357,11 +357,11 @@ fn segment(r: &Recognized, map: &TimeMap) -> Option<Segment> {
     let words: Vec<Word> = words
         .into_iter()
         .filter(|w| !w.2.is_empty())
-        .map(|(a, b, w)| (map.original(offset + a, false, r.part), map.original(offset + b, true, r.part), w))
+        .map(|(a, b, w)| Word::new(map.original(offset + a, false, r.part), map.original(offset + b, true, r.part), w))
         .collect();
     let (first, last) = (words.first()?, words.last()?);
     let text: String = r.tokens.iter().map(|t| t.0.as_str()).collect();
-    Some(Segment { start_s: first.0, end_s: last.1, text: text.trim().to_owned(), words })
+    Some(Segment { start_s: first.start_s, end_s: last.end_s, text: text.trim().to_owned(), words })
 }
 
 /// The segments and the speech time of a stream of `total` placed samples at [`RATE`]. Blocking:

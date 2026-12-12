@@ -21,9 +21,12 @@ pub fn cache_root() -> AppResult<PathBuf> {
     Ok(dir.join(IDENTIFIER).join("steamreplay"))
 }
 
-/// Cache sub-folders under [`cache_root`] that hold analysis results, shared by the app and the CLI.
+/// Cache sub-folders under [`cache_root`], shared by the app and the CLI.
 pub const WAVEFORM_CACHE_DIR: &str = "waveform";
 pub const LAUGHTER_CACHE_DIR: &str = "laughter";
+pub const THUMBS_CACHE_DIR: &str = "thumbs";
+pub const PREVIEW_CACHE_DIR: &str = "preview";
+pub const EXPORT_CACHE_DIR: &str = "export";
 /// Not cleared by the app's "clear cache": transcripts are expensive to make.
 pub const TRANSCRIPT_CACHE_DIR: &str = "transcript";
 
