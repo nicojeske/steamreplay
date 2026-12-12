@@ -14,7 +14,18 @@
 //!     at a pause over [`LINE_PAUSE_S`] or once the line spans [`LINE_SPAN_S`];
 //!   - marked lines `[12:34] ~…`: anything that is not speech. The mark is [`MARK`], which no
 //!     transcript line starts with. Records read `[12:30–12:55] ~record h3 kept fail "title"`,
-//!     with the record's range as the time stamp.
+//!     with the record's range as the time stamp. Event lines (see [`crate::signals`]):
+//!     - `[12:35] ~laugh p99.7 (0.290) 20s`, also `~shout` and `~crash`: a stretch of the
+//!       recording's top 1 % of 10-s bins at its peak second, with the percentile (cut to one
+//!       decimal), the peak's raw probability and the stretch's length;
+//!     - `[12:35] ~loud +14 dB 5s`: a loudness spike at its peak, its excess over the local level
+//!       and its length;
+//!     - `[12:31] ~marker usermarker "title"`, `~marker achievement "<internal name>"`: a Steam
+//!       marker (no title: no quotes);
+//!     - `[12:50] ~no speech 34s`: a speech gap, measured from one word's start to the next;
+//!     - `[13:10] ~no footage 1:20`: missing footage.
+//!
+//!     Lengths read `34s` under a minute and like a time stamp from a minute on.
 //!
 //!   At the same second a marked line comes before a transcript line.
 //!
@@ -24,6 +35,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
 use crate::highlights::{Kind, Record, Status};
+use crate::signals::Event;
 use crate::steam::recordings::file_stem;
 use crate::transcript::Word;
 
@@ -45,6 +57,11 @@ pub const LEGEND: &[&str] = &[
     "- [time] text: what was said (machine transcript); a line starts after a pause over 2 s and spans at most 30 s.",
     "- [time] ~...: not speech; something that happens at that time.",
     "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again.",
+    "- [time] ~laugh|~shout|~crash p99.7 (0.290) 20s: that sound is in this recording's top 1 % of 10-s stretches (the percentile is relative to this recording only); in brackets the audio model's raw probability at the peak (0 to 1, small on game audio); then how long the top stretch lasts. The time is its peak.",
+    "- [time] ~loud +14 dB 5s: louder than the minute around it by that much, at its peak; then how long.",
+    "- [time] ~marker <type> \"title\": a Steam marker (usermarker: someone pressed the bookmark key; achievement: its internal name).",
+    "- [time] ~no speech 34s: nobody starts a word for that long.",
+    "- [time] ~no footage 1:20: the recording is missing here; nothing to find inside.",
 ];
 
 /// A recording as the pages show it.
@@ -56,6 +73,8 @@ pub struct Recording<'a> {
     pub words: Vec<&'a Word>,
     /// The recording's records, every status.
     pub records: &'a [Record],
+    /// The recording's events, in any order.
+    pub events: &'a [Event],
 }
 
 /// One page's range and text. `number` counts from 1.
@@ -145,6 +164,7 @@ fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) 
 fn lines(rec: &Recording) -> Vec<Line> {
     let mut lines = transcript_lines(&rec.words);
     lines.extend(rec.records.iter().map(record_line));
+    lines.extend(rec.events.iter().map(event_line));
     lines.sort_by(|a, b| (a.at_s.floor(), !a.marked).partial_cmp(&(b.at_s.floor(), !b.marked)).expect("finite times"));
     lines
 }
@@ -186,6 +206,26 @@ fn record_line(r: &Record) -> Line {
         r.title
     );
     Line { at_s: r.start_s, marked: true, text }
+}
+
+fn event_line(e: &Event) -> Line {
+    let what = match e {
+        Event::Top { signal, pct, raw, len_s, .. } => {
+            format!("{} p{:.1} ({raw:.3}) {}", signal.name(), (pct * 10.0).floor() / 10.0, format_len(*len_s))
+        }
+        Event::Loud { excess_db, len_s, .. } => format!("loud +{excess_db:.0} dB {}", format_len(*len_s)),
+        Event::Marker { kind, title, .. } if title.is_empty() => format!("marker {kind}"),
+        Event::Marker { kind, title, .. } => format!("marker {kind} \"{title}\""),
+        Event::NoSpeech { len_s, .. } => format!("no speech {}", format_len(*len_s)),
+        Event::NoFootage { len_s, .. } => format!("no footage {}", format_len(*len_s)),
+    };
+    Line { at_s: e.at_s(), marked: true, text: format!("[{}] {MARK}{what}", format_time(e.at_s())) }
+}
+
+/// A length: `34s` under a minute, like [`format_time`] from a minute on.
+pub fn format_len(seconds: f64) -> String {
+    let s = seconds.round();
+    if s < 60.0 { format!("{s:.0}s") } else { format_time(s) }
 }
 
 fn status_name(s: Status) -> &'static str {

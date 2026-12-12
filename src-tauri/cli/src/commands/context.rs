@@ -27,8 +27,8 @@ struct WrittenPage {
     lines: usize,
 }
 
-/// Writes the recording's context pages (or only page `page`) and lists them. The transcript is
-/// made first when it isn't cached.
+/// Writes the recording's context pages (or only page `page`) and lists them. The waveform, sounds
+/// and transcript caches are made first when missing, as `analyze` does.
 pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<usize>) -> CliResult<Written> {
     let threads = threads_or_default(threads)?;
     let settings = Settings::read(&env.data_dir)?;
@@ -43,7 +43,8 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
     }
     let records = highlights::load(&env.data_dir, &detail.summary.id)?.records;
     let work = Work::new(env, &settings, detail, threads)?;
-    let (transcript, _) = work.load_or_transcribe()?;
+    let (signals, transcript) = work.signals()?;
+    let events = signals.events();
     let summary = &work.detail.summary;
     let rec = Recording {
         id: &summary.id,
@@ -51,6 +52,7 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
         duration_s,
         words: transcript.segments.iter().flat_map(|s| &s.words).collect(),
         records: &records,
+        events: &events,
     };
     let dir = context::dir(&env.cache_root.join(app::CONTEXT_DIR), &summary.id);
     context::remove_stale_pages(&dir, count);

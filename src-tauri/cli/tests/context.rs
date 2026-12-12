@@ -8,10 +8,16 @@ fn read(page: &Value) -> String {
     std::fs::read_to_string(page["path"].as_str().unwrap()).unwrap()
 }
 
+/// Warm caches for recording `id`: four short lines of transcript (0–34 s) and quiet curves.
+fn warm(t: &TestEnv, id: &str) {
+    t.place_transcript(id);
+    t.place_quiet(id);
+}
+
 #[test]
 fn context_writes_every_page_and_returns_their_paths_ranges_and_line_counts() {
     let t = TestEnv::with_recordings();
-    t.place_transcript(MAIN_ID);
+    warm(&t, MAIN_ID);
     let r = t.run(&["context", "--recording", MAIN_ID]).ok();
     assert_eq!(r["recording"], MAIN_ID);
     assert_eq!(r["durationS"], 3720.0, "1240 chunks of 3 s");
@@ -25,8 +31,9 @@ fn context_writes_every_page_and_returns_their_paths_ranges_and_line_counts() {
         (pages[1]["page"].as_u64(), pages[1]["fromS"].as_f64(), pages[1]["toS"].as_f64()),
         (Some(2), Some(1800.0), Some(3720.0))
     );
-    assert_eq!(pages[0]["lines"], 4, "{r}");
-    assert_eq!(pages[1]["lines"], 0, "{r}");
+    // Four transcript lines and the speech gap after them; page 2 has the two markers.
+    assert_eq!(pages[0]["lines"], 5, "{r}");
+    assert_eq!(pages[1]["lines"], 2, "{r}");
     let first = read(&pages[0]);
     for line in ["[0:00] fi rst", "[0:10] sec ond", "[0:20] thi rd", "[0:30] fou rth"] {
         assert!(first.lines().any(|l| l == line), "{line:?} missing in:\n{first}");
@@ -57,7 +64,7 @@ fn a_remainder_under_five_minutes_joins_the_previous_page() {
     ] {
         let t = TestEnv::with_recordings();
         t.set_segment_duration(MAIN_ID, micros);
-        t.place_transcript(MAIN_ID);
+        warm(&t, MAIN_ID);
         let r = t.run(&["context", "--recording", MAIN_ID]).ok();
         assert_eq!(ranges(&r), want, "{r}");
         let last = r["pages"].as_array().unwrap().last().unwrap();
@@ -68,7 +75,7 @@ fn a_remainder_under_five_minutes_joins_the_previous_page() {
 #[test]
 fn a_recording_shorter_than_five_minutes_is_one_page() {
     let t = TestEnv::with_recordings();
-    t.place_transcript(CLIP_ID);
+    warm(&t, CLIP_ID);
     let r = t.run(&["context", "--recording", CLIP_ID]).ok();
     assert_eq!(ranges(&r), [(0.0, 6.0)], "{r}");
 }
@@ -76,6 +83,11 @@ fn a_recording_shorter_than_five_minutes_is_one_page() {
 /// The timed lines of a page (those starting with `[`), header and legend left out.
 fn timed(text: &str) -> Vec<&str> {
     text.lines().filter(|l| l.starts_with('[')).collect()
+}
+
+/// The transcript and record lines of a page, event lines left out.
+fn said_and_records(text: &str) -> Vec<&str> {
+    timed(text).into_iter().filter(|l| !l.contains("] ~") || l.contains("] ~record")).collect()
 }
 
 #[test]
@@ -94,13 +106,14 @@ fn words_split_into_lines_at_a_pause_over_two_seconds_and_at_thirty_seconds() {
     words.swap(0, 2);
     let words: Vec<(f64, &str)> = words.iter().map(|(s, w)| (*s, w.as_str())).collect();
     t.place_words(MAIN_ID, &words);
+    t.place_quiet(MAIN_ID);
 
     let r = t.run(&["context", "--recording", MAIN_ID]).ok();
     let pages = r["pages"].as_array().unwrap();
     let first = read(&pages[0]);
     let w = |range: std::ops::Range<i32>| range.map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ");
     assert_eq!(
-        timed(&first),
+        said_and_records(&first),
         [
             "[1:40] a b c".to_owned(),
             "[1:45] d".to_owned(),
@@ -109,8 +122,7 @@ fn words_split_into_lines_at_a_pause_over_two_seconds_and_at_thirty_seconds() {
         ],
         "{first}"
     );
-    assert_eq!(timed(&read(&pages[1])), ["[1:02:05] late"]);
-    assert_eq!((pages[0]["lines"].as_u64(), pages[1]["lines"].as_u64()), (Some(4), Some(1)));
+    assert_eq!(said_and_records(&read(&pages[1])), ["[1:02:05] late"]);
 }
 
 fn suggest(t: &TestEnv, batch: Value) {
@@ -121,7 +133,7 @@ fn suggest(t: &TestEnv, batch: Value) {
 #[test]
 fn records_are_marked_lines_on_the_page_where_they_start_and_new_ones_show_on_the_next_call() {
     let t = TestEnv::with_recordings();
-    t.place_transcript(MAIN_ID);
+    warm(&t, MAIN_ID);
     suggest(
         &t,
         json!([
@@ -132,7 +144,7 @@ fn records_are_marked_lines_on_the_page_where_they_start_and_new_ones_show_on_th
     let r = t.run(&["context", "--recording", MAIN_ID]).ok();
     let pages = r["pages"].as_array().unwrap();
     assert_eq!(
-        timed(&read(&pages[0])),
+        said_and_records(&read(&pages[0])),
         [
             "[0:00] fi rst",
             "[0:10–0:25] ~record h1 suggested fail \"Into the river\"",
@@ -143,18 +155,17 @@ fn records_are_marked_lines_on_the_page_where_they_start_and_new_ones_show_on_th
         ],
         "a record comes before what was said in the same second"
     );
-    assert_eq!(pages[0]["lines"], 6);
-    assert!(timed(&read(&pages[1])).is_empty());
+    assert!(said_and_records(&read(&pages[1])).is_empty());
 
     suggest(&t, json!([{"startS": 3700.0, "endS": 3710.0, "kind": "hype", "title": "Late", "reason": "r", "rank": 1}]));
     let r = t.run(&["context", "--recording", MAIN_ID]).ok();
-    assert_eq!(timed(&read(&r["pages"][1])), ["[1:01:40–1:01:50] ~record h3 suggested hype \"Late\""]);
+    assert_eq!(said_and_records(&read(&r["pages"][1])), ["[1:01:40–1:01:50] ~record h3 suggested hype \"Late\""]);
 }
 
 #[test]
 fn one_page_is_rewritten_and_listed_alone() {
     let t = TestEnv::with_recordings();
-    t.place_transcript(MAIN_ID);
+    warm(&t, MAIN_ID);
     let all = t.run(&["context", "--recording", MAIN_ID]).ok();
     suggest(&t, json!([{"startS": 10.0, "endS": 20.0, "kind": "fail", "title": "New", "reason": "r", "rank": 3}]));
     let r = t.run(&["context", "--recording", MAIN_ID, "--page", "2"]).ok();
@@ -167,7 +178,7 @@ fn one_page_is_rewritten_and_listed_alone() {
 #[test]
 fn a_page_out_of_range_is_a_usage_error() {
     let t = TestEnv::with_recordings();
-    t.place_transcript(MAIN_ID);
+    warm(&t, MAIN_ID);
     for page in ["0", "3"] {
         let e = t.run(&["context", "--recording", MAIN_ID, "--page", page]).err(2);
         assert_eq!(e["kind"], "usage", "--page {page}: {e}");
@@ -178,7 +189,7 @@ fn a_page_out_of_range_is_a_usage_error() {
 fn pages_left_from_a_longer_layout_are_removed() {
     let t = TestEnv::with_recordings();
     t.set_segment_duration(MAIN_ID, "3387097");
-    t.place_transcript(MAIN_ID);
+    warm(&t, MAIN_ID);
     let long = t.run(&["context", "--recording", MAIN_ID]).ok();
     let third = std::path::PathBuf::from(long["pages"][2]["path"].as_str().unwrap());
     assert!(third.is_file());
@@ -190,7 +201,7 @@ fn pages_left_from_a_longer_layout_are_removed() {
             std::fs::remove_file(dir.join(format!("chunk-stream{stream}-{n:05}.m4s"))).unwrap();
         }
     }
-    t.place_transcript(MAIN_ID);
+    warm(&t, MAIN_ID);
     let short = t.run(&["context", "--recording", MAIN_ID]).ok();
     assert_eq!(short["pages"].as_array().unwrap().len(), 2, "{short}");
     assert!(!third.exists(), "page 3 is gone");
@@ -210,9 +221,157 @@ fn an_unknown_recording_is_not_found_and_one_without_chunks_is_invalid() {
     assert_eq!(e["kind"], "invalid", "{e}");
 }
 
+/// The marked lines of every listed page that start with `~<what>`, in page order.
+fn events(r: &Value, what: &str) -> Vec<String> {
+    let mark = format!("] ~{what}");
+    let pages = r["pages"].as_array().unwrap();
+    pages
+        .iter()
+        .flat_map(|p| timed(&read(p)).into_iter().filter(|l| l.contains(&mark)).map(str::to_owned).collect::<Vec<_>>())
+        .collect()
+}
+
+#[test]
+fn the_top_laugh_run_is_one_event_line_at_its_peak_with_percentile_raw_value_and_length() {
+    let t = TestEnv::with_recordings();
+    t.place_transcript(MAIN_ID);
+    let mut c = t.quiet_curves(MAIN_ID);
+    // Bins 75 and 76 (12:30–12:50) are the top two of 372; the peak is at 12:35.
+    for (s, v) in [(752, 0.1), (755, 0.29), (758, 0.2), (763, 0.05)] {
+        c.laugh[s] = v;
+    }
+    t.place_curves(MAIN_ID, &c);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    // 371 of 372 bins are below the peak's bin.
+    assert_eq!(events(&r, "laugh"), ["[12:35] ~laugh p99.7 (0.290) 20s"]);
+}
+
+#[test]
+fn a_top_bin_below_the_floor_gives_no_event_line() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    let mut c = t.quiet_curves(MAIN_ID);
+    c.laugh[755] = 0.009; // the recording's top laugh bin, under the 0.01 floor
+    c.shout[100] = 0.004; // under 0.005
+    c.crash[200] = 0.019; // under 0.02
+    t.place_curves(MAIN_ID, &c);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    for what in ["laugh", "shout", "crash"] {
+        assert_eq!(events(&r, what), Vec::<String>::new(), "{what}");
+    }
+}
+
+#[test]
+fn shout_crash_and_loudness_events_appear_where_crafted() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    let mut c = t.quiet_curves(MAIN_ID);
+    c.shout[2000] = 0.03; // 33:20
+    c.crash[3001] = 0.12; // 50:01
+    c.crash[3011] = 0.1;
+    // Two seconds 20 dB over the steady level from 8:20: excess 19.75 dB over the median's
+    // 0.5 dB bucket; 2 s over the threshold plus 1.5 s padding on each side.
+    c.level_db[500] = common::QUIET_DB + 20.0;
+    c.level_db[501] = common::QUIET_DB + 20.0;
+    t.place_curves(MAIN_ID, &c);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(events(&r, "shout"), ["[33:20] ~shout p99.7 (0.030) 10s"]);
+    // Two top bins in a row (one below the other) make one 20 s stretch.
+    assert_eq!(events(&r, "crash"), ["[50:01] ~crash p99.7 (0.120) 20s"]);
+    assert_eq!(events(&r, "loud"), ["[8:20] ~loud +20 dB 5s"]);
+}
+
+#[test]
+fn markers_inside_the_video_are_marker_lines() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    // The fake timeline's two untitled user markers inside the 62 min (2291.279 s and 2699.71 s
+    // on a timeline that starts 7 s before the recording); the others fall after its end.
+    assert_eq!(events(&r, "marker"), ["[38:04] ~marker usermarker", "[44:52] ~marker usermarker"]);
+}
+
+#[test]
+fn a_pause_of_thirty_seconds_or_more_between_word_starts_is_a_no_speech_line() {
+    let t = TestEnv::with_recordings();
+    // From the start to the first word: 10 s. Then 40 s, 20 s, 30 s, and 32 s to the end.
+    let mut words = vec![(10.0, "a"), (50.0, "b"), (70.0, "c"), (100.0, "d")];
+    // Talk every 20 s up to the last word.
+    let fill: Vec<(f64, String)> = (0..179).map(|i| (120.0 + 20.0 * f64::from(i), format!("w{i}"))).collect();
+    words.extend(fill.iter().map(|(s, w)| (*s, w.as_str())));
+    words.push((3688.0, "end"));
+    t.place_words(MAIN_ID, &words);
+    t.place_quiet(MAIN_ID);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(events(&r, "no speech"), ["[0:10] ~no speech 40s", "[1:10] ~no speech 30s", "[1:01:28] ~no speech 32s"]);
+}
+
+#[test]
+fn missing_footage_is_a_line_is_left_out_of_the_percentiles_and_splits_speech_gaps() {
+    let t = TestEnv::with_recordings();
+    // Chunks 301–360 (15:00–18:00) are gone.
+    let dir = t.recordings_root().join("video/bg_1445790_20261015_210120");
+    for n in 301..=360 {
+        for stream in [0, 1] {
+            std::fs::remove_file(dir.join(format!("chunk-stream{stream}-{n:05}.m4s"))).unwrap();
+        }
+    }
+    let mut words: Vec<(f64, String)> = (0..372).map(|i| (10.0 * f64::from(i), format!("w{i}"))).collect();
+    // No word from 14:10 to 18:20: 50 s before the hole, 20 s after it.
+    words.retain(|(s, _)| *s <= 850.0 || *s >= 1100.0);
+    let words: Vec<(f64, &str)> = words.iter().map(|(s, w)| (*s, w.as_str())).collect();
+    t.place_words(MAIN_ID, &words);
+    let mut c = t.quiet_curves(MAIN_ID);
+    c.laugh[755] = 0.29;
+    // Inside the hole: louder laughs than any in the footage, as a model might give for silence.
+    for s in 900..1080 {
+        c.laugh[s] = 0.5;
+    }
+    t.place_curves(MAIN_ID, &c);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(events(&r, "no footage"), ["[15:00] ~no footage 3:00"]);
+    // 354 bins of footage; 353 below the peak's (were the hole's 18 bins counted, it would not be top 1 %).
+    assert_eq!(events(&r, "laugh"), ["[12:35] ~laugh p99.7 (0.290) 10s"]);
+    assert_eq!(events(&r, "no speech"), ["[14:10] ~no speech 50s"]);
+}
+
+#[test]
+fn without_a_sounds_cache_it_runs_the_audio_model_first() {
+    let t = TestEnv::with_recordings();
+    t.place_transcript(MAIN_ID);
+    t.place_caches(MAIN_ID, true, true);
+    t.hide_models();
+    let e = t.run(&["context", "--recording", MAIN_ID]).err(1);
+    assert_eq!(e["kind"], "model", "{e}");
+    assert!(!t.env.cache_root.join("context").exists(), "no pages without sounds");
+}
+
+#[test]
+fn with_warm_caches_it_needs_neither_ffmpeg_nor_a_model() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    t.hide_models();
+    t.hide_asr_models();
+    t.set_setting("ffmpegDir", Value::String(t.scratch().join("no-ffmpeg").to_string_lossy().into_owned()));
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(r["pages"].as_array().unwrap().len(), 2, "{r}");
+}
+
+#[test]
+fn the_legend_explains_event_lines() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    let page = read(&r["pages"][0]);
+    for needle in ["relative to this recording", "raw probability", "~loud", "~marker", "~no speech", "~no footage"] {
+        assert!(page.contains(needle), "{needle:?} missing in the legend:\n{page}");
+    }
+}
+
 #[test]
 fn without_a_transcript_cache_it_transcribes_first() {
     let t = TestEnv::with_recordings();
+    t.place_quiet(MAIN_ID);
     t.hide_asr_models();
     let e = t.run(&["context", "--recording", MAIN_ID]).err(1);
     assert_eq!(e["kind"], "model", "{e}");
