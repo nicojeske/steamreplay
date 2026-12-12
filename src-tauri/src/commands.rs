@@ -140,7 +140,7 @@ fn session(app: &AppHandle, id: &str) -> AppResult<recordings::SessionDetail> {
 }
 
 fn waveform_cache_dir() -> AppResult<PathBuf> {
-    Ok(app_dirs::cache_root()?.join("waveform"))
+    Ok(app_dirs::cache_root()?.join(app_dirs::WAVEFORM_CACHE_DIR))
 }
 
 async fn ffmpeg_paths(app: &AppHandle, state: &MediaState) -> AppResult<FfmpegPaths> {
@@ -295,7 +295,7 @@ pub async fn get_loudness(
 // --- laughter (M15) -------------------------------------------------------------------------------
 
 fn laughter_cache_dir() -> AppResult<PathBuf> {
-    Ok(app_dirs::cache_root()?.join("laughter"))
+    Ok(app_dirs::cache_root()?.join(app_dirs::LAUGHTER_CACHE_DIR))
 }
 
 /// The bundled model: `models/` in Tauri's resource folder first, then core's other places
@@ -373,7 +373,7 @@ pub async fn analyze_laughter(
     let t = std::time::Instant::now();
     let seg = media::segment_s(&detail);
     let curve =
-        laughter::analyze(&paths, &detail.summary.dir, &detail.chunks, seg, model, on_progress, &job.token).await?;
+        laughter::analyze(&paths, &detail.summary.dir, &detail.chunks, seg, model, laughter::default_threads(), on_progress, &job.token).await?;
     let duration_s = media::duration_s(&detail);
     log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
     let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
@@ -1292,7 +1292,7 @@ pub async fn get_cache_sizes() -> AppResult<CacheSizes> {
     let root = app_dirs::cache_root()?;
     blocking(move || {
         Ok(CacheSizes {
-            waveform: dir_size(&root.join("waveform")) + dir_size(&root.join("laughter")),
+            waveform: dir_size(&root.join(app_dirs::WAVEFORM_CACHE_DIR)) + dir_size(&root.join(app_dirs::LAUGHTER_CACHE_DIR)),
             preview: dir_size(&root.join("preview")),
             export: dir_size(&root.join("export")),
             thumbs: dir_size(&root.join("thumbs")),
@@ -1314,8 +1314,8 @@ pub async fn clear_caches(
     let running = state.running_jobs();
     let cache = preview.cache.clone();
     let skipped = blocking(move || {
-        let mut skipped = remove_contents(&root.join("waveform"), &|_| false);
-        skipped += remove_contents(&root.join("laughter"), &|_| false);
+        let mut skipped = remove_contents(&root.join(app_dirs::WAVEFORM_CACHE_DIR), &|_| false);
+        skipped += remove_contents(&root.join(app_dirs::LAUGHTER_CACHE_DIR), &|_| false);
         skipped += remove_contents(&root.join("thumbs"), &|_| false);
         cache.clear();
         // `tmp` holds the files of running transcodes.
