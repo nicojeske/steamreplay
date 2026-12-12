@@ -221,8 +221,10 @@ function approve(recording: string, r: Highlight, saved: TitledRange) {
       setSaving(key, null);
       await refresh(recording);
     }
-    // Undo came while the export was finishing.
-    if (outcome === "kept" && undone) await restore(recording, r, before);
+    if (!undone) return;
+    // Undo came while the export was finishing, or cancelled it.
+    if (outcome === "kept") await restore(recording, r, before);
+    else if (useHighlights.getState().id === recording) selectHighlight(r);
   })();
 }
 

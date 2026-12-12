@@ -538,27 +538,30 @@ pub async fn approve_highlight(
     });
     blocking(move || {
         highlights::approve(&dir, &recording, &highlight, expected, &saved, |req| {
-            let snap = snap(&detail, req.start_s, req.end_s)?;
-            let seg = detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s);
-            let src = &detail.summary.dir;
-            let plan = export::Plan::Copy;
-            tauri::async_runtime::block_on(export::export(
-                &paths,
-                src,
-                &snap,
-                seg,
-                req.title,
-                req.out,
-                &job_dir,
-                &plan,
-                on_progress,
-                &cancel,
-            ))?;
-            log::info!("saved the clip of highlight {highlight} ({} chunks) to {}", snap.chunks(), req.out.display());
-            Ok(())
+            export_highlight_clip(&paths, &detail, req, &job_dir, on_progress, &cancel)
         })
     })
     .await
+}
+
+/// A highlight's clip: the Fast export (stream copy, snapped to chunk boundaries) of the
+/// requested range. Runs on a blocking thread, as [`highlights::approve`] calls its exporter there.
+fn export_highlight_clip(
+    paths: &FfmpegPaths,
+    detail: &SessionDetail,
+    req: &highlights::ClipRequest,
+    job_dir: &Path,
+    progress: ffmpeg::ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<()> {
+    let snap = snap(detail, req.start_s, req.end_s)?;
+    let seg = detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s);
+    let (src, plan) = (&detail.summary.dir, export::Plan::Copy);
+    tauri::async_runtime::block_on(export::export(
+        paths, src, &snap, seg, req.title, req.out, job_dir, &plan, progress, cancel,
+    ))?;
+    log::info!("saved a highlight clip ({} chunks) to {}", snap.chunks(), req.out.display());
+    Ok(())
 }
 
 /// Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted.
