@@ -1,8 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import type { Game, HighlightRecord, Tag } from "../../bindings";
 import { commands } from "../../bindings";
 import { errorMessage, unwrap } from "../../lib/ipc";
-import { cancelApprove, confirmApprove, needsGame } from "../../state/highlights";
+import {
+  cancelApprove,
+  confirmApprove,
+  needsGame,
+} from "../../state/highlights";
 import { guessGame, isConfigured, useFireshare } from "../../state/fireshare";
 
 /**
@@ -12,7 +23,13 @@ import { guessGame, isConfigured, useFireshare } from "../../state/fireshare";
 type PickerOptions =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; tags: Tag[]; games: Game[]; last: string[]; remembered: number | null };
+  | {
+      status: "ready";
+      tags: Tag[];
+      games: Game[];
+      last: string[];
+      remembered: number | null;
+    };
 
 function usePickerOptions(connected: boolean, gameName: string): PickerOptions {
   const loadOptions = useFireshare((s) => s.loadOptions);
@@ -25,8 +42,17 @@ function usePickerOptions(connected: boolean, gameName: string): PickerOptions {
       unwrap(commands.getFireshareLastPeople()).catch((): string[] => []),
       unwrap(commands.getFireshareGame(gameName)).catch(() => null),
     ]).then(
-      ([o, last, remembered]) => current && setOptions({ status: "ready", tags: o.tags, games: o.games, last, remembered }),
-      (e: unknown) => current && setOptions({ status: "error", message: errorMessage(e) }),
+      ([o, last, remembered]) =>
+        current &&
+        setOptions({
+          status: "ready",
+          tags: o.tags,
+          games: o.games,
+          last,
+          remembered,
+        }),
+      (e: unknown) =>
+        current && setOptions({ status: "error", message: errorMessage(e) }),
     );
     return () => {
       current = false;
@@ -46,7 +72,13 @@ function usePickerOptions(connected: boolean, gameName: string): PickerOptions {
  * the people. In the people step every key is taken (so no sweep or timeline shortcut fires)
  * except those with Ctrl, Alt or Meta.
  */
-export function ApproveRow({ r, gameName }: { r: HighlightRecord; gameName: string }) {
+export function ApproveRow({
+  r,
+  gameName,
+}: {
+  r: HighlightRecord;
+  gameName: string;
+}) {
   const connected = useFireshare((s) => isConfigured(s.config));
   const options = usePickerOptions(connected, gameName);
   const [title, setTitle] = useState(r.title);
@@ -59,13 +91,21 @@ export function ApproveRow({ r, gameName }: { r: HighlightRecord; gameName: stri
   const gameRef = useRef<HTMLSelectElement>(null);
 
   const ready = connected && options.status === "ready" ? options : null;
-  const askGame = ready !== null && needsGame(gameName, ready.remembered, ready.games);
-  const guessed = useMemo(() => (ready ? guessGame(ready.games, gameName, null) : null), [ready, gameName]);
+  const askGame = ready !== null && needsGame(ready.remembered, ready.games);
+  const guessed = useMemo(
+    () => (ready ? guessGame(ready.games, gameName, null) : null),
+    [ready, gameName],
+  );
   const chosenGame = game === undefined ? guessed : game;
 
   const tags = options.status === "ready" ? options.tags : [];
   const remembered = useMemo(
-    () => (options.status === "ready" ? options.tags.filter((t) => options.last.includes(t.name)).map((t) => t.name) : []),
+    () =>
+      options.status === "ready"
+        ? options.tags
+            .filter((t) => options.last.includes(t.name))
+            .map((t) => t.name)
+        : [],
     [options],
   );
   const selected = picked ?? remembered;
@@ -78,14 +118,22 @@ export function ApproveRow({ r, gameName }: { r: HighlightRecord; gameName: stri
   const toggle = (name: string) =>
     setPicked((current) => {
       const now = current ?? remembered;
-      return now.includes(name) ? now.filter((n) => n !== name) : [...now, name];
+      return now.includes(name)
+        ? now.filter((n) => n !== name)
+        : [...now, name];
     });
   const confirm = () =>
     confirmApprove(
       r,
       title,
       // People `null`: none were offered, so none are saved and the remembered ones stay.
-      connected ? { gameName, people: ready ? selected : null, ...(askGame ? { game: chosenGame } : {}) } : null,
+      connected
+        ? {
+            gameName,
+            people: ready ? selected : null,
+            ...(askGame ? { game: chosenGame } : {}),
+          }
+        : null,
     );
 
   const onPeopleKey = (e: KeyboardEvent) => {
@@ -147,11 +195,18 @@ export function ApproveRow({ r, gameName }: { r: HighlightRecord; gameName: stri
             }}
           />
           <span className="faint">
-            {connected ? "Enter or Tab: people · Esc cancels" : "Enter keeps it with the selection · Esc cancels"}
+            {connected
+              ? "Enter or Tab: people · Esc cancels"
+              : "Enter keeps it with the selection · Esc cancels"}
           </span>
         </form>
       ) : step === "people" ? (
-        <div className="highlight-approve-people" ref={peopleRef} tabIndex={-1} onKeyDown={onPeopleKey}>
+        <div
+          className="highlight-approve-people"
+          ref={peopleRef}
+          tabIndex={-1}
+          onKeyDown={onPeopleKey}
+        >
           <div className="highlight-title">{title.trim() || r.title}</div>
           <People options={options} selected={selected} onToggle={toggle} />
           <span className="faint">
@@ -164,13 +219,17 @@ export function ApproveRow({ r, gameName }: { r: HighlightRecord; gameName: stri
         <div className="highlight-approve-people" onKeyDown={onGameKey}>
           <div className="highlight-title">{title.trim() || r.title}</div>
           <label className="highlight-approve-game">
-            <span className="muted">Fireshare game for {gameName} (asked once)</span>
+            <span className="muted">
+              Fireshare game for {gameName} (asked once)
+            </span>
             <select
               ref={gameRef}
               className="select"
               aria-label="Fireshare game"
               value={chosenGame ?? ""}
-              onChange={(e) => setGame(e.target.value ? Number(e.target.value) : null)}
+              onChange={(e) =>
+                setGame(e.target.value ? Number(e.target.value) : null)
+              }
             >
               <option value="">No game</option>
               {ready?.games.map((g) => (
@@ -180,19 +239,40 @@ export function ApproveRow({ r, gameName }: { r: HighlightRecord; gameName: stri
               ))}
             </select>
           </label>
-          <span className="faint">Enter keeps it with the selection · Esc cancels · Shift+Tab: people</span>
+          <span className="faint">
+            Enter keeps it with the selection · Esc cancels · Shift+Tab: people
+          </span>
         </div>
       )}
     </div>
   );
 }
 
-function People({ options, selected, onToggle }: { options: PickerOptions; selected: string[]; onToggle: (name: string) => void }) {
-  if (options.status === "loading") return <p className="muted">Loading people…</p>;
+function People({
+  options,
+  selected,
+  onToggle,
+}: {
+  options: PickerOptions;
+  selected: string[];
+  onToggle: (name: string) => void;
+}) {
+  if (options.status === "loading")
+    return <p className="muted">Loading people…</p>;
   if (options.status === "error") {
-    return <p className="muted break">Could not load the people ({options.message}). Approving works without them.</p>;
+    return (
+      <p className="muted break">
+        Could not load people from Fireshare ({options.message}). Approving
+        works without them; upload it again from the row later.
+      </p>
+    );
   }
-  if (options.tags.length === 0) return <p className="muted">The server has no tags. Approving works without people.</p>;
+  if (options.tags.length === 0)
+    return (
+      <p className="muted">
+        The server has no tags. Approving works without people.
+      </p>
+    );
   return (
     <div className="tag-chips">
       {options.tags.map((t, i) => {

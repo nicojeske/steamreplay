@@ -509,9 +509,9 @@ pub async fn restore_highlight(
 
 /// Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
 /// highlight with `saved` as its range and title and `people` (Fireshare tag names) as the people
-/// in it. Its clip is a Fast export (stream copy snapped to
-/// chunk boundaries) into the app's highlights folder, run as job `job_id` for `cancel_job`; the
-/// record is kept only once the clip is written. A failed or cancelled export changes nothing.
+/// in it. Its clip is a Fast export (stream copy snapped to chunk boundaries) into the app's
+/// highlights folder, run as job `job_id` for `cancel_job`; the record is kept only once the clip
+/// is written. A failed or cancelled export changes nothing.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]

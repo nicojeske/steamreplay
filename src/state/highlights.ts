@@ -23,7 +23,12 @@ export type HighlightsState =
   | { kind: "error"; message: string };
 
 /** An approval still under way: its clip exporting (`saving`) or uploading to Fireshare (`uploading`), with progress (0..1). */
-export type InFlight = { recording: string; id: string; phase: "saving" | "uploading"; fraction: number };
+export type InFlight = {
+  recording: string;
+  id: string;
+  phase: "saving" | "uploading";
+  fraction: number;
+};
 
 type Store = {
   /** The recording the state belongs to. */
@@ -46,10 +51,19 @@ export const useHighlights = create<Store>((set, get) => ({
   approvingId: null,
   inFlight: [],
   load: async (id) => {
-    if (get().id !== id) set({ id, state: { kind: "loading" }, selectedId: null, approvingId: null });
+    if (get().id !== id)
+      set({
+        id,
+        state: { kind: "loading" },
+        selectedId: null,
+        approvingId: null,
+      });
     let state: HighlightsState;
     try {
-      state = { kind: "ready", listing: await unwrap(commands.getHighlights(id)) };
+      state = {
+        kind: "ready",
+        listing: await unwrap(commands.getHighlights(id)),
+      };
     } catch (e) {
       state = { kind: "error", message: errorMessage(e) };
     }
@@ -58,28 +72,49 @@ export const useHighlights = create<Store>((set, get) => ({
   },
 }));
 
-const sameApproval = (recording: string, id: string) => (x: InFlight) => x.recording === recording && x.id === id;
+const sameApproval = (recording: string, id: string) => (x: InFlight) =>
+  x.recording === recording && x.id === id;
 
 /** The approval of record `id` of `recording` that is under way; undefined when none is. */
-export const inFlightOf = (inFlight: readonly InFlight[], recording: string, id: string) =>
-  inFlight.find(sameApproval(recording, id));
+export const inFlightOf = (
+  inFlight: readonly InFlight[],
+  recording: string,
+  id: string,
+) => inFlight.find(sameApproval(recording, id));
 
 /** Sets the phase and progress of an approval (`null`: it is over). */
-function setInFlight(recording: string, id: string, phase: InFlight["phase"] | null, fraction = 0) {
+function setInFlight(
+  recording: string,
+  id: string,
+  phase: InFlight["phase"] | null,
+  fraction = 0,
+) {
   useHighlights.setState((s) => {
     const others = s.inFlight.filter((x) => !sameApproval(recording, id)(x));
-    return { inFlight: phase === null ? others : [...others, { recording, id, phase, fraction }] };
+    return {
+      inFlight:
+        phase === null
+          ? others
+          : [...others, { recording, id, phase, fraction }],
+    };
   });
 }
 
-const phaseOf = (recording: string, id: string) => inFlightOf(useHighlights.getState().inFlight, recording, id)?.phase;
-const isInFlight = (recording: string, id: string) => phaseOf(recording, id) !== undefined;
+const phaseOf = (recording: string, id: string) =>
+  inFlightOf(useHighlights.getState().inFlight, recording, id)?.phase;
+const isInFlight = (recording: string, id: string) =>
+  phaseOf(recording, id) !== undefined;
 
 /** A progress channel that updates the approval while it is in `phase`. */
-function progressOf(recording: string, id: string, phase: InFlight["phase"]): Channel<Progress> {
+function progressOf(
+  recording: string,
+  id: string,
+  phase: InFlight["phase"],
+): Channel<Progress> {
   const progress = new Channel<Progress>();
   progress.onmessage = (p) => {
-    if (phaseOf(recording, id) === phase) setInFlight(recording, id, phase, p.fraction);
+    if (phaseOf(recording, id) === phase)
+      setInFlight(recording, id, phase, p.fraction);
   };
   return progress;
 }
@@ -107,7 +142,9 @@ export function currentRecords(): readonly HighlightRecord[] {
 
 /** The record the dev selected, if the open recording still has it. */
 export function selectedRecord(): HighlightRecord | undefined {
-  return currentRecords().find((x) => x.id === useHighlights.getState().selectedId);
+  return currentRecords().find(
+    (x) => x.id === useHighlights.getState().selectedId,
+  );
 }
 
 /** Makes the suggestion the in/out selection, seeks to its start and plays. */
@@ -122,7 +159,11 @@ export function selectHighlight(r: HighlightRecord) {
 
 /** Selects the next (`1`) or previous (`-1`) pending suggestion in time order. */
 export function stepHighlight(dir: 1 | -1) {
-  const next = adjacent(pendingInTimeOrder(currentRecords()), useHighlights.getState().selectedId, dir);
+  const next = adjacent(
+    pendingInTimeOrder(currentRecords()),
+    useHighlights.getState().selectedId,
+    dir,
+  );
   if (next) selectHighlight(next);
 }
 
@@ -141,7 +182,8 @@ let decisionInFlight = false;
 
 /** Reads `recording`'s file again if it is still the open one. */
 async function refresh(recording: string) {
-  if (useHighlights.getState().id === recording) await useHighlights.getState().load(recording);
+  if (useHighlights.getState().id === recording)
+    await useHighlights.getState().load(recording);
 }
 
 /**
@@ -175,10 +217,15 @@ export function ignoreSelected(): boolean {
   if (decisionInFlight || isInFlight(recording, r.id)) return true;
   decisionInFlight = true;
   void (async () => {
-    const ignored = await decide(recording, commands.ignoreHighlight(recording, r.id));
+    const ignored = await decide(
+      recording,
+      commands.ignoreHighlight(recording, r.id),
+    );
     decisionInFlight = false;
     if (!ignored) return;
-    toast.success(`Ignored “${r.title}”`, [{ label: "Undo", run: () => void restore(recording, r, null) }]);
+    toast.success(`Ignored “${r.title}”`, [
+      { label: "Undo", run: () => void restore(recording, r, null) },
+    ]);
     moveOn(recording, r);
   })();
   return true;
@@ -188,9 +235,17 @@ export function ignoreSelected(): boolean {
  * Undo of an ignore or an approve: `r` is pending again with `putBack` as its range and title
  * (`null`: the ones it has), and selected if its recording is still open.
  */
-async function restore(recording: string, r: HighlightRecord, putBack: TitledRange | null): Promise<HighlightRecord | null> {
-  const restored = await decide(recording, commands.restoreHighlight(recording, r.id, putBack));
-  if (restored && useHighlights.getState().id === recording) selectHighlight({ ...r, ...(putBack ?? {}) });
+async function restore(
+  recording: string,
+  r: HighlightRecord,
+  putBack: TitledRange | null,
+): Promise<HighlightRecord | null> {
+  const restored = await decide(
+    recording,
+    commands.restoreHighlight(recording, r.id, putBack),
+  );
+  if (restored && useHighlights.getState().id === recording)
+    selectHighlight({ ...r, ...(putBack ?? {}) });
   return restored;
 }
 
@@ -199,14 +254,20 @@ async function restore(recording: string, r: HighlightRecord, putBack: TitledRan
  * to end (an upload the server already finished records its link), then restores `r` with
  * `before` (its clip is deleted). Says so when the video is on Fireshare anyway.
  */
-async function undoKept(recording: string, r: HighlightRecord, before: TitledRange, title: string) {
+async function undoKept(
+  recording: string,
+  r: HighlightRecord,
+  before: TitledRange,
+  title: string,
+) {
   const running = uploads.get(uploadKey(recording, r.id));
   if (running) {
     running.cancel();
     await running.done;
   }
   const restored = await restore(recording, r, before);
-  if (restored?.fireshareUrl) toast.info(`Undone; “${title}” is still on Fireshare`);
+  if (restored?.fireshareUrl)
+    toast.info(`Undone; “${title}” is still on Fireshare`);
 }
 
 /**
@@ -217,7 +278,15 @@ async function undoKept(recording: string, r: HighlightRecord, before: TitledRan
 export function openApproveFor(r: HighlightRecord | undefined): boolean {
   const { id: recording } = useHighlights.getState();
   const { inS, outS } = useView.getState();
-  if (!recording || !r || r.status === "kept" || isInFlight(recording, r.id) || inS === null || outS === null) return false;
+  if (
+    !recording ||
+    !r ||
+    r.status === "kept" ||
+    isInFlight(recording, r.id) ||
+    inS === null ||
+    outS === null
+  )
+    return false;
   useHighlights.setState({ approvingId: r.id });
   return true;
 }
@@ -236,12 +305,18 @@ export type FireshareChoice = {
   game?: number | null;
 };
 
-/** Steam games for which "no game" was picked this session; the setting can't hold it, so the picker asks again after a restart. */
-const noGameChosen = new Set<string>();
+/**
+ * What the per-game memory holds for "no game was picked". The upload dialog reads the same
+ * setting and, as with any game the server doesn't have, falls back to guessing by name.
+ */
+const NO_GAME = 0;
 
-/** True when the picker should ask for the Fireshare game of `gameName`: none remembered that the server still has. */
-export function needsGame(gameName: string, remembered: number | null, games: readonly Game[]): boolean {
-  if (games.length === 0 || noGameChosen.has(gameName)) return false;
+/** True when the picker should ask for the Fireshare game of a Steam game: none remembered that the server still has, and "no game" not picked before. */
+export function needsGame(
+  remembered: number | null,
+  games: readonly Game[],
+): boolean {
+  if (games.length === 0 || remembered === NO_GAME) return false;
   return !games.some((g) => g.id === remembered);
 }
 
@@ -250,20 +325,34 @@ export function needsGame(gameName: string, remembered: number | null, games: re
  * while the clip exports and, with Fireshare connected (`fireshare` not null), uploads in the
  * background. The picked people and game are remembered for the next approval.
  */
-export function confirmApprove(r: HighlightRecord, title: string, fireshare: FireshareChoice | null) {
+export function confirmApprove(
+  r: HighlightRecord,
+  title: string,
+  fireshare: FireshareChoice | null,
+) {
   const { id: recording } = useHighlights.getState();
   const { inS, outS } = useView.getState();
   useHighlights.setState({ approvingId: null });
   if (!recording || inS === null || outS === null) return;
   const people = fireshare?.people ?? null;
-  approve(recording, r, { startS: inS, endS: outS, title: title.trim() || r.title }, people ?? [], fireshare);
+  // People `null` (the tags did not load): the record keeps the people it has.
+  approve(
+    recording,
+    r,
+    { startS: inS, endS: outS, title: title.trim() || r.title },
+    people ?? r.people ?? [],
+    fireshare,
+  );
   if (people) {
-    unwrap(commands.setFireshareLastPeople(people)).catch((e: unknown) => console.warn("could not remember the people", e));
+    unwrap(commands.setFireshareLastPeople(people)).catch((e: unknown) =>
+      console.warn("could not remember the people", e),
+    );
   }
   if (fireshare?.game !== undefined) {
     const { gameName, game } = fireshare;
-    if (game === null) noGameChosen.add(gameName);
-    unwrap(commands.setFireshareGame(gameName, game)).catch((e: unknown) => console.warn("could not remember the Fireshare game", e));
+    unwrap(commands.setFireshareGame(gameName, game ?? NO_GAME)).catch(
+      (e: unknown) => console.warn("could not remember the Fireshare game", e),
+    );
   }
   moveOn(recording, r);
 }
@@ -273,9 +362,19 @@ export function confirmApprove(r: HighlightRecord, title: string, fireshare: Fir
  * Fireshare is still connected. Undo cancels a running export, or restores the record with the
  * range and title it had. A failed export leaves it as it was, with Retry, and uploads nothing.
  */
-function approve(recording: string, r: HighlightRecord, saved: TitledRange, people: string[], fireshare: FireshareChoice | null) {
+function approve(
+  recording: string,
+  r: HighlightRecord,
+  saved: TitledRange,
+  people: string[],
+  fireshare: FireshareChoice | null,
+) {
   const jobId = crypto.randomUUID();
-  const before: TitledRange = { startS: r.startS, endS: r.endS, title: r.title };
+  const before: TitledRange = {
+    startS: r.startS,
+    endS: r.endS,
+    title: r.title,
+  };
   let outcome: "running" | "kept" | "failed" = "running";
   let undone = false;
 
@@ -285,7 +384,8 @@ function approve(recording: string, r: HighlightRecord, saved: TitledRange, peop
     {
       label: "Undo",
       run: () => {
-        if (outcome === "kept") void undoKept(recording, r, before, saved.title);
+        if (outcome === "kept")
+          void undoKept(recording, r, before, saved.title);
         else if (outcome === "running") {
           undone = true;
           void commands.cancelJob(jobId);
@@ -296,28 +396,60 @@ function approve(recording: string, r: HighlightRecord, saved: TitledRange, peop
   const toastId = toast.success(`Saving “${saved.title}”…`, undo);
 
   void (async () => {
-    const kept = await decide(recording, commands.approveHighlight(recording, r.id, r.status, saved, people, jobId, progress), (e) => {
-      toast.dismiss(toastId);
-      if (e instanceof IpcError && e.kind === "cancelled") return;
-      const failed = new Error(`Could not save the clip of “${saved.title}”: ${errorMessage(e)}`);
-      toast.error(failed, [{ label: "Retry", run: () => approve(recording, r, saved, people, fireshare) }]);
-    });
-    outcome = kept ? "kept" : "failed";
+    const keptRecord = await decide(
+      recording,
+      commands.approveHighlight(
+        recording,
+        r.id,
+        r.status,
+        saved,
+        people,
+        jobId,
+        progress,
+      ),
+      (e) => {
+        toast.dismiss(toastId);
+        if (e instanceof IpcError && e.kind === "cancelled") return;
+        const failed = new Error(
+          `Could not save the clip of “${saved.title}”: ${errorMessage(e)}`,
+        );
+        toast.error(failed, [
+          {
+            label: "Retry",
+            run: () => approve(recording, r, saved, people, fireshare),
+          },
+        ]);
+      },
+    );
+    outcome = keptRecord ? "kept" : "failed";
     // Straight from "saving…" to "uploading…", so the row never shows a bare kept in between.
-    if (kept?.clip && fireshare && !undone && isConfigured(useFireshare.getState().config)) {
-      void upload(recording, kept.id, kept.clip, saved.title, people, fireshare);
+    if (
+      keptRecord?.clip &&
+      fireshare &&
+      !undone &&
+      isConfigured(useFireshare.getState().config)
+    ) {
+      void upload(
+        recording,
+        keptRecord.id,
+        keptRecord.clip,
+        saved.title,
+        people,
+        fireshare,
+      );
     } else setInFlight(recording, r.id, null);
     // Still offers Undo, which now restores the record.
-    if (kept && !undone) toast.replaceSuccess(toastId, `Approved “${saved.title}”`, undo);
+    if (keptRecord && !undone)
+      toast.replaceSuccess(toastId, `Approved “${saved.title}”`, undo);
     if (!undone) return;
     // Undo came while the export was finishing, or cancelled it.
-    if (kept) await restore(recording, r, before);
+    if (keptRecord) await restore(recording, r, before);
     else if (useHighlights.getState().id === recording) selectHighlight(r);
   })();
 }
 
 /** An upload still running: `cancel` stops it, `done` settles once it has ended either way. */
-type RunningUpload = { cancel: () => void; done: Promise<void> };
+type RunningUpload = { jobId: string; cancel: () => void; done: Promise<void> };
 
 /** The uploads still running, by recording and record (see {@link uploadKey}). */
 const uploads = new Map<string, RunningUpload>();
@@ -329,7 +461,14 @@ const uploadKey = (recording: string, id: string) => `${recording}\n${id}`;
  * restored meanwhile). A failure leaves the record kept without a link ("not on Fireshare") and
  * shows the server's reason with Retry; a cancelled upload is quiet.
  */
-function upload(recording: string, id: string, clip: string, title: string, people: string[], fireshare: FireshareChoice) {
+function upload(
+  recording: string,
+  id: string,
+  clip: string,
+  title: string,
+  people: string[],
+  fireshare: FireshareChoice,
+) {
   const jobId = crypto.randomUUID();
   let cancelled = false;
   setInFlight(recording, id, "uploading");
@@ -339,24 +478,34 @@ function upload(recording: string, id: string, clip: string, title: string, peop
       const meta = await uploadMeta(title, people, fireshare);
       // Undo came while the options loaded, before the job existed to be cancelled.
       if (cancelled) return;
-      const result = await unwrap(commands.fireshareUpload(clip, meta, jobId, progress));
+      const result = await unwrap(
+        commands.fireshareUpload(clip, meta, jobId, progress),
+      );
       await recordLink(recording, id, result.url);
     } catch (e) {
-      console.warn(`could not upload highlight ${id} of ${recording} to Fireshare`, e);
-      if (cancelled || (e instanceof IpcError && e.kind === "cancelled")) return;
-      // The retry asks for the game remembered by then, as an upload from the row does.
-      const retry = { gameName: fireshare.gameName, people };
-      toast.error(new Error(`Could not upload “${title}” to Fireshare: ${errorMessage(e)}`), [
-        {
-          label: "Retry",
-          run: () => {
-            if (!isInFlight(recording, id)) void upload(recording, id, clip, title, people, retry);
+      console.warn(
+        `could not upload highlight ${id} of ${recording} to Fireshare`,
+        e,
+      );
+      if (cancelled || (e instanceof IpcError && e.kind === "cancelled"))
+        return;
+      toast.error(
+        new Error(
+          `Could not upload “${title}” to Fireshare: ${errorMessage(e)}`,
+        ),
+        [
+          {
+            label: "Retry",
+            run: () => void retryUpload(recording, id, fireshare.gameName),
           },
-        },
-      ]);
+        ],
+      );
     } finally {
-      uploads.delete(uploadKey(recording, id));
-      setInFlight(recording, id, null);
+      // A newer upload of the same record has its own entry and progress; leave those alone.
+      if (uploads.get(uploadKey(recording, id))?.jobId === jobId) {
+        uploads.delete(uploadKey(recording, id));
+        setInFlight(recording, id, null);
+      }
       await refresh(recording);
     }
   })();
@@ -364,7 +513,7 @@ function upload(recording: string, id: string, clip: string, title: string, peop
     cancelled = true;
     void commands.cancelJob(jobId);
   };
-  uploads.set(uploadKey(recording, id), { cancel, done });
+  uploads.set(uploadKey(recording, id), { jobId, cancel, done });
   return done;
 }
 
@@ -374,21 +523,49 @@ async function recordLink(recording: string, id: string, url: string) {
     await unwrap(commands.recordHighlightUpload(recording, id, url));
   } catch (e) {
     if (!(e instanceof IpcError && e.kind === "notFound")) throw e;
-    console.warn(`highlight ${id} of ${recording} is gone; not storing its Fireshare link ${url}`, e);
+    console.warn(
+      `highlight ${id} of ${recording} is gone; not storing its Fireshare link ${url}`,
+      e,
+    );
   }
 }
 
 /**
  * Uploads kept highlight `r` of the open recording from its row: with its title and people and
- * the Fireshare game remembered for `gameName`, with no picker. Does nothing when Fireshare isn't
- * connected, `r` has no clip or is already saving or uploading.
+ * the Fireshare game remembered for `gameName`, with no picker (of `recording`, the open one by
+ * default). Does nothing when Fireshare isn't connected, `r` has no clip or is already saving or uploading.
  */
-export function uploadKept(r: HighlightRecord, gameName: string) {
-  const { id: recording } = useHighlights.getState();
-  if (!recording || r.status !== "kept" || !r.clip || isInFlight(recording, r.id)) return;
+export function uploadKept(
+  r: HighlightRecord,
+  gameName: string,
+  recording = useHighlights.getState().id,
+) {
+  if (
+    !recording ||
+    r.status !== "kept" ||
+    !r.clip ||
+    isInFlight(recording, r.id)
+  )
+    return;
   if (!isConfigured(useFireshare.getState().config)) return;
   const people = r.people ?? [];
   void upload(recording, r.id, r.clip, r.title, people, { gameName, people });
+}
+
+/**
+ * Retry of a failed upload: reads the record as it is now and uploads it as the row's Upload
+ * does, so a clip that was undone or un-approved meanwhile is not uploaded and a re-approved
+ * title and people are the current ones.
+ */
+async function retryUpload(recording: string, id: string, gameName: string) {
+  try {
+    const { records } = await unwrap(commands.getHighlights(recording));
+    const r = records.find((x) => x.id === id);
+    if (r?.status === "kept" && r.clip) uploadKept(r, gameName, recording);
+    else toast.info("Not uploading: the highlight is no longer kept");
+  } catch (e) {
+    toast.error(e);
+  }
 }
 
 /**
@@ -396,15 +573,31 @@ export function uploadKept(r: HighlightRecord, gameName: string) {
  * one remembered for the Steam game (if the server still has it), with that game's folder rule;
  * the people as the server's current tag ids. A person the server no longer has is skipped.
  */
-async function uploadMeta(title: string, people: string[], fireshare: FireshareChoice): Promise<UploadMeta> {
+async function uploadMeta(
+  title: string,
+  people: string[],
+  fireshare: FireshareChoice,
+): Promise<UploadMeta> {
   const options = await useFireshare.getState().loadOptions();
   const remembered =
-    fireshare.game !== undefined ? fireshare.game : await unwrap(commands.getFireshareGame(fireshare.gameName)).catch(() => null);
-  const gameId = options.games.some((g) => g.id === remembered) ? remembered : null;
-  const folder = gameId === null ? null : (options.folderRules.find((r) => r.gameId === gameId)?.folder ?? null);
+    fireshare.game !== undefined
+      ? fireshare.game
+      : await unwrap(commands.getFireshareGame(fireshare.gameName)).catch(
+          () => null,
+        );
+  const gameId = options.games.some((g) => g.id === remembered)
+    ? remembered
+    : null;
+  const folder =
+    gameId === null
+      ? null
+      : (options.folderRules.find((r) => r.gameId === gameId)?.folder ?? null);
   const tagIds = people.flatMap((name) => {
     const tag = options.tags.find((t) => t.name === name);
-    if (!tag) console.warn(`not tagging ${name}: the Fireshare server has no such tag any more`);
+    if (!tag)
+      console.warn(
+        `not tagging ${name}: the Fireshare server has no such tag any more`,
+      );
     return tag ? [tag.id] : [];
   });
   return { title, gameId, tagIds, folder };
@@ -414,7 +607,10 @@ async function uploadMeta(title: string, people: string[], fireshare: FireshareC
 export async function unapprove(r: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
-  const ignored = await decide(recording, commands.unapproveHighlight(recording, r.id));
+  const ignored = await decide(
+    recording,
+    commands.unapproveHighlight(recording, r.id),
+  );
   if (!ignored) return;
   toast.info(
     ignored.fireshareUrl
@@ -434,10 +630,18 @@ export type FireshareRowState =
  * one is not (also an upload cut off by closing the app); pending or ignored with a link is still
  * on Fireshare after an Undo or un-approve.
  */
-export function fireshareRowState(r: HighlightRecord, connected: boolean): FireshareRowState | null {
+export function fireshareRowState(
+  r: HighlightRecord,
+  connected: boolean,
+): FireshareRowState | null {
   if (!connected) return null;
-  if (r.status === "kept") return r.fireshareUrl ? { kind: "open", url: r.fireshareUrl } : { kind: "notOnFireshare" };
-  return r.fireshareUrl ? { kind: "stillOnFireshare", url: r.fireshareUrl } : null;
+  if (r.status === "kept")
+    return r.fireshareUrl
+      ? { kind: "open", url: r.fireshareUrl }
+      : { kind: "notOnFireshare" };
+  return r.fireshareUrl
+    ? { kind: "stillOnFireshare", url: r.fireshareUrl }
+    : null;
 }
 
 /** True while `r` is the suggestion the dev selected. */
