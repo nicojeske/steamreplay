@@ -1,7 +1,7 @@
 //! A person's decisions on a recording's records, through `highlights::ignore` and `restore`.
 
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::highlights::{self, ClipRequest, Record, Status, Suggestion, TitledRange};
+use steamreplay_core::highlights::{self, ClipRequest, HighlightRecord, Status, Suggestion, TitledRange};
 
 const ID: &str = "clip_1";
 const AT: &str = "2026-10-16T10:00:00+02:00";
@@ -15,7 +15,7 @@ fn suggestion(start_s: f64) -> Suggestion {
 }
 
 /// A recording with suggestions at `starts`, as a gather run leaves it; returns the added records.
-fn gathered(dir: &std::path::Path, starts: &[f64]) -> Vec<Record> {
+fn gathered(dir: &std::path::Path, starts: &[f64]) -> Vec<HighlightRecord> {
     let batch: Vec<Suggestion> = starts.iter().map(|&s| suggestion(s)).collect();
     highlights::add_suggestions(dir, ID, "opus", AT, &batch, true).unwrap().added
 }
@@ -24,7 +24,7 @@ fn on_disk(dir: &std::path::Path) -> String {
     std::fs::read_to_string(highlights::path(dir, ID)).unwrap()
 }
 
-fn listed(dir: &std::path::Path, id: &str) -> Record {
+fn listed(dir: &std::path::Path, id: &str) -> HighlightRecord {
     highlights::list(dir, ID).unwrap().records.into_iter().find(|r| r.id == id).unwrap()
 }
 
@@ -37,7 +37,7 @@ fn ignoring_a_suggestion_keeps_every_field_but_its_status() {
     let ignored = highlights::ignore(dir.path(), ID, &before.id).unwrap();
 
     assert_eq!(ignored.status, Status::Ignored);
-    assert_eq!(ignored, Record { status: Status::Ignored, ..before.clone() });
+    assert_eq!(ignored, HighlightRecord { status: Status::Ignored, ..before.clone() });
     assert_eq!(listed(dir.path(), &before.id), ignored);
 }
 
@@ -69,7 +69,7 @@ fn failing_exporter(_: &ClipRequest) -> AppResult<()> {
     Err(AppError::NotFound("part of the selection was removed by Steam".into()))
 }
 
-fn clip_text(record: &Record) -> String {
+fn clip_text(record: &HighlightRecord) -> String {
     std::fs::read_to_string(record.clip.as_deref().expect("a clip")).unwrap()
 }
 
@@ -92,7 +92,7 @@ fn approving_a_suggestion_keeps_it_with_the_saved_range_title_and_its_clip() {
     let clip = kept.clip.clone().expect("a kept highlight has a clip");
     assert_eq!(
         kept,
-        Record {
+        HighlightRecord {
             status: Status::Kept,
             start_s: 98.5,
             end_s: 125.0,
@@ -139,7 +139,7 @@ fn un_approving_deletes_the_clip_and_keeps_the_saved_range_and_title() {
 
     let ignored = highlights::unapprove(dir.path(), ID, &added[0].id).unwrap();
 
-    assert_eq!(ignored, Record { status: Status::Ignored, clip: None, ..kept });
+    assert_eq!(ignored, HighlightRecord { status: Status::Ignored, clip: None, ..kept });
     assert_eq!((ignored.start_s, ignored.end_s, ignored.title.as_str()), (95.0, 128.0, "Gespeichert"));
     assert_eq!(listed(dir.path(), &added[0].id), ignored);
     assert!(!std::path::Path::new(&clip).exists());
@@ -250,7 +250,7 @@ fn a_record_decided_elsewhere_while_its_clip_exports_is_a_conflict_and_leaves_no
     });
 
     assert!(matches!(result, Err(AppError::Conflict(_))), "{result:?}");
-    assert_eq!(listed(dir.path(), id), Record { status: Status::Ignored, ..added[0].clone() });
+    assert_eq!(listed(dir.path(), id), HighlightRecord { status: Status::Ignored, ..added[0].clone() });
     assert!(!highlights::clip_path(dir.path(), ID, id).exists());
 }
 

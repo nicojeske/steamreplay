@@ -1,6 +1,6 @@
 import type { AppError } from "../bindings";
 
-type Result<T> = { status: "ok"; data: T } | { status: "error"; error: AppError };
+export type Result<T> = { status: "ok"; data: T } | { status: "error"; error: AppError };
 
 export class IpcError extends Error {
   readonly kind: AppError["kind"];

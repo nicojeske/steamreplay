@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Sparkles, TriangleAlert } from "lucide-react";
-import type { Record as Highlight, SessionDetail, Status } from "../../bindings";
+import type { HighlightRecord, SessionDetail, Status } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
 import {
   cancelApprove,
   confirmApprove,
   ignoreSelected,
-  openApprove,
+  selectedRecord,
   openApproveFor,
-  savingKey,
+  savingFraction,
   selectHighlight,
   stepHighlight,
   unapprove,
@@ -30,7 +30,7 @@ const SORTS: { value: HighlightsSort; label: string }[] = [
 const STATUS_ORDER: Record<Status, number> = { suggested: 0, kept: 1, ignored: 2 };
 
 /** Pending first, then kept, then ignored; by time or by rank (best first, time within a rank). */
-function arrange(records: Highlight[], sort: HighlightsSort, showIgnored: boolean): Highlight[] {
+function arrange(records: HighlightRecord[], sort: HighlightsSort, showIgnored: boolean): HighlightRecord[] {
   return records
     .filter((r) => showIgnored || r.status !== "ignored")
     .sort(
@@ -53,16 +53,7 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   useShortcut("prevHighlight", () => stepHighlight(-1));
   // A held key would ignore one suggestion after the other.
   useShortcut("ignoreHighlight", (e) => e.repeat || ignoreSelected());
-  useShortcut("approveHighlight", (e) => e.repeat || openApprove());
-
-  // Read when the recording is opened and whenever the window is focused again, so a gather run
-  // that finished meanwhile shows up.
-  useEffect(() => {
-    const load = () => void useHighlights.getState().load(id);
-    load();
-    window.addEventListener("focus", load);
-    return () => window.removeEventListener("focus", load);
-  }, [id]);
+  useShortcut("approveHighlight", (e) => e.repeat || openApproveFor(selectedRecord()));
 
   const listing = state?.kind === "ready" ? state.listing : null;
   const rows = useMemo(() => (listing ? arrange([...listing.records], sort, showIgnored) : []), [listing, sort, showIgnored]);
@@ -115,10 +106,10 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   );
 }
 
-function HighlightRow({ r }: { r: Highlight }) {
+function HighlightRow({ r }: { r: HighlightRecord }) {
   const selected = useIsSelected(r);
   const approving = useHighlights((s) => s.approvingId === r.id);
-  const saving = useHighlights((s) => (s.id ? s.saving[savingKey(s.id, r.id)] : undefined));
+  const saving = useHighlights((s) => (s.id ? savingFraction(s.saving, s.id, r.id) : undefined));
   const hasSelection = useView((s) => s.inS !== null && s.outS !== null);
   const status =
     saving !== undefined ? `saving… ${Math.round(saving * 100)}%` : r.status === "suggested" ? "pending" : r.status;
@@ -167,7 +158,7 @@ function HighlightRow({ r }: { r: Highlight }) {
 }
 
 /** The title to keep, pre-filled with Claude's and focused. Enter approves, Esc cancels. */
-function ApproveRow({ r }: { r: Highlight }) {
+function ApproveRow({ r }: { r: HighlightRecord }) {
   const [title, setTitle] = useState(r.title);
   return (
     <form
@@ -180,7 +171,7 @@ function ApproveRow({ r }: { r: Highlight }) {
     >
       <input
         className="input"
-        aria-label="Highlight title"
+        aria-label="HighlightRecord title"
         autoFocus
         value={title}
         onChange={(e) => setTitle(e.target.value)}

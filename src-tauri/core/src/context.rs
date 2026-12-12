@@ -53,7 +53,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
-use crate::highlights::{Kind, Record, Status};
+use crate::highlights::{HighlightRecord, Kind, Status};
 use crate::signals::{BIN_S, Event, Signal, Signals};
 use crate::steam::recordings::file_stem;
 use crate::transcript::Word;
@@ -106,7 +106,7 @@ pub struct Recording<'a> {
     /// The transcript's words, in any order.
     pub words: Vec<&'a Word>,
     /// The recording's records, every status.
-    pub records: &'a [Record],
+    pub records: &'a [HighlightRecord],
     /// The recording's events, in any order.
     pub events: &'a [Event],
 }
@@ -335,7 +335,7 @@ fn transcript_lines(words: &[&Word]) -> Vec<Line> {
         .collect()
 }
 
-fn record_line(r: &Record) -> Line {
+fn record_line(r: &HighlightRecord) -> Line {
     let text = format!(
         "[{}–{}] {MARK}record {} {} {} \"{}\"",
         format_time(r.start_s),

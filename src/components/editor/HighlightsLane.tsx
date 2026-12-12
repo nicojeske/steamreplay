@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Record as Highlight } from "../../bindings";
+import type { HighlightRecord } from "../../bindings";
 import { inTimeOrder } from "../../lib/suggestions";
 import { selectHighlight, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
@@ -25,11 +25,6 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
     return () => ro.disconnect();
   }, []);
 
-  // Not read yet (the Highlights tab was never mounted for this recording): read it now.
-  useEffect(() => {
-    if (useHighlights.getState().id !== sessionId) void useHighlights.getState().load(sessionId);
-  }, [sessionId]);
-
   useEffect(() => {
     const marks = records ? inTimeOrder(records) : [];
     const draw = () => {
@@ -43,7 +38,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, HEIGHT);
       const cs = getComputedStyle(canvas);
-      const { viewStartS, viewEndS, inS, outS } = useView.getState();
+      const { viewStartS, viewEndS } = useView.getState();
       const span = viewEndS - viewStartS;
       if (span <= 0) return;
       const toX = (t: number) => ((t - viewStartS) / span) * width;
@@ -52,7 +47,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
         const x1 = Math.max(toX(r.endS), x0 + MIN_MARK_PX);
         if (x1 < 0 || x0 > width) continue;
         const color = cs.getPropertyValue(`--kind-${r.kind}`).trim() || cs.getPropertyValue("--accent").trim();
-        const selected = r.id === selectedId && inS === r.startS && outS === r.endS;
+        const selected = r.id === selectedId;
         ctx.fillStyle = color;
         ctx.strokeStyle = color;
         ctx.lineWidth = selected ? 3 : 1.5;
@@ -75,7 +70,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
     };
   }, [records, selectedId, width]);
 
-  const pick = (e: React.PointerEvent<HTMLDivElement>): Highlight | null => {
+  const pick = (e: React.PointerEvent<HTMLDivElement>): HighlightRecord | null => {
     if (!records) return null;
     const { viewStartS, viewEndS } = useView.getState();
     const pxS = (viewEndS - viewStartS) / width;

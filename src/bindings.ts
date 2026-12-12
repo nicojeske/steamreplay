@@ -167,7 +167,7 @@ export const commands = {
 	 *  Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
 	 *  status no longer allows it is `conflict`.
 	 */
-	ignoreHighlight: (recording: string, highlight: string) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
+	ignoreHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
 	/**
 	 *  Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
 	 *  approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
@@ -177,16 +177,16 @@ export const commands = {
 	startS: number,
 	endS: number,
 	title: string,
-} | null) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
+} | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
 	/**
 	 *  Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
 	 *  highlight with `saved` as its range and title. Its clip is a Fast export (stream copy snapped to
 	 *  chunk boundaries) into the app's highlights folder, run as job `job_id` for `cancel_job`; the
 	 *  record is kept only once the clip is written. A failed or cancelled export changes nothing.
 	 */
-	approveHighlight: (recording: string, highlight: string, expected: Status, saved: TitledRange, jobId: string, progress: Channel<Progress>) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("approve_highlight", { recording, highlight, expected, saved, jobId, progress })),
+	approveHighlight: (recording: string, highlight: string, expected: Status, saved: TitledRange, jobId: string, progress: Channel<Progress>) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("approve_highlight", { recording, highlight, expected, saved, jobId, progress })),
 	/**  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted. */
-	unapproveHighlight: (recording: string, highlight: string) => typedError<Record_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
+	unapproveHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
@@ -385,6 +385,57 @@ export type Gap = {
 	endS: number,
 };
 
+/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
+export type HighlightRecord = HighlightRecord_Serialize | HighlightRecord_Deserialize;
+
+/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
+export type HighlightRecord_Deserialize = {
+	id: string,
+	/**  The recording id this record belongs to. */
+	recording: string,
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	kind: Kind,
+	title: string,
+	reason: string,
+	quote?: string | null,
+	/**  1 to 5. */
+	rank: number,
+	status: Status,
+	/**  The model that suggested it. */
+	model: string,
+	createdAt: string,
+	/**  The exported clip; set only on `kept`. */
+	clip?: string | null,
+	people?: string[],
+	fireshareUrl?: string | null,
+};
+
+/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
+export type HighlightRecord_Serialize = {
+	id: string,
+	/**  The recording id this record belongs to. */
+	recording: string,
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	kind: Kind,
+	title: string,
+	reason: string,
+	quote?: string | null,
+	/**  1 to 5. */
+	rank: number,
+	status: Status,
+	/**  The model that suggested it. */
+	model: string,
+	createdAt: string,
+	/**  The exported clip; set only on `kept`. */
+	clip?: string | null,
+	people: string[],
+	fireshareUrl?: string | null,
+};
+
 export type Kind = "funny" | "hype" | "fail" | "story" | "other";
 
 export type LevelInfo = {
@@ -398,7 +449,7 @@ export type Listing = Listing_Serialize | Listing_Deserialize;
 /**  What the app shows of a recording's highlights. */
 export type Listing_Deserialize = {
 	/**  In time order. */
-	records: Record_Deserialize[],
+	records: HighlightRecord_Deserialize[],
 	counts: StatusCounts,
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
@@ -407,7 +458,7 @@ export type Listing_Deserialize = {
 /**  What the app shows of a recording's highlights. */
 export type Listing_Serialize = {
 	/**  In time order. */
-	records: Record_Serialize[],
+	records: HighlightRecord_Serialize[],
 	counts: StatusCounts,
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
@@ -518,57 +569,6 @@ export type RecentExport = {
 	fireshareUrl?: string | null,
 	/**  The name the user gave the clip (M16), the suggested Fireshare title. */
 	name?: string | null,
-};
-
-/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
-export type Record = Record_Serialize | Record_Deserialize;
-
-/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
-export type Record_Deserialize = {
-	id: string,
-	/**  The recording id this record belongs to. */
-	recording: string,
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
-	kind: Kind,
-	title: string,
-	reason: string,
-	quote?: string | null,
-	/**  1 to 5. */
-	rank: number,
-	status: Status,
-	/**  The model that suggested it. */
-	model: string,
-	createdAt: string,
-	/**  The exported clip; set only on `kept`. */
-	clip?: string | null,
-	people?: string[],
-	fireshareUrl?: string | null,
-};
-
-/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
-export type Record_Serialize = {
-	id: string,
-	/**  The recording id this record belongs to. */
-	recording: string,
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
-	kind: Kind,
-	title: string,
-	reason: string,
-	quote?: string | null,
-	/**  1 to 5. */
-	rank: number,
-	status: Status,
-	/**  The model that suggested it. */
-	model: string,
-	createdAt: string,
-	/**  The exported clip; set only on `kept`. */
-	clip?: string | null,
-	people: string[],
-	fireshareUrl?: string | null,
 };
 
 /**  A Steam root candidate and what was found there (for the empty state and diagnostics). */

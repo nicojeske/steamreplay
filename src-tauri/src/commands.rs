@@ -489,7 +489,7 @@ pub async fn get_highlights(id: String) -> AppResult<highlights::Listing> {
 /// status no longer allows it is `conflict`.
 #[tauri::command]
 #[specta::specta]
-pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult<highlights::Record> {
+pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
 }
@@ -502,7 +502,7 @@ pub async fn restore_highlight(
     recording: String,
     highlight: String,
     put_back: Option<highlights::TitledRange>,
-) -> AppResult<highlights::Record> {
+) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::restore(&dir, &recording, &highlight, put_back.as_ref())).await
 }
@@ -523,7 +523,7 @@ pub async fn approve_highlight(
     saved: highlights::TitledRange,
     job_id: String,
     progress: Channel<Progress>,
-) -> AppResult<highlights::Record> {
+) -> AppResult<highlights::HighlightRecord> {
     let job = state.start_job(&job_id);
     let dir = app_dirs::data_dir()?;
     let detail = {
@@ -567,7 +567,7 @@ fn export_highlight_clip(
 /// Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted.
 #[tauri::command]
 #[specta::specta]
-pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::Record> {
+pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
 }
