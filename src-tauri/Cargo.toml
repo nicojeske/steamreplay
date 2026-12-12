@@ -1,6 +1,6 @@
 # The workspace root is the app's crate. `pnpm bump` sets the version below, the first `version = ` line.
 [workspace]
-members = [".", "core"]
+members = [".", "core", "cli"]
 resolver = "3"
 
 [workspace.package]

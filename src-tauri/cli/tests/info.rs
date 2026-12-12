@@ -1,0 +1,76 @@
+mod common;
+
+use common::TestEnv;
+
+fn path_str(p: &std::path::Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+#[test]
+fn info_reports_the_data_and_cache_folders_and_the_settings_file() {
+    let t = TestEnv::new();
+    let info = t.run(&["info"]).ok();
+    assert_eq!(info["dataDir"], path_str(&t.env.data_dir));
+    assert_eq!(info["cacheDir"], path_str(&t.env.cache_root));
+    assert_eq!(info["settingsFile"], path_str(&t.settings_file()));
+}
+
+#[test]
+fn info_reports_the_recordings_root_from_the_settings_override() {
+    let t = TestEnv::with_recordings();
+    let info = t.run(&["info"]).ok();
+    assert_eq!(info["steamRoots"], serde_json::json!([]));
+    let roots = info["recordingsRoots"].as_array().unwrap();
+    assert_eq!(roots.len(), 1, "{info}");
+    let found = std::path::PathBuf::from(roots[0].as_str().unwrap());
+    assert_eq!(found.canonicalize().unwrap(), t.recordings_root().canonicalize().unwrap());
+}
+
+#[test]
+fn info_reports_ffmpeg_and_the_laughter_model_as_a_path_or_an_error() {
+    let info = TestEnv::new().run(&["info"]).ok();
+    // Whether this machine has them is unknown: each is either found or an {error}.
+    let ffmpeg = &info["ffmpeg"];
+    if ffmpeg.get("error").is_some() {
+        assert!(ffmpeg["error"].is_string(), "{ffmpeg}");
+    } else {
+        assert!(ffmpeg["path"].is_string() && ffmpeg["version"].is_string(), "{ffmpeg}");
+        assert!(["settings", "bundled", "path"].contains(&ffmpeg["source"].as_str().unwrap()), "{ffmpeg}");
+    }
+    let model = &info["laughterModel"];
+    if let Some(path) = model.as_str() {
+        assert!(path.ends_with("mn10_as.onnx"), "{model}");
+    } else {
+        assert!(model["error"].is_string(), "{model}");
+    }
+}
+
+#[test]
+fn info_reports_an_ffmpeg_folder_from_the_settings_that_has_no_ffmpeg_as_tried() {
+    let t = TestEnv::new();
+    let empty = t.scratch().join("no-ffmpeg-here");
+    std::fs::create_dir_all(&empty).unwrap();
+    t.set_setting("ffmpegDir", serde_json::Value::String(path_str(&empty)));
+    let ffmpeg = &t.run(&["info"]).ok()["ffmpeg"];
+    // It falls back to the next places, so it may still be found, but never in the settings folder.
+    match ffmpeg["error"].as_str() {
+        Some(e) => assert!(e.contains("no-ffmpeg-here"), "{e}"),
+        None => assert!(["bundled", "path"].contains(&ffmpeg["source"].as_str().unwrap()), "{ffmpeg}"),
+    }
+}
+
+#[test]
+fn info_fails_with_a_parse_error_on_a_broken_settings_file() {
+    let t = TestEnv::new();
+    std::fs::create_dir_all(&t.env.data_dir).unwrap();
+    std::fs::write(t.settings_file(), "{ not json").unwrap();
+    let e = t.run(&["info"]).err(1);
+    assert_eq!(e["kind"], "parse");
+    assert!(e["message"].as_str().unwrap().contains("settings.json"), "{e}");
+}
+
+#[test]
+fn info_without_settings_or_steam_finds_no_recordings_roots() {
+    let info = TestEnv::new().run(&["info"]).ok();
+    assert_eq!(info["recordingsRoots"], serde_json::json!([]));
+}
