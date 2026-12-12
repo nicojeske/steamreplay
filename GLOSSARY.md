@@ -29,12 +29,8 @@ A stretch of a recording that a person chose as worth keeping, directly or by ap
 _Avoid_: Best moment, pick, clip
 
 **Suggestion**:
-A stretch of a recording that Claude proposes as a highlight, with its kind, title and reason, but no clip. A person approves it, which saves it as a highlight, or ignores it, which keeps it on record so Claude doesn't suggest it again.
-_Avoid_: Proposed highlight, pick, candidate
-
-**Rejected highlight**:
-A highlight a person turned down. It stays on record so it isn't proposed again, but it no longer has a clip and no recap uses it.
-_Avoid_: Deleted highlight, discarded pick
+A stretch of a recording that Claude proposes as a highlight, with its kind, title and reason, but no clip. A person approves it, which saves it as a highlight, or ignores it, which keeps it on record so Claude doesn't suggest it again. Un-approving a highlight ignores it again and drops its clip.
+_Avoid_: Proposed highlight, pick, candidate, rejected highlight
 
 **Highlight kind**:
 What makes a highlight worth keeping: funny, hype, fail, story or other.
