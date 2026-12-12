@@ -18,7 +18,7 @@ jobs:
         include:
           # Linux runs the checks only. Windows also builds the installer: that release build
           # warms the Rust cache that release.yml restores (same shared key).
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
           - os: windows-latest
             bundles: nsis
     runs-on: ${{ matrix.os }}
