@@ -24,6 +24,8 @@ pub fn cache_root() -> AppResult<PathBuf> {
 /// Cache sub-folders under [`cache_root`], shared by the app and the CLI.
 pub const WAVEFORM_CACHE_DIR: &str = "waveform";
 pub const LAUGHTER_CACHE_DIR: &str = "laughter";
+/// Shout and crash curves from the laughter pass (written by the CLI only, cleared with `laughter`).
+pub const SOUNDS_CACHE_DIR: &str = "sounds";
 pub const THUMBS_CACHE_DIR: &str = "thumbs";
 pub const PREVIEW_CACHE_DIR: &str = "preview";
 pub const EXPORT_CACHE_DIR: &str = "export";
@@ -42,6 +44,10 @@ pub const FFMPEG_DIR_KEY: &str = "ffmpegDir";
 /// of the usual places. For tests and odd installs; the app never writes it.
 pub const ASR_MODELS_DIR_KEY: &str = "asrModelsDir";
 
+/// Settings key: the only folder to look for the bundled models (`mn10_as.onnx`) in, instead of
+/// the usual places. For tests and odd installs; the app never writes it.
+pub const MODELS_DIR_KEY: &str = "modelsDir";
+
 /// The settings file the app writes through `tauri-plugin-store`.
 pub fn settings_file(data_dir: &Path) -> PathBuf {
     data_dir.join(SETTINGS_FILE)
@@ -56,6 +62,8 @@ pub struct Settings {
     pub ffmpeg_dir: Option<PathBuf>,
     /// `asrModelsDir`: look for the ASR models only here, see [`ASR_MODELS_DIR_KEY`].
     pub asr_models_dir: Option<PathBuf>,
+    /// `modelsDir`: look for the bundled models only here, see [`MODELS_DIR_KEY`].
+    pub models_dir: Option<PathBuf>,
 }
 
 impl Settings {
@@ -75,6 +83,7 @@ impl Settings {
             recordings_root_override: path_of(RECORDINGS_ROOT_OVERRIDE_KEY),
             ffmpeg_dir: path_of(FFMPEG_DIR_KEY),
             asr_models_dir: path_of(ASR_MODELS_DIR_KEY),
+            models_dir: path_of(MODELS_DIR_KEY),
         })
     }
 }
@@ -100,9 +109,18 @@ pub(crate) fn search_dirs(installed: &str, source: &Path, given_dir: Option<&Pat
 /// The bundled model `file` (e.g. `mn10_as.onnx`). The first existing file wins, in the order of
 /// [`search_dirs`] with `models/` and the source tree's `resources/models/`.
 pub fn find_model(file: &str, given_dir: Option<&Path>) -> AppResult<PathBuf> {
+    find_model_in(file, None, given_dir)
+}
+
+/// Like [`find_model`]; with `only_dir` (the `modelsDir` setting) that folder is the only place
+/// looked in.
+pub fn find_model_in(file: &str, only_dir: Option<&Path>, given_dir: Option<&Path>) -> AppResult<PathBuf> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("resources").join("models");
-    let candidates: Vec<PathBuf> =
-        search_dirs("models", &source, given_dir).into_iter().map(|d| d.join(file)).collect();
+    let dirs = match only_dir {
+        Some(dir) => vec![dir.to_path_buf()],
+        None => search_dirs("models", &source, given_dir),
+    };
+    let candidates: Vec<PathBuf> = dirs.into_iter().map(|d| d.join(file)).collect();
     if let Some(found) = candidates.iter().find(|p| p.is_file()) {
         return Ok(found.clone());
     }

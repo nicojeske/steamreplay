@@ -168,7 +168,7 @@ fn a_real_recording_is_transcribed_cached_and_warmed_up() {
     assert_eq!(a["steps"]["transcript"]["cached"], true, "{a}");
     assert_eq!(a["steps"]["transcript"]["words"], all.len(), "{a}");
     let a = t.run(&["analyze", "--recording", &id]).ok();
-    for step in ["waveform", "laughter", "transcript"] {
+    for step in ["waveform", "sounds", "transcript"] {
         assert_eq!(a["steps"][step]["cached"], true, "{a}");
     }
 }

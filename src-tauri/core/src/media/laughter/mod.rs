@@ -3,6 +3,7 @@
 
 pub mod mel;
 pub mod model;
+pub mod sounds;
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use super::spikes::Spike;
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::ChunkInventory;
 use mel::{MelFrontend, SAMPLE_RATE, WINDOW};
-use model::{BATCH, Model};
+use model::{BATCH, Model, Sounds};
 
 /// Hop between windows: 1 s.
 const HOP: usize = SAMPLE_RATE as usize;
@@ -134,7 +135,7 @@ type Job = (usize, Vec<f32>);
 struct Shared<'a> {
     model: &'a Model,
     jobs: Mutex<std_mpsc::Receiver<Job>>,
-    scores: Mutex<Vec<f32>>,
+    scores: Mutex<Vec<Sounds>>,
     done: AtomicUsize,
     on_progress: &'a ProgressFn,
     cancel: &'a CancellationToken,
@@ -149,7 +150,7 @@ impl Shared<'_> {
         if ks.is_empty() {
             return Ok(());
         }
-        let found = self.model.laughter(mels)?;
+        let found = self.model.sounds(mels)?;
         let mut scores = self.scores.lock().expect("scores lock");
         let n = scores.len();
         for (&k, s) in ks.iter().zip(found) {
@@ -225,7 +226,7 @@ fn feed(
     send(&mut feeder, true)
 }
 
-/// The laughter score of every window of a stream of `total` placed samples. Blocking: runs the
+/// The group scores of every window of a stream of `total` placed samples. Blocking: runs the
 /// feeder on this thread and the workers on `threads` more.
 fn score_windows(
     mut rx: mpsc::Receiver<Block>,
@@ -234,12 +235,12 @@ fn score_windows(
     threads: usize,
     on_progress: &ProgressFn,
     cancel: &CancellationToken,
-) -> AppResult<Vec<f32>> {
+) -> AppResult<Vec<Sounds>> {
     let (tx, jobs) = std_mpsc::sync_channel::<Job>(BATCH * 2);
     let shared = Shared {
         model,
         jobs: Mutex::new(jobs),
-        scores: Mutex::new(vec![0.0; window_count(total)]),
+        scores: Mutex::new(vec![Sounds::default(); window_count(total)]),
         done: AtomicUsize::new(0),
         on_progress,
         cancel,
@@ -275,6 +276,13 @@ pub fn curve(scores: &[f32]) -> Vec<f32> {
     std::iter::repeat_n(first, SHIFT).chain(scores.iter().copied()).take(scores.len()).collect()
 }
 
+/// The three 1 Hz curves of one pass.
+pub struct SoundCurves {
+    pub laugh: Vec<f32>,
+    pub shout: Vec<f32>,
+    pub crash: Vec<f32>,
+}
+
 /// Decodes the session at 32 kHz and returns its laughter curve. `cancel` stops it.
 #[allow(clippy::too_many_arguments)]
 pub async fn analyze(
@@ -287,6 +295,21 @@ pub async fn analyze(
     on_progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<f32>> {
+    Ok(analyze_sounds(paths, dir, inv, segment_s, model, threads, on_progress, cancel).await?.laugh)
+}
+
+/// Like [`analyze`], with the shout and crash curves of the same model pass.
+#[allow(clippy::too_many_arguments)]
+pub async fn analyze_sounds(
+    paths: &FfmpegPaths,
+    dir: &Path,
+    inv: &ChunkInventory,
+    segment_s: f64,
+    model: Arc<Model>,
+    threads: usize,
+    on_progress: ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<SoundCurves> {
     let total = audio::total_samples(inv, segment_s, SAMPLE_RATE);
     let job = cancel.child_token();
     let (tx, rx) = mpsc::channel::<Block>(16);
@@ -306,7 +329,10 @@ pub async fn analyze(
     }
     match (decoded, scored) {
         (Err(e), _) | (Ok(()), Err(e)) => Err(e),
-        (Ok(()), Ok(scores)) => Ok(curve(&scores)),
+        (Ok(()), Ok(scores)) => {
+            let part = |f: fn(&Sounds) -> f32| curve(&scores.iter().map(f).collect::<Vec<_>>());
+            Ok(SoundCurves { laugh: part(|s| s.laugh), shout: part(|s| s.shout), crash: part(|s| s.crash) })
+        }
     }
 }
 
@@ -364,7 +390,7 @@ const VERSION: u16 = 1;
 const HEADER_LEN: usize = 4 + 2 + 16 + 4;
 
 /// The model a cached curve came from: the first 16 hex digits of its sha256.
-fn model_id() -> &'static [u8] {
+pub(super) fn model_id() -> &'static [u8] {
     &MODEL_SHA256.as_bytes()[..16]
 }
 
@@ -654,7 +680,7 @@ mod tests {
                 score_windows(rx, total, &model, default_threads(), &progress, &CancellationToken::new()).unwrap();
             let runtime = t.elapsed().as_secs_f64();
             reader.join().unwrap();
-            let c = curve(&scores);
+            let c = curve(&scores.iter().map(|s| s.laugh).collect::<Vec<_>>());
             let thr = quantile(&c, 0.97);
             let regs = regions(&c, c.len() as f64, thr, 5.0, 1.5, 200);
             write_method(&stem, "effat_rust_ref", &c, &regs, runtime);
