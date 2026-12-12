@@ -11,7 +11,7 @@ name = "steamreplay-cli"
 path = "src/main.rs"
 
 [dependencies]
-steamreplay-core = { path = "../core" }
+steamreplay-core = { path = "../core", features = ["transcription"] }
 # No default features: no colour codes in error messages, which become JSON.
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 serde = { version = "1", features = ["derive"] }

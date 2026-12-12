@@ -9,6 +9,9 @@ lerna-debug.log*
 
 node_modules
 dist
+
+# ASR models (~640 MB) from `pnpm fetch-asr-model`; not bundled with the app
+src-tauri/asr-models/
 dist-ssr
 *.local
 
