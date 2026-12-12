@@ -206,10 +206,11 @@ pub fn segment_s(detail: &SessionDetail) -> f64 {
     detail.mpd.as_ref().map_or(DEFAULT_SEGMENT_S, |m| m.segment_duration_s)
 }
 
-/// Length of the session's chunk range in video time (what the waveform covers).
+/// Length of the session's chunk range in video time (what the waveform covers), rounded to
+/// 0.01 s ([`round_s`]). The one length every command and the signals work with.
 pub fn duration_s(detail: &SessionDetail) -> f64 {
     let c = &detail.chunks;
-    if c.count == 0 { 0.0 } else { f64::from(c.last - c.first + 1) * segment_s(detail) }
+    if c.count == 0 { 0.0 } else { round_s(f64::from(c.last - c.first + 1) * segment_s(detail)) }
 }
 
 /// `seconds` rounded to 0.01 s, the precision of the times the CLI reports.

@@ -7,7 +7,8 @@
 //! - Percentiles within the recording over [`BIN_S`] bins: a bin's value is its max (talk: its
 //!   word count), its percentile the share of the recording's bins below it. Bins in missing
 //!   footage have neither.
-//! - Events: top stretches of laugh, shout and crash, loudness spikes, markers, speech gaps and
+//! - Events: top stretches of laugh, shout and crash (bins at or above [`TOP_PCT`], plus the
+//!   recording's highest bin, since a recording under 100 bins never reaches that percentile), loudness spikes, markers, speech gaps and
 //!   missing footage.
 
 use crate::media::audio::{BINS_PER_S, Bin, Gap};
@@ -17,7 +18,8 @@ use crate::transcript::Word;
 
 /// Length of a percentile bin in seconds.
 pub const BIN_S: usize = 10;
-/// A laugh, shout or crash bin at or above this percentile is a top bin.
+/// A laugh, shout or crash bin at or above this percentile is a top bin; so is the recording's
+/// highest bin of that signal.
 pub const TOP_PCT: f64 = 99.0;
 /// The raw probability a top stretch must reach to be an event: the app's default laughter
 /// threshold for laugh; shout and crash run lower on our footage (#15). Starting values.
@@ -200,6 +202,16 @@ impl Signals {
         self.bins[s.index()].get(bin).copied().flatten().map(|(_, p)| p)
     }
 
+    /// Second `second`'s raw value and the percentile of its [`BIN_S`] bin; `None` in missing
+    /// footage or past the end.
+    pub fn at_second(&self, s: Signal, second: usize) -> Option<(f32, f64)> {
+        if self.is_missing(second) {
+            return None;
+        }
+        let raw = *self.raw[s.index()].get(second)?;
+        Some((raw, self.percentile(s, second / BIN_S)?))
+    }
+
     /// Missing footage, in time order.
     pub fn gaps(&self) -> &[Gap] {
         &self.gaps
@@ -255,7 +267,10 @@ impl Signals {
     /// Runs of consecutive bins at or above [`TOP_PCT`] whose max reaches the signal's floor.
     fn top_stretches(&self, signal: Signal) -> Vec<Event> {
         let floor = signal.floor().unwrap_or(f32::INFINITY);
-        let top = |b: usize| self.bins[signal.index()][b].is_some_and(|(v, p)| p >= TOP_PCT && v >= floor);
+        let highest = self.bins[signal.index()].iter().flatten().map(|&(v, _)| v).reduce(f32::max);
+        let top = |b: usize| {
+            self.bins[signal.index()][b].is_some_and(|(v, p)| (p >= TOP_PCT || Some(v) == highest) && v >= floor)
+        };
         let raw = self.raw(signal);
         let mut out = Vec::new();
         let mut b = 0;

@@ -142,12 +142,7 @@ pub async fn transcribe(
             cancel,
         )
         .await?;
-        Ok(Transcript {
-            model: asr::model_id(),
-            duration_s: media::round_s(media::duration_s(detail)),
-            speech_s,
-            segments,
-        })
+        Ok(Transcript { model: asr::model_id(), duration_s: media::duration_s(detail), speech_s, segments })
     }
     #[cfg(not(feature = "transcription"))]
     {

@@ -195,12 +195,7 @@ fn pages_left_from_a_longer_layout_are_removed() {
     assert!(third.is_file());
 
     // Steam prunes the recording's end: 1000 chunks of 3.387 s are 56 min, two pages.
-    let dir = t.recordings_root().join("video/bg_1445790_20261015_210120");
-    for n in 1001..=1240 {
-        for stream in [0, 1] {
-            std::fs::remove_file(dir.join(format!("chunk-stream{stream}-{n:05}.m4s"))).unwrap();
-        }
-    }
+    t.remove_chunks(1001..=1240);
     warm(&t, MAIN_ID);
     let short = t.run(&["context", "--recording", MAIN_ID]).ok();
     assert_eq!(short["pages"].as_array().unwrap().len(), 2, "{short}");
@@ -310,12 +305,7 @@ fn a_pause_of_thirty_seconds_or_more_between_word_starts_is_a_no_speech_line() {
 fn missing_footage_is_a_line_is_left_out_of_the_percentiles_and_splits_speech_gaps() {
     let t = TestEnv::with_recordings();
     // Chunks 301–360 (15:00–18:00) are gone.
-    let dir = t.recordings_root().join("video/bg_1445790_20261015_210120");
-    for n in 301..=360 {
-        for stream in [0, 1] {
-            std::fs::remove_file(dir.join(format!("chunk-stream{stream}-{n:05}.m4s"))).unwrap();
-        }
-    }
+    t.remove_chunks(301..=360);
     let mut words: Vec<(f64, String)> = (0..372).map(|i| (10.0 * f64::from(i), format!("w{i}"))).collect();
     // No word from 14:10 to 18:20: 50 s before the hole, 20 s after it.
     words.retain(|(s, _)| *s <= 850.0 || *s >= 1100.0);
@@ -376,4 +366,73 @@ fn without_a_transcript_cache_it_transcribes_first() {
     let e = t.run(&["context", "--recording", MAIN_ID]).err(1);
     assert_eq!(e["kind"], "model", "{e}");
     assert!(!t.env.cache_root.join("context").exists(), "no pages without a transcript");
+}
+
+#[test]
+fn a_short_recordings_highest_laugh_bin_is_an_event_though_it_is_below_p99() {
+    let t = TestEnv::with_recordings();
+    // 200 chunks of 3 s: 10 min, 60 bins, so no bin reaches the 99th percentile.
+    t.remove_chunks(201..=1240);
+    t.place_transcript(MAIN_ID);
+    let mut c = t.quiet_curves(MAIN_ID);
+    c.laugh[300] = 0.29;
+    c.shout[100] = 0.004; // the highest shout bin, but under the floor
+    t.place_curves(MAIN_ID, &c);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(r["durationS"], 600.0);
+    // 59 of 60 bins are below the peak's bin.
+    assert_eq!(events(&r, "laugh"), ["[5:00] ~laugh p98.3 (0.290) 10s"]);
+    assert_eq!(events(&r, "shout"), Vec::<String>::new());
+}
+
+#[test]
+fn line_breaks_in_words_and_titles_are_written_as_spaces() {
+    let t = TestEnv::with_recordings();
+    t.place_words(MAIN_ID, &[(10.0, "two\nlines"), (11.0, "and\r\nmore")]);
+    t.place_quiet(MAIN_ID);
+    suggest(&t, json!([{"startS": 20.0, "endS": 30.0, "kind": "fail", "title": "A\nB\rC", "reason": "r", "rank": 3}]));
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    let page = read(&r["pages"][0]);
+    assert_eq!(
+        said_and_records(&page),
+        ["[0:10] two lines and  more", "[0:20–0:30] ~record h1 suggested fail \"A B C\""],
+        "{page}"
+    );
+}
+
+/// Opt-in, needs the mn10 and ASR models, ffmpeg and a real recording:
+/// `STEAMREPLAY_SESSION_DIR=<…/gamerecordings/video/bg_…> cargo test --release -p steamreplay-cli --test context -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn a_real_recording_goes_from_analyze_through_context_to_frames() {
+    let Some(dir) = common::real_recording() else { return };
+    let t = TestEnv::with_recordings_root(dir.ancestors().nth(2).unwrap());
+    let id = t.id_of(&dir);
+    t.run(&["analyze", "--recording", &id]).ok();
+    let r = t.run(&["context", "--recording", &id]).ok();
+    let length = r["durationS"].as_f64().unwrap();
+    assert!(std::path::Path::new(r["overview"].as_str().unwrap()).is_file(), "{r}");
+    let pages = r["pages"].as_array().unwrap();
+    assert!(!pages.is_empty());
+    let mut end = 0.0;
+    for p in pages {
+        assert!(std::path::Path::new(p["path"].as_str().unwrap()).is_file(), "{p}");
+        assert_eq!(p["fromS"].as_f64().unwrap(), end, "pages follow one another: {r}");
+        end = p["toS"].as_f64().unwrap();
+    }
+    assert_eq!(end, length, "the pages cover the whole recording");
+    let at = (length / 2.0).to_string();
+    let f = t.run(&["frames", "--recording", &id, "--at", &at]).ok();
+    assert!(std::path::Path::new(f["path"].as_str().unwrap()).is_file(), "{f}");
+}
+
+#[test]
+fn a_leftover_overview_temp_file_is_cleaned_up() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    let dir = std::path::PathBuf::from(r["overview"].as_str().unwrap()).parent().unwrap().to_owned();
+    std::fs::write(dir.join("overview.tmp"), "x").unwrap();
+    t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert!(!dir.join("overview.tmp").exists());
 }

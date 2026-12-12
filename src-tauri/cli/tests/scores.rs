@@ -44,15 +44,25 @@ fn a_stretch_returns_per_second_raw_values_and_bin_percentiles_for_all_five_sign
 }
 
 #[test]
+fn the_bins_follow_the_length_rounded_to_a_hundredth_of_a_second() {
+    let t = TestEnv::with_recordings();
+    // 40 chunks of 2.500003 s are 100.00012 s: 100 s, ten bins (not an eleventh for the 0.00012 s).
+    t.set_segment_duration(MAIN_ID, "2500003");
+    t.remove_chunks(41..=1240);
+    t.place_transcript(MAIN_ID);
+    let mut c = t.quiet_curves(MAIN_ID);
+    c.laugh[55] = 0.5;
+    t.place_curves(MAIN_ID, &c);
+    let r = scores(&t, "50", "60");
+    // Nine of ten bins are below the peak's.
+    assert_eq!(r["signals"]["laugh"]["pct"][5], 90.0);
+}
+
+#[test]
 fn seconds_in_a_missing_chunk_are_null() {
     let t = TestEnv::with_recordings();
     // Chunks 301-360 (15:00-18:00) are gone.
-    let dir = t.recordings_root().join("video/bg_1445790_20261015_210120");
-    for n in 301..=360 {
-        for stream in [0, 1] {
-            std::fs::remove_file(dir.join(format!("chunk-stream{stream}-{n:05}.m4s"))).unwrap();
-        }
-    }
+    t.remove_chunks(301..=360);
     warm(&t);
     let r = scores(&t, "898", "902");
     for sig in ["laugh", "shout", "crash", "loud", "talk"] {
@@ -68,7 +78,7 @@ fn seconds_in_a_missing_chunk_are_null() {
 fn range_mistakes_are_usage_errors_and_an_unknown_recording_is_not_found() {
     let t = TestEnv::with_recordings();
     warm(&t);
-    for (from, to) in [("20", "20"), ("30", "10"), ("-5", "10"), ("3700", "3800"), ("0", "601")] {
+    for (from, to) in [("20", "20"), ("30", "10"), ("-5", "10"), ("3700", "3800"), ("0", "601"), ("0.5", "600.5")] {
         let e = t.run(&["scores", "--recording", MAIN_ID, "--from", from, "--to", to]).err(2);
         assert_eq!(e["kind"], "usage", "{from}-{to}: {e}");
     }

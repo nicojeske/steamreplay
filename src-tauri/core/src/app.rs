@@ -111,17 +111,24 @@ pub(crate) fn search_dirs(installed: &str, source: &Path, given_dir: Option<&Pat
 /// The bundled model `file` (e.g. `mn10_as.onnx`). The first existing file wins, in the order of
 /// [`search_dirs`] with `models/` and the source tree's `resources/models/`.
 pub fn find_model(file: &str, given_dir: Option<&Path>) -> AppResult<PathBuf> {
-    find_model_in(file, None, given_dir)
+    find_model_among(file, models_dirs(given_dir))
 }
 
-/// Like [`find_model`]; with `only_dir` (the `modelsDir` setting) that folder is the only place
-/// looked in.
-pub fn find_model_in(file: &str, only_dir: Option<&Path>, given_dir: Option<&Path>) -> AppResult<PathBuf> {
+/// Like [`find_model`] without a caller folder; with `only_dir` (the `modelsDir` setting) that
+/// folder is the only place looked in.
+pub fn find_model_in(file: &str, only_dir: Option<&Path>) -> AppResult<PathBuf> {
+    match only_dir {
+        Some(dir) => find_model_among(file, vec![dir.to_path_buf()]),
+        None => find_model(file, None),
+    }
+}
+
+fn models_dirs(given_dir: Option<&Path>) -> Vec<PathBuf> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("resources").join("models");
-    let dirs = match only_dir {
-        Some(dir) => vec![dir.to_path_buf()],
-        None => search_dirs("models", &source, given_dir),
-    };
+    search_dirs("models", &source, given_dir)
+}
+
+fn find_model_among(file: &str, dirs: Vec<PathBuf>) -> AppResult<PathBuf> {
     let candidates: Vec<PathBuf> = dirs.into_iter().map(|d| d.join(file)).collect();
     if let Some(found) = candidates.iter().find(|p| p.is_file()) {
         return Ok(found.clone());
