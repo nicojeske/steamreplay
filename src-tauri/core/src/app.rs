@@ -71,19 +71,27 @@ impl Settings {
 /// `productName` in `tauri.conf.json`: Tauri's Linux bundles put resources in `lib/<product name>`.
 pub const PRODUCT_NAME: &str = "SteamReplay";
 
-/// The bundled model `file` (e.g. `mn10_as.onnx`). The first existing file wins, in this order:
-/// 1. `given_dir` (the app passes its Tauri resource `models/` folder);
-/// 2. `models/` next to the running executable (Windows install layout);
-/// 3. `../lib/<product name>/models` from the executable (Linux deb/AppImage layout);
-/// 4. the source tree's `resources/models/`, baked in at compile time (dev and `cargo install --path`).
-pub fn find_model(file: &str, given_dir: Option<&Path>) -> AppResult<PathBuf> {
+/// The folders a bundled-file lookup tries, in order:
+/// 1. `given_dir` (the app passes its Tauri resource folder);
+/// 2. `<installed>/` next to the running executable (Windows install layout);
+/// 3. `../lib/<product name>/<installed>` from the executable (Linux deb/AppImage layout);
+/// 4. `source`, a folder of the source tree baked in at compile time (dev and `cargo install --path`).
+pub(crate) fn search_dirs(installed: &str, source: &Path, given_dir: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = given_dir.map(Path::to_path_buf).into_iter().collect();
     if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
-        dirs.push(exe_dir.join("models"));
-        dirs.push(exe_dir.join("..").join("lib").join(PRODUCT_NAME).join("models"));
+        dirs.push(exe_dir.join(installed));
+        dirs.push(exe_dir.join("..").join("lib").join(PRODUCT_NAME).join(installed));
     }
-    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("resources").join("models"));
-    let candidates: Vec<PathBuf> = dirs.into_iter().map(|d| d.join(file)).collect();
+    dirs.push(source.to_path_buf());
+    dirs
+}
+
+/// The bundled model `file` (e.g. `mn10_as.onnx`). The first existing file wins, in the order of
+/// [`search_dirs`] with `models/` and the source tree's `resources/models/`.
+pub fn find_model(file: &str, given_dir: Option<&Path>) -> AppResult<PathBuf> {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("resources").join("models");
+    let candidates: Vec<PathBuf> =
+        search_dirs("models", &source, given_dir).into_iter().map(|d| d.join(file)).collect();
     if let Some(found) = candidates.iter().find(|p| p.is_file()) {
         return Ok(found.clone());
     }

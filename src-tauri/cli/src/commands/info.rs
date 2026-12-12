@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use steamreplay_core::app::{self, Settings};
+use steamreplay_core::asr;
 use steamreplay_core::error::AppError;
 use steamreplay_core::media::ffmpeg::{self, FfmpegSource};
 use steamreplay_core::media::laughter;
@@ -19,6 +20,11 @@ pub struct Info {
     recordings_roots: Vec<PathBuf>,
     ffmpeg: Lookup<Ffmpeg>,
     laughter_model: Lookup<PathBuf>,
+    /// The Parakeet folder (`pnpm fetch-asr-model`).
+    asr_model: Lookup<PathBuf>,
+    vad_model: Lookup<PathBuf>,
+    /// The onnxruntime version this CLI was built with.
+    onnxruntime: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -59,5 +65,8 @@ pub fn info(env: &Env) -> CliResult<Info> {
         recordings_roots: found.accounts.into_iter().map(|a| a.recordings_root).collect(),
         ffmpeg: ffmpeg.into(),
         laughter_model: app::find_model(laughter::MODEL_FILE, None).into(),
+        asr_model: asr::find_asr_dir(None).into(),
+        vad_model: asr::find_vad_model(None).into(),
+        onnxruntime: asr::onnxruntime_version(),
     })
 }

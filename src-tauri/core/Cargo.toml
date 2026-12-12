@@ -29,6 +29,13 @@ bytes = "1.12.1"
 tract-onnx = "0.23.9"
 realfft = "3.5.0"
 
+# Speech recognition runtime: onnxruntime with its prebuilt CPU binaries, downloaded at build time.
+# Only the CLI turns this on, so the app's build links no onnxruntime.
+ort = { version = "2.0.0-rc.15", optional = true, default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "tls-native", "api-31"] }
+
+[features]
+transcription = ["dep:ort"]
+
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 
