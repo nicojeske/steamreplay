@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::steam::recordings::file_stem;
 
 const VERSION: u32 = 1;
 
@@ -54,11 +55,6 @@ struct PoolFile {
 struct LabelsFile {
     version: u32,
     labels: Vec<Label>,
-}
-
-/// `115461900/bg/bg_1445790_…` → `115461900__bg__bg_1445790_…`. The scripts use the same rule.
-pub fn file_stem(id: &str) -> String {
-    id.replace(['/', '\\'], "__")
 }
 
 fn pool_path(dir: &Path, id: &str) -> PathBuf {

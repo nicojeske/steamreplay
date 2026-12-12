@@ -1,0 +1,104 @@
+//! The app's own folders, its settings file and its bundled models, found the same way with or
+//! without Tauri so the app and the CLI can't drift apart.
+
+use std::path::{Path, PathBuf};
+
+use crate::error::{AppError, AppResult};
+
+/// The Tauri bundle identifier (`tauri.conf.json`). Names the data and cache folders.
+pub const IDENTIFIER: &str = "de.steamreplay.app";
+
+/// The data folder, as Tauri's `app_data_dir`: the OS data folder + [`IDENTIFIER`].
+/// `~/.local/share/de.steamreplay.app`, `%APPDATA%\de.steamreplay.app`.
+pub fn data_dir() -> AppResult<PathBuf> {
+    Ok(dirs::data_dir().ok_or_else(|| AppError::Io("no data folder".into()))?.join(IDENTIFIER))
+}
+
+/// The cache root: Tauri's `app_cache_dir` (the OS cache folder + [`IDENTIFIER`]) + `steamreplay`.
+/// `~/.cache/de.steamreplay.app/steamreplay`, `%LOCALAPPDATA%\de.steamreplay.app\steamreplay`.
+pub fn cache_root() -> AppResult<PathBuf> {
+    let dir = dirs::cache_dir().ok_or_else(|| AppError::Io("no cache folder".into()))?;
+    Ok(dir.join(IDENTIFIER).join("steamreplay"))
+}
+
+/// The settings file's name in the data folder.
+pub const SETTINGS_FILE: &str = "settings.json";
+/// Settings key: use this recordings folder instead of Steam's.
+pub const RECORDINGS_ROOT_OVERRIDE_KEY: &str = "recordingsRootOverride";
+/// Settings key: the folder with ffmpeg and ffprobe chosen in the app's settings.
+pub const FFMPEG_DIR_KEY: &str = "ffmpegDir";
+
+/// The settings file the app writes through `tauri-plugin-store`.
+pub fn settings_file(data_dir: &Path) -> PathBuf {
+    data_dir.join(SETTINGS_FILE)
+}
+
+/// The app's settings that matter outside the app. Read-only: only the app writes the file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// `recordingsRootOverride`: use this recordings folder instead of Steam's.
+    pub recordings_root_override: Option<PathBuf>,
+    /// `ffmpegDir`: the folder with ffmpeg and ffprobe chosen in the app's settings.
+    pub ffmpeg_dir: Option<PathBuf>,
+}
+
+impl Settings {
+    /// Reads `settings.json` in `data_dir` (a flat JSON object). A missing file or key means the
+    /// default, an empty string counts as unset. A file that isn't a JSON object is an error.
+    pub fn read(data_dir: &Path) -> AppResult<Self> {
+        let path = settings_file(data_dir);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(AppError::io(path.display(), e)),
+        };
+        let map: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&text).map_err(|e| AppError::Parse(format!("{}: {e}", path.display())))?;
+        let path_of = |key: &str| map.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(PathBuf::from);
+        Ok(Self { recordings_root_override: path_of(RECORDINGS_ROOT_OVERRIDE_KEY), ffmpeg_dir: path_of(FFMPEG_DIR_KEY) })
+    }
+}
+
+/// `productName` in `tauri.conf.json`: Tauri's Linux bundles put resources in `lib/<product name>`.
+pub const PRODUCT_NAME: &str = "SteamReplay";
+
+/// The bundled model `file` (e.g. `mn10_as.onnx`). The first existing file wins, in this order:
+/// 1. `given_dir` (the app passes its Tauri resource `models/` folder);
+/// 2. `models/` next to the running executable (Windows install layout);
+/// 3. `../lib/<product name>/models` from the executable (Linux deb/AppImage layout);
+/// 4. the source tree's `resources/models/`, baked in at compile time (dev and `cargo install --path`).
+pub fn find_model(file: &str, given_dir: Option<&Path>) -> AppResult<PathBuf> {
+    let mut dirs: Vec<PathBuf> = given_dir.map(Path::to_path_buf).into_iter().collect();
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        dirs.push(exe_dir.join("models"));
+        dirs.push(exe_dir.join("..").join("lib").join(PRODUCT_NAME).join("models"));
+    }
+    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("resources").join("models"));
+    let candidates: Vec<PathBuf> = dirs.into_iter().map(|d| d.join(file)).collect();
+    if let Some(found) = candidates.iter().find(|p| p.is_file()) {
+        return Ok(found.clone());
+    }
+    let tried: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
+    Err(AppError::Model(format!("model {file} not found (tried: {}). Run `pnpm fetch-model`.", tried.join(", "))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_callers_model_folder_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mn10_as.onnx"), b"model").unwrap();
+        assert_eq!(find_model("mn10_as.onnx", Some(dir.path())).unwrap(), dir.path().join("mn10_as.onnx"));
+    }
+
+    #[test]
+    fn a_missing_model_is_a_model_error_naming_the_places_tried() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = find_model("no-such-model.onnx", Some(dir.path())).unwrap_err();
+        assert!(matches!(err, AppError::Model(_)), "{err:?}");
+        let msg = err.to_string();
+        assert!(msg.contains("no-such-model.onnx") && msg.contains(&dir.path().display().to_string()), "{msg}");
+    }
+}

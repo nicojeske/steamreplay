@@ -13,8 +13,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
 use super::{FireshareOptions, FolderRule, Game, Tag, UploadMeta, UploadResult, hash};
-use crate::error::{AppError, AppResult};
-use crate::media::ffmpeg::ProgressFn;
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::media::ffmpeg::ProgressFn;
 
 /// Chunk size of an upload. Small enough for a reverse proxy's default body limit.
 pub const CHUNK_BYTES: u64 = 8 * 1024 * 1024;

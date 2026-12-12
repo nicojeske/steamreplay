@@ -1,0 +1,60 @@
+use std::path::PathBuf;
+
+use serde::Serialize;
+use steamreplay_core::app::{self, Settings};
+use steamreplay_core::error::AppError;
+use steamreplay_core::media::ffmpeg::{self, FfmpegSource};
+use steamreplay_core::media::laughter;
+
+use super::discover;
+use crate::{CliResult, Env};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Info {
+    data_dir: PathBuf,
+    cache_dir: PathBuf,
+    settings_file: PathBuf,
+    steam_roots: Vec<PathBuf>,
+    recordings_roots: Vec<PathBuf>,
+    ffmpeg: Lookup<Ffmpeg>,
+    laughter_model: Lookup<PathBuf>,
+}
+
+#[derive(Serialize)]
+struct Ffmpeg {
+    path: PathBuf,
+    version: String,
+    source: FfmpegSource,
+}
+
+/// The result of looking for a tool: where it was found, or `{error}`. A missing tool is part of
+/// the report, not a failure.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Lookup<T> {
+    Found(T),
+    Missing { error: String },
+}
+
+impl<T> From<Result<T, AppError>> for Lookup<T> {
+    fn from(r: Result<T, AppError>) -> Self {
+        r.map_or_else(|e| Self::Missing { error: e.to_string() }, Self::Found)
+    }
+}
+
+pub fn info(env: &Env) -> CliResult<Info> {
+    let settings = Settings::read(&env.data_dir)?;
+    let found = discover(env, &settings);
+    let ffmpeg = ffmpeg::locate(settings.ffmpeg_dir.as_deref())
+        .map(|p| Ffmpeg { path: p.ffmpeg, version: p.version, source: p.source });
+    Ok(Info {
+        data_dir: env.data_dir.clone(),
+        cache_dir: env.cache_root.clone(),
+        settings_file: app::settings_file(&env.data_dir),
+        steam_roots: found.steam_roots,
+        recordings_roots: found.accounts.into_iter().map(|a| a.recordings_root).collect(),
+        ffmpeg: ffmpeg.into(),
+        laughter_model: app::find_model(laughter::MODEL_FILE, None).into(),
+    })
+}

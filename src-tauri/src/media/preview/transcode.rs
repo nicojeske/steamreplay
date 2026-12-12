@@ -13,10 +13,10 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use super::SegmentPlan;
-use crate::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult};
 use crate::media::encoders::Capabilities;
-use crate::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
-use crate::media::ffmpeg::{self, FfmpegPaths};
+use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 
 /// How a segment is decoded, scaled and encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
@@ -183,7 +183,7 @@ pub async fn transcode(
     } else {
         let mut names = vec![AUDIO_INIT.to_owned()];
         names.extend(audio_chunks);
-        let data = crate::media::chunks::read_files(dir, &names).await?;
+        let data = steamreplay_core::media::chunks::read_files(dir, &names).await?;
         tokio::fs::write(&audio_path, data).await.map_err(|e| AppError::io(audio_path.display(), e))?;
         Some(audio_path.as_path())
     };
@@ -311,10 +311,10 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let (inv, _) = crate::steam::recordings::inventory(&dir).unwrap();
+        let (inv, _) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let cancel = CancellationToken::new();
-        let v0 = crate::media::chunks::probe_start(&paths, &dir, VIDEO_INIT, &video_chunk(inv.first), &cancel)
+        let v0 = steamreplay_core::media::chunks::probe_start(&paths, &dir, VIDEO_INIT, &video_chunk(inv.first), &cancel)
             .await
             .unwrap();
         let tmp = tempfile::tempdir().unwrap();

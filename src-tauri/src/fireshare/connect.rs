@@ -10,7 +10,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::client::{error_chain, http_client, normalize_url, status_error};
-use crate::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult};
 
 /// Polls never come faster than this, whatever the server asks for.
 const MIN_INTERVAL: Duration = Duration::from_secs(1);

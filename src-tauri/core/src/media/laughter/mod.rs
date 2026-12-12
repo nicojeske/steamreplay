@@ -28,6 +28,8 @@ pub const CURVE_HZ: f64 = 1.0;
 /// `curve[i]` is the window that starts at `i − SHIFT` s, so each score sits at its window's
 /// centre. taggers.py: `round(2.5)`, which Python rounds to 2.
 const SHIFT: usize = 2;
+/// File name of the bundled model, for [`crate::app::find_model`].
+pub const MODEL_FILE: &str = "mn10_as.onnx";
 /// The sha256 of the bundled `mn10_as.onnx` (scripts/fetch-model.ts pins the same value).
 pub const MODEL_SHA256: &str = "b59b560b0d64f5a094bb5b2b40fb20a65eeb4c9a3e5cd8b183c66f4265d0f978";
 /// The audio goes through 16 kHz on its way to 32 kHz, as in M14 (its dump was 16 kHz): the model
@@ -572,7 +574,7 @@ mod tests {
     // --- M15 parity and quality checks (manual; results in `git show e84784a:docs/specs/15-laughter.md` §6)
 
     fn experiments() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../experiments/moments")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../experiments/moments")
     }
 
     /// numpy's default (linear) quantile.
@@ -665,7 +667,7 @@ mod tests {
         let dir = PathBuf::from(dir);
         let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
         let id = format!("{}/bg/{}", name(dir.ancestors().nth(3).unwrap()), name(&dir));
-        let stem = crate::labels::file_stem(&id);
+        let stem = crate::steam::recordings::file_stem(&id);
         let (inv, _) = crate::steam::recordings::inventory(&dir).unwrap();
         let paths = crate::media::ffmpeg::locate(None).unwrap();
         let model = Arc::new(Model::load(&path).unwrap());

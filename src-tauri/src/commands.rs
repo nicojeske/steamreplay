@@ -11,26 +11,25 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_store::StoreExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::error::{AppError, AppResult};
+use steamreplay_core::app as app_dirs;
+use steamreplay_core::error::{AppError, AppResult};
 use crate::labels::{self, Label, PoolCandidate};
 use crate::fireshare::{self, ConnectInfo, FireshareConfig, FireshareOptions, UploadMeta, UploadResult};
-use crate::media::ffmpeg::{self, FfmpegPaths};
-use crate::media::pyramid::Samples;
-use crate::media::spikes::{self, Spike, SpikeParams};
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
+use steamreplay_core::media::pyramid::Samples;
+use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{
     self, ExportMode, ExportModeKind, ExportPrefs, ExportRequest, ExportResult, RecentEntry, RecentExport, Snap,
 };
-use crate::media::laughter::{self, LaughState};
-use crate::media::{self, Analysis, MediaState, Progress, WaveformMeta, chunks, thumbs};
-use crate::steam::locate::{self, RootCheck, SteamAccount};
-use crate::steam::recordings::{self, SessionDetail, SessionSummary};
-use crate::steam::diagnostics;
+use steamreplay_core::media::laughter::{self, LaughState};
+use crate::media::{MediaState, thumbs};
+use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, chunks};
+use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
+use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
+use steamreplay_core::steam::diagnostics;
 
-const SETTINGS_STORE: &str = "settings.json";
-const OVERRIDE_KEY: &str = "recordingsRootOverride";
-const FFMPEG_DIR_KEY: &str = "ffmpegDir";
 
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -42,7 +41,7 @@ pub struct DiscoveryInfo {
 }
 
 fn read_path_setting(app: &AppHandle, key: &str) -> AppResult<Option<PathBuf>> {
-    let store = app.store(SETTINGS_STORE).map_err(|e| AppError::Store(e.to_string()))?;
+    let store = app.store(app_dirs::SETTINGS_FILE).map_err(|e| AppError::Store(e.to_string()))?;
     Ok(store
         .get(key)
         .and_then(|v| v.as_str().map(PathBuf::from))
@@ -50,11 +49,14 @@ fn read_path_setting(app: &AppHandle, key: &str) -> AppResult<Option<PathBuf>> {
 }
 
 fn discover(app: &AppHandle) -> AppResult<DiscoveryInfo> {
-    let recordings_root_override = read_path_setting(app, OVERRIDE_KEY)?;
-    let checked_roots = locate::check_roots(&locate::candidate_roots());
-    let steam_roots = locate::steam_roots(&checked_roots);
-    let accounts = locate::discover_accounts(&steam_roots, recordings_root_override.as_deref());
-    Ok(DiscoveryInfo { checked_roots, steam_roots, accounts, recordings_root_override })
+    let recordings_root_override = read_path_setting(app, app_dirs::RECORDINGS_ROOT_OVERRIDE_KEY)?;
+    let found = locate::discover(&locate::candidate_roots(), recordings_root_override.as_deref());
+    Ok(DiscoveryInfo {
+        checked_roots: found.checked_roots,
+        steam_roots: found.steam_roots,
+        accounts: found.accounts,
+        recordings_root_override,
+    })
 }
 
 /// Runs filesystem work off the async runtime.
@@ -102,16 +104,16 @@ pub async fn get_session(app: AppHandle, id: String) -> AppResult<SessionDetail>
 #[tauri::command]
 #[specta::specta]
 pub async fn set_recordings_root_override(app: AppHandle, path: Option<PathBuf>) -> AppResult<()> {
-    let store = app.store(SETTINGS_STORE).map_err(|e| AppError::Store(e.to_string()))?;
+    let store = app.store(app_dirs::SETTINGS_FILE).map_err(|e| AppError::Store(e.to_string()))?;
     match path {
         Some(p) => {
             if !p.is_dir() {
                 return Err(AppError::NotFound(format!("{} is not a folder", p.display())));
             }
-            store.set(OVERRIDE_KEY, p.to_string_lossy().into_owned());
+            store.set(app_dirs::RECORDINGS_ROOT_OVERRIDE_KEY, p.to_string_lossy().into_owned());
         }
         None => {
-            store.delete(OVERRIDE_KEY);
+            store.delete(app_dirs::RECORDINGS_ROOT_OVERRIDE_KEY);
         }
     }
     store.save().map_err(|e| AppError::Store(e.to_string()))
@@ -143,9 +145,8 @@ fn session(app: &AppHandle, id: &str) -> AppResult<recordings::SessionDetail> {
     recordings::get_session(&info.accounts, &names, id)
 }
 
-fn waveform_cache_dir(app: &AppHandle) -> AppResult<PathBuf> {
-    let dir = app.path().app_cache_dir().map_err(|e| AppError::Io(format!("no cache folder: {e}")))?;
-    Ok(dir.join("steamreplay").join("waveform"))
+fn waveform_cache_dir() -> AppResult<PathBuf> {
+    Ok(app_dirs::cache_root()?.join("waveform"))
 }
 
 async fn ffmpeg_paths(app: &AppHandle, state: &MediaState) -> AppResult<FfmpegPaths> {
@@ -153,7 +154,7 @@ async fn ffmpeg_paths(app: &AppHandle, state: &MediaState) -> AppResult<FfmpegPa
         return Ok(p);
     }
     let app = app.clone();
-    let paths = blocking(move || ffmpeg::locate(read_path_setting(&app, FFMPEG_DIR_KEY)?.as_deref())).await?;
+    let paths = blocking(move || ffmpeg::locate(read_path_setting(&app, app_dirs::FFMPEG_DIR_KEY)?.as_deref())).await?;
     log::info!("using {} ({})", paths.ffmpeg.display(), paths.version);
     state.set_ffmpeg(Some(paths.clone()));
     Ok(paths)
@@ -177,7 +178,7 @@ async fn loaded(app: &AppHandle, state: &MediaState, id: &str) -> AppResult<Arc<
     let (app, id_owned) = (app.clone(), id.to_owned());
     let a = blocking(move || {
         let detail = session(&app, &id_owned)?;
-        media::load_cached(&waveform_cache_dir(&app)?, &detail)
+        media::load_cached(&waveform_cache_dir()?, &detail)
             .ok_or_else(|| AppError::NotFound(format!("{id_owned} has not been analysed yet")))
     })
     .await?;
@@ -205,7 +206,7 @@ pub async fn analyze_audio(
     if let Some(a) = state.get(&id, Some(range)) {
         return Ok(a.meta());
     }
-    let cache_dir = waveform_cache_dir(&app)?;
+    let cache_dir = waveform_cache_dir()?;
     let cached = {
         let (dir, d) = (cache_dir.clone(), detail.clone());
         blocking(move || Ok(media::load_cached(&dir, &d))).await?
@@ -299,22 +300,20 @@ pub async fn get_loudness(
 
 // --- laughter (M15) -------------------------------------------------------------------------------
 
-fn laughter_cache_dir(app: &AppHandle) -> AppResult<PathBuf> {
-    Ok(cache_root(app)?.join("laughter"))
+fn laughter_cache_dir() -> AppResult<PathBuf> {
+    Ok(app_dirs::cache_root()?.join("laughter"))
 }
 
-/// The bundled model: `resources/models/` in the source tree, `models/` in the resource folder.
+/// The bundled model: `models/` in Tauri's resource folder first, then core's other places
+/// (next to the executable, the source tree's `resources/models/`).
 fn laughter_model(app: &AppHandle, laugh: &LaughState) -> AppResult<Arc<laughter::model::Model>> {
-    let path = app
-        .path()
-        .resolve("models/mn10_as.onnx", tauri::path::BaseDirectory::Resource)
-        .map_err(|e| AppError::Model(format!("no resource folder: {e}")))?;
-    laugh.model(&path)
+    let resource_models = app.path().resource_dir().ok().map(|d| d.join("models"));
+    laugh.model(&app_dirs::find_model(laughter::MODEL_FILE, resource_models.as_deref())?)
 }
 
-fn laughs_from_cache(app: &AppHandle, detail: &SessionDetail) -> AppResult<Option<laughter::Laughs>> {
+fn laughs_from_cache(detail: &SessionDetail) -> AppResult<Option<laughter::Laughs>> {
     let (first, last) = (detail.chunks.first, detail.chunks.last);
-    let path = laughter::cache_path(&laughter_cache_dir(app)?, &detail.summary.id, first, last);
+    let path = laughter::cache_path(&laughter_cache_dir()?, &detail.summary.id, first, last);
     Ok(laughter::load(&path).map(|curve| laughter::Laughs { curve, duration_s: media::duration_s(detail), first, last }))
 }
 
@@ -325,7 +324,7 @@ async fn laughs(app: &AppHandle, laugh: &LaughState, id: &str) -> AppResult<Arc<
     }
     let (app, id_owned) = (app.clone(), id.to_owned());
     let l = blocking(move || {
-        laughs_from_cache(&app, &session(&app, &id_owned)?)?
+        laughs_from_cache(&session(&app, &id_owned)?)?
             .ok_or_else(|| AppError::NotFound(format!("{id_owned} has no laughter analysis yet")))
     })
     .await?;
@@ -356,8 +355,8 @@ pub async fn analyze_laughter(
         return Ok(());
     }
     let cached = {
-        let (app, d) = (app.clone(), detail.clone());
-        blocking(move || laughs_from_cache(&app, &d)).await?
+        let d = detail.clone();
+        blocking(move || laughs_from_cache(&d)).await?
     };
     if let Some(l) = cached {
         laugh.put(&id, Arc::new(l));
@@ -382,7 +381,7 @@ pub async fn analyze_laughter(
         duration_s,
         t.elapsed().as_secs_f64()
     );
-    let path = laughter::cache_path(&laughter_cache_dir(&app)?, &id, first, last);
+    let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
     let l = Arc::new(laughter::Laughs { curve, duration_s, first, last });
     let saved = l.clone();
     blocking(move || {
@@ -480,30 +479,30 @@ pub async fn clear_spike_presets(app: AppHandle) -> AppResult<()> {
 /// Where the experiment scripts put candidate pools and read the ratings.
 #[tauri::command]
 #[specta::specta]
-pub async fn labels_dir(app: AppHandle) -> AppResult<PathBuf> {
-    Ok(app.path().app_data_dir().map_err(|e| AppError::Io(format!("no data folder: {e}")))?.join("labels"))
+pub async fn labels_dir() -> AppResult<PathBuf> {
+    Ok(app_dirs::data_dir()?.join("labels"))
 }
 
 /// The session's candidate pool in time order, or `None` when the scripts made none.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_label_pool(app: AppHandle, id: String) -> AppResult<Option<Vec<PoolCandidate>>> {
-    let dir = labels_dir(app).await?;
+pub async fn get_label_pool(id: String) -> AppResult<Option<Vec<PoolCandidate>>> {
+    let dir = labels_dir().await?;
     blocking(move || Ok(labels::load_pool(&dir, &id))).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn get_labels(app: AppHandle, id: String) -> AppResult<Vec<Label>> {
-    let dir = labels_dir(app).await?;
+pub async fn get_labels(id: String) -> AppResult<Vec<Label>> {
+    let dir = labels_dir().await?;
     blocking(move || Ok(labels::load_labels(&dir, &id))).await
 }
 
 /// Replaces the rating of the same candidate (or missed moment), or removes it. Returns all labels.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_label(app: AppHandle, id: String, label: Label, remove: bool) -> AppResult<Vec<Label>> {
-    let dir = labels_dir(app).await?;
+pub async fn set_label(id: String, label: Label, remove: bool) -> AppResult<Vec<Label>> {
+    let dir = labels_dir().await?;
     blocking(move || {
         let mut all = labels::load_labels(&dir, &id);
         labels::apply(&mut all, label, remove);
@@ -541,7 +540,7 @@ pub async fn get_ffmpeg_info(app: AppHandle, state: State<'_, MediaState>) -> Ap
 #[tauri::command]
 #[specta::specta]
 pub async fn set_ffmpeg_dir(app: AppHandle, state: State<'_, MediaState>, path: Option<PathBuf>) -> AppResult<FfmpegPaths> {
-    let store = app.store(SETTINGS_STORE).map_err(|e| AppError::Store(e.to_string()))?;
+    let store = app.store(app_dirs::SETTINGS_FILE).map_err(|e| AppError::Store(e.to_string()))?;
     match path {
         Some(p) => {
             let found = blocking(move || {
@@ -553,13 +552,13 @@ pub async fn set_ffmpeg_dir(app: AppHandle, state: State<'_, MediaState>, path: 
             })
             .await;
             let (p, found) = found?;
-            store.set(FFMPEG_DIR_KEY, p.to_string_lossy().into_owned());
+            store.set(app_dirs::FFMPEG_DIR_KEY, p.to_string_lossy().into_owned());
             store.save().map_err(|e| AppError::Store(e.to_string()))?;
             state.set_ffmpeg(Some(found.clone()));
             Ok(found)
         }
         None => {
-            store.delete(FFMPEG_DIR_KEY);
+            store.delete(app_dirs::FFMPEG_DIR_KEY);
             store.save().map_err(|e| AppError::Store(e.to_string()))?;
             state.set_ffmpeg(None);
             ffmpeg_paths(&app, &state).await
@@ -575,12 +574,12 @@ const PREVIEW_CACHE_KEY: &str = "previewCacheMb";
 const PREVIEW_MODE_KEY: &str = "previewMode";
 
 fn read_setting<T: serde::de::DeserializeOwned>(app: &AppHandle, key: &str) -> Option<T> {
-    let store = app.store(SETTINGS_STORE).ok()?;
+    let store = app.store(app_dirs::SETTINGS_FILE).ok()?;
     serde_json::from_value(store.get(key)?).ok()
 }
 
 fn write_setting<T: Serialize>(app: &AppHandle, key: &str, value: Option<T>) -> AppResult<()> {
-    let store = app.store(SETTINGS_STORE).map_err(|e| AppError::Store(e.to_string()))?;
+    let store = app.store(app_dirs::SETTINGS_FILE).map_err(|e| AppError::Store(e.to_string()))?;
     match value.map(serde_json::to_value) {
         Some(Ok(v)) => store.set(key, v),
         Some(Err(e)) => return Err(AppError::Store(e.to_string())),
@@ -593,9 +592,8 @@ fn write_setting<T: Serialize>(app: &AppHandle, key: &str, value: Option<T>) -> 
 
 /// Builds the preview state at startup: cache folder and size limit from the settings.
 pub fn init_preview(app: &AppHandle) -> AppResult<PreviewState> {
-    let root = app.path().app_cache_dir().map_err(|e| AppError::Io(format!("no cache folder: {e}")))?;
     let limit = read_setting(app, PREVIEW_CACHE_KEY).unwrap_or(preview::cache::DEFAULT_LIMIT_MB);
-    Ok(PreviewState::new(PreviewCache::new(root.join("steamreplay").join("preview"), limit)))
+    Ok(PreviewState::new(PreviewCache::new(app_dirs::cache_root()?.join("preview"), limit)))
 }
 
 /// The settings override, else the detected backend, else detects it now (a 1-chunk transcode
@@ -792,14 +790,13 @@ pub async fn clear_preview_cache(preview: State<'_, PreviewState>) -> AppResult<
 
 // --- export (M3, M5) --------------------------------------------------------------------------------
 
-fn export_cache_dir(app: &AppHandle) -> AppResult<PathBuf> {
-    let dir = app.path().app_cache_dir().map_err(|e| AppError::Io(format!("no cache folder: {e}")))?;
-    Ok(dir.join("steamreplay").join("export"))
+fn export_cache_dir() -> AppResult<PathBuf> {
+    Ok(app_dirs::cache_root()?.join("export"))
 }
 
 /// Removes job folders left behind by a crash.
-pub fn clean_export_cache(app: &AppHandle) {
-    if let Ok(dir) = export_cache_dir(app) {
+pub fn clean_export_cache() {
+    if let Ok(dir) = export_cache_dir() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
@@ -923,7 +920,7 @@ pub async fn export_clip(
             (export::Plan::Encode { choice, fallback, opts, src, range }, a, b)
         }
     };
-    let job_dir = export_cache_dir(&app)?.join(&job_id);
+    let job_dir = export_cache_dir()?.join(&job_id);
     let seg = detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s);
     let title = name.clone().unwrap_or_else(|| format!("{} {}", detail.summary.game_name, detail.summary.started_at));
     let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
@@ -1203,7 +1200,7 @@ pub async fn fireshare_upload(
 
 /// The thumbnail of a session for the `replay://` protocol, created on the first request.
 pub async fn thumbnail(app: &AppHandle, id: String) -> AppResult<PathBuf> {
-    let dir = cache_root(app)?.join("thumbs");
+    let dir = app_dirs::cache_root()?.join("thumbs");
     if let Some(p) = thumbs::cached(&dir, &id) {
         return Ok(p);
     }
@@ -1222,7 +1219,7 @@ pub async fn hover_frame(app: &AppHandle, id: &str, k: u32) -> AppResult<PathBuf
         .state::<PreviewState>()
         .get(id)
         .ok_or_else(|| AppError::NotFound(format!("preview of {id} is not open")))?;
-    let dir = cache_root(app)?.join("thumbs");
+    let dir = app_dirs::cache_root()?.join("thumbs");
     thumbs::frame(session.paths(), &dir, id, session.dir(), &session.inv, k).await
 }
 
@@ -1279,15 +1276,10 @@ fn remove_contents(dir: &Path, keep: &dyn Fn(&std::ffi::OsStr) -> bool) -> u32 {
     skipped
 }
 
-fn cache_root(app: &AppHandle) -> AppResult<PathBuf> {
-    let dir = app.path().app_cache_dir().map_err(|e| AppError::Io(format!("no cache folder: {e}")))?;
-    Ok(dir.join("steamreplay"))
-}
-
 #[tauri::command]
 #[specta::specta]
-pub async fn get_cache_sizes(app: AppHandle) -> AppResult<CacheSizes> {
-    let root = cache_root(&app)?;
+pub async fn get_cache_sizes() -> AppResult<CacheSizes> {
+    let root = app_dirs::cache_root()?;
     blocking(move || {
         Ok(CacheSizes {
             waveform: dir_size(&root.join("waveform")) + dir_size(&root.join("laughter")),
@@ -1304,12 +1296,11 @@ pub async fn get_cache_sizes(app: AppHandle) -> AppResult<CacheSizes> {
 #[tauri::command]
 #[specta::specta]
 pub async fn clear_caches(
-    app: AppHandle,
     state: State<'_, MediaState>,
     laugh: State<'_, LaughState>,
     preview: State<'_, PreviewState>,
 ) -> AppResult<ClearResult> {
-    let root = cache_root(&app)?;
+    let root = app_dirs::cache_root()?;
     let running = state.running_jobs();
     let cache = preview.cache.clone();
     let skipped = blocking(move || {

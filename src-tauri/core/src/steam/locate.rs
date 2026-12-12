@@ -202,6 +202,23 @@ fn read_settings(steam_root: &Path, account_id: &str) -> BTreeMap<String, String
     }
 }
 
+/// What the app and the CLI see of Steam: which candidate roots exist, the Steam installs among
+/// them and the accounts with recordings.
+#[derive(Debug, Clone)]
+pub struct Discovery {
+    pub checked_roots: Vec<RootCheck>,
+    pub steam_roots: Vec<PathBuf>,
+    pub accounts: Vec<SteamAccount>,
+}
+
+/// The whole discovery chain over `candidates`. With an override, that folder is the only account.
+pub fn discover(candidates: &[PathBuf], override_root: Option<&Path>) -> Discovery {
+    let checked_roots = check_roots(candidates);
+    let steam_roots = steam_roots(&checked_roots);
+    let accounts = discover_accounts(&steam_roots, override_root);
+    Discovery { checked_roots, steam_roots, accounts }
+}
+
 /// All accounts that have recordings. With an override, only that folder is used.
 pub fn discover_accounts(roots: &[PathBuf], override_root: Option<&Path>) -> Vec<SteamAccount> {
     let mut found = Vec::new();

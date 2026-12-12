@@ -13,8 +13,8 @@ use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Manager};
 
 use super::{MIME, PreviewState};
-use crate::error::AppError;
-use crate::media::chunks;
+use steamreplay_core::error::AppError;
+use steamreplay_core::media::chunks;
 
 /// A raw DASH file: video or audio, init segment or chunk number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

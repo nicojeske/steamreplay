@@ -1,0 +1,84 @@
+mod common;
+
+use common::{MAIN_ID, TestEnv};
+use serde_json::{Value, json};
+
+fn write_highlights(t: &TestEnv, id: &str, content: &str) -> std::path::PathBuf {
+    let dir = t.env.data_dir.join("highlights");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{}.highlights.json", id.replace('/', "__")));
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+fn record(id: &str, start_s: f64, status: &str) -> Value {
+    json!({
+        "id": id, "recording": MAIN_ID, "startS": start_s, "endS": start_s + 20.0, "kind": "funny",
+        "title": "Titel", "reason": "Grund", "rank": 3, "status": status, "model": "opus",
+        "createdAt": "2026-10-16T10:00:00+02:00"
+    })
+}
+
+#[test]
+fn list_without_a_highlights_file_is_empty() {
+    let t = TestEnv::with_recordings();
+    let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(out, json!({"records": [], "runs": []}));
+}
+
+#[test]
+fn list_returns_every_record_and_run_sorted_by_start_time() {
+    let t = TestEnv::with_recordings();
+    let mut full = record("h3", 300.0, "kept");
+    full["quote"] = json!("Das war knapp");
+    full["clip"] = json!("clips/a.mp4");
+    full["people"] = json!(["Anna"]);
+    full["fireshareUrl"] = json!("https://fs.example/v/1");
+    let file = json!({
+        "version": 1,
+        "records": [full, record("h1", 10.0, "suggested"), record("h2", 100.5, "ignored")],
+        "runs": [{"finishedAt": "2026-10-16T10:05:00+02:00", "model": "opus", "suggestions": 3}]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    let ids: Vec<_> = out["records"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["h1", "h2", "h3"]);
+    // Optional fields come back as written, and absent ones as their defaults.
+    assert_eq!(out["records"][2], file["records"][0]);
+    assert_eq!(out["records"][0]["people"], json!([]));
+    assert_eq!(out["runs"], file["runs"]);
+}
+
+#[test]
+fn list_fails_with_parse_on_a_corrupt_or_newer_file_and_leaves_it_alone() {
+    let t = TestEnv::with_recordings();
+    for content in ["{ not json", r#"{"version": 2, "records": [], "runs": []}"#] {
+        let path = write_highlights(&t, MAIN_ID, content);
+        let err = t.run(&["highlights", "list", "--recording", MAIN_ID]).err(1);
+        assert_eq!(err["kind"], "parse", "{err}");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), content);
+    }
+}
+
+#[test]
+fn list_of_an_unknown_recording_is_not_found() {
+    let t = TestEnv::with_recordings();
+    let err = t.run(&["highlights", "list", "--recording", "custom/bg/bg_1_20200101_000000"]).err(1);
+    assert_eq!(err["kind"], "notFound");
+}
+
+#[test]
+fn list_finds_every_recording_of_the_fake_tree() {
+    // Doubles as a check that the helper's id constants are the ids the scanner makes.
+    let t = TestEnv::with_recordings();
+    for id in [common::MAIN_ID, common::PRUNED_ID, common::EMPTY_ID, common::CLIP_ID] {
+        let out = t.run(&["highlights", "list", "--recording", id]).ok();
+        assert_eq!(out, json!({"records": [], "runs": []}), "{id}");
+    }
+}
+
+#[test]
+fn list_without_recording_is_a_usage_error() {
+    let t = TestEnv::with_recordings();
+    assert_eq!(t.run(&["highlights", "list"]).err(2)["kind"], "usage");
+}

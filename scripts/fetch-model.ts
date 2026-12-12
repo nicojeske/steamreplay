@@ -4,7 +4,7 @@
 // The model is an asset of this repo's release `model-mn10as-v1` (made by
 // experiments/moments/export_onnx.py). The repo is private, so the download goes through the GitHub
 // API with a token: GH_TOKEN or GITHUB_TOKEN, else `gh auth token`. A new model needs a new release
-// tag and new constants here and in `MODEL_SHA256` (src-tauri/src/media/laughter/mod.rs).
+// tag and new constants here and in `MODEL_SHA256` (src-tauri/core/src/media/laughter/mod.rs).
 
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";

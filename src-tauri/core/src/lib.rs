@@ -1,0 +1,8 @@
+//! SteamReplay's Tauri-free core: Steam recording discovery and the media analysis.
+//! The app and the CLI both build on it.
+
+pub mod app;
+pub mod error;
+pub mod highlights;
+pub mod media;
+pub mod steam;

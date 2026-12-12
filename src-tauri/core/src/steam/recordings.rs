@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use chrono::{NaiveDateTime, TimeDelta};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use regex::Regex;
 use serde::Serialize;
 use specta::Type;
@@ -27,6 +27,24 @@ pub enum SessionKind {
     Clip,
 }
 
+impl SessionKind {
+    /// The kind's part of a session id: `bg` or `clip`.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Background => "bg",
+            Self::Clip => "clip",
+        }
+    }
+
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag {
+            "bg" => Some(Self::Background),
+            "clip" => Some(Self::Clip),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
@@ -38,6 +56,10 @@ pub struct SessionSummary {
     pub game_name: String,
     /// ISO 8601 local time of video time 0 (the first chunk on disk).
     pub started_at: String,
+    /// `started_at` as a time, for callers that compute with it.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub started: NaiveDateTime,
     /// From the chunk inventory, not `mediaPresentationDuration`.
     #[specta(type = specta_typescript::Number)]
     pub duration_s: f64,
@@ -46,6 +68,18 @@ pub struct SessionSummary {
     pub size_bytes: u64,
     /// The folder that holds `session.mpd`.
     pub dir: PathBuf,
+}
+
+impl SessionSummary {
+    /// The evening this recording belongs to: one that starts before 06:00 counts to the day before.
+    pub fn gaming_night(&self) -> NaiveDate {
+        let day = self.started.date();
+        if self.started.time() < NaiveTime::from_hms_opt(6, 0, 0).expect("06:00") {
+            day.pred_opt().unwrap_or(day)
+        } else {
+            day
+        }
+    }
 }
 
 /// Based on the video stream files that exist on disk.
@@ -78,6 +112,12 @@ pub struct SessionDetail {
     /// Timeline `endtime` in seconds since the timeline start.
     #[specta(type = Option<specta_typescript::Number>)]
     pub timeline_end_s: Option<f64>,
+}
+
+/// `115461900/bg/bg_1445790_…` → `115461900__bg__bg_1445790_…`: a recording id as a file name.
+/// The experiment scripts use the same rule.
+pub fn file_stem(id: &str) -> String {
+    id.replace(['/', '\\'], "__")
 }
 
 /// `<prefix><appid>_<YYYYMMDD_HHMMSS>` → `(appid, local time)`. Used for `bg_` and `clip_` folders.
@@ -285,17 +325,14 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
         None => (Vec::new(), 0, None, None),
     };
 
-    let kind_tag = match c.kind {
-        SessionKind::Background => "bg",
-        SessionKind::Clip => "clip",
-    };
     let summary = SessionSummary {
-        id: format!("{}/{}/{}", account.account_id, kind_tag, c.id_name),
+        id: format!("{}/{}/{}", account.account_id, c.kind.tag(), c.id_name),
         kind: c.kind,
         account_id: account.account_id.clone(),
         app_id: c.appid.to_string(),
         game_name: game_name(names, c.appid),
         started_at: started_at.format("%Y-%m-%dT%H:%M:%S").to_string(),
+        started: started_at,
         duration_s,
         marker_count: markers.len() as u32,
         size_bytes,
@@ -332,10 +369,11 @@ pub fn get_session(accounts: &[SteamAccount], names: &HashMap<u64, String>, id: 
         .find(|a| a.account_id == account_id)
         .ok_or_else(|| AppError::NotFound(format!("account {account_id} not found")))?;
     let (kind_tag, name) = rest.split_once('/').ok_or_else(|| AppError::NotFound(format!("bad session id '{id}'")))?;
+    let kind = SessionKind::from_tag(kind_tag);
     candidates(&account.recordings_root)
         .into_iter()
         .filter(|c| c.id_name == name)
-        .find(|c| matches!((c.kind, kind_tag), (SessionKind::Background, "bg") | (SessionKind::Clip, "clip")))
+        .find(|c| Some(c.kind) == kind)
         .map(|c| scan(account, c, names))
         .ok_or_else(|| AppError::NotFound(format!("session {id} not found")))
 }
@@ -346,6 +384,12 @@ mod tests {
     use crate::steam::timeline::parse_timeline;
     use chrono::NaiveDate;
     use std::fs;
+
+    #[test]
+    fn file_stem_replaces_separators() {
+        assert_eq!(file_stem("115461900/bg/bg_1445790_20261015_210120"), "115461900__bg__bg_1445790_20261015_210120");
+        assert_eq!(file_stem("1\\clip\\x"), "1__clip__x");
+    }
 
     fn fixture(name: &str) -> String {
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()

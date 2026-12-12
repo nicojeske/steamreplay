@@ -1,0 +1,227 @@
+//! `steamreplay-cli`: SteamReplay as JSON on the command line, for Claude Code. Works with the app closed.
+//!
+//! Contract shared by every command:
+//! - the result is JSON on stdout, exit code 0, nothing on stderr (unless `--verbose`);
+//! - an error is `{kind, message}` JSON on stderr with exit code 1, `kind` being a core error kind
+//!   or `invalid` (input that was understood but is not acceptable);
+//! - an argument mistake is the same shape with kind `usage` and exit code 2.
+//!
+//! [`run`] is the whole program; `main` only wires the real process into it.
+
+mod commands;
+
+use std::ffi::OsString;
+use std::io::Read;
+use std::path::PathBuf;
+
+use chrono::{DateTime, FixedOffset, Timelike};
+use clap::{Parser, Subcommand};
+use serde::Serialize;
+use steamreplay_core::app;
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::steam::locate;
+
+/// Everything the CLI takes from the machine besides its arguments and stdin.
+/// Tests build their own; `main` uses [`Env::from_system`].
+#[derive(Debug, Clone)]
+pub struct Env {
+    /// The app's data folder (settings, labels, highlights).
+    pub data_dir: PathBuf,
+    /// The app's cache root (waveform, laughter, preview, export).
+    pub cache_root: PathBuf,
+    /// Steam install folders to look in, not checked for existence.
+    pub steam_candidates: Vec<PathBuf>,
+    /// The current local time.
+    pub now: DateTime<FixedOffset>,
+}
+
+impl Env {
+    /// The real folders, Steam roots and clock, the same ones the app uses.
+    pub fn from_system() -> AppResult<Self> {
+        Ok(Self {
+            data_dir: app::data_dir()?,
+            cache_root: app::cache_root()?,
+            steam_candidates: locate::candidate_roots(),
+            now: millis(chrono::Local::now().fixed_offset()),
+        })
+    }
+}
+
+/// What the process prints and exits with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+#[derive(Parser)]
+#[command(name = "steamreplay-cli", version, about = "SteamReplay's recordings and highlights as JSON")]
+struct Cli {
+    /// Log what the CLI does to stderr.
+    #[arg(short, long, global = true)]
+    verbose: bool,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Where the CLI finds the data folder, cache, settings, recordings, ffmpeg and the laughter model.
+    Info,
+    /// The recordings the app would show, newest first, with their gathered state.
+    Recordings(commands::RecordingsArgs),
+    /// A recording's highlights.
+    Highlights {
+        #[command(subcommand)]
+        command: HighlightsCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum HighlightsCommand {
+    /// Every record and run of a recording, records in time order.
+    List {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+    },
+    /// Adds suggestions, a JSON list on stdin, to a recording's highlights. Never changes or removes existing records.
+    Suggest {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// The model that found the suggestions.
+        #[arg(long)]
+        model: String,
+        /// Closes the gather run after this batch (an empty batch is allowed with it).
+        #[arg(long)]
+        done: bool,
+    },
+}
+
+/// Runs one CLI call. `args` include the program name. `stdin` is only read by commands that take input.
+pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: &Env) -> Output {
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(e) => return parse_failure(e),
+    };
+    if cli.verbose {
+        logger::enable();
+    }
+    // Commands that take input read `stdin` themselves, so the others never block on it.
+    let result = match cli.command {
+        Command::Info => commands::info(env).map(|r| json(&r)),
+        Command::Recordings(args) => commands::recordings(env, &args).map(|r| json(&r)),
+        Command::Highlights { command: HighlightsCommand::List { recording } } => {
+            commands::highlights_list(env, &recording).map(|r| json(&r))
+        }
+        Command::Highlights { command: HighlightsCommand::Suggest { recording, model, done } } => {
+            commands::highlights_suggest(env, &recording, &model, done, stdin).map(|r| json(&r))
+        }
+    };
+    match result {
+        Ok(stdout) => Output { exit_code: 0, stdout, stderr: String::new() },
+        Err(e) => error_output(&e),
+    }
+}
+
+/// `time` cut to whole milliseconds, the precision of the timestamps the CLI writes: two calls
+/// within the same second still order correctly.
+fn millis(time: DateTime<FixedOffset>) -> DateTime<FixedOffset> {
+    let nanos = time.nanosecond() / 1_000_000 * 1_000_000;
+    time.with_nanosecond(nanos).unwrap_or(time)
+}
+
+/// A failed call:`{kind, message}` on stderr, exit code 2 for usage errors and 1 for the rest.
+pub fn error_output(e: &CliError) -> Output {
+    let exit_code = if matches!(e, CliError::Usage(_)) { 2 } else { 1 };
+    Output { exit_code, stdout: String::new(), stderr: json(e) }
+}
+
+/// `--help` and `--version` print text and succeed; every other parse error is a `usage` error.
+fn parse_failure(e: clap::Error) -> Output {
+    use clap::error::ErrorKind;
+    let text = e.render().to_string();
+    match e.kind() {
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => Output { exit_code: 0, stdout: text, stderr: String::new() },
+        // A command without its subcommand: clap would print the help text.
+        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => usage_error("missing command (see --help)".into()),
+        _ => {
+            // First line without the "error: " prefix; the rest is usage and a help hint.
+            let first = text.lines().next().unwrap_or_default();
+            usage_error(first.strip_prefix("error: ").unwrap_or(first).to_owned())
+        }
+    }
+}
+
+fn usage_error(message: String) -> Output {
+    error_output(&CliError::Usage(message))
+}
+
+/// A command's failure: a core error (exit code 1) or a mistake in how it was called (exit code 2).
+#[derive(Debug)]
+pub enum CliError {
+    App(AppError),
+    /// Wrong arguments, beyond what the parser checks. Kind `usage`.
+    Usage(String),
+    /// Input (stdin) that is not acceptable, e.g. a suggestion out of range. Kind `invalid`.
+    Invalid(String),
+}
+
+impl From<AppError> for CliError {
+    fn from(e: AppError) -> Self {
+        Self::App(e)
+    }
+}
+
+impl Serialize for CliError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Message<'a> {
+            kind: &'static str,
+            message: &'a str,
+        }
+        match self {
+            Self::App(e) => e.serialize(serializer),
+            Self::Usage(message) => Message { kind: "usage", message }.serialize(serializer),
+            Self::Invalid(message) => Message { kind: "invalid", message }.serialize(serializer),
+        }
+    }
+}
+
+pub type CliResult<T> = Result<T, CliError>;
+
+/// One line of JSON with a trailing newline.
+fn json(value: &impl Serialize) -> String {
+    let mut s = serde_json::to_string(value).unwrap_or_else(|e| {
+        serde_json::to_string(&AppError::Parse(format!("could not write the result: {e}"))).expect("error JSON")
+    });
+    s.push('\n');
+    s
+}
+
+mod logger {
+    use std::io::Write;
+
+    /// Writes log records to stderr. Only installed with `--verbose`; otherwise logging stays off.
+    struct Stderr;
+
+    impl log::Log for Stderr {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record) {
+            let _ = writeln!(std::io::stderr(), "[{} {}] {}", record.level(), record.target(), record.args());
+        }
+
+        fn flush(&self) {}
+    }
+
+    pub fn enable() {
+        if log::set_logger(&Stderr).is_ok() {
+            log::set_max_level(log::LevelFilter::Debug);
+        }
+    }
+}

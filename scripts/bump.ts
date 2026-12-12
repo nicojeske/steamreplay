@@ -25,7 +25,8 @@ function main() {
   const pkg = readFileSync(pkgPath, "utf8");
   writeFileSync(pkgPath, pkg.replace(/("version":\s*")[^"]+(")/, `$1${version}$2`));
 
-  // Only the `version` line of the `[package]` table, which is the first one in the file.
+  // Only the `version` line of the `[workspace.package]` table, which is the first one in the file.
+  // The app and core crates both take their version from it.
   const cargoPath = join(root, "src-tauri", "Cargo.toml");
   const cargo = readFileSync(cargoPath, "utf8");
   writeFileSync(cargoPath, cargo.replace(/^version = "[^"]+"$/m, `version = "${version}"`));

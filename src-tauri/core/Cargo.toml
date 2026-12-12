@@ -1,0 +1,37 @@
+[package]
+name = "steamreplay-core"
+version.workspace = true
+description = "Tauri-free core of SteamReplay: Steam recording discovery and media analysis"
+authors = ["Nico Jeske"]
+license = "GPL-3.0-only"
+edition = "2024"
+
+# No `tauri` here, directly or through a plugin: the CLI builds on this crate.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+quick-xml = { version = "0.38", features = ["serialize"] }
+keyvalues-parser = "0.2"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+dunce = "1"
+log = "0.4"
+regex = "1"
+specta = { version = "=2.0.0-rc.25", features = ["derive", "serde_json"] }
+specta-typescript = "0.0.12"
+tokio = { version = "1.53.3", features = ["process", "io-util", "sync", "macros", "rt", "time", "fs"] }
+tokio-util = "0.7.20"
+lru = "0.18.5"
+which = "8.0.6"
+sha1_smol = { version = "1.0.1", features = ["std"] }
+bytes = "1.12.1"
+tract-onnx = "0.23.9"
+realfft = "3.5.0"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1.53.3", features = ["rt-multi-thread"] }

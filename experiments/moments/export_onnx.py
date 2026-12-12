@@ -4,7 +4,7 @@
 
 Writes:
   out/mn10_as.onnx                                  the network: [B, 1, 128, 500] mel → [B, 527] logits
-  ../../src-tauri/tests/fixtures/effat/*.f32        one 5 s window: input, mel banks, mel, logits (raw LE f32)
+  ../../src-tauri/core/tests/fixtures/effat/*.f32        one 5 s window: input, mel banks, mel, logits (raw LE f32)
   out/<stem>/audio32.f32                            exactly the 32 kHz input the `effat_laugh` curves came from
 """
 
@@ -19,7 +19,7 @@ import torch
 from common import LAUGH, OUT, ROOT, load_audio, sessions
 from taggers import EfficientAT
 
-FIXTURES = ROOT / "../../src-tauri/tests/fixtures/effat"
+FIXTURES = ROOT / "../../src-tauri/core/tests/fixtures/effat"
 SR, WIN = 32000, 160000
 # Make Way: a window with laughter, so the logits are not all near zero.
 FIXTURE_STEM = "115461900__bg__bg_1445790_20261015_210120"
