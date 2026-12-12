@@ -63,6 +63,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::fireshare_options,
         commands::get_fireshare_game,
         commands::set_fireshare_game,
+        commands::get_fireshare_last_people,
+        commands::set_fireshare_last_people,
         commands::fireshare_upload,
     ])
 }

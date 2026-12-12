@@ -180,11 +180,12 @@ export const commands = {
 } | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
 	/**
 	 *  Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
-	 *  highlight with `saved` as its range and title. Its clip is a Fast export (stream copy snapped to
+	 *  highlight with `saved` as its range and title and `people` (Fireshare tag names) as the people
+	 *  in it. Its clip is a Fast export (stream copy snapped to
 	 *  chunk boundaries) into the app's highlights folder, run as job `job_id` for `cancel_job`; the
 	 *  record is kept only once the clip is written. A failed or cancelled export changes nothing.
 	 */
-	approveHighlight: (recording: string, highlight: string, expected: Status, saved: TitledRange, jobId: string, progress: Channel<Progress>) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("approve_highlight", { recording, highlight, expected, saved, jobId, progress })),
+	approveHighlight: (recording: string, highlight: string, expected: Status, saved: TitledRange, people: string[], jobId: string, progress: Channel<Progress>) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("approve_highlight", { recording, highlight, expected, saved, people, jobId, progress })),
 	/**  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted. */
 	unapproveHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
@@ -225,6 +226,12 @@ export const commands = {
 	/**  The Fireshare game last chosen for this Steam game. */
 	getFireshareGame: (steamGame: string) => typedError<number | null, AppError>(__TAURI_INVOKE("get_fireshare_game", { steamGame })),
 	setFireshareGame: (steamGame: string, gameId: number | null) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_game", { steamGame, gameId })),
+	/**
+	 *  The Fireshare tag names of the last approval with Fireshare connected; they start ticked in the
+	 *  next approve picker.
+	 */
+	getFireshareLastPeople: () => typedError<string[], AppError>(__TAURI_INVOKE("get_fireshare_last_people")),
+	setFireshareLastPeople: (people: string[]) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_last_people", { people })),
 	/**  Uploads a file, unless the server already has it. `job_id` is for `cancel_job`. */
 	fireshareUpload: (path: string, meta: UploadMeta, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, jobId, progress })),
 };

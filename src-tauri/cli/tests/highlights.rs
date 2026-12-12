@@ -97,7 +97,7 @@ fn list_shows_a_suggestion_the_app_ignored_with_everything_claude_proposed() {
 }
 
 #[test]
-fn list_shows_a_suggestion_the_app_approved_with_its_clip_path() {
+fn list_shows_a_suggestion_the_app_approved_with_its_clip_path_and_people() {
     let t = TestEnv::with_recordings();
     let batch =
         json!([{"startS": 10.0, "endS": 40.5, "kind": "funny", "title": "Titel", "reason": "Grund", "rank": 5}]);
@@ -110,7 +110,8 @@ fn list_shows_a_suggestion_the_app_approved_with_its_clip_path() {
     // The app approves through the core; its exporter writes the clip.
     let saved = steamreplay_core::highlights::TitledRange { start_s: 8.0, end_s: 42.0, title: "Mein Titel".into() };
     let expected_status = steamreplay_core::highlights::Status::Suggested;
-    steamreplay_core::highlights::approve(&t.env.data_dir, MAIN_ID, id, expected_status, &saved, |req| {
+    let people = ["Nico".to_owned(), "Jonas".to_owned()];
+    steamreplay_core::highlights::approve(&t.env.data_dir, MAIN_ID, id, expected_status, &saved, &people, |req| {
         std::fs::write(req.out, "clip").unwrap();
         Ok(())
     })
@@ -124,6 +125,7 @@ fn list_shows_a_suggestion_the_app_approved_with_its_clip_path() {
     expected["endS"] = json!(42.0);
     expected["title"] = json!("Mein Titel");
     expected["clip"] = json!(clip.to_str().unwrap());
+    expected["people"] = json!(["Nico", "Jonas"]);
     assert_eq!(out["records"], json!([expected]));
     assert!(clip.exists());
 }

@@ -16,6 +16,9 @@ const symbol = (...keys: string[]): Match => (e) => !mods(e) && keys.includes(e.
 /** Keys that only count while the Highlights tab is open; listed before the same keys of the Moments tab. */
 const onHighlights = (m: Match): Match => (e) => useUi.getState().inspectorTab === "highlights" && m(e);
 
+/** Never matches: a shortcut listed for the `?` overlay whose keys a widget handles itself. */
+const widgetKeys: Match = () => false;
+
 const DEFS = [
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
   { id: "pause", keys: "K", action: "Pause", group: "Playback", match: plain("k") },
@@ -42,6 +45,10 @@ const DEFS = [
   { id: "export", keys: "Ctrl+E", action: "Export the selection", group: "Selection", match: ctrl("e") },
   { id: "approveHighlight", keys: "A", action: "Approve the selected suggestion with the selection as its range (Highlights tab)", group: "Highlights", match: onHighlights(plain("a")) },
   { id: "ignoreHighlight", keys: "X", action: "Ignore the selected suggestion (Highlights tab)", group: "Highlights", match: onHighlights(plain("x")) },
+  { id: "pickerTitle", keys: "Enter / Tab", action: "In the approve picker: from the title to the people", group: "Highlights", match: widgetKeys },
+  { id: "pickerPeople", keys: "1–9", action: "In the approve picker: toggle the person with that number", group: "Highlights", match: widgetKeys },
+  { id: "pickerConfirm", keys: "Enter", action: "In the approve picker's people step: keep it", group: "Highlights", match: widgetKeys },
+  { id: "pickerCancel", keys: "Esc", action: "In the approve picker: cancel", group: "Highlights", match: widgetKeys },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
   { id: "zoomOut", keys: "−", action: "Zoom out", group: "Timeline", match: symbol("-") },
   { id: "zoomFit", keys: "0", action: "Show the whole recording", group: "Timeline", match: symbol("0") },

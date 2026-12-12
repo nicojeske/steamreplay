@@ -193,14 +193,19 @@ export function cancelApprove() {
 
 /**
  * Approves `r` with the current selection and `title` (blank: Claude's), then moves on at once
- * while the clip exports in the background.
+ * while the clip exports in the background. `people` are the picked Fireshare tag names; `null`
+ * when the picker had none to offer (Fireshare not connected, or its tags did not load): no
+ * people, and the remembered ones stay as they were.
  */
-export function confirmApprove(r: HighlightRecord, title: string) {
+export function confirmApprove(r: HighlightRecord, title: string, people: string[] | null) {
   const { id: recording } = useHighlights.getState();
   const { inS, outS } = useView.getState();
   useHighlights.setState({ approvingId: null });
   if (!recording || inS === null || outS === null) return;
-  approve(recording, r, { startS: inS, endS: outS, title: title.trim() || r.title });
+  approve(recording, r, { startS: inS, endS: outS, title: title.trim() || r.title }, people ?? []);
+  if (people) {
+    unwrap(commands.setFireshareLastPeople(people)).catch((e: unknown) => console.warn("could not remember the people", e));
+  }
   moveOn(recording, r);
 }
 
@@ -208,7 +213,7 @@ export function confirmApprove(r: HighlightRecord, title: string) {
  * Exports `r`'s clip for `saved` and keeps it. Undo cancels a running export, or restores the
  * record with the range and title it had. A failed export leaves it as it was, with Retry.
  */
-function approve(recording: string, r: HighlightRecord, saved: TitledRange) {
+function approve(recording: string, r: HighlightRecord, saved: TitledRange, people: string[]) {
   const jobId = crypto.randomUUID();
   const before: TitledRange = { startS: r.startS, endS: r.endS, title: r.title };
   let outcome: "running" | "kept" | "failed" = "running";
@@ -234,11 +239,11 @@ function approve(recording: string, r: HighlightRecord, saved: TitledRange) {
   const toastId = toast.success(`Saving “${saved.title}”…`, undo);
 
   void (async () => {
-    const kept = await decide(recording, commands.approveHighlight(recording, r.id, r.status, saved, jobId, progress), (e) => {
+    const kept = await decide(recording, commands.approveHighlight(recording, r.id, r.status, saved, people, jobId, progress), (e) => {
       toast.dismiss(toastId);
       if (e instanceof IpcError && e.kind === "cancelled") return;
       const failed = new Error(`Could not save the clip of “${saved.title}”: ${errorMessage(e)}`);
-      toast.error(failed, [{ label: "Retry", run: () => approve(recording, r, saved) }]);
+      toast.error(failed, [{ label: "Retry", run: () => approve(recording, r, saved, people) }]);
     });
     outcome = kept ? "kept" : "failed";
     setSaving(recording, r.id, null);

@@ -1,11 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Sparkles, TriangleAlert } from "lucide-react";
 import type { HighlightRecord, SessionDetail, Status } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
 import {
-  cancelApprove,
-  confirmApprove,
   ignoreSelected,
   selectedRecord,
   openApproveFor,
@@ -21,6 +19,7 @@ import { useView } from "../../state/view";
 import { Button } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
 import { EmptyState } from "../ui/misc";
+import { ApproveRow } from "./ApproveRow";
 
 const SORTS: { value: HighlightsSort; label: string }[] = [
   { value: "time", label: "Time" },
@@ -49,11 +48,13 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   const sort = useUi((s) => s.highlightsSort);
   const showIgnored = useUi((s) => s.highlightsShowIgnored);
 
-  useShortcut("nextHighlight", () => stepHighlight(1));
-  useShortcut("prevHighlight", () => stepHighlight(-1));
+  // While the approve picker is open its keys are its own.
+  const picking = useHighlights((s) => s.approvingId !== null);
+  useShortcut("nextHighlight", () => stepHighlight(1), !picking);
+  useShortcut("prevHighlight", () => stepHighlight(-1), !picking);
   // A held key would ignore one suggestion after the other.
-  useShortcut("ignoreHighlight", (e) => e.repeat || ignoreSelected());
-  useShortcut("approveHighlight", (e) => e.repeat || openApproveFor(selectedRecord()));
+  useShortcut("ignoreHighlight", (e) => e.repeat || ignoreSelected(), !picking);
+  useShortcut("approveHighlight", (e) => e.repeat || openApproveFor(selectedRecord()), !picking);
 
   const listing = state?.kind === "ready" ? state.listing : null;
   const rows = useMemo(() => (listing ? arrange([...listing.records], sort, showIgnored) : []), [listing, sort, showIgnored]);
@@ -154,35 +155,5 @@ function HighlightRow({ r }: { r: HighlightRecord }) {
         </div>
       )}
     </li>
-  );
-}
-
-/** The title to keep, pre-filled with Claude's and focused. Enter approves, Esc cancels. */
-function ApproveRow({ r }: { r: HighlightRecord }) {
-  const [title, setTitle] = useState(r.title);
-  return (
-    <form
-      className="highlight-approve"
-      onClick={(e) => e.stopPropagation()}
-      onSubmit={(e) => {
-        e.preventDefault();
-        confirmApprove(r, title);
-      }}
-    >
-      <input
-        className="input"
-        aria-label="HighlightRecord title"
-        autoFocus
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            cancelApprove();
-          }
-        }}
-      />
-      <span className="faint">Enter keeps it with the selection · Esc cancels</span>
-    </form>
   );
 }

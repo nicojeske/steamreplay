@@ -601,9 +601,11 @@ enum ClipChange {
 struct RecordEdit<'a> {
     saved: Option<&'a TitledRange>,
     clip: ClipChange,
+    /// The people to save (replacing the earlier ones); `None` keeps them.
+    people: Option<&'a [String]>,
 }
 
-const NO_EDIT: RecordEdit<'static> = RecordEdit { saved: None, clip: ClipChange::Keep };
+const NO_EDIT: RecordEdit<'static> = RecordEdit { saved: None, clip: ClipChange::Keep, people: None };
 
 /// The record `id` of `recording` as the file has it now, with the file as read.
 struct FoundRecord {
@@ -663,6 +665,10 @@ fn decide(
         fields.set("title", &saved.title)?;
         (after.start_s, after.end_s, after.title) = (saved.start_s, saved.end_s, saved.title.clone());
     }
+    if let Some(people) = change.people {
+        fields.set("people", &people)?;
+        after.people = people.to_vec();
+    }
     match &change.clip {
         ClipChange::Keep => {}
         ClipChange::Set(clip) => {
@@ -702,7 +708,8 @@ fn status_name(status: Status) -> String {
 }
 
 /// Approves record `id`, a suggestion or an ignored one, into a kept highlight with `saved` as
-/// its range and title. `export` writes the clip (see [`ClipRequest`]); only when it succeeds does
+/// its range and title and `people` (Fireshare tag names, possibly none) as the people in it,
+/// replacing the earlier ones. `export` writes the clip (see [`ClipRequest`]); only when it succeeds does
 /// the record become `kept`, with `clip` naming the file. Kind, rank, reason, quote, model and
 /// creation time stay as they are. `expected` is the status the caller read: a record whose
 /// status differs now is a [`AppError::Conflict`], checked before exporting and again before
@@ -713,6 +720,7 @@ pub fn approve(
     id: &str,
     expected: Status,
     saved: &TitledRange,
+    people: &[String],
     export: impl FnOnce(&ClipRequest) -> AppResult<()>,
 ) -> AppResult<HighlightRecord> {
     let check = |record: &HighlightRecord| {
@@ -733,7 +741,14 @@ pub fn approve(
     let decided = export(&ClipRequest { out: &out, start_s: saved.start_s, end_s: saved.end_s, title: &saved.title })
         .and_then(|()| {
             let clip = ClipChange::Set(out.to_string_lossy().into_owned());
-            decide(data_dir, recording, id, check, Status::Kept, &RecordEdit { saved: Some(saved), clip })
+            decide(
+                data_dir,
+                recording,
+                id,
+                check,
+                Status::Kept,
+                &RecordEdit { saved: Some(saved), clip, people: Some(people) },
+            )
         });
     if decided.is_err() {
         let _ = std::fs::remove_file(&out);
@@ -753,7 +768,14 @@ pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<Highlight
 /// and its clip is deleted. See [`decide`] for errors.
 pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
     let check = |r: &HighlightRecord| allow(r, "un-approved", &[Status::Kept]);
-    decide(data_dir, recording, id, check, Status::Ignored, &RecordEdit { saved: None, clip: ClipChange::Delete })
+    decide(
+        data_dir,
+        recording,
+        id,
+        check,
+        Status::Ignored,
+        &RecordEdit { saved: None, clip: ClipChange::Delete, people: None },
+    )
 }
 
 /// Puts record `id` back among the suggestions: Undo of an ignore, or of an approve, which also
@@ -766,7 +788,14 @@ pub fn restore(
     put_back: Option<&TitledRange>,
 ) -> AppResult<HighlightRecord> {
     let check = |r: &HighlightRecord| allow(r, "restored", &[Status::Ignored, Status::Kept]);
-    decide(data_dir, recording, id, check, Status::Suggested, &RecordEdit { saved: put_back, clip: ClipChange::Delete })
+    decide(
+        data_dir,
+        recording,
+        id,
+        check,
+        Status::Suggested,
+        &RecordEdit { saved: put_back, clip: ClipChange::Delete, people: None },
+    )
 }
 
 /// The overlap rule: the ranges' intersection is more than half of the shorter range.

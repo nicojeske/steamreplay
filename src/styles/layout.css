@@ -635,4 +635,8 @@
 .highlight.status-ignored { opacity: 0.55; }
 .highlight-approve { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; font-size: var(--text-sm); }
 .highlight-approve .input { width: 100%; font-weight: 600; }
+.highlight-approve-title,
+.highlight-approve-people { display: flex; flex-direction: column; gap: 4px; }
+.highlight-approve-people:focus { outline: none; }
+.tag-chip .tag-num { margin-right: 6px; opacity: 0.7; }
 .highlight-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
