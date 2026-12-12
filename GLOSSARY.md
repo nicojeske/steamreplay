@@ -9,8 +9,12 @@ One Steam Game Recording session (background recording or saved clip) as Steam s
 _Avoid_: Session (in user-facing text), video, footage
 
 **Moment**:
-A candidate time range in a recording that a detector proposes as possibly good, such as a laugh or a loud part. A moment has not been chosen by anyone yet.
+A candidate time range in a recording that a detector proposes as possibly good, such as a laugh or a loud part, with a guess at its highlight kind. A moment has not been chosen by anyone yet.
 _Avoid_: Spike (code-only legacy name), highlight, candidate
+
+**Moment pool**:
+The moments offered for one recording: a fixed number per hour, shared out between the highlight kinds, plus every marker. The app and Claude see the same pool.
+_Avoid_: Candidate list, shortlist, fused ranking
 
 **Dossier**:
 A moment presented for judging together with its evidence: detector scores, overlapping markers and what was said around it.
