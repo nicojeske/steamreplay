@@ -323,7 +323,26 @@ pub fn add_suggestions(
     let mut next = stored.next_id.unwrap_or(1).max(file.records.iter().filter_map(|r| id_number(&r.id)).max().map_or(1, |n| n + 1));
     let mut taken: Vec<String> = file.records.iter().map(|r| r.id.clone()).collect();
     let mut added: Vec<Record> = Vec::new();
-    for s in batch {
+    // The batch position of each added record, to name it when a later item overlaps it.
+    let mut added_at: Vec<usize> = Vec::new();
+    let mut dropped: Vec<Dropped> = Vec::new();
+    for (index, s) in batch.iter().enumerate() {
+        let hit = file
+            .records
+            .iter()
+            .find(|r| overlaps_too_much(s.start_s, s.end_s, r.start_s, r.end_s))
+            .map(|r| Overlap::Record(r.id.clone()))
+            .or_else(|| {
+                added
+                    .iter()
+                    .zip(&added_at)
+                    .find(|(r, _)| overlaps_too_much(s.start_s, s.end_s, r.start_s, r.end_s))
+                    .map(|(_, &at)| Overlap::BatchIndex(at))
+            });
+        if let Some(overlaps) = hit {
+            dropped.push(Dropped { suggestion: s.clone(), overlaps });
+            continue;
+        }
         let id = loop {
             let id = format!("h{next}");
             next += 1;
@@ -349,6 +368,7 @@ pub fn add_suggestions(
             fireshare_url: None,
         });
         taken.push(added[added.len() - 1].id.clone());
+        added_at.push(index);
     }
 
     if !added.is_empty() {
@@ -358,5 +378,13 @@ pub fn add_suggestions(
         stored.next_id = Some(next);
         write_atomic(&path, &stored.render())?;
     }
-    Ok(Suggested { added, dropped: Vec::new() })
+    Ok(Suggested { added, dropped })
+}
+
+/// The overlap rule: the ranges' intersection is more than half of the shorter range.
+/// Exactly half is not too much; ranges that only touch don't overlap at all.
+fn overlaps_too_much(a_start: f64, a_end: f64, b_start: f64, b_end: f64) -> bool {
+    let intersection = a_end.min(b_end) - a_start.max(b_start);
+    let shorter = (a_end - a_start).min(b_end - b_start);
+    intersection > 0.0 && intersection * 2.0 > shorter
 }
