@@ -191,8 +191,15 @@ impl Suggestion {
     /// the offending field.
     pub fn from_json(value: &serde_json::Value, duration_s: f64) -> Result<Self, String> {
         let object = value.as_object().ok_or("must be an object")?;
-        let number = |field: &str| -> Result<f64, String> {
-            object.get(field).and_then(serde_json::Value::as_f64).ok_or_else(|| format!("{field} must be a number"))
+        // A time is seconds as a number, or a string `parse_time` reads (`"754"`, `"12:34"`, `"1:02:03"`).
+        let time = |field: &str| -> Result<f64, String> {
+            match object.get(field) {
+                Some(serde_json::Value::String(text)) => {
+                    crate::context::parse_time(text).map_err(|e| format!("{field}: {e}"))
+                }
+                Some(v) => v.as_f64().ok_or_else(|| format!("{field} must be a number or a time like 12:34")),
+                None => Err(format!("{field} must be a number or a time like 12:34")),
+            }
         };
         let text = |field: &str| -> Result<String, String> {
             let text =
@@ -202,8 +209,8 @@ impl Suggestion {
             }
             Ok(text.to_owned())
         };
-        let start_s = number("startS")?;
-        let end_s = number("endS")?;
+        let start_s = time("startS")?;
+        let end_s = time("endS")?;
         if start_s < 0.0 {
             return Err(format!("startS must not be negative (got {start_s})"));
         }

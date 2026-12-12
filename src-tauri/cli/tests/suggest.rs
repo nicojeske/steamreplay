@@ -103,7 +103,7 @@ fn a_bad_item_rejects_the_whole_batch_naming_the_item_and_writes_nothing() {
         ("startS", bad("startS", json!(-1.0))),
         ("endS", bad("endS", json!(1.0e6))),
         ("title", no_title),
-        ("startS", bad("startS", json!("100"))),
+        ("startS", bad("startS", json!(true))),
     ];
     for (field, item) in cases {
         let t = TestEnv::with_recordings();
