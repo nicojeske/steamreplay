@@ -30,15 +30,30 @@ fn analyze_accepts_a_thread_count() {
 #[test]
 fn a_failing_transcript_step_names_itself_and_keeps_the_earlier_caches() {
     let t = TestEnv::with_recordings();
+    t.hide_asr_models();
     let (waveform, laughter) = t.place_caches(MAIN_ID, true, true);
     let e = t.run(&["analyze", "--recording", MAIN_ID]).err(1);
     assert!(e["message"].as_str().unwrap().starts_with("transcript: "), "{e}");
-    // Without the ASR files: `model`; with them, the fake chunks fail to decode.
-    common::assert_transcription_attempted(&e);
-    if !common::asr_models_findable() {
-        assert!(e["message"].as_str().unwrap().contains("pnpm fetch-asr-model"), "{e}");
-    }
+    assert_eq!(e["kind"], "model", "{e}");
+    assert!(e["message"].as_str().unwrap().contains("pnpm fetch-asr-model"), "{e}");
     assert!(waveform.is_file() && laughter.is_file());
+}
+
+#[test]
+fn zero_threads_is_a_usage_error() {
+    let t = TestEnv::with_recordings();
+    let e = t.run(&["analyze", "--recording", MAIN_ID, "--threads", "0"]).err(2);
+    assert_eq!(e["kind"], "usage", "{e}");
+}
+
+#[test]
+fn the_duration_is_rounded_to_a_hundredth_of_a_second() {
+    let t = TestEnv::with_recordings();
+    t.set_segment_duration(MAIN_ID, "3333333");
+    t.place_caches(MAIN_ID, true, true);
+    t.place_transcript(MAIN_ID);
+    let d = t.run(&["analyze", "--recording", MAIN_ID]).ok()["durationS"].as_f64().unwrap();
+    assert_eq!(d, 4133.33, "1240 segments of 3.333333 s");
 }
 
 #[test]

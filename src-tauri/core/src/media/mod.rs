@@ -211,6 +211,11 @@ pub fn duration_s(detail: &SessionDetail) -> f64 {
     if c.count == 0 { 0.0 } else { f64::from(c.last - c.first + 1) * segment_s(detail) }
 }
 
+/// `seconds` rounded to 0.01 s, the precision of the times the CLI reports.
+pub fn round_s(seconds: f64) -> f64 {
+    (seconds * 100.0).round() / 100.0
+}
+
 pub fn cache_file(cache_dir: &Path, detail: &SessionDetail) -> PathBuf {
     pyramid::cache_path(cache_dir, &detail.summary.id, detail.chunks.first, detail.chunks.last)
 }

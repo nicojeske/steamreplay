@@ -599,7 +599,7 @@ fn write_setting<T: Serialize>(app: &AppHandle, key: &str, value: Option<T>) -> 
 /// Builds the preview state at startup: cache folder and size limit from the settings.
 pub fn init_preview(app: &AppHandle) -> AppResult<PreviewState> {
     let limit = read_setting(app, PREVIEW_CACHE_KEY).unwrap_or(preview::cache::DEFAULT_LIMIT_MB);
-    Ok(PreviewState::new(PreviewCache::new(app_dirs::cache_root()?.join("preview"), limit)))
+    Ok(PreviewState::new(PreviewCache::new(app_dirs::cache_root()?.join(app_dirs::PREVIEW_CACHE_DIR), limit)))
 }
 
 /// The settings override, else the detected backend, else detects it now (a 1-chunk transcode
@@ -803,7 +803,7 @@ pub async fn clear_preview_cache(preview: State<'_, PreviewState>) -> AppResult<
 // --- export (M3, M5) --------------------------------------------------------------------------------
 
 fn export_cache_dir() -> AppResult<PathBuf> {
-    Ok(app_dirs::cache_root()?.join("export"))
+    Ok(app_dirs::cache_root()?.join(app_dirs::EXPORT_CACHE_DIR))
 }
 
 /// Removes job folders left behind by a crash.
@@ -1219,7 +1219,7 @@ pub async fn fireshare_upload(
 
 /// The thumbnail of a session for the `replay://` protocol, created on the first request.
 pub async fn thumbnail(app: &AppHandle, id: String) -> AppResult<PathBuf> {
-    let dir = app_dirs::cache_root()?.join("thumbs");
+    let dir = app_dirs::cache_root()?.join(app_dirs::THUMBS_CACHE_DIR);
     if let Some(p) = thumbs::cached(&dir, &id) {
         return Ok(p);
     }
@@ -1238,7 +1238,7 @@ pub async fn hover_frame(app: &AppHandle, id: &str, k: u32) -> AppResult<PathBuf
         .state::<PreviewState>()
         .get(id)
         .ok_or_else(|| AppError::NotFound(format!("preview of {id} is not open")))?;
-    let dir = app_dirs::cache_root()?.join("thumbs");
+    let dir = app_dirs::cache_root()?.join(app_dirs::THUMBS_CACHE_DIR);
     thumbs::frame(session.paths(), &dir, id, session.dir(), &session.inv, k).await
 }
 
@@ -1303,9 +1303,9 @@ pub async fn get_cache_sizes() -> AppResult<CacheSizes> {
         Ok(CacheSizes {
             waveform: dir_size(&root.join(app_dirs::WAVEFORM_CACHE_DIR))
                 + dir_size(&root.join(app_dirs::LAUGHTER_CACHE_DIR)),
-            preview: dir_size(&root.join("preview")),
-            export: dir_size(&root.join("export")),
-            thumbs: dir_size(&root.join("thumbs")),
+            preview: dir_size(&root.join(app_dirs::PREVIEW_CACHE_DIR)),
+            export: dir_size(&root.join(app_dirs::EXPORT_CACHE_DIR)),
+            thumbs: dir_size(&root.join(app_dirs::THUMBS_CACHE_DIR)),
         })
     })
     .await
@@ -1326,11 +1326,11 @@ pub async fn clear_caches(
     let skipped = blocking(move || {
         let mut skipped = remove_contents(&root.join(app_dirs::WAVEFORM_CACHE_DIR), &|_| false);
         skipped += remove_contents(&root.join(app_dirs::LAUGHTER_CACHE_DIR), &|_| false);
-        skipped += remove_contents(&root.join("thumbs"), &|_| false);
+        skipped += remove_contents(&root.join(app_dirs::THUMBS_CACHE_DIR), &|_| false);
         cache.clear();
         // `tmp` holds the files of running transcodes.
         skipped += remove_contents(&cache.root, &|n| n == "tmp");
-        let export = root.join("export");
+        let export = root.join(app_dirs::EXPORT_CACHE_DIR);
         let busy = |n: &std::ffi::OsStr| n.to_str().is_some_and(|n| running.contains(n));
         if let Ok(rd) = std::fs::read_dir(&export) {
             skipped += rd.flatten().filter(|e| busy(&e.file_name())).count() as u32;

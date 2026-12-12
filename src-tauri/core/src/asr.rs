@@ -55,10 +55,21 @@ pub const PARAKEET_FILES: [Pin; 5] = [
 pub const VAD_FILE: &str = "silero_vad_v6.onnx";
 pub const VAD_SHA256: &str = "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2";
 
-/// The id of the ASR model in transcripts and their caches: the first 16 hex digits of the pinned
-/// encoder's sha256.
+/// The id of the ASR model in transcripts and their caches: the first 16 hex digits of a sha1 over
+/// the checksums of every pinned file (Parakeet's, `nemo128.onnx`, the VAD), so changing any of
+/// them makes cached transcripts count as stale.
 pub fn model_id() -> String {
-    PARAKEET_FILES[0].sha256[..16].to_owned()
+    let shas: Vec<&str> = PARAKEET_FILES.iter().map(|p| p.sha256).chain([VAD_SHA256]).collect();
+    model_id_of(&shas)
+}
+
+fn model_id_of(checksums: &[&str]) -> String {
+    let mut hash = sha1_smol::Sha1::new();
+    for sha in checksums {
+        hash.update(sha.as_bytes());
+        hash.update(b"\n");
+    }
+    hash.digest().to_string()[..16].to_owned()
 }
 
 fn source_dir() -> PathBuf {
@@ -95,6 +106,18 @@ pub fn find_asr_dir(given_dir: Option<&Path>) -> AppResult<PathBuf> {
 /// The Silero VAD file, searched like [`find_asr_dir`].
 pub fn find_vad_model(given_dir: Option<&Path>) -> AppResult<PathBuf> {
     find_vad_in(&search_dirs(ASR_DIR, &source_dir(), given_dir))
+}
+
+/// The Parakeet folder and the VAD file together. With `only_dir` (an [`ASR_DIR`]-like folder),
+/// only that folder is searched, none of the usual places; otherwise like [`find_asr_dir`].
+pub fn find_asr_files(only_dir: Option<&Path>) -> AppResult<(PathBuf, PathBuf)> {
+    match only_dir {
+        Some(dir) => {
+            let dirs = [dir.to_path_buf()];
+            Ok((find_asr_dir_in(&dirs)?, find_vad_in(&dirs)?))
+        }
+        None => Ok((find_asr_dir(None)?, find_vad_model(None)?)),
+    }
 }
 
 /// The version of the onnxruntime this build links, or `None` when the `transcription` feature is off.
@@ -169,6 +192,21 @@ mod tests {
         assert_eq!(version_from_build_info("something else"), "something else");
         let linked = onnxruntime_version().unwrap();
         assert!(linked.starts_with("1."), "{linked}");
+    }
+
+    #[test]
+    fn the_model_id_changes_with_any_pinned_file() {
+        let shas: Vec<&str> = PARAKEET_FILES.iter().map(|p| p.sha256).chain([VAD_SHA256]).collect();
+        assert_eq!(shas.len(), 6);
+        let id = model_id_of(&shas);
+        assert_eq!(id, model_id());
+        assert_eq!(id.len(), 16);
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+        for i in 0..shas.len() {
+            let mut changed = shas.clone();
+            changed[i] = "0000";
+            assert_ne!(model_id_of(&changed), id, "file {i} does not count");
+        }
     }
 
     #[test]

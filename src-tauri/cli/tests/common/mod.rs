@@ -77,6 +77,22 @@ impl TestEnv {
         t
     }
 
+    /// Rewrites the segment duration (microseconds, as in the MPD) of the `MAIN_ID` recording.
+    pub fn set_segment_duration(&self, id: &str, micros: &str) {
+        assert_eq!(id, MAIN_ID, "only the main recording's MPD is rewritten");
+        let mpd = self.recordings_root().join("video/bg_1445790_20261015_210120/session.mpd");
+        let text = fs::read_to_string(&mpd).unwrap();
+        fs::write(&mpd, text.replace("duration=\"3000000\"", &format!("duration=\"{micros}\""))).unwrap();
+    }
+
+    /// Makes the ASR and VAD files unfindable for this env, even on a machine that has them:
+    /// the `asrModelsDir` setting points at an empty folder, which is then the only place looked in.
+    pub fn hide_asr_models(&self) {
+        let empty = self.scratch().join("no-asr-models");
+        fs::create_dir_all(&empty).unwrap();
+        self.set_setting("asrModelsDir", Value::String(empty.to_string_lossy().into_owned()));
+    }
+
     /// Scratch folder for anything else a test needs (outside the data and cache folders).
     pub fn scratch(&self) -> &Path {
         self.dir.path()
@@ -142,7 +158,7 @@ impl TestEnv {
     /// segments at 0, 10, 20 and 30 s with two words each. Returns its path.
     pub fn place_transcript(&self, id: &str) -> PathBuf {
         use steamreplay_core::steam::{locate, recordings};
-        use steamreplay_core::transcript::{self, Segment, Transcript};
+        use steamreplay_core::transcript::{self, Segment, Transcript, Word};
         use steamreplay_core::{app, asr, media};
         let settings = app::Settings::read(&self.env.data_dir).unwrap();
         let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
@@ -151,7 +167,7 @@ impl TestEnv {
             start_s: start,
             end_s: start + 4.0,
             text: text.to_owned(),
-            words: vec![(start, start + 2.0, a.to_owned()), (start + 2.0, start + 4.0, b.to_owned())],
+            words: vec![Word::new(start, start + 2.0, a), Word::new(start + 2.0, start + 4.0, b)],
         };
         let t = Transcript {
             model: asr::model_id(),

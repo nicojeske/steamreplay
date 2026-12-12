@@ -18,8 +18,33 @@ use crate::steam::recordings::SessionDetail;
 /// Bumped whenever the transcription pipeline changes what it makes from the same audio.
 pub const PIPELINE_VERSION: u32 = 1;
 
-/// A word: start and end in seconds from the recording's start, and its text.
-pub type Word = (f64, f64, String);
+/// A word: start and end in seconds from the recording's start, and its text. On the wire (CLI
+/// output and cache) a compact `[startS, endS, text]` triple.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "(f64, f64, String)", into = "(f64, f64, String)")]
+pub struct Word {
+    pub start_s: f64,
+    pub end_s: f64,
+    pub text: String,
+}
+
+impl Word {
+    pub fn new(start_s: f64, end_s: f64, text: impl Into<String>) -> Self {
+        Self { start_s, end_s, text: text.into() }
+    }
+}
+
+impl From<(f64, f64, String)> for Word {
+    fn from((start_s, end_s, text): (f64, f64, String)) -> Self {
+        Self { start_s, end_s, text }
+    }
+}
+
+impl From<Word> for (f64, f64, String) {
+    fn from(w: Word) -> Self {
+        (w.start_s, w.end_s, w.text)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,16 +116,17 @@ pub fn save(path: &Path, transcript: &Transcript) -> AppResult<()> {
 /// Transcribes the recording's speech with Parakeet (see [`asr::pipeline`]), using the ffmpeg
 /// in `ffmpeg_dir` or the usual places. `cancel` stops it.
 ///
-/// Finds the ASR and VAD files first: a missing one is a `model` error naming
-/// `pnpm fetch-asr-model`, whatever else is missing.
+/// Finds the ASR and VAD files first (in `asr_dir` only when given, see
+/// [`asr::find_asr_files`]): a missing one is a `model` error naming `pnpm fetch-asr-model`,
+/// whatever else is missing.
 pub async fn transcribe(
     detail: &SessionDetail,
     ffmpeg_dir: Option<&Path>,
+    asr_dir: Option<&Path>,
     threads: usize,
     cancel: &CancellationToken,
 ) -> AppResult<Transcript> {
-    let parakeet_dir = asr::find_asr_dir(None)?;
-    let vad = asr::find_vad_model(None)?;
+    let (parakeet_dir, vad) = asr::find_asr_files(asr_dir)?;
     #[cfg(feature = "transcription")]
     {
         let paths = crate::media::ffmpeg::locate(ffmpeg_dir)?;
@@ -116,7 +142,12 @@ pub async fn transcribe(
             cancel,
         )
         .await?;
-        Ok(Transcript { model: asr::model_id(), duration_s: media::duration_s(detail), speech_s, segments })
+        Ok(Transcript {
+            model: asr::model_id(),
+            duration_s: media::round_s(media::duration_s(detail)),
+            speech_s,
+            segments,
+        })
     }
     #[cfg(not(feature = "transcription"))]
     {
@@ -138,9 +169,16 @@ mod tests {
                 start_s: 1.0,
                 end_s: 2.0,
                 text: "hi".into(),
-                words: vec![(1.0, 2.0, "hi".into())],
+                words: vec![Word::new(1.0, 2.0, "hi")],
             }],
         }
+    }
+
+    #[test]
+    fn a_word_is_a_triple_in_json() {
+        let json = serde_json::to_string(&Word::new(1.5, 2.0, "hi")).unwrap();
+        assert_eq!(json, r#"[1.5,2.0,"hi"]"#);
+        assert_eq!(serde_json::from_str::<Word>(&json).unwrap(), Word::new(1.5, 2.0, "hi"));
     }
 
     #[test]

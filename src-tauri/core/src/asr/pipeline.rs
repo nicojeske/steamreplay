@@ -326,7 +326,9 @@ impl TimeMap {
         Self { ends, silence, parts }
     }
 
-    /// `get_original_time`, kept inside the piece's part so no time crosses a gap.
+    /// `get_original_time`, kept inside the piece's part so no time crosses a gap. The clamp only acts on
+    /// a time past its part's last piece (which faster-whisper would push over the gap): an end exactly at
+    /// a piece end is found by the exact match first and a start never precedes its chunk, so nothing else moves.
     fn original(&self, t: f64, is_end: bool, part: usize) -> f64 {
         let sample = (t * f64::from(RATE)) as i64;
         let exact = if is_end { self.ends.iter().position(|&e| e == sample) } else { None };
@@ -336,9 +338,7 @@ impl TimeMap {
     }
 }
 
-fn round2(x: f64) -> f64 {
-    (x * 100.0).round() / 100.0
-}
+use crate::media::round_s as round2;
 
 /// A recognized chunk as a segment: a token starting with a space starts a word, others extend
 /// the previous one; empty words are dropped. `None` without words.
@@ -357,11 +357,11 @@ fn segment(r: &Recognized, map: &TimeMap) -> Option<Segment> {
     let words: Vec<Word> = words
         .into_iter()
         .filter(|w| !w.2.is_empty())
-        .map(|(a, b, w)| (map.original(offset + a, false, r.part), map.original(offset + b, true, r.part), w))
+        .map(|(a, b, w)| Word::new(map.original(offset + a, false, r.part), map.original(offset + b, true, r.part), w))
         .collect();
     let (first, last) = (words.first()?, words.last()?);
     let text: String = r.tokens.iter().map(|t| t.0.as_str()).collect();
-    Some(Segment { start_s: first.0, end_s: last.1, text: text.trim().to_owned(), words })
+    Some(Segment { start_s: first.start_s, end_s: last.end_s, text: text.trim().to_owned(), words })
 }
 
 /// The segments and the speech time of a stream of `total` placed samples at [`RATE`]. Blocking:
