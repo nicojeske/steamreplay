@@ -14,7 +14,7 @@ When grilling the user (the `grilling` skill, or any skill that calls it), ask e
 
 ### Model and effort per ticket
 
-When cutting tickets (`to-tickets`, or `to-spec` if it lists tickets), give each ticket a `Model / effort:` line in its body, such as `sonnet / medium` for routine CLI or cache work and `opus / high` for a hard port or tricky numerics. Pick the cheapest pair that can do the ticket well. `implement-spec` passes that line to each implementer's Agent call as `model` and `effort`. A ticket without the line gets one from the user before its agent starts.
+When cutting tickets (`to-tickets`, or `to-spec` if it lists tickets), give each ticket a `Model / effort:` line in its body, such as `sonnet / medium` for routine CLI or cache work and `opus / high` for a hard port or tricky numerics. Pick the cheapest pair that can do the ticket well. `implement-spec` passes that line to each implementer's Agent call as `model` and `effort`. A ticket without the line gets one from the user before its agent starts. The agents around the tickets are fixed: the Standards reviewer and the review-fix agent run on `sonnet`; the Spec reviewer keeps the session model.
 
 ### Domain docs
 

@@ -82,7 +82,7 @@ jobs:
         run: git diff --exit-code -- src/bindings.ts
 
       - run: pnpm lint
-      - run: pnpm tsc --noEmit
+      - run: pnpm typecheck
 
       - name: tauri build
         if: runner.os == 'Windows'
