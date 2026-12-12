@@ -6,6 +6,17 @@
 //! here and in `scripts/fetch-asr-model.ts` (a test keeps the two in step); only the script
 //! verifies checksums, a lookup just checks that the files exist.
 
+#[cfg(feature = "transcription")]
+mod mel;
+#[cfg(feature = "transcription")]
+mod parakeet;
+#[cfg(feature = "transcription")]
+pub mod pipeline;
+#[cfg(feature = "transcription")]
+mod runtime;
+#[cfg(feature = "transcription")]
+mod vad;
+
 use std::path::{Path, PathBuf};
 
 use crate::app::search_dirs;
@@ -25,8 +36,9 @@ pub struct Pin {
 
 /// The Parakeet folder's files: `istupakov/parakeet-tdt-0.6b-v3-onnx` at revision
 /// `37d4d29d83df16abf009c99a940e649ee9116828` (int8 encoder and decoder/joint, vocabulary, config)
-/// and `nemo128.onnx`, the NeMo 128-bin mel front end from the `onnx-asr` 0.13.0 wheel (the
-/// reference pipeline's preprocessor; the copy in the Hugging Face repo is an older, different graph).
+/// and `nemo128.onnx`, the NeMo 128-bin mel front end from the `onnx-asr` 0.13.0 wheel (the copy in
+/// the Hugging Face repo is an older, different graph). The pipeline only takes its mel filters:
+/// the reference computed the features with onnx-asr's numpy port, which `asr::mel` follows.
 pub const PARAKEET_FILES: [Pin; 5] = [
     Pin { file: "encoder-model.int8.onnx", sha256: "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09" },
     Pin {

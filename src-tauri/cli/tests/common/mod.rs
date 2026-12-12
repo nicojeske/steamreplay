@@ -171,6 +171,53 @@ impl TestEnv {
     }
 }
 
+/// Whether core's lookup finds the Parakeet and VAD files without a caller folder, as the CLI does
+/// (e.g. after `pnpm fetch-asr-model` in the source tree). Tests can't make them unfindable then.
+pub fn asr_models_findable() -> bool {
+    use steamreplay_core::asr;
+    asr::find_asr_dir(None).is_ok() && asr::find_vad_model(None).is_ok()
+}
+
+/// Asserts that a call without a usable transcript cache went on to transcribe: without the ASR
+/// files it fails as `model`; with them it fails on the fake (non-audio) chunks as `ffmpeg`.
+pub fn assert_transcription_attempted(e: &Value) {
+    let want = if asr_models_findable() { "ffmpeg" } else { "model" };
+    assert_eq!(e["kind"], want, "{e}");
+}
+
+/// The real recording of the opt-in tests, `STEAMREPLAY_SESSION_DIR=<…/gamerecordings/video/bg_…>`.
+/// `None` (with a note) when it is not set or the ASR files are missing.
+pub fn real_recording() -> Option<PathBuf> {
+    let Ok(dir) = std::env::var("STEAMREPLAY_SESSION_DIR") else {
+        eprintln!("STEAMREPLAY_SESSION_DIR not set, skipping");
+        return None;
+    };
+    if !asr_models_findable() {
+        eprintln!("ASR models missing (run `pnpm fetch-asr-model`), skipping");
+        return None;
+    }
+    Some(PathBuf::from(dir))
+}
+
+impl TestEnv {
+    /// A new env whose recordings folder override is `root` (a `gamerecordings` folder).
+    pub fn with_recordings_root(root: &Path) -> Self {
+        let t = Self::new();
+        t.set_setting("recordingsRootOverride", Value::String(root.to_string_lossy().into_owned()));
+        t
+    }
+}
+
+impl TestEnv {
+    /// The id `recordings` gives the bg folder `dir`.
+    pub fn id_of(&self, dir: &Path) -> String {
+        let suffix = format!("/bg/{}", dir.file_name().unwrap().to_string_lossy());
+        let all = self.run(&["recordings"]).ok();
+        let found = all.as_array().unwrap().iter().filter_map(|r| r["id"].as_str()).find(|id| id.ends_with(&suffix));
+        found.unwrap_or_else(|| panic!("no recording {suffix}: {all}")).to_owned()
+    }
+}
+
 fn fixture(name: &str) -> String {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures");
     fs::read_to_string(dir.join(name)).unwrap()

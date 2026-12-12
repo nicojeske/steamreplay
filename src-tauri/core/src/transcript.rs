@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::asr;
 use crate::error::{AppError, AppResult};
-use crate::media::pyramid;
+use crate::media::{self, pyramid};
 use crate::steam::recordings::SessionDetail;
 
 /// Bumped whenever the transcription pipeline changes what it makes from the same audio.
@@ -88,15 +88,41 @@ pub fn save(path: &Path, transcript: &Transcript) -> AppResult<()> {
     pyramid::write_cache(path, &data)
 }
 
-/// Transcribes the recording's speech.
+/// Transcribes the recording's speech with Parakeet (see [`asr::pipeline`]), using the ffmpeg
+/// in `ffmpeg_dir` or the usual places. `cancel` stops it.
 ///
-/// Finds the ASR and VAD files first (a missing one is a `model` error naming
-/// `pnpm fetch-asr-model`). The computing itself is not built yet.
-pub async fn transcribe(detail: &SessionDetail, threads: usize, cancel: &CancellationToken) -> AppResult<Transcript> {
-    let _ = (detail, threads, cancel);
-    asr::find_asr_dir(None)?;
-    asr::find_vad_model(None)?;
-    Err(AppError::Model("transcription is not built yet".into()))
+/// Finds the ASR and VAD files first: a missing one is a `model` error naming
+/// `pnpm fetch-asr-model`, whatever else is missing.
+pub async fn transcribe(
+    detail: &SessionDetail,
+    ffmpeg_dir: Option<&Path>,
+    threads: usize,
+    cancel: &CancellationToken,
+) -> AppResult<Transcript> {
+    let parakeet_dir = asr::find_asr_dir(None)?;
+    let vad = asr::find_vad_model(None)?;
+    #[cfg(feature = "transcription")]
+    {
+        let paths = crate::media::ffmpeg::locate(ffmpeg_dir)?;
+        let files = asr::pipeline::Files { parakeet_dir, vad };
+        let segment_s = media::segment_s(detail);
+        let (segments, speech_s) = asr::pipeline::transcribe(
+            &paths,
+            &detail.summary.dir,
+            &detail.chunks,
+            segment_s,
+            files,
+            threads.max(1),
+            cancel,
+        )
+        .await?;
+        Ok(Transcript { model: asr::model_id(), duration_s: media::duration_s(detail), speech_s, segments })
+    }
+    #[cfg(not(feature = "transcription"))]
+    {
+        let _ = (detail, ffmpeg_dir, threads, cancel, parakeet_dir, vad);
+        Err(AppError::Model("this build has no transcription (core's `transcription` feature is off)".into()))
+    }
 }
 
 #[cfg(test)]

@@ -64,7 +64,7 @@ pub fn analyze(env: &Env, recording: &str, threads: Option<usize>) -> CliResult<
     let laughter = step("laughter", || laughter(&runtime, env, &detail, ffmpeg_dir, threads))?;
     let mut made = None;
     let timed = step("transcript", || {
-        let (t, cached) = load_or_transcribe(&runtime, env, &detail, threads)?;
+        let (t, cached) = load_or_transcribe(&runtime, env, &detail, ffmpeg_dir, threads)?;
         made = Some(t);
         Ok(cached)
     })?;
