@@ -43,6 +43,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::get_spike_defaults,
         commands::set_spike_defaults,
         commands::clear_spike_presets,
+        commands::get_highlights,
         commands::labels_dir,
         commands::get_label_pool,
         commands::get_labels,

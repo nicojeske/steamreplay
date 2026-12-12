@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use specta::Type;
 
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::file_stem;
@@ -19,7 +20,7 @@ use crate::steam::recordings::file_stem;
 /// The file format version this build reads and writes.
 pub const VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Funny,
@@ -29,7 +30,7 @@ pub enum Kind {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
     Suggested,
@@ -38,14 +39,16 @@ pub enum Status {
 }
 
 /// One suggested moment and what became of it. `id` is unique in its file and never reused or changed.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     pub id: String,
     /// The recording id this record belongs to.
     pub recording: String,
     /// Seconds from the recording's start.
+    #[specta(type = specta_typescript::Number)]
     pub start_s: f64,
+    #[specta(type = specta_typescript::Number)]
     pub end_s: f64,
     pub kind: Kind,
     pub title: String,
@@ -91,7 +94,7 @@ impl Default for HighlightsFile {
 }
 
 /// How many records of a file have each status.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Type)]
 pub struct StatusCounts {
     pub suggested: u32,
     pub kept: u32,
@@ -127,6 +130,24 @@ impl HighlightsFile {
         records.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
         records
     }
+}
+
+/// What the app shows of a recording's highlights.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Listing {
+    /// In time order.
+    pub records: Vec<Record>,
+    pub counts: StatusCounts,
+    /// Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions".
+    pub gathered: bool,
+}
+
+/// The records of recording `id` with its counts and gathered state. A file that can't be read
+/// or is from a newer version is an error, never an empty listing.
+pub fn list(data_dir: &Path, id: &str) -> AppResult<Listing> {
+    let file = load(data_dir, id)?;
+    Ok(Listing { records: file.records_by_time(), counts: file.counts(), gathered: file.is_gathered() })
 }
 
 /// Where the highlights of recording `id` live.
