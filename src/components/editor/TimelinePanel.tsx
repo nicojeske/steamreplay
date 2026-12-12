@@ -2,10 +2,12 @@ import { AudioLines, Crosshair, Maximize2, RotateCcw, ScanSearch, ZoomIn, ZoomOu
 import type { SessionDetail } from "../../bindings";
 import { formatDuration } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
+import { useHighlights } from "../../state/highlights";
 import { useUi } from "../../state/ui";
 import { useView, zoomBy, zoomFit, zoomToRange } from "../../state/view";
 import { Button, IconButton } from "../ui/Button";
 import { ProgressBar } from "../ui/misc";
+import { HighlightsLane } from "./HighlightsLane";
 import { LaughLane } from "./LaughLane";
 import { LoudnessLane } from "./LoudnessLane";
 import { Timeline } from "./Timeline";
@@ -27,6 +29,8 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   const hasSelection = useView((s) => s.inS !== null);
   const span = useView((s) => s.viewEndS - s.viewStartS);
   const lane = useUi((s) => s.loudnessLane);
+  const id = detail.summary.id;
+  const hasMarks = useHighlights((s) => s.id === id && s.state.kind === "ready" && s.state.listing.records.some((r) => r.status !== "ignored"));
   const segS = detail.mpd?.segmentDurationS ?? 3;
   const ready = status.kind === "ready" && tiles !== null && params !== null;
 
@@ -82,6 +86,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
       {ready ? (
         <div className="timeline-body">
           <Timeline id={detail.summary.id} tiles={tiles} spikes={spikes} markers={detail.markers} gaps={status.meta.gaps} segS={segS} />
+          {hasMarks && <HighlightsLane sessionId={id} />}
           {lane &&
             (detector === "laughter" ? (
               <LaughLane sessionId={detail.summary.id} threshold={params.laughThreshold} />

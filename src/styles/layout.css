@@ -353,6 +353,7 @@
 .timeline-frame-text { display: flex; gap: 8px; padding: 3px 8px; white-space: nowrap; min-width: 0; }
 .loudness-lane { flex-shrink: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
 .loudness-lane canvas { display: block; }
+.highlights-lane canvas { cursor: pointer; }
 .timeline-status {
   display: flex;
   align-items: center;
@@ -630,4 +631,5 @@
 .highlight-quote { margin: 4px 0 0; padding-left: 8px; border-left: 2px solid var(--border); font-style: italic; }
 .highlight.status-suggested { box-shadow: inset 2px 0 var(--accent); }
 .highlight.status-kept { box-shadow: inset 2px 0 var(--spike); }
+.highlight.selected { background: var(--surface-hover); outline: 1px solid var(--accent); outline-offset: -1px; }
 .highlight.status-ignored { opacity: 0.55; }

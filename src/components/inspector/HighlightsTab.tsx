@@ -2,9 +2,9 @@ import { useEffect, useMemo } from "react";
 import { Sparkles, TriangleAlert } from "lucide-react";
 import type { Record as Highlight, SessionDetail, Status } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
-import { useHighlights } from "../../state/highlights";
+import { useShortcut } from "../../lib/shortcuts";
+import { selectHighlight, stepHighlight, useHighlights, useIsSelected } from "../../state/highlights";
 import { useUi, type HighlightsSort } from "../../state/ui";
-import { reveal, useView } from "../../state/view";
 import { Segmented } from "../ui/Segmented";
 import { EmptyState } from "../ui/misc";
 
@@ -31,6 +31,9 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   const state = useHighlights((s) => (s.id === id ? s.state : null));
   const sort = useUi((s) => s.highlightsSort);
   const showIgnored = useUi((s) => s.highlightsShowIgnored);
+
+  useShortcut("nextHighlight", () => stepHighlight(1));
+  useShortcut("prevHighlight", () => stepHighlight(-1));
 
   // Read when the recording is opened and whenever the window is focused again, so a gather run
   // that finished meanwhile shows up.
@@ -85,32 +88,36 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
       </div>
       <ul className="highlights">
         {rows.map((r) => (
-          <li
-            key={r.id}
-            className={`highlight status-${r.status}`}
-            tabIndex={0}
-            onClick={() => {
-              useView.getState().seek(r.startS);
-              reveal(r.startS);
-            }}
-          >
-            <div className="highlight-head">
-              <span className="highlight-kind">{r.kind}</span>
-              <span className="highlight-rank num" title={`Rank ${r.rank} of 5`}>
-                {"★".repeat(r.rank)}
-              </span>
-              <span className="highlight-status faint">{r.status === "suggested" ? "pending" : r.status}</span>
-              <span className="spacer" />
-              <span className="mono">
-                {formatTimecode(r.startS)}–{formatTimecode(r.endS)}
-              </span>
-            </div>
-            <div className="highlight-title">{r.title}</div>
-            <div className="highlight-reason muted">{r.reason}</div>
-            {r.quote && <blockquote className="highlight-quote">{r.quote}</blockquote>}
-          </li>
+          <HighlightRow key={r.id} r={r} />
         ))}
       </ul>
     </div>
+  );
+}
+
+function HighlightRow({ r }: { r: Highlight }) {
+  const selected = useIsSelected(r);
+  return (
+      <li
+        className={`highlight status-${r.status}${selected ? " selected" : ""}`}
+        tabIndex={0}
+        aria-current={selected || undefined}
+        onClick={() => selectHighlight(r)}
+      >
+        <div className="highlight-head">
+          <span className="highlight-kind">{r.kind}</span>
+          <span className="highlight-rank num" title={`Rank ${r.rank} of 5`}>
+            {"★".repeat(r.rank)}
+          </span>
+          <span className="highlight-status faint">{r.status === "suggested" ? "pending" : r.status}</span>
+          <span className="spacer" />
+          <span className="mono">
+            {formatTimecode(r.startS)}–{formatTimecode(r.endS)}
+          </span>
+        </div>
+        <div className="highlight-title">{r.title}</div>
+        <div className="highlight-reason muted">{r.reason}</div>
+        {r.quote && <blockquote className="highlight-quote">{r.quote}</blockquote>}
+      </li>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useUi } from "../state/ui";
 
 export type ShortcutGroup = "Playback" | "Navigation" | "Selection" | "Timeline" | "General";
 
@@ -12,6 +13,9 @@ const ctrl = (key: string): Match => (e) =>
 /** Ignores Shift: `?` and `+` need it on some layouts. */
 const symbol = (...keys: string[]): Match => (e) => !mods(e) && keys.includes(e.key);
 
+/** Keys that only count while the Highlights tab is open; listed before the same keys of the Moments tab. */
+const onHighlights = (m: Match): Match => (e) => useUi.getState().inspectorTab === "highlights" && m(e);
+
 const DEFS = [
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
   { id: "pause", keys: "K", action: "Pause", group: "Playback", match: plain("k") },
@@ -24,6 +28,8 @@ const DEFS = [
   { id: "forward5", keys: "Shift+→", action: "Forward 5 s", group: "Navigation", match: plain("arrowright", true) },
   { id: "prevFrame", keys: ",", action: "Previous frame", group: "Navigation", match: symbol(",") },
   { id: "nextFrame", keys: ".", action: "Next frame", group: "Navigation", match: symbol(".") },
+  { id: "nextHighlight", keys: "N", action: "Next suggestion (Highlights tab)", group: "Navigation", match: onHighlights(plain("n")) },
+  { id: "prevHighlight", keys: "P", action: "Previous suggestion (Highlights tab)", group: "Navigation", match: onHighlights(plain("p")) },
   { id: "nextSpike", keys: "N", action: "Next loud moment by rank", group: "Navigation", match: plain("n") },
   { id: "prevSpike", keys: "P", action: "Previous loud moment by rank", group: "Navigation", match: plain("p") },
   { id: "nextSpikeTime", keys: "Shift+N", action: "Next loud moment in time", group: "Navigation", match: plain("n", true) },
