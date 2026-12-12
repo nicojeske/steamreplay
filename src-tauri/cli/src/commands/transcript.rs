@@ -47,17 +47,19 @@ impl Work<'_> {
         let detail = &self.detail;
         let dir = self.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
         let path = transcript::cache_path(&dir, &detail.summary.id, detail.chunks.first, detail.chunks.last);
-        if let Some(t) = transcript::load(&path) {
-            return Ok(Cached { cached: true, value: t });
-        }
-        let t = self.runtime.block_on(transcript::transcribe(
-            detail,
-            self.ffmpeg_dir.as_deref(),
-            self.asr_dir.as_deref(),
-            self.threads,
-            &CancellationToken::new(),
-        ))?;
-        transcript::save(&path, &t)?;
-        Ok(Cached { cached: false, value: t })
+        self.load_or_make(
+            || transcript::load(&path),
+            || {
+                let t = self.runtime.block_on(transcript::transcribe(
+                    detail,
+                    self.ffmpeg_dir.as_deref(),
+                    self.asr_dir.as_deref(),
+                    self.threads,
+                    &CancellationToken::new(),
+                ))?;
+                transcript::save(&path, &t)?;
+                Ok(t)
+            },
+        )
     }
 }

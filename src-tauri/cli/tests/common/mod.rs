@@ -169,6 +169,45 @@ impl TestEnv {
 }
 
 impl TestEnv {
+    /// Runs one CLI call on its own thread, as another process would, against this env's folders.
+    pub fn spawn(&self, args: &[&str]) -> std::thread::JoinHandle<Ran> {
+        let env = self.env.clone();
+        let argv: Vec<std::ffi::OsString> =
+            std::iter::once("steamreplay-cli").chain(args.iter().copied()).map(Into::into).collect();
+        std::thread::spawn(move || {
+            let out = run(argv, &mut "".as_bytes(), &env);
+            Ran { code: out.exit_code, stdout: out.stdout, stderr: out.stderr }
+        })
+    }
+
+    /// Takes recording `id`'s cache lock, as a process making its caches does; dropping the file
+    /// frees it.
+    pub fn hold_cache_lock(&self, id: &str) -> fs::File {
+        let f = self.open_cache_lock(id);
+        f.lock().unwrap();
+        f
+    }
+
+    /// Recording `id`'s cache lock file, created if missing but not locked: what a killed
+    /// process leaves behind.
+    pub fn open_cache_lock(&self, id: &str) -> fs::File {
+        let path = steamreplay_core::app::cache_lock_path(&self.env.cache_root, id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).unwrap()
+    }
+}
+
+/// The call's result once it has finished; panics if it still runs after `secs` seconds.
+pub fn join_within(call: std::thread::JoinHandle<Ran>, secs: u64) -> Ran {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    while !call.is_finished() {
+        assert!(std::time::Instant::now() < deadline, "the call still runs after {secs} s");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    call.join().unwrap()
+}
+
+impl TestEnv {
     /// Writes a waveform and/or laughter cache for recording `id` through core's save functions,
     /// the same files the app reads. Returns their paths (waveform, laughter).
     pub fn place_caches(&self, id: &str, waveform: bool, laughter: bool) -> (PathBuf, PathBuf) {

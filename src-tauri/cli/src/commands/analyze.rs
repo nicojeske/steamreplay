@@ -88,18 +88,19 @@ impl Work<'_> {
     /// The waveform, from the cache or made now.
     pub(super) fn waveform(&self) -> Result<Cached<Analysis>, AppError> {
         let dir = self.env.cache_root.join(app::WAVEFORM_CACHE_DIR);
-        if let Some(a) = media::load_cached(&dir, &self.detail) {
-            return Ok(Cached { cached: true, value: a });
-        }
-        let paths: FfmpegPaths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
-        let a = self.runtime.block_on(media::analyze(
-            &paths,
-            &dir,
-            &self.detail,
-            progress("waveform"),
-            &CancellationToken::new(),
-        ))?;
-        Ok(Cached { cached: false, value: a })
+        self.load_or_make(
+            || media::load_cached(&dir, &self.detail),
+            || {
+                let paths: FfmpegPaths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
+                self.runtime.block_on(media::analyze(
+                    &paths,
+                    &dir,
+                    &self.detail,
+                    progress("waveform"),
+                    &CancellationToken::new(),
+                ))
+            },
+        )
     }
 
     /// The laugh, shout and crash curves. Cached only when both the laughter file and the sounds
@@ -110,25 +111,28 @@ impl Work<'_> {
         let id = &detail.summary.id;
         let laugh_path = laughter::cache_path(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), id, first, last);
         let sounds_path = sounds::cache_path(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), id, first, last);
-        if let (Some(laugh), Some(s)) = (laughter::load(&laugh_path), sounds::load(&sounds_path)) {
-            return Ok(Cached { cached: true, value: SoundCurves { laugh, shout: s.shout, crash: s.crash } });
-        }
-        let model_path = app::find_model_in(laughter::MODEL_FILE, self.models_dir.as_deref())?;
-        let model = Arc::new(Model::load(&model_path)?);
-        let paths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
-        let curves = self.runtime.block_on(laughter::analyze_sounds(
-            &paths,
-            &detail.summary.dir,
-            &detail.chunks,
-            media::segment_s(detail),
-            model,
-            self.threads,
-            progress("sounds"),
-            &CancellationToken::new(),
-        ))?;
-        laughter::save(&laugh_path, &curves.laugh)?;
-        sounds::save(&sounds_path, &(&curves).into())?;
-        Ok(Cached { cached: false, value: curves })
+        let load = || {
+            let (laugh, s) = (laughter::load(&laugh_path)?, sounds::load(&sounds_path)?);
+            Some(SoundCurves { laugh, shout: s.shout, crash: s.crash })
+        };
+        self.load_or_make(load, || {
+            let model_path = app::find_model_in(laughter::MODEL_FILE, self.models_dir.as_deref())?;
+            let model = Arc::new(Model::load(&model_path)?);
+            let paths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
+            let curves = self.runtime.block_on(laughter::analyze_sounds(
+                &paths,
+                &detail.summary.dir,
+                &detail.chunks,
+                media::segment_s(detail),
+                model,
+                self.threads,
+                progress("sounds"),
+                &CancellationToken::new(),
+            ))?;
+            laughter::save(&laugh_path, &curves.laugh)?;
+            sounds::save(&sounds_path, &(&curves).into())?;
+            Ok(curves)
+        })
     }
 
     /// The recording's signals and transcript, each cache made first when missing (in `analyze`'s
