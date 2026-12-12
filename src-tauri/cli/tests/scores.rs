@@ -63,7 +63,7 @@ fn seconds_in_a_missing_chunk_are_null() {
 fn range_mistakes_are_usage_errors_and_an_unknown_recording_is_not_found() {
     let t = TestEnv::with_recordings();
     warm(&t);
-    for (from, to) in [("20", "20"), ("30", "10"), ("-5", "10"), ("3700", "3800"), ("0", "601")] {
+    for (from, to) in [("20", "20"), ("30", "10"), ("-5", "10"), ("3700", "3800"), ("0", "601"), ("0.5", "600.5")] {
         let e = t.run(&["scores", "--recording", MAIN_ID, "--from", from, "--to", to]).err(2);
         assert_eq!(e["kind"], "usage", "{from}-{to}: {e}");
     }

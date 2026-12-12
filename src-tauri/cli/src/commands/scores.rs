@@ -4,13 +4,13 @@ use std::ops::Range;
 use serde::Serialize;
 use steamreplay_core::app::Settings;
 use steamreplay_core::media;
-use steamreplay_core::signals::{BIN_S, Signal, Signals};
+use steamreplay_core::signals::{Signal, Signals};
 
 use super::{Work, ensure_chunks, find_detail, threads_or_default};
 use crate::{CliError, CliResult, Env};
 
-/// The longest stretch `scores` answers for, so a reply can't flood the reader's context.
-const MAX_RANGE_S: f64 = 600.0;
+/// The most values per curve `scores` answers with, so a reply can't flood the reader's context.
+const MAX_SECONDS: usize = 600;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,15 +35,10 @@ fn round(v: f64, decimals: i32) -> f64 {
 }
 
 fn curve(signals: &Signals, signal: Signal, seconds: Range<usize>) -> Curve {
-    let present = |s: &usize| !signals.is_missing(*s);
+    let at: Vec<Option<(f32, f64)>> = seconds.map(|s| signals.at_second(signal, s)).collect();
     Curve {
-        raw: seconds
-            .clone()
-            .map(|s| present(&s).then(|| signals.raw(signal).get(s).map(|&v| round(f64::from(v), 3))).flatten())
-            .collect(),
-        pct: seconds
-            .map(|s| present(&s).then(|| signals.percentile(signal, s / BIN_S).map(|p| round(p, 1))).flatten())
-            .collect(),
+        raw: at.iter().map(|v| v.map(|(raw, _)| round(f64::from(raw), 3))).collect(),
+        pct: at.iter().map(|v| v.map(|(_, pct)| round(pct, 1))).collect(),
     }
 }
 
@@ -63,12 +58,15 @@ pub fn scores(env: &Env, recording: &str, from: f64, to: f64, threads: Option<us
             "--from {from} --to {to} must be inside the recording: 0 to {duration} seconds from its start"
         )));
     }
-    if to - from > MAX_RANGE_S {
-        return Err(CliError::Usage(format!("the range spans {} s; at most {MAX_RANGE_S} seconds", to - from)));
+    let seconds = from.floor() as usize..to.ceil() as usize;
+    if seconds.len() > MAX_SECONDS {
+        return Err(CliError::Usage(format!(
+            "--from {from} --to {to} covers {} seconds; at most {MAX_SECONDS}",
+            seconds.len()
+        )));
     }
     let work = Work::new(env, &settings, detail, threads)?;
     let (signals, _) = work.signals()?;
-    let seconds = from.floor() as usize..to.ceil() as usize;
     let signals = Signal::ALL.iter().map(|&s| (s.name(), curve(&signals, s, seconds.clone()))).collect();
     Ok(Scored { recording: work.detail.summary.id.clone(), from_s: from, to_s: to, hz: 1, signals })
 }

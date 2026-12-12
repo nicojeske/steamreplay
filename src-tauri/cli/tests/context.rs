@@ -367,3 +367,46 @@ fn without_a_transcript_cache_it_transcribes_first() {
     assert_eq!(e["kind"], "model", "{e}");
     assert!(!t.env.cache_root.join("context").exists(), "no pages without a transcript");
 }
+
+#[test]
+fn a_short_recordings_highest_laugh_bin_is_an_event_though_it_is_below_p99() {
+    let t = TestEnv::with_recordings();
+    // 200 chunks of 3 s: 10 min, 60 bins, so no bin reaches the 99th percentile.
+    t.remove_chunks(201..=1240);
+    t.place_transcript(MAIN_ID);
+    let mut c = t.quiet_curves(MAIN_ID);
+    c.laugh[300] = 0.29;
+    c.shout[100] = 0.004; // the highest shout bin, but under the floor
+    t.place_curves(MAIN_ID, &c);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(r["durationS"], 600.0);
+    // 59 of 60 bins are below the peak's bin.
+    assert_eq!(events(&r, "laugh"), ["[5:00] ~laugh p98.3 (0.290) 10s"]);
+    assert_eq!(events(&r, "shout"), Vec::<String>::new());
+}
+
+#[test]
+fn line_breaks_in_words_and_titles_are_written_as_spaces() {
+    let t = TestEnv::with_recordings();
+    t.place_words(MAIN_ID, &[(10.0, "two\nlines"), (11.0, "and\r\nmore")]);
+    t.place_quiet(MAIN_ID);
+    suggest(&t, json!([{"startS": 20.0, "endS": 30.0, "kind": "fail", "title": "A\nB\rC", "reason": "r", "rank": 3}]));
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    let page = read(&r["pages"][0]);
+    assert_eq!(
+        said_and_records(&page),
+        ["[0:10] two lines and  more", "[0:20–0:30] ~record h1 suggested fail \"A B C\""],
+        "{page}"
+    );
+}
+
+#[test]
+fn a_leftover_overview_temp_file_is_cleaned_up() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    let dir = std::path::PathBuf::from(r["overview"].as_str().unwrap()).parent().unwrap().to_owned();
+    std::fs::write(dir.join("overview.tmp"), "x").unwrap();
+    t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert!(!dir.join("overview.tmp").exists());
+}

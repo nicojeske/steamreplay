@@ -16,7 +16,8 @@
 //!     transcript line starts with. Records read `[12:30–12:55] ~record h3 kept fail "title"`,
 //!     with the record's range as the time stamp. Event lines (see [`crate::signals`]):
 //!     - `[12:35] ~laugh p99.7 (0.290) 20s`, also `~shout` and `~crash`: a stretch of the
-//!       recording's top 1 % of 10-s bins at its peak second, with the percentile (cut to one
+//!       recording's top 1 % of 10-s bins (and the recording's highest bin, which is all a
+//!       recording under 100 bins can have) at its peak second, with the percentile (cut to one
 //!       decimal), the peak's raw probability and the stretch's length;
 //!     - `[12:35] ~loud +14 dB 5s`: a loudness spike at its peak, its excess over the local level
 //!       and its length;
@@ -74,7 +75,7 @@ pub const LEGEND: &[&str] = &[
     "- [time] text: what was said (machine transcript); a line starts after a pause over 2 s and spans at most 30 s.",
     "- [time] ~...: not speech; something that happens at that time.",
     "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again.",
-    "- [time] ~laugh|~shout|~crash p99.7 (0.290) 20s: that sound is in this recording's top 1 % of 10-s stretches (the percentile is relative to this recording only); in brackets the audio model's raw probability at the peak (0 to 1, small on game audio); then how long the top stretch lasts. The time is its peak.",
+    "- [time] ~laugh|~shout|~crash p99.7 (0.290) 20s: that sound is in this recording's top 1 % of 10-s stretches, or is its highest one in a short recording (the percentile is relative to this recording only); in brackets the audio model's raw probability at the peak (0 to 1, small on game audio); then how long the top stretch lasts. The time is its peak.",
     "- [time] ~loud +14 dB 5s: louder than the minute around it by that much, at its peak; then how long.",
     "- [time] ~marker <type> \"title\": a Steam marker (usermarker: someone pressed the bookmark key; achievement: its internal name).",
     "- [time] ~no speech 34s: nobody starts a word for that long.",
@@ -180,7 +181,7 @@ pub fn overview(rec: &Recording, signals: &Signals) -> String {
     let mut text = format!(
         "Recording {}\nGame: {}\nSteam app id: {}\nStarted: {}\nLength: {}\nPages: {} ({})\nRecords: {} suggested, {} kept, {} ignored\n\n",
         rec.id,
-        rec.game,
+        one_line(rec.game),
         rec.app_id,
         rec.started_at,
         format_time(rec.duration_s),
@@ -258,7 +259,7 @@ fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) 
     let mut text = format!(
         "Recording {}\nGame: {}\nPage {number} of {total}: {}–{}\n\n",
         rec.id,
-        rec.game,
+        one_line(rec.game),
         format_time(from_s),
         format_time(to_s)
     );
@@ -297,7 +298,7 @@ fn transcript_lines(words: &[&Word]) -> Vec<Line> {
     groups
         .into_iter()
         .map(|g| {
-            let text = g.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+            let text = one_line(&g.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "));
             // A transcript line never starts with the mark.
             let text = text.trim_start_matches(MARK).trim_start();
             Line { at_s: g[0].start_s, marked: false, text: format!("[{}] {text}", format_time(g[0].start_s)) }
@@ -313,7 +314,7 @@ fn record_line(r: &Record) -> Line {
         r.id,
         status_name(r.status),
         kind_name(r.kind),
-        r.title
+        one_line(&r.title)
     );
     Line { at_s: r.start_s, marked: true, text }
 }
@@ -324,12 +325,17 @@ fn event_line(e: &Event) -> Line {
             format!("{} p{:.1} ({raw:.3}) {}", signal.name(), (pct * 10.0).floor() / 10.0, format_len(*len_s))
         }
         Event::Loud { excess_db, len_s, .. } => format!("loud +{excess_db:.0} dB {}", format_len(*len_s)),
-        Event::Marker { kind, title, .. } if title.is_empty() => format!("marker {kind}"),
-        Event::Marker { kind, title, .. } => format!("marker {kind} \"{title}\""),
+        Event::Marker { kind, title, .. } if title.is_empty() => format!("marker {}", one_line(kind)),
+        Event::Marker { kind, title, .. } => format!("marker {} \"{}\"", one_line(kind), one_line(title)),
         Event::NoSpeech { len_s, .. } => format!("no speech {}", format_len(*len_s)),
         Event::NoFootage { len_s, .. } => format!("no footage {}", format_len(*len_s)),
     };
     Line { at_s: e.at_s(), marked: true, text: format!("[{}] {MARK}{what}", format_time(e.at_s())) }
+}
+
+/// `text` with each line break (`\n`, `\r`) replaced by a space, so a line stays one line.
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
 }
 
 /// A length: `34s` under a minute, like [`format_time`] from a minute on.
@@ -398,10 +404,12 @@ pub fn remove_stale_pages(dir: &Path, count: usize) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Some(rest) = name.strip_prefix("page-") else { continue };
-        let stale = match rest.strip_suffix(".txt") {
-            Some(n) => n.parse::<usize>().is_ok_and(|n| n == 0 || n > count),
-            None => rest.ends_with(".tmp"),
+        let stale = match name.strip_prefix("page-") {
+            Some(rest) => match rest.strip_suffix(".txt") {
+                Some(n) => n.parse::<usize>().is_ok_and(|n| n == 0 || n > count),
+                None => rest.ends_with(".tmp"),
+            },
+            None => name == "overview.tmp",
         };
         if stale && let Err(e) = std::fs::remove_file(entry.path()) {
             log::warn!("removing stale context page {name}: {e}");
