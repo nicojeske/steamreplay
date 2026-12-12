@@ -3,7 +3,7 @@ import { Sparkles, TriangleAlert } from "lucide-react";
 import type { Record as Highlight, SessionDetail, Status } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
-import { selectHighlight, stepHighlight, useHighlights, useIsSelected } from "../../state/highlights";
+import { ignoreSelected, selectHighlight, stepHighlight, useHighlights, useIsSelected } from "../../state/highlights";
 import { useUi, type HighlightsSort } from "../../state/ui";
 import { Segmented } from "../ui/Segmented";
 import { EmptyState } from "../ui/misc";
@@ -25,7 +25,7 @@ function arrange(records: Highlight[], sort: HighlightsSort, showIgnored: boolea
     );
 }
 
-/** Claude's suggestions for the open recording and what became of them. Read-only. */
+/** Claude's suggestions for the open recording and what became of them. `X` ignores the selected one. */
 export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   const id = detail.summary.id;
   const state = useHighlights((s) => (s.id === id ? s.state : null));
@@ -34,6 +34,8 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
 
   useShortcut("nextHighlight", () => stepHighlight(1));
   useShortcut("prevHighlight", () => stepHighlight(-1));
+  // A held key would ignore one suggestion after the other.
+  useShortcut("ignoreHighlight", (e) => e.repeat || ignoreSelected());
 
   // Read when the recording is opened and whenever the window is focused again, so a gather run
   // that finished meanwhile shows up.
