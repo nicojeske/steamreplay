@@ -65,7 +65,7 @@ pub fn analyze(env: &Env, recording: &str, threads: Option<usize>) -> CliResult<
     };
     Ok(Analyzed {
         recording: work.detail.summary.id.clone(),
-        duration_s: media::round_s(media::duration_s(&work.detail)),
+        duration_s: media::duration_s(&work.detail),
         steps: Steps { waveform, sounds, transcript },
     })
 }

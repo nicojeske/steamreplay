@@ -144,7 +144,7 @@ pub async fn transcribe(
         .await?;
         Ok(Transcript {
             model: asr::model_id(),
-            duration_s: media::round_s(media::duration_s(detail)),
+            duration_s: media::duration_s(detail),
             speech_s,
             segments,
         })

@@ -35,7 +35,7 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
     let settings = Settings::read(&env.data_dir)?;
     let detail = find_detail(env, &settings, recording)?;
     ensure_chunks(&detail, "read")?;
-    let duration_s = media::round_s(media::duration_s(&detail));
+    let duration_s = media::duration_s(&detail);
     let count = context::page_ranges(duration_s).len();
     if let Some(n) = page
         && !(1..=count).contains(&n)

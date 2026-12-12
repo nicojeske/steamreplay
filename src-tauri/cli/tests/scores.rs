@@ -44,6 +44,21 @@ fn a_stretch_returns_per_second_raw_values_and_bin_percentiles_for_all_five_sign
 }
 
 #[test]
+fn the_bins_follow_the_length_rounded_to_a_hundredth_of_a_second() {
+    let t = TestEnv::with_recordings();
+    // 40 chunks of 2.500003 s are 100.00012 s: 100 s, ten bins (not an eleventh for the 0.00012 s).
+    t.set_segment_duration(MAIN_ID, "2500003");
+    t.remove_chunks(41..=1240);
+    t.place_transcript(MAIN_ID);
+    let mut c = t.quiet_curves(MAIN_ID);
+    c.laugh[55] = 0.5;
+    t.place_curves(MAIN_ID, &c);
+    let r = scores(&t, "50", "60");
+    // Nine of ten bins are below the peak's.
+    assert_eq!(r["signals"]["laugh"]["pct"][5], 90.0);
+}
+
+#[test]
 fn seconds_in_a_missing_chunk_are_null() {
     let t = TestEnv::with_recordings();
     // Chunks 301-360 (15:00-18:00) are gone.
