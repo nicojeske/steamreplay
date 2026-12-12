@@ -174,3 +174,79 @@ fn list_since_a_malformed_time_is_a_usage_error_naming_the_flag() {
         assert!(err["message"].as_str().unwrap().contains("--since"), "{err}");
     }
 }
+
+fn placed(id: &str, start_s: f64, end_s: f64, kind: &str, rank: u8, title: &str, created_at: &str) -> Value {
+    let mut r = record_at(id, created_at);
+    r["startS"] = json!(start_s);
+    r["endS"] = json!(end_s);
+    r["kind"] = json!(kind);
+    r["rank"] = json!(rank);
+    r["title"] = json!(title);
+    r
+}
+
+#[test]
+fn list_lines_prints_one_line_per_record_in_time_order_with_hours_from_an_hour_on() {
+    let t = TestEnv::with_recordings();
+    let file = json!({
+        "version": 1,
+        "records": [
+            placed("c", 3599.9, 3605.0, "story", 2, "Über die Brücke", "2026-10-16T10:00:00+02:00"),
+            placed("a", 5.0, 65.5, "funny", 5, "Erster", "2026-10-16T10:00:00+02:00"),
+            placed("b", 754.0, 780.0, "fail", 4, "Zweiter", "2026-10-16T10:00:00+02:00"),
+        ],
+        "runs": []
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--lines"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        ran.stdout,
+        "0:05–1:05 | funny | 5 | Erster\n12:34–13:00 | fail | 4 | Zweiter\n59:59–1:00:05 | story | 2 | Über die Brücke\n"
+    );
+    assert_eq!(ran.stderr, "");
+}
+
+#[test]
+fn list_lines_with_since_filters_like_the_json_form() {
+    let t = TestEnv::with_recordings();
+    let file = json!({
+        "version": 1,
+        "records": [
+            placed("old", 10.0, 20.0, "funny", 3, "Alt", "2026-10-16T09:00:00+02:00"),
+            placed("new", 30.0, 40.0, "hype", 4, "Neu", "2026-10-16T11:00:00+02:00"),
+        ],
+        "runs": []
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-16T10:00:00+02:00", "--lines"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(ran.stdout, "0:30–0:40 | hype | 4 | Neu\n");
+}
+
+#[test]
+fn list_lines_without_matching_records_prints_nothing_and_succeeds() {
+    let t = TestEnv::with_recordings();
+    let none = t.run(&["highlights", "list", "--recording", MAIN_ID, "--lines"]);
+    assert_eq!((none.code, none.stdout.as_str(), none.stderr.as_str()), (0, "", ""));
+    let file = json!({"version": 1, "records": [record_at("a", "2026-10-16T09:00:00+02:00")], "runs": []});
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let since =
+        t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-17T00:00:00+02:00", "--lines"]);
+    assert_eq!((since.code, since.stdout.as_str(), since.stderr.as_str()), (0, "", ""));
+}
+
+#[test]
+fn list_lines_errors_stay_json_on_stderr() {
+    let t = TestEnv::with_recordings();
+    let err = t.run(&["highlights", "list", "--recording", "nope", "--lines"]).err(1);
+    assert_eq!(err["kind"], "notFound", "{err}");
+}
+
+#[test]
+fn list_help_describes_lines() {
+    let t = TestEnv::with_recordings();
+    let ran = t.run(&["highlights", "list", "--help"]);
+    assert_eq!(ran.code, 0);
+    assert!(ran.stdout.contains("--lines"), "{}", ran.stdout);
+}

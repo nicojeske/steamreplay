@@ -40,12 +40,12 @@ The step is done when every pick is skipped or its reader has returned, with the
 
 ## 4. Report
 
-For each recording, run `steamreplay-cli highlights list --recording <id> --since <run start>` (the `date -Iseconds` value from the start). Its `records` are this run's suggestions.
+For each recording, run `steamreplay-cli highlights list --recording <id> --since <run start> --lines` (the `date -Iseconds` value from the start). It prints this run's suggestions as plain lines in time order, `mm:ss–mm:ss | kind | rank | title` (`h:mm:ss` past an hour), or nothing when there are none.
 
 Write, per recording in table order:
 
 1. One line: game, start, length, suggestions by kind (from `added`), overlaps dropped, and the error if any. Name a recording **not gathered** when it was skipped at warm-up, its reader returned `closed: false`, or its reader returned no JSON summary, with the reason. For a reader without a summary, still list the suggestions created in this run from `highlights list`, marked as partial; the line's counts and drops are unknown.
-2. Then every suggestion of this run, in time order: `mm:ss–mm:ss` from `startS`/`endS` (`h:mm:ss` past an hour), kind, rank and the German `title`.
+2. Then every suggestion of this run: paste the lines from `highlights list --lines` as they are, with no script and no reformatting.
 3. Then the reader's lines on its strongest picks, in the chat's language.
 
 End with one line: per recording, the counts above and its rank 4–5 picks.
