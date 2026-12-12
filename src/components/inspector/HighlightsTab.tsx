@@ -1,26 +1,30 @@
-import { useMemo, useState } from "react";
-import { Sparkles, TriangleAlert } from "lucide-react";
+import { useMemo } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { ExternalLink, Sparkles, TriangleAlert, Upload } from "lucide-react";
 import type { HighlightRecord, SessionDetail, Status } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
 import {
-  cancelApprove,
-  confirmApprove,
+  fireshareRowState,
   ignoreSelected,
+  uploadKept,
   selectedRecord,
   openApproveFor,
-  savingFraction,
+  inFlightOf,
   selectHighlight,
   stepHighlight,
   unapprove,
   useHighlights,
   useIsSelected,
 } from "../../state/highlights";
+import { isConfigured, useFireshare } from "../../state/fireshare";
+import { toast } from "../../state/toasts";
 import { useUi, type HighlightsSort } from "../../state/ui";
 import { useView } from "../../state/view";
 import { Button } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
 import { EmptyState } from "../ui/misc";
+import { ApproveRow } from "./ApproveRow";
 
 const SORTS: { value: HighlightsSort; label: string }[] = [
   { value: "time", label: "Time" },
@@ -49,11 +53,13 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   const sort = useUi((s) => s.highlightsSort);
   const showIgnored = useUi((s) => s.highlightsShowIgnored);
 
-  useShortcut("nextHighlight", () => stepHighlight(1));
-  useShortcut("prevHighlight", () => stepHighlight(-1));
+  // While the approve picker is open its keys are its own.
+  const picking = useHighlights((s) => s.approvingId !== null);
+  useShortcut("nextHighlight", () => stepHighlight(1), !picking);
+  useShortcut("prevHighlight", () => stepHighlight(-1), !picking);
   // A held key would ignore one suggestion after the other.
-  useShortcut("ignoreHighlight", (e) => e.repeat || ignoreSelected());
-  useShortcut("approveHighlight", (e) => e.repeat || openApproveFor(selectedRecord()));
+  useShortcut("ignoreHighlight", (e) => e.repeat || ignoreSelected(), !picking);
+  useShortcut("approveHighlight", (e) => e.repeat || openApproveFor(selectedRecord()), !picking);
 
   const listing = state?.kind === "ready" ? state.listing : null;
   const rows = useMemo(() => (listing ? arrange([...listing.records], sort, showIgnored) : []), [listing, sort, showIgnored]);
@@ -99,20 +105,27 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
       </div>
       <ul className="highlights">
         {rows.map((r) => (
-          <HighlightRow key={r.id} r={r} />
+          <HighlightRow key={r.id} r={r} gameName={detail.summary.gameName} />
         ))}
       </ul>
     </div>
   );
 }
 
-function HighlightRow({ r }: { r: HighlightRecord }) {
+function HighlightRow({ r, gameName }: { r: HighlightRecord; gameName: string }) {
   const selected = useIsSelected(r);
   const approving = useHighlights((s) => s.approvingId === r.id);
-  const saving = useHighlights((s) => (s.id ? savingFraction(s.saving, s.id, r.id) : undefined));
+  const inFlight = useHighlights((s) => (s.id ? inFlightOf(s.inFlight, s.id, r.id) : undefined));
   const hasSelection = useView((s) => s.inS !== null && s.outS !== null);
-  const status =
-    saving !== undefined ? `saving… ${Math.round(saving * 100)}%` : r.status === "suggested" ? "pending" : r.status;
+  const connected = useFireshare((s) => isConfigured(s.config));
+  const status = inFlight
+    ? `${inFlight.phase}… ${Math.round(inFlight.fraction * 100)}%`
+    : r.status === "suggested"
+      ? "pending"
+      : r.status;
+  const fireshare = fireshareRowState(r, connected);
+  const link = fireshare && fireshare.kind !== "notOnFireshare" ? fireshare.url : null;
+  const showActions = !inFlight && !approving && (r.status !== "suggested" || link !== null);
   return (
     <li
       className={`highlight status-${r.status}${selected ? " selected" : ""}`}
@@ -131,16 +144,45 @@ function HighlightRow({ r }: { r: HighlightRecord }) {
           {formatTimecode(r.startS)}–{formatTimecode(r.endS)}
         </span>
       </div>
-      {approving ? <ApproveRow r={r} /> : <div className="highlight-title">{r.title}</div>}
+      {approving ? <ApproveRow r={r} gameName={gameName} /> : <div className="highlight-title">{r.title}</div>}
       <div className="highlight-reason muted">{r.reason}</div>
       {r.quote && <blockquote className="highlight-quote">{r.quote}</blockquote>}
-      {saving === undefined && !approving && r.status !== "suggested" && (
+      {showActions && (
         <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
-          {r.status === "kept" ? (
+          {fireshare?.kind === "notOnFireshare" && <span className="highlight-fireshare muted">not on Fireshare</span>}
+          {fireshare?.kind === "stillOnFireshare" && (
+            <span className="highlight-fireshare muted" title="Undoing or un-approving doesn't delete the video on Fireshare">
+              Still on Fireshare
+            </span>
+          )}
+          {link && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<ExternalLink size={14} />}
+              onClick={() => void openUrl(link).catch(toast.error)}
+              title="Open it on Fireshare"
+            >
+              Open
+            </Button>
+          )}
+          {fireshare?.kind === "notOnFireshare" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Upload size={14} />}
+              onClick={() => uploadKept(r, gameName)}
+              title="Upload it to Fireshare with its title and people"
+            >
+              Upload
+            </Button>
+          )}
+          {r.status === "kept" && (
             <Button size="sm" variant="ghost" onClick={() => void unapprove(r)} title="Ignore it again and delete its clip">
               Un-approve
             </Button>
-          ) : (
+          )}
+          {r.status === "ignored" && (
             <Button
               size="sm"
               variant="ghost"
@@ -154,35 +196,5 @@ function HighlightRow({ r }: { r: HighlightRecord }) {
         </div>
       )}
     </li>
-  );
-}
-
-/** The title to keep, pre-filled with Claude's and focused. Enter approves, Esc cancels. */
-function ApproveRow({ r }: { r: HighlightRecord }) {
-  const [title, setTitle] = useState(r.title);
-  return (
-    <form
-      className="highlight-approve"
-      onClick={(e) => e.stopPropagation()}
-      onSubmit={(e) => {
-        e.preventDefault();
-        confirmApprove(r, title);
-      }}
-    >
-      <input
-        className="input"
-        aria-label="HighlightRecord title"
-        autoFocus
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            cancelApprove();
-          }
-        }}
-      />
-      <span className="faint">Enter keeps it with the selection · Esc cancels</span>
-    </form>
   );
 }

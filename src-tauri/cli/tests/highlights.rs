@@ -97,7 +97,7 @@ fn list_shows_a_suggestion_the_app_ignored_with_everything_claude_proposed() {
 }
 
 #[test]
-fn list_shows_a_suggestion_the_app_approved_with_its_clip_path() {
+fn list_shows_a_suggestion_the_app_approved_and_uploaded_with_its_clip_path_people_and_link() {
     let t = TestEnv::with_recordings();
     let batch =
         json!([{"startS": 10.0, "endS": 40.5, "kind": "funny", "title": "Titel", "reason": "Grund", "rank": 5}]);
@@ -110,11 +110,15 @@ fn list_shows_a_suggestion_the_app_approved_with_its_clip_path() {
     // The app approves through the core; its exporter writes the clip.
     let saved = steamreplay_core::highlights::TitledRange { start_s: 8.0, end_s: 42.0, title: "Mein Titel".into() };
     let expected_status = steamreplay_core::highlights::Status::Suggested;
-    steamreplay_core::highlights::approve(&t.env.data_dir, MAIN_ID, id, expected_status, &saved, |req| {
+    let people = ["Nico".to_owned(), "Jonas".to_owned()];
+    steamreplay_core::highlights::approve(&t.env.data_dir, MAIN_ID, id, expected_status, &saved, &people, |req| {
         std::fs::write(req.out, "clip").unwrap();
         Ok(())
     })
     .unwrap();
+    // Then the clip's upload to Fireshare finishes.
+    let link = "https://fireshare.example/w/abc";
+    steamreplay_core::highlights::record_upload(&t.env.data_dir, MAIN_ID, id, link).unwrap();
 
     let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
     let clip = steamreplay_core::highlights::clip_path(&t.env.data_dir, MAIN_ID, id);
@@ -124,6 +128,8 @@ fn list_shows_a_suggestion_the_app_approved_with_its_clip_path() {
     expected["endS"] = json!(42.0);
     expected["title"] = json!("Mein Titel");
     expected["clip"] = json!(clip.to_str().unwrap());
+    expected["people"] = json!(["Nico", "Jonas"]);
+    expected["fireshareUrl"] = json!(link);
     assert_eq!(out["records"], json!([expected]));
     assert!(clip.exists());
 }

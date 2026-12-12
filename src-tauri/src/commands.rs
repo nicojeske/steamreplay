@@ -508,9 +508,10 @@ pub async fn restore_highlight(
 }
 
 /// Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
-/// highlight with `saved` as its range and title. Its clip is a Fast export (stream copy snapped to
-/// chunk boundaries) into the app's highlights folder, run as job `job_id` for `cancel_job`; the
-/// record is kept only once the clip is written. A failed or cancelled export changes nothing.
+/// highlight with `saved` as its range and title and `people` (Fireshare tag names) as the people
+/// in it. Its clip is a Fast export (stream copy snapped to chunk boundaries) into the app's
+/// highlights folder, run as job `job_id` for `cancel_job`; the record is kept only once the clip
+/// is written. A failed or cancelled export changes nothing.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
@@ -521,6 +522,7 @@ pub async fn approve_highlight(
     highlight: String,
     expected: highlights::Status,
     saved: highlights::TitledRange,
+    people: Vec<String>,
     job_id: String,
     progress: Channel<Progress>,
 ) -> AppResult<highlights::HighlightRecord> {
@@ -537,7 +539,7 @@ pub async fn approve_highlight(
         let _ = progress.send(Progress { fraction });
     });
     blocking(move || {
-        highlights::approve(&dir, &recording, &highlight, expected, &saved, |req| {
+        highlights::approve(&dir, &recording, &highlight, expected, &saved, &people, |req| {
             export_highlight_clip(&paths, &detail, req, &job_dir, on_progress, &cancel)
         })
     })
@@ -570,6 +572,19 @@ fn export_highlight_clip(
 pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
+}
+
+/// Records that record `highlight` of `recording` is on Fireshare at `url`, whatever its status.
+/// A record that is gone is `notFound`.
+#[tauri::command]
+#[specta::specta]
+pub async fn record_highlight_upload(
+    recording: String,
+    highlight: String,
+    url: String,
+) -> AppResult<highlights::HighlightRecord> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::record_upload(&dir, &recording, &highlight, &url)).await
 }
 
 #[tauri::command]
@@ -1112,6 +1127,7 @@ pub async fn remove_recent_export(app: AppHandle, path: PathBuf) -> AppResult<()
 const FIRESHARE_URL_KEY: &str = "fireshareUrl";
 const FIRESHARE_TOKEN_KEY: &str = "fireshareToken";
 const FIRESHARE_GAMES_KEY: &str = "fireshareGameMap";
+const FIRESHARE_LAST_PEOPLE_KEY: &str = "fireshareLastPeople";
 
 fn fireshare_client(app: &AppHandle) -> AppResult<fireshare::Client> {
     let url = read_setting::<String>(app, FIRESHARE_URL_KEY).filter(|u| !u.is_empty());
@@ -1234,6 +1250,20 @@ pub async fn set_fireshare_game(app: AppHandle, steam_game: String, game_id: Opt
         None => map.remove(&steam_game),
     };
     write_setting(&app, FIRESHARE_GAMES_KEY, Some(map))
+}
+
+/// The Fireshare tag names of the last approval with Fireshare connected; they start ticked in the
+/// next approve picker.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_fireshare_last_people(app: AppHandle) -> AppResult<Vec<String>> {
+    Ok(read_setting::<Vec<String>>(&app, FIRESHARE_LAST_PEOPLE_KEY).unwrap_or_default())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_fireshare_last_people(app: AppHandle, people: Vec<String>) -> AppResult<()> {
+    write_setting(&app, FIRESHARE_LAST_PEOPLE_KEY, Some(people))
 }
 
 /// Uploads a file, unless the server already has it. `job_id` is for `cancel_job`.
