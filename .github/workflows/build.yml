@@ -70,10 +70,10 @@ jobs:
 
       - name: cargo clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test
+        run: cargo test --workspace
       - name: bindings.ts is up to date
         if: runner.os == 'Linux'
         run: git diff --exit-code -- src/bindings.ts

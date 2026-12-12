@@ -76,7 +76,7 @@ pnpm tauri dev
 Checks (CI runs the same ones):
 
 ```sh
-cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test && cd ..
+cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cd ..
 pnpm lint
 pnpm tsc --noEmit
 ```
