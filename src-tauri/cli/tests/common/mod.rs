@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use chrono::DateTime;
 use serde_json::{Map, Value};
 use steamreplay_cli::{Env, run};
+use steamreplay_core::media::laughter::sounds;
 use tempfile::TempDir;
 
 /// "Now" in every test: a Tuesday noon, a few days after the fake recordings.
@@ -93,6 +94,14 @@ impl TestEnv {
         self.set_setting("asrModelsDir", Value::String(empty.to_string_lossy().into_owned()));
     }
 
+    /// Makes the bundled mn10 model unfindable for this env, even on a machine that has it: the
+    /// `modelsDir` setting points at an empty folder, which is then the only place looked in.
+    pub fn hide_models(&self) {
+        let empty = self.scratch().join("no-models");
+        fs::create_dir_all(&empty).unwrap();
+        self.set_setting("modelsDir", Value::String(empty.to_string_lossy().into_owned()));
+    }
+
     /// Scratch folder for anything else a test needs (outside the data and cache folders).
     pub fn scratch(&self) -> &Path {
         self.dir.path()
@@ -150,6 +159,32 @@ impl TestEnv {
             laugh::save(&l, &vec![0.0; media::duration_s(&detail) as usize]).unwrap();
         }
         (w, l)
+    }
+}
+
+impl TestEnv {
+    /// Writes the sounds cache (shout and crash curves) of recording `id` through core's save
+    /// function, as long as the recording. `last_delta` shifts the chunk range's end the file is
+    /// keyed by (0 = the current range); `damage` writes a file core refuses to load.
+    pub fn place_sounds_as(&self, id: &str, last_delta: i32, damage: Option<sounds::Damage>) -> PathBuf {
+        use steamreplay_core::steam::{locate, recordings};
+        use steamreplay_core::{app, media};
+        let settings = app::Settings::read(&self.env.data_dir).unwrap();
+        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
+        let detail = recordings::get_session(&found.accounts, &Default::default(), id).unwrap();
+        let n = media::duration_s(&detail) as usize;
+        let curves = sounds::Sounds { shout: vec![0.0; n], crash: vec![0.0; n] };
+        let last = detail.chunks.last.checked_add_signed(last_delta).unwrap();
+        let path = sounds::cache_path(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), id, detail.chunks.first, last);
+        match damage {
+            Some(d) => sounds::save_damaged(&path, &curves, d).unwrap(),
+            None => sounds::save(&path, &curves).unwrap(),
+        }
+        path
+    }
+
+    pub fn place_sounds(&self, id: &str) -> PathBuf {
+        self.place_sounds_as(id, 0, None)
     }
 }
 
