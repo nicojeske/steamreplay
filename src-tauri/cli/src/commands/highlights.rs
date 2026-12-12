@@ -22,8 +22,9 @@ pub fn list(env: &Env, recording: &str) -> CliResult<Listed> {
     Ok(Listed { records: file.records_by_time(), runs: file.runs })
 }
 
-/// Adds the suggestions on `stdin` to a recording as `suggested` records.
-pub fn suggest(env: &Env, recording: &str, model: &str, stdin: &mut dyn Read) -> CliResult<Suggested> {
+/// Adds the suggestions on `stdin` to a recording as `suggested` records. With `done`, closes the
+/// gather run afterwards, and the suggestions may be empty.
+pub fn suggest(env: &Env, recording: &str, model: &str, done: bool, stdin: &mut dyn Read) -> CliResult<Suggested> {
     let settings = Settings::read(&env.data_dir)?;
     let rec = find_recording(env, &settings, recording)?;
     if model.trim().is_empty() {
@@ -37,9 +38,9 @@ pub fn suggest(env: &Env, recording: &str, model: &str, stdin: &mut dyn Read) ->
     } else {
         highlights::parse_batch(&input, rec.duration_s).map_err(CliError::Usage)?
     };
-    if batch.is_empty() {
+    if batch.is_empty() && !done {
         return Err(CliError::Usage("no suggestions on stdin (an empty list is only allowed with --done)".into()));
     }
     let created_at = env.now.to_rfc3339_opts(SecondsFormat::Secs, false);
-    Ok(highlights::add_suggestions(&env.data_dir, &rec.id, model, &created_at, &batch)?)
+    Ok(highlights::add_suggestions(&env.data_dir, &rec.id, model, &created_at, &batch, done)?)
 }

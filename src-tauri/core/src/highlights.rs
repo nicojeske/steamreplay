@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -227,6 +228,8 @@ pub struct Dropped {
 pub struct Suggested {
     pub added: Vec<Record>,
     pub dropped: Vec<Dropped>,
+    /// The run this call closed, if it was given `done`.
+    pub run: Option<Run>,
 }
 
 /// The file as it is on disk, with records and runs kept as their exact text, so that a write
@@ -301,14 +304,17 @@ fn write_atomic(path: &Path, text: &str) -> AppResult<()> {
 }
 
 /// Adds `batch` to the highlights of `recording` as `suggested` records and returns what was
-/// added. Read-modify-write, last writer wins. Existing records and runs are written back
-/// exactly as they were read. A broken or newer file is an error and stays as it is.
+/// added. With `done`, also closes a gather run: a run entry is appended whose count is the
+/// records created since the previous run finished (or ever, without one), this batch included.
+/// Read-modify-write, last writer wins. Existing records and runs are written back exactly as
+/// they were read. A broken or newer file is an error and stays as it is.
 pub fn add_suggestions(
     data_dir: &Path,
     recording: &str,
     model: &str,
     created_at: &str,
     batch: &[Suggestion],
+    done: bool,
 ) -> AppResult<Suggested> {
     let path = path(data_dir, recording);
     let data = read(&path)?;
@@ -371,14 +377,29 @@ pub fn add_suggestions(
         added_at.push(index);
     }
 
-    if !added.is_empty() {
+    let run = done.then(|| {
+        // Records made after the last run finished. A last run with an unreadable time counts everything.
+        let since = file.runs.last().and_then(|r| DateTime::parse_from_rfc3339(&r.finished_at).ok());
+        let created_after = |created: &str| match (since, DateTime::parse_from_rfc3339(created)) {
+            (Some(since), Ok(created)) => created > since,
+            (None, _) => true,
+            (Some(_), Err(_)) => false,
+        };
+        let suggestions = file.records.iter().chain(&added).filter(|r| created_after(&r.created_at)).count();
+        Run { finished_at: created_at.to_owned(), model: model.to_owned(), suggestions: suggestions as u32 }
+    });
+
+    if !added.is_empty() || run.is_some() {
         for record in &added {
             stored.records.push(to_raw(record)?);
+        }
+        if let Some(run) = &run {
+            stored.runs.push(to_raw(run)?);
         }
         stored.next_id = Some(next);
         write_atomic(&path, &stored.render())?;
     }
-    Ok(Suggested { added, dropped })
+    Ok(Suggested { added, dropped, run })
 }
 
 /// The overlap rule: the ranges' intersection is more than half of the shorter range.

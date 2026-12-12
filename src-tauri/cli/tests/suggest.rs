@@ -314,3 +314,108 @@ fn a_batch_that_adds_nothing_leaves_the_file_as_it_was() {
     assert_eq!(count_added(&out), 0);
     assert_eq!(std::fs::read_to_string(path).unwrap(), content);
 }
+
+// ---- Closing a gather run ----
+
+fn suggest_done(t: &TestEnv, recording: &str, batch: &str) -> common::Ran {
+    t.run_with_stdin(&["highlights", "suggest", "--recording", recording, "--model", MODEL, "--done"], batch)
+}
+
+fn at(t: &mut TestEnv, time: &str) {
+    t.env.now = chrono::DateTime::parse_from_rfc3339(time).unwrap();
+}
+
+fn recording_item(t: &TestEnv, id: &str) -> Value {
+    let listed = t.run(&["recordings"]).ok();
+    listed.as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone()
+}
+
+fn runs_on_disk(t: &TestEnv, id: &str) -> Value {
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(file_path(t, id)).unwrap()).unwrap();
+    on_disk["runs"].clone()
+}
+
+#[test]
+fn done_with_a_batch_appends_a_run_whose_count_includes_the_batch() {
+    let t = TestEnv::with_recordings();
+    let out = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0), suggestion(100.0, 130.0)]).to_string()).ok();
+    assert_eq!(count_added(&out), 2);
+    assert_eq!(out["run"], json!({"finishedAt": "2026-10-20T12:00:00+02:00", "model": MODEL, "suggestions": 2}));
+    assert_eq!(runs_on_disk(&t, MAIN_ID), json!([out["run"]]));
+    let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(listed["runs"], json!([out["run"]]));
+}
+
+#[test]
+fn done_with_empty_stdin_or_an_empty_list_appends_a_zero_run_and_the_recording_is_gathered() {
+    for input in ["", "  \n", "[]"] {
+        let t = TestEnv::with_recordings();
+        let out = suggest_done(&t, MAIN_ID, input).ok();
+        assert_eq!(count_added(&out), 0, "{input:?}");
+        assert_eq!(out["run"]["suggestions"], 0, "{input:?}");
+        assert_eq!(runs_on_disk(&t, MAIN_ID), json!([out["run"]]), "{input:?}");
+        let item = recording_item(&t, MAIN_ID);
+        assert_eq!(item["gathered"], true, "{input:?}");
+        assert_eq!(item["lastRunAt"], "2026-10-20T12:00:00+02:00", "{input:?}");
+    }
+}
+
+#[test]
+fn a_second_run_counts_only_the_records_added_since_the_first_run() {
+    let mut t = TestEnv::with_recordings();
+    let first = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0), suggestion(100.0, 130.0)]).to_string()).ok();
+    assert_eq!(first["run"]["suggestions"], 2);
+
+    at(&mut t, "2026-10-20T13:00:00+02:00");
+    let second = suggest(&t, MAIN_ID, &[suggestion(200.0, 230.0)]).ok();
+    assert_eq!(second["run"], Value::Null);
+    let second_done = suggest_done(&t, MAIN_ID, &json!([suggestion(300.0, 330.0)]).to_string()).ok();
+    assert_eq!(second_done["run"], json!({"finishedAt": "2026-10-20T13:00:00+02:00", "model": MODEL, "suggestions": 2}));
+
+    at(&mut t, "2026-10-20T14:00:00+02:00");
+    let third = suggest_done(&t, MAIN_ID, "[]").ok();
+    assert_eq!(third["run"], json!({"finishedAt": "2026-10-20T14:00:00+02:00", "model": MODEL, "suggestions": 0}));
+
+    assert_eq!(runs_on_disk(&t, MAIN_ID), json!([first["run"], second_done["run"], third["run"]]));
+    assert_eq!(recording_item(&t, MAIN_ID)["lastRunAt"], "2026-10-20T14:00:00+02:00");
+}
+
+#[test]
+fn suggestions_without_done_leave_runs_unchanged_and_the_recording_ungathered() {
+    let t = TestEnv::with_recordings();
+    let out = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0)]).ok();
+    assert_eq!(out["run"], Value::Null);
+    assert_eq!(runs_on_disk(&t, MAIN_ID), json!([]));
+    let item = recording_item(&t, MAIN_ID);
+    assert_eq!(item["gathered"], false);
+    assert!(item.get("lastRunAt").is_none_or(Value::is_null));
+}
+
+#[test]
+fn closing_a_run_writes_the_existing_run_back_byte_for_byte_and_appends_the_new_one_as_text() {
+    let t = TestEnv::with_recordings();
+    let old_run = r#"{"finishedAt":"2026-10-16T10:05:00+02:00",  "model":"opus","suggestions":1,"note":"x"}"#;
+    let old_record = existing("h1", 500.0, 530.0, "kept").to_string();
+    write_file(&t, &format!(r#"{{"version":1,"records":[{old_record}],"runs":[{old_run}]}}"#));
+    let out = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0)]).to_string()).ok();
+    // Only this batch counts: the old record was made before the old run finished.
+    assert_eq!(out["run"]["suggestions"], 1);
+
+    let after = std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap();
+    assert!(after.contains(old_record.as_str()), "{after}");
+    assert!(after.contains(old_run), "{after}");
+    let new_run = out["run"].to_string();
+    assert!(after.find(old_run).unwrap() < after.find(&new_run).unwrap(), "{after}");
+    assert_eq!(runs_on_disk(&t, MAIN_ID).as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_rejected_batch_with_done_writes_nothing_and_closes_no_run() {
+    let t = TestEnv::with_recordings();
+    let mut bad = suggestion(100.0, 130.0);
+    bad["rank"] = json!(9);
+    let err = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0), bad]).to_string()).err(2);
+    assert_eq!(err["kind"], "usage");
+    assert!(!t.env.data_dir.join("highlights").exists());
+    assert_eq!(recording_item(&t, MAIN_ID)["gathered"], false);
+}
