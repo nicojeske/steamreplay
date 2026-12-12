@@ -3,5 +3,6 @@
 
 pub mod app;
 pub mod error;
+pub mod highlights;
 pub mod media;
 pub mod steam;

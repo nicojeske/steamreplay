@@ -68,6 +68,21 @@ struct Cli {
 enum Command {
     /// Where the CLI finds the data folder, cache, settings, recordings, ffmpeg and the laughter model.
     Info,
+    /// A recording's highlights.
+    Highlights {
+        #[command(subcommand)]
+        command: HighlightsCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum HighlightsCommand {
+    /// Every record and run of a recording, records in time order.
+    List {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+    },
 }
 
 /// Runs one CLI call. `args` include the program name. `stdin` is only read by commands that take input.
@@ -83,6 +98,9 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
     let _ = stdin;
     let result = match cli.command {
         Command::Info => commands::info(env).map(|r| json(&r)),
+        Command::Highlights { command: HighlightsCommand::List { recording } } => {
+            commands::highlights_list(env, &recording).map(|r| json(&r))
+        }
     };
     match result {
         Ok(stdout) => Output { exit_code: 0, stdout, stderr: String::new() },

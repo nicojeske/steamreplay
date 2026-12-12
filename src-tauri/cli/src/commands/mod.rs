@@ -1,16 +1,27 @@
 //! One module per command. Each takes its parsed arguments and the [`Env`] and returns something
 //! serialisable, or a [`CliError`](crate::CliError).
 
+mod highlights;
 mod info;
 
 use std::path::PathBuf;
 
 use steamreplay_core::app::Settings;
+use steamreplay_core::error::AppError;
 use steamreplay_core::steam::locate::{self, SteamAccount};
+use steamreplay_core::steam::recordings::{self, SessionSummary};
 
 use crate::Env;
 
+pub use highlights::list as highlights_list;
 pub use info::info;
+
+/// The recording with this id, or `notFound`. Shared by every command that works on one recording.
+pub(crate) fn find_recording(env: &Env, settings: &Settings, id: &str) -> Result<SessionSummary, AppError> {
+    let found = discover(env, settings);
+    let names = locate::read_game_names(&found.steam_roots);
+    Ok(recordings::get_session(&found.accounts, &names, id)?.summary)
+}
 
 /// The Steam installs and recording accounts the app would see. With `recordingsRootOverride`
 /// set, that folder is the only account, as in the app.
