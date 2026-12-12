@@ -2,7 +2,8 @@
 //!
 //! Contract shared by every command:
 //! - the result is JSON on stdout, exit code 0, nothing on stderr (unless `--verbose`);
-//! - an error is `{kind, message}` JSON on stderr with exit code 1, `kind` being a core error kind;
+//! - an error is `{kind, message}` JSON on stderr with exit code 1, `kind` being a core error kind
+//!   or `invalid` (input that was understood but is not acceptable);
 //! - an argument mistake is the same shape with kind `usage` and exit code 2.
 //!
 //! [`run`] is the whole program; `main` only wires the real process into it.
@@ -13,7 +14,7 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::path::PathBuf;
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Timelike};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use steamreplay_core::app;
@@ -41,7 +42,7 @@ impl Env {
             data_dir: app::data_dir()?,
             cache_root: app::cache_root()?,
             steam_candidates: locate::candidate_roots(),
-            now: chrono::Local::now().fixed_offset(),
+            now: millis(chrono::Local::now().fixed_offset()),
         })
     }
 }
@@ -125,7 +126,14 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
     }
 }
 
-/// A failed call: `{kind, message}` on stderr, exit code 2 for usage errors and 1 for the rest.
+/// `time` cut to whole milliseconds, the precision of the timestamps the CLI writes: two calls
+/// within the same second still order correctly.
+fn millis(time: DateTime<FixedOffset>) -> DateTime<FixedOffset> {
+    let nanos = time.nanosecond() / 1_000_000 * 1_000_000;
+    time.with_nanosecond(nanos).unwrap_or(time)
+}
+
+/// A failed call:`{kind, message}` on stderr, exit code 2 for usage errors and 1 for the rest.
 pub fn error_output(e: &CliError) -> Output {
     let exit_code = if matches!(e, CliError::Usage(_)) { 2 } else { 1 };
     Output { exit_code, stdout: String::new(), stderr: json(e) }
@@ -155,8 +163,10 @@ fn usage_error(message: String) -> Output {
 #[derive(Debug)]
 pub enum CliError {
     App(AppError),
-    /// Wrong arguments or input shape, beyond what the parser checks. Kind `usage`.
+    /// Wrong arguments, beyond what the parser checks. Kind `usage`.
     Usage(String),
+    /// Input (stdin) that is not acceptable, e.g. a suggestion out of range. Kind `invalid`.
+    Invalid(String),
 }
 
 impl From<AppError> for CliError {
@@ -168,13 +178,14 @@ impl From<AppError> for CliError {
 impl Serialize for CliError {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
-        struct Usage<'a> {
+        struct Message<'a> {
             kind: &'static str,
             message: &'a str,
         }
         match self {
             Self::App(e) => e.serialize(serializer),
-            Self::Usage(message) => Usage { kind: "usage", message }.serialize(serializer),
+            Self::Usage(message) => Message { kind: "usage", message }.serialize(serializer),
+            Self::Invalid(message) => Message { kind: "invalid", message }.serialize(serializer),
         }
     }
 }

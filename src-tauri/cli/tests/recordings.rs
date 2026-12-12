@@ -154,7 +154,7 @@ fn gaming_night_switches_at_six_in_the_morning() {
     for name in ["bg_1_20261001_055959", "bg_1_20261001_060000"] {
         std::fs::create_dir_all(t.recordings_root().join("video").join(name)).unwrap();
     }
-    let out = t.run(&["recordings", "--since", "2026-10-01", "--until", "2026-10-01"]).ok();
+    let out = t.run(&["recordings", "--since", "2026-09-30", "--until", "2026-10-01"]).ok();
     // Newest first: 06:00 sharp counts to its own day, 05:59:59 to the day before.
     assert_eq!(out[0]["startedAt"], "2026-10-01T06:00:00");
     assert_eq!(out[0]["gamingNight"], "2026-10-01");
@@ -164,6 +164,23 @@ fn gaming_night_switches_at_six_in_the_morning() {
     let all = t.run(&["recordings"]).ok();
     assert_eq!(find(&all, CLIP_ID)["gamingNight"], "2026-09-12");
     assert_eq!(find(&all, EMPTY_ID)["gamingNight"], "2026-10-16");
+}
+
+#[test]
+fn since_and_until_filter_on_the_gaming_night_not_the_start_date() {
+    let t = TestEnv::with_recordings();
+    for name in ["bg_1_20261001_055959", "bg_1_20261001_060000"] {
+        std::fs::create_dir_all(t.recordings_root().join("video").join(name)).unwrap();
+    }
+    let started = |args: &[&str]| -> Vec<String> {
+        t.run(args).ok().as_array().unwrap().iter().map(|r| r["startedAt"].as_str().unwrap().to_owned()).collect()
+    };
+    // The 05:59:59 recording belongs to the night of the 30th.
+    assert_eq!(started(&["recordings", "--since", "2026-10-01", "--until", "2026-10-01"]), ["2026-10-01T06:00:00"]);
+    assert_eq!(started(&["recordings", "--since", "2026-09-30", "--until", "2026-09-30"]), ["2026-10-01T05:59:59"]);
+    // The clip started at 01:11 on the 13th: night of the 12th.
+    assert_eq!(ids(&t.run(&["recordings", "--until", "2026-09-12"]).ok()), [CLIP_ID]);
+    assert!(!ids(&t.run(&["recordings", "--since", "2026-09-13", "--until", "2026-09-13"]).ok()).contains(&CLIP_ID));
 }
 
 #[test]

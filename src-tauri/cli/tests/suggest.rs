@@ -76,8 +76,8 @@ fn the_range_may_reach_the_end_of_the_recording_but_not_pass_it() {
     let t = TestEnv::with_recordings();
     // The Steam clip is 6 s long.
     suggest(&t, common::CLIP_ID, &[suggestion(0.0, 6.0)]).ok();
-    let err = suggest(&t, common::CLIP_ID, &[suggestion(3.0, 6.5)]).err(2);
-    assert_eq!(err["kind"], "usage");
+    let err = suggest(&t, common::CLIP_ID, &[suggestion(3.0, 6.5)]).err(1);
+    assert_eq!(err["kind"], "invalid");
 }
 
 #[test]
@@ -108,8 +108,8 @@ fn a_bad_item_rejects_the_whole_batch_naming_the_item_and_writes_nothing() {
     for (field, item) in cases {
         let t = TestEnv::with_recordings();
         // The bad item comes second: the valid first one must not be written either.
-        let err = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0), item.clone()]).err(2);
-        assert_eq!(err["kind"], "usage", "{item}");
+        let err = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0), item.clone()]).err(1);
+        assert_eq!(err["kind"], "invalid", "{item}");
         let message = err["message"].as_str().unwrap();
         assert!(message.contains("suggestions[1]"), "{message}");
         assert!(message.contains(field), "{field} not named: {message}");
@@ -118,11 +118,11 @@ fn a_bad_item_rejects_the_whole_batch_naming_the_item_and_writes_nothing() {
 }
 
 #[test]
-fn input_that_is_not_a_list_of_objects_is_a_usage_error() {
+fn input_that_is_not_a_list_of_objects_is_an_invalid_error() {
     let t = TestEnv::with_recordings();
     for input in ["{ not json", r#"{"startS": 1}"#, "[1, 2]", "null"] {
         let args = ["highlights", "suggest", "--recording", MAIN_ID, "--model", MODEL];
-        assert_eq!(t.run_with_stdin(&args, input).err(2)["kind"], "usage", "{input}");
+        assert_eq!(t.run_with_stdin(&args, input).err(1)["kind"], "invalid", "{input}");
     }
     assert!(!t.env.data_dir.join("highlights").exists());
 }
@@ -140,7 +140,7 @@ fn empty_stdin_or_an_empty_list_is_an_error() {
     let t = TestEnv::with_recordings();
     for input in ["", "  \n", "[]"] {
         let args = ["highlights", "suggest", "--recording", MAIN_ID, "--model", MODEL];
-        assert_eq!(t.run_with_stdin(&args, input).err(2)["kind"], "usage", "{input:?}");
+        assert_eq!(t.run_with_stdin(&args, input).err(1)["kind"], "invalid", "{input:?}");
     }
     assert!(!t.env.data_dir.join("highlights").exists());
 }
@@ -271,20 +271,26 @@ fn existing_records_and_runs_come_out_byte_for_byte_untouched() {
 }
 
 #[test]
-fn ids_continue_after_the_highest_and_are_never_reused_after_a_removal() {
+fn ids_continue_after_the_highest_number_ignoring_other_ids_and_leave_no_counter_behind() {
     let t = TestEnv::with_recordings();
-    // No counter in the file: continue after the highest `h<number>`, ignoring other ids.
     write_file(&t, &file_with(&[existing("h5", 0.0, 10.0, "kept"), existing("custom", 20.0, 30.0, "kept")]));
-    let out = suggest(&t, MAIN_ID, &[suggestion(100.0, 130.0)]).ok();
-    assert_eq!(out["added"][0]["id"], "h6");
+    let out = suggest(&t, MAIN_ID, &[suggestion(100.0, 130.0), suggestion(200.0, 230.0)]).ok();
+    assert_eq!((out["added"][0]["id"].as_str(), out["added"][1]["id"].as_str()), (Some("h6"), Some("h7")));
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap()).unwrap();
+    assert!(on_disk.get("nextId").is_none(), "{on_disk}");
+}
 
-    // Remove the newest record by hand, as a later version of the app might: its id stays taken.
-    let path = file_path(&t, MAIN_ID);
-    let mut file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    file["records"].as_array_mut().unwrap().retain(|r| r["id"] != "h6");
-    std::fs::write(&path, file.to_string()).unwrap();
-    let out = suggest(&t, MAIN_ID, &[suggestion(200.0, 230.0), suggestion(300.0, 330.0)]).ok();
-    assert_eq!((out["added"][0]["id"].as_str(), out["added"][1]["id"].as_str()), (Some("h7"), Some("h8")));
+#[test]
+fn unknown_top_level_fields_survive_a_write() {
+    let t = TestEnv::with_recordings();
+    write_file(&t, r#"{"version":1,"records":[],"runs":[],"future":{"a":[1,2.50]}}"#);
+    let out = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0)]).to_string()).ok();
+    assert_eq!(out["added"][0]["id"], "h1");
+    let after = std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap();
+    assert!(after.contains(r#""future": {"a":[1,2.50]}"#), "{after}");
+    let on_disk: Value = serde_json::from_str(&after).unwrap();
+    assert_eq!(on_disk["version"], 1);
+    assert_eq!(on_disk["records"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -368,7 +374,7 @@ fn a_second_run_counts_only_the_records_added_since_the_first_run() {
 
     at(&mut t, "2026-10-20T13:00:00+02:00");
     let second = suggest(&t, MAIN_ID, &[suggestion(200.0, 230.0)]).ok();
-    assert_eq!(second["run"], Value::Null);
+    assert!(second.get("run").is_none(), "{second}");
     let second_done = suggest_done(&t, MAIN_ID, &json!([suggestion(300.0, 330.0)]).to_string()).ok();
     assert_eq!(second_done["run"], json!({"finishedAt": "2026-10-20T13:00:00+02:00", "model": MODEL, "suggestions": 2}));
 
@@ -381,10 +387,25 @@ fn a_second_run_counts_only_the_records_added_since_the_first_run() {
 }
 
 #[test]
+fn a_batch_in_the_same_second_as_the_previous_run_still_counts_for_the_next_run() {
+    let mut t = TestEnv::with_recordings();
+    at(&mut t, "2026-10-20T12:00:00.250+02:00");
+    let first = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0)]).to_string()).ok();
+    assert_eq!(first["run"]["suggestions"], 1);
+    assert_eq!(first["run"]["finishedAt"], "2026-10-20T12:00:00.250+02:00");
+
+    at(&mut t, "2026-10-20T12:00:00.750+02:00");
+    suggest(&t, MAIN_ID, &[suggestion(100.0, 130.0)]).ok();
+    at(&mut t, "2026-10-20T12:00:00.900+02:00");
+    let second = suggest_done(&t, MAIN_ID, "[]").ok();
+    assert_eq!(second["run"]["suggestions"], 1);
+}
+
+#[test]
 fn suggestions_without_done_leave_runs_unchanged_and_the_recording_ungathered() {
     let t = TestEnv::with_recordings();
     let out = suggest(&t, MAIN_ID, &[suggestion(10.0, 40.0)]).ok();
-    assert_eq!(out["run"], Value::Null);
+    assert!(out.get("run").is_none(), "{out}");
     assert_eq!(runs_on_disk(&t, MAIN_ID), json!([]));
     let item = recording_item(&t, MAIN_ID);
     assert_eq!(item["gathered"], false);
@@ -414,8 +435,8 @@ fn a_rejected_batch_with_done_writes_nothing_and_closes_no_run() {
     let t = TestEnv::with_recordings();
     let mut bad = suggestion(100.0, 130.0);
     bad["rank"] = json!(9);
-    let err = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0), bad]).to_string()).err(2);
-    assert_eq!(err["kind"], "usage");
+    let err = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0), bad]).to_string()).err(1);
+    assert_eq!(err["kind"], "invalid");
     assert!(!t.env.data_dir.join("highlights").exists());
     assert_eq!(recording_item(&t, MAIN_ID)["gathered"], false);
 }

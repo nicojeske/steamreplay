@@ -5,6 +5,7 @@
 //! newer `version` than [`VERSION`] is an [`AppError::Parse`], so nothing is overwritten by accident.
 //! Writers (read-modify-write with a `.tmp` file and a rename) build on [`load`] and [`path`].
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
@@ -88,7 +89,37 @@ impl Default for HighlightsFile {
     }
 }
 
+/// How many records of a file have each status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct StatusCounts {
+    pub suggested: u32,
+    pub kept: u32,
+    pub ignored: u32,
+}
+
 impl HighlightsFile {
+    pub fn counts(&self) -> StatusCounts {
+        let mut counts = StatusCounts::default();
+        for record in &self.records {
+            match record.status {
+                Status::Suggested => counts.suggested += 1,
+                Status::Kept => counts.kept += 1,
+                Status::Ignored => counts.ignored += 1,
+            }
+        }
+        counts
+    }
+
+    /// A recording is gathered once it has a finished run.
+    pub fn is_gathered(&self) -> bool {
+        !self.runs.is_empty()
+    }
+
+    /// When the latest run finished.
+    pub fn last_run_at(&self) -> Option<&str> {
+        self.runs.last().map(|r| r.finished_at.as_str())
+    }
+
     /// The records in time order (stable for equal start times).
     pub fn records_by_time(&self) -> Vec<Record> {
         let mut records = self.records.clone();
@@ -229,23 +260,33 @@ pub struct Suggested {
     pub added: Vec<Record>,
     pub dropped: Vec<Dropped>,
     /// The run this call closed, if it was given `done`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub run: Option<Run>,
 }
 
-/// The file as it is on disk, with records and runs kept as their exact text, so that a write
-/// never alters what is already there (number formatting, fields this build doesn't know).
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// The file as it is on disk, with records, runs and fields this build doesn't know kept as
+/// their exact text, so that a write never alters what is already there (number formatting,
+/// newer fields).
+#[derive(Default)]
 struct Stored {
     records: Vec<Box<RawValue>>,
     runs: Vec<Box<RawValue>>,
-    /// The next number to try for an id (`h<number>`). Counting up from here, not from the
-    /// records present, keeps an id from coming back after its record was removed.
-    #[serde(default)]
-    next_id: Option<u32>,
+    /// Every other top-level field except `version`, in key order.
+    extra: BTreeMap<String, Box<RawValue>>,
 }
 
 impl Stored {
+    fn from_slice(data: &[u8]) -> Result<Self, serde_json::Error> {
+        let mut top: BTreeMap<String, Box<RawValue>> = serde_json::from_slice(data)?;
+        top.remove("version");
+        let mut list = |key: &str| -> Result<Vec<Box<RawValue>>, serde_json::Error> {
+            top.remove(key).map_or_else(|| Ok(Vec::new()), |raw| serde_json::from_str(raw.get()))
+        };
+        let records = list("records")?;
+        let runs = list("runs")?;
+        Ok(Self { records, runs, extra: top })
+    }
+
     fn render(&self) -> String {
         fn array(out: &mut String, items: &[Box<RawValue>]) {
             if items.is_empty() {
@@ -264,8 +305,9 @@ impl Stored {
         array(&mut out, &self.records);
         out.push_str(",\n  \"runs\": ");
         array(&mut out, &self.runs);
-        if let Some(next_id) = self.next_id {
-            out.push_str(&format!(",\n  \"nextId\": {next_id}"));
+        for (key, value) in &self.extra {
+            let key = serde_json::to_string(key).expect("a string is JSON");
+            out.push_str(&format!(",\n  {key}: {}", value.get()));
         }
         out.push_str("\n}\n");
         out
@@ -322,12 +364,12 @@ pub fn add_suggestions(
         None => (HighlightsFile::default(), Stored::default()),
         Some(data) => {
             let file = parse(&path, data)?;
-            (file, serde_json::from_slice(data).map_err(|e| parse_error(&path, e))?)
+            (file, Stored::from_slice(data).map_err(|e| parse_error(&path, e))?)
         }
     };
 
-    let mut next = stored.next_id.unwrap_or(1).max(file.records.iter().filter_map(|r| id_number(&r.id)).max().map_or(1, |n| n + 1));
-    let mut taken: Vec<String> = file.records.iter().map(|r| r.id.clone()).collect();
+    // Records are never deleted, so the highest number in use is the most that was ever handed out.
+    let mut next = file.records.iter().filter_map(|r| id_number(&r.id)).max().map_or(1, |n| n + 1);
     let mut added: Vec<Record> = Vec::new();
     // The batch position of each added record, to name it when a later item overlaps it.
     let mut added_at: Vec<usize> = Vec::new();
@@ -349,13 +391,8 @@ pub fn add_suggestions(
             dropped.push(Dropped { suggestion: s.clone(), overlaps });
             continue;
         }
-        let id = loop {
-            let id = format!("h{next}");
-            next += 1;
-            if !taken.contains(&id) {
-                break id;
-            }
-        };
+        let id = format!("h{next}");
+        next += 1;
         added.push(Record {
             id,
             recording: recording.to_owned(),
@@ -373,7 +410,6 @@ pub fn add_suggestions(
             people: Vec::new(),
             fireshare_url: None,
         });
-        taken.push(added[added.len() - 1].id.clone());
         added_at.push(index);
     }
 
@@ -396,7 +432,6 @@ pub fn add_suggestions(
         if let Some(run) = &run {
             stored.runs.push(to_raw(run)?);
         }
-        stored.next_id = Some(next);
         write_atomic(&path, &stored.render())?;
     }
     Ok(Suggested { added, dropped, run })
