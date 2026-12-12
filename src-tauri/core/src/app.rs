@@ -55,7 +55,10 @@ impl Settings {
         let map: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(&text).map_err(|e| AppError::Parse(format!("{}: {e}", path.display())))?;
         let path_of = |key: &str| map.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(PathBuf::from);
-        Ok(Self { recordings_root_override: path_of(RECORDINGS_ROOT_OVERRIDE_KEY), ffmpeg_dir: path_of(FFMPEG_DIR_KEY) })
+        Ok(Self {
+            recordings_root_override: path_of(RECORDINGS_ROOT_OVERRIDE_KEY),
+            ffmpeg_dir: path_of(FFMPEG_DIR_KEY),
+        })
     }
 }
 

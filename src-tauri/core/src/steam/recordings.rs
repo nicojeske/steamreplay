@@ -138,11 +138,8 @@ pub fn inventory(dir: &Path) -> AppResult<(ChunkInventory, u64)> {
             continue;
         }
         size += meta.len();
-        if let Some(n) = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| VIDEO_CHUNK.captures(n))
-            .and_then(|c| c[1].parse::<u32>().ok())
+        if let Some(n) =
+            entry.file_name().to_str().and_then(|n| VIDEO_CHUNK.captures(n)).and_then(|c| c[1].parse::<u32>().ok())
         {
             numbers.insert(n);
         }
@@ -409,7 +406,10 @@ mod tests {
 
     #[test]
     fn folder_names() {
-        assert_eq!(parse_folder_name("bg_1623730_20261010_164846", "bg_"), Some((1623730, ts(2026, 10, 10, 16, 48, 46))));
+        assert_eq!(
+            parse_folder_name("bg_1623730_20261010_164846", "bg_"),
+            Some((1623730, ts(2026, 10, 10, 16, 48, 46)))
+        );
         assert_eq!(parse_folder_name("clip_1478500_20260913_011121", "clip_").unwrap().0, 1478500);
         // Non-Steam games use u64 app IDs that exceed u32::MAX.
         assert_eq!(
@@ -485,15 +485,22 @@ mod tests {
         fs::create_dir_all(root.join("video/bg_1623730_20261016_100000")).unwrap(); // just created
         fs::create_dir_all(root.join("video/not_a_session")).unwrap();
         fs::create_dir_all(root.join("timelines")).unwrap();
-        fs::write(root.join("timelines/timeline_144579020261015_210113.json"), fixture("timeline_144579020261015_210113.json"))
-            .unwrap();
+        fs::write(
+            root.join("timelines/timeline_144579020261015_210113.json"),
+            fixture("timeline_144579020261015_210113.json"),
+        )
+        .unwrap();
         fs::write(root.join("timelines/timeline_144579020261015_220000.json"), "{}").unwrap(); // later: not matched
         let clip = root.join("clips/clip_1478500_20260913_011121");
         touch_chunks(&clip.join("video/bg_1478500_20260912_225341"), 1..=2);
-        fs::write(clip.join("video/bg_1478500_20260912_225341/session.mpd"), fixture("session_clip_1478500.mpd")).unwrap();
-        fs::create_dir_all(clip.join("timelines")).unwrap();
-        fs::write(clip.join("timelines/timeline_147850020260912_225333.json"), fixture("timeline_147850020260912_225333.json"))
+        fs::write(clip.join("video/bg_1478500_20260912_225341/session.mpd"), fixture("session_clip_1478500.mpd"))
             .unwrap();
+        fs::create_dir_all(clip.join("timelines")).unwrap();
+        fs::write(
+            clip.join("timelines/timeline_147850020260912_225333.json"),
+            fixture("timeline_147850020260912_225333.json"),
+        )
+        .unwrap();
 
         let account = SteamAccount { account_id: "1".into(), recordings_root: root.clone(), export_dir: None };
         let mut names = HashMap::new();

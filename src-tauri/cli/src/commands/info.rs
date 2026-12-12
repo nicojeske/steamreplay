@@ -46,8 +46,11 @@ impl<T> From<Result<T, AppError>> for Lookup<T> {
 pub fn info(env: &Env) -> CliResult<Info> {
     let settings = Settings::read(&env.data_dir)?;
     let found = discover(env, &settings);
-    let ffmpeg = ffmpeg::locate(settings.ffmpeg_dir.as_deref())
-        .map(|p| Ffmpeg { path: p.ffmpeg, version: p.version, source: p.source });
+    let ffmpeg = ffmpeg::locate(settings.ffmpeg_dir.as_deref()).map(|p| Ffmpeg {
+        path: p.ffmpeg,
+        version: p.version,
+        source: p.source,
+    });
     Ok(Info {
         data_dir: env.data_dir.clone(),
         cache_dir: env.cache_root.clone(),

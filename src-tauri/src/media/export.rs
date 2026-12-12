@@ -13,10 +13,10 @@ use specta::Type;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
-use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
 use super::encoders::{self, AUDIO_KBPS, EncoderChoice, Quality, VideoCodec};
-use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::ChunkInventory;
 
 /// A manifest changed more recently than this belongs to a running game: its last chunk may still
@@ -299,7 +299,14 @@ pub fn encode_args(
     if opts.codec == VideoCodec::Hevc {
         args.extend(["-tag:v", "hvc1"].map(OsString::from));
     }
-    args.extend(["-color_range".into(), "tv".into(), "-c:a".into(), "aac".into(), "-b:a".into(), format!("{AUDIO_KBPS}k").into()]);
+    args.extend([
+        "-color_range".into(),
+        "tv".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        format!("{AUDIO_KBPS}k").into(),
+    ]);
     args.extend(["-movflags", "+faststart", "-metadata"].map(OsString::from));
     args.push(format!("title={title}").into());
     args.extend(["-f", "mp4", "-y"].map(OsString::from));
@@ -329,8 +336,10 @@ pub struct Exported {
 
 /// Removes characters Windows does not allow in file names.
 pub fn sanitize_name(name: &str) -> String {
-    let s: String =
-        name.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')).collect();
+    let s: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
+        .collect();
     let s = s.trim().trim_end_matches(['.', ' ']).to_owned();
     if s.is_empty() { "Clip".to_owned() } else { s }
 }
@@ -376,10 +385,7 @@ pub fn dedupe(path: &Path) -> PathBuf {
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (2..)
-        .map(|i| path.with_file_name(format!("{stem}_{i}{ext}")))
-        .find(|p| !p.exists())
-        .expect("unbounded range")
+    (2..).map(|i| path.with_file_name(format!("{stem}_{i}{ext}"))).find(|p| !p.exists()).expect("unbounded range")
 }
 
 /// `<out>.part.mp4` next to the final file (a rename across volumes fails on Windows).
@@ -491,8 +497,10 @@ async fn snapshot_and_join(
 ) -> AppResult<(PathBuf, PathBuf)> {
     // 1. Snapshot, so Steam pruning the buffer mid-export cannot break the join.
     let numbers: Vec<u32> = (snap.first..=snap.last).collect();
-    let video: Vec<String> = std::iter::once(VIDEO_INIT.to_owned()).chain(numbers.iter().map(|&n| video_chunk(n))).collect();
-    let audio: Vec<String> = std::iter::once(AUDIO_INIT.to_owned()).chain(numbers.iter().map(|&n| audio_chunk(n))).collect();
+    let video: Vec<String> =
+        std::iter::once(VIDEO_INIT.to_owned()).chain(numbers.iter().map(|&n| video_chunk(n))).collect();
+    let audio: Vec<String> =
+        std::iter::once(AUDIO_INIT.to_owned()).chain(numbers.iter().map(|&n| audio_chunk(n))).collect();
     let total = (video.len() + audio.len()) as f64;
     for (i, name) in video.iter().chain(&audio).enumerate() {
         if cancel.is_cancelled() {
@@ -548,9 +556,15 @@ struct EncodeJob<'a> {
 }
 
 /// Precise: re-encode the exact range with `choice`.
-async fn encode(job: &EncodeJob<'_>, choice: &EncoderChoice, progress: ProgressFn, cancel: &CancellationToken) -> AppResult<()> {
+async fn encode(
+    job: &EncodeJob<'_>,
+    choice: &EncoderChoice,
+    progress: ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<()> {
     let mut cmd = ffmpeg::ffmpeg_command(job.paths, true);
-    cmd.args(encode_args(choice, job.opts, job.src, job.range, job.title, job.v, job.a, job.part)?).stdout(Stdio::null());
+    cmd.args(encode_args(choice, job.opts, job.src, job.range, job.title, job.v, job.a, job.part)?)
+        .stdout(Stdio::null());
     let mut child = ffmpeg::spawn(&mut cmd)?;
     let stderr =
         ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), Some((job.range.duration_s, progress)));
@@ -630,7 +644,10 @@ mod tests {
         let long = "é".repeat(200);
         assert_eq!(clip_file_name(&long), format!("{}.mp4", "é".repeat(MAX_NAME_CHARS)));
         // A cut that ends on a space or dot is trimmed again.
-        assert_eq!(clip_file_name(&format!("{} b", "a".repeat(MAX_NAME_CHARS - 1))), format!("{}.mp4", "a".repeat(MAX_NAME_CHARS - 1)));
+        assert_eq!(
+            clip_file_name(&format!("{} b", "a".repeat(MAX_NAME_CHARS - 1))),
+            format!("{}.mp4", "a".repeat(MAX_NAME_CHARS - 1))
+        );
     }
 
     #[test]
@@ -661,10 +678,20 @@ mod tests {
         let out = tmp.path().join("out.mp4");
         let job = tmp.path().join("job");
         let started = std::time::Instant::now();
-        let done =
-            export(&paths, &dir, &snap, 3.0, "test", &out, &job, &Plan::Copy, std::sync::Arc::new(|_| {}), &CancellationToken::new())
-                .await
-                .unwrap();
+        let done = export(
+            &paths,
+            &dir,
+            &snap,
+            3.0,
+            "test",
+            &out,
+            &job,
+            &Plan::Copy,
+            std::sync::Arc::new(|_| {}),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         eprintln!("exported {} bytes in {:?}", done.size_bytes, started.elapsed());
         assert_eq!((done.encoder.as_str(), done.fell_back), ("copy", false));
         assert!(!job.exists());
@@ -680,8 +707,15 @@ mod tests {
     }
 
     fn snap(first: u32, last: u32, base: u32) -> Snap {
-        let s = chunk_range(&inv(base, base + 100, vec![]), 3.0, f64::from(first - base) * 3.0, f64::from(last - base + 1) * 3.0, false, 0)
-            .unwrap();
+        let s = chunk_range(
+            &inv(base, base + 100, vec![]),
+            3.0,
+            f64::from(first - base) * 3.0,
+            f64::from(last - base + 1) * 3.0,
+            false,
+            0,
+        )
+        .unwrap();
         assert_eq!((s.first, s.last), (first, last));
         s
     }
@@ -720,18 +754,30 @@ mod tests {
     #[test]
     fn filter_chains() {
         let wide = Some((5120, 1440));
-        assert_eq!(filter_chain(wide, &opts(None, None, true), "yuv420p"), "crop=2560:1440,scale=out_range=tv,format=yuv420p");
+        assert_eq!(
+            filter_chain(wide, &opts(None, None, true), "yuv420p"),
+            "crop=2560:1440,scale=out_range=tv,format=yuv420p"
+        );
         assert_eq!(
             filter_chain(wide, &opts(Some(720), Some(60), true), "yuv420p"),
             "crop=2560:1440,scale=-2:720:out_range=tv,fps=60,format=yuv420p"
         );
-        assert_eq!(filter_chain(wide, &opts(Some(1080), None, false), "nv12"), "scale=-2:1080:out_range=tv,format=nv12");
+        assert_eq!(
+            filter_chain(wide, &opts(Some(1080), None, false), "nv12"),
+            "scale=-2:1080:out_range=tv,format=nv12"
+        );
         // Never upscales; odd heights are rounded down to even.
         let hd = Some((1920, 1080));
         assert_eq!(filter_chain(hd, &opts(Some(1440), None, true), "yuv420p"), "scale=out_range=tv,format=yuv420p");
-        assert_eq!(filter_chain(hd, &opts(Some(719), None, false), "yuv420p"), "scale=-2:718:out_range=tv,format=yuv420p");
+        assert_eq!(
+            filter_chain(hd, &opts(Some(719), None, false), "yuv420p"),
+            "scale=-2:718:out_range=tv,format=yuv420p"
+        );
         // Slightly wider than 16:9 (within 1 %): no crop. Crop widths are even.
-        assert_eq!(filter_chain(Some((1930, 1080)), &opts(None, None, true), "yuv420p"), "scale=out_range=tv,format=yuv420p");
+        assert_eq!(
+            filter_chain(Some((1930, 1080)), &opts(None, None, true), "yuv420p"),
+            "scale=out_range=tv,format=yuv420p"
+        );
         assert!(filter_chain(Some((3440, 1441)), &opts(None, None, true), "yuv420p").starts_with("crop=2560:1441,"));
         // Unknown size: expressions.
         assert_eq!(
@@ -747,18 +793,42 @@ mod tests {
         o.codec = VideoCodec::Hevc;
         o.target = Quality::Crf { q: 22 };
         let r = PreciseRange { offset_s: 1.5, duration_s: 2.7, actual_in_s: 10.5, actual_out_s: 13.2 };
-        let a = encode_args(&choice, &o, Some((2560, 1440)), &r, "T", Path::new("v.mp4"), Path::new("a.mp4"), Path::new("o.mp4"))
-            .unwrap();
+        let a = encode_args(
+            &choice,
+            &o,
+            Some((2560, 1440)),
+            &r,
+            "T",
+            Path::new("v.mp4"),
+            Path::new("a.mp4"),
+            Path::new("o.mp4"),
+        )
+        .unwrap();
         let j = a.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join(" ");
         assert!(j.starts_with("-hwaccel cuda -i v.mp4 -i a.mp4 -ss 1.500000 -t 2.700000 -map 0:v:0 -map 1:a:0"), "{j}");
-        assert!(j.contains("-vf scale=out_range=tv,format=yuv420p -c:v hevc_nvenc -rc vbr -cq 22 -b:v 0 -preset p5 -tag:v hvc1"), "{j}");
+        assert!(
+            j.contains(
+                "-vf scale=out_range=tv,format=yuv420p -c:v hevc_nvenc -rc vbr -cq 22 -b:v 0 -preset p5 -tag:v hvc1"
+            ),
+            "{j}"
+        );
         assert!(j.ends_with("-c:a aac -b:a 160k -movflags +faststart -metadata title=T -f mp4 -y o.mp4"), "{j}");
         // Too little bitrate fails before ffmpeg runs.
         o.target = Quality::MaxSizeMb { mb: 1 };
         let long = PreciseRange { duration_s: 600.0, ..r };
         assert!(encode_args(&choice, &o, None, &long, "T", Path::new("v"), Path::new("a"), Path::new("o")).is_err());
         let vaapi = EncoderChoice { encoder: "h264_vaapi".into(), hwaccel: Some("vaapi") };
-        let j = encode_args(&vaapi, &opts(None, None, false), None, &r, "T", Path::new("v"), Path::new("a"), Path::new("o")).unwrap();
+        let j = encode_args(
+            &vaapi,
+            &opts(None, None, false),
+            None,
+            &r,
+            "T",
+            Path::new("v"),
+            Path::new("a"),
+            Path::new("o"),
+        )
+        .unwrap();
         assert_eq!(j[..4], ["-vaapi_device", "/dev/dri/renderD128", "-hwaccel", "vaapi"].map(OsString::from));
     }
 
@@ -815,14 +885,18 @@ mod tests {
         let paths = ffmpeg::locate(None).unwrap();
         let cancel = CancellationToken::new();
         let caps = encoders::Capabilities::probe(&paths, &cancel).await;
-        let mpd = std::fs::read_to_string(dir.join("session.mpd")).ok().and_then(|x| steamreplay_core::steam::mpd::parse_mpd(&x).ok());
+        let mpd = std::fs::read_to_string(dir.join("session.mpd"))
+            .ok()
+            .and_then(|x| steamreplay_core::steam::mpd::parse_mpd(&x).ok());
         let src = mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
         let (in_s, out_s) = (1.5, 4.2);
         let snap = chunk_range(&inv, 3.0, in_s, out_s, false, size).unwrap();
         let o = opts(Some(720), None, false);
         let range = precise_range(&snap, in_s, out_s, 1.0 / 60.0);
         let mut choices = vec![encoders::software(VideoCodec::H264, &caps).unwrap()];
-        if let Some(hw) = encoders::choose(crate::media::preview::Backend::Cuda, VideoCodec::H264, &caps).filter(|c| c.is_hardware()) {
+        if let Some(hw) =
+            encoders::choose(crate::media::preview::Backend::Cuda, VideoCodec::H264, &caps).filter(|c| c.is_hardware())
+        {
             choices.push(hw);
         }
         // A hardware encoder that fails must fall back to software.
@@ -831,18 +905,32 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let out = tmp.path().join("out.mp4");
             let job = tmp.path().join("job");
-            let plan = Plan::Encode { choice: choice.clone(), fallback: encoders::software(VideoCodec::H264, &caps), opts: o, src, range };
+            let plan = Plan::Encode {
+                choice: choice.clone(),
+                fallback: encoders::software(VideoCodec::H264, &caps),
+                opts: o,
+                src,
+                range,
+            };
             let started = std::time::Instant::now();
-            let done = export(&paths, &dir, &snap, 3.0, "test", &out, &job, &plan, std::sync::Arc::new(|_| {}), &cancel)
-                .await
-                .unwrap();
-            eprintln!("{}: {} bytes in {:?}, fell back: {}", done.encoder, done.size_bytes, started.elapsed(), done.fell_back);
+            let done =
+                export(&paths, &dir, &snap, 3.0, "test", &out, &job, &plan, std::sync::Arc::new(|_| {}), &cancel)
+                    .await
+                    .unwrap();
+            eprintln!(
+                "{}: {} bytes in {:?}, fell back: {}",
+                done.encoder,
+                done.size_bytes,
+                started.elapsed(),
+                done.fell_back
+            );
             assert_eq!(done.fell_back, choice.encoder == "h264_broken_nvenc");
             assert!(!job.exists());
             assert!(!part_path(&out).exists());
 
             let mut cmd = ffmpeg::ffprobe_command(&paths);
-            cmd.args(["-show_entries", "stream=codec_name,height,color_range:format=duration", "-of", "csv=p=0"]).arg(&out);
+            cmd.args(["-show_entries", "stream=codec_name,height,color_range:format=duration", "-of", "csv=p=0"])
+                .arg(&out);
             let text = String::from_utf8(ffmpeg::run(cmd, None, None, &cancel).await.unwrap()).unwrap();
             eprintln!("{text}");
             let mut lines = text.lines();

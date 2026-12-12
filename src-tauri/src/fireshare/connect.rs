@@ -70,7 +70,9 @@ fn unreachable(base: &str, e: &reqwest::Error) -> AppError {
 }
 
 fn no_connect_api() -> AppError {
-    AppError::Fireshare("This Fireshare can't connect apps yet. Update the server, or paste an upload token under Advanced.".into())
+    AppError::Fireshare(
+        "This Fireshare can't connect apps yet. Update the server, or paste an upload token under Advanced.".into(),
+    )
 }
 
 fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
@@ -204,7 +206,10 @@ mod tests {
         assert_eq!(c, Connected { username: "nico".into(), secret: "fsk_new".into() });
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 5);
-        assert!(seen[0].starts_with("POST /api/connect/start ") && seen[0].contains(r#""client_name":"SteamReplay on test""#));
+        assert!(
+            seen[0].starts_with("POST /api/connect/start ")
+                && seen[0].contains(r#""client_name":"SteamReplay on test""#)
+        );
         assert!(seen[1].starts_with("POST /api/connect/token ") && seen[1].contains(r#""device_code":"dev123""#));
     }
 

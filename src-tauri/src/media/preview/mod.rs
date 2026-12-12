@@ -22,8 +22,8 @@ use tokio_util::sync::CancellationToken;
 pub use cache::PreviewCache;
 pub use transcode::Backend;
 
-use steamreplay_core::media::ffmpeg::FfmpegPaths;
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::media::ffmpeg::FfmpegPaths;
 use steamreplay_core::steam::recordings::ChunkInventory;
 
 pub const SEGMENT_CHUNKS: u32 = 4;
@@ -79,11 +79,7 @@ pub fn segment_plan(inv: &ChunkInventory, s: u32) -> Option<SegmentPlan> {
 /// Segments to prepare around the playhead, most urgent first.
 pub fn prefetch_order(playhead: u32, count: u32, hardware: bool) -> Vec<u32> {
     let wanted: &[i64] = if hardware { &[0, 1, 2, -1] } else { &[0, 1] };
-    wanted
-        .iter()
-        .filter_map(|d| u32::try_from(i64::from(playhead) + d).ok())
-        .filter(|s| *s < count)
-        .collect()
+    wanted.iter().filter_map(|d| u32::try_from(i64::from(playhead) + d).ok()).filter(|s| *s < count).collect()
 }
 
 pub fn is_stale(segment: u32, playhead: u32) -> bool {
@@ -124,7 +120,13 @@ pub struct DirectInfo {
     pub v0: f64,
 }
 
-pub fn direct_info(inv: &ChunkInventory, chunk_s: f64, v0: f64, video_codecs: &str, audio_codecs: &str) -> Option<DirectInfo> {
+pub fn direct_info(
+    inv: &ChunkInventory,
+    chunk_s: f64,
+    v0: f64,
+    video_codecs: &str,
+    audio_codecs: &str,
+) -> Option<DirectInfo> {
     if inv.count == 0 || video_codecs.is_empty() {
         return None;
     }
@@ -337,8 +339,7 @@ impl PreviewSession {
             }
         }
         // Explicit requests stay first, then the prefetch order, then older prefetch.
-        let (mut requested, older): (Vec<u32>, Vec<u32>) =
-            q.pending.iter().partition(|s| q.waiters.contains_key(s));
+        let (mut requested, older): (Vec<u32>, Vec<u32>) = q.pending.iter().partition(|s| q.waiters.contains_key(s));
         for s in prefetch.into_iter().chain(older) {
             if !requested.contains(&s) && !q.running.contains_key(&s) {
                 requested.push(s);

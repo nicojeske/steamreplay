@@ -11,10 +11,10 @@ use percent_encoding::percent_decode_str;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
+use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::media::chunks::{self, VIDEO_INIT};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use steamreplay_core::media::pyramid::cache_stem;
-use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::steam::recordings::{ChunkInventory, SessionDetail, SessionKind};
 
 /// Thumbnail width in pixels; the library shows them at 96 px (192 px on HiDPI).
@@ -127,8 +127,16 @@ pub async fn create(paths: &FfmpegPaths, dir: &Path, detail: &SessionDetail) -> 
 /// The hover frame of chunk index `k` (from video time 0) of an open session, created on the
 /// first request in `<dir>/frames/<stem>/<chunk>.jpg`. Chunk numbers never change when Steam
 /// prunes a recording, so the cache stays valid.
-pub async fn frame(paths: &FfmpegPaths, dir: &Path, id: &str, session_dir: &Path, inv: &ChunkInventory, k: u32) -> AppResult<PathBuf> {
-    let n = nearest_chunk(inv, inv.first.saturating_add(k)).ok_or_else(|| AppError::NotFound(format!("{id} has no video")))?;
+pub async fn frame(
+    paths: &FfmpegPaths,
+    dir: &Path,
+    id: &str,
+    session_dir: &Path,
+    inv: &ChunkInventory,
+    k: u32,
+) -> AppResult<PathBuf> {
+    let n = nearest_chunk(inv, inv.first.saturating_add(k))
+        .ok_or_else(|| AppError::NotFound(format!("{id} has no video")))?;
     let folder = dir.join("frames").join(cache_stem(id));
     let out = folder.join(format!("{n}.jpg"));
     if out.is_file() {

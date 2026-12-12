@@ -92,9 +92,7 @@ fn response(status: StatusCode, content_type: &str) -> tauri::http::response::Bu
 }
 
 fn error(status: StatusCode, message: String) -> Response<Cow<'static, [u8]>> {
-    response(status, "text/plain; charset=utf-8")
-        .body(Cow::Owned(message.into_bytes()))
-        .expect("valid response")
+    response(status, "text/plain; charset=utf-8").body(Cow::Owned(message.into_bytes())).expect("valid response")
 }
 
 async fn thumbnail(app: &AppHandle, id: String) -> Response<Cow<'static, [u8]>> {
@@ -142,14 +140,21 @@ fn file_response(request: &Request<Vec<u8>>, content_type: &str, data: Vec<u8>) 
     }
 }
 
-async fn chunk(app: &AppHandle, request: &Request<Vec<u8>>, id: String, file: ChunkFile) -> Response<Cow<'static, [u8]>> {
+async fn chunk(
+    app: &AppHandle,
+    request: &Request<Vec<u8>>,
+    id: String,
+    file: ChunkFile,
+) -> Response<Cow<'static, [u8]>> {
     let Some(session) = app.state::<PreviewState>().get(&id) else {
         return error(StatusCode::NOT_FOUND, format!("preview of {id} is not open"));
     };
     let path = session.dir().join(file.file_name());
     match tokio::fs::read(&path).await {
         Ok(data) => file_response(request, file.mime(), data),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => error(StatusCode::NOT_FOUND, format!("{} not found", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            error(StatusCode::NOT_FOUND, format!("{} not found", path.display()))
+        }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", path.display())),
     }
 }

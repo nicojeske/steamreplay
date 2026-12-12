@@ -32,7 +32,8 @@ pub fn report(
         for id in locate::account_ids(root) {
             let cfg = locate::localconfig_path(root, &id);
             let rec = root.join("userdata").join(&id).join("gamerecordings");
-            let _ = writeln!(s, "    userdata/{id}: gamerecordings {}", if rec.is_dir() { "present" } else { "missing" });
+            let _ =
+                writeln!(s, "    userdata/{id}: gamerecordings {}", if rec.is_dir() { "present" } else { "missing" });
             match std::fs::read_to_string(&cfg) {
                 Ok(text) => match locate::game_recording_block(&text) {
                     Some(block) => {
@@ -60,12 +61,8 @@ pub fn report(
 
     let bg = sessions.iter().filter(|x| x.kind == SessionKind::Background).count();
     let empty = sessions.iter().filter(|x| x.duration_s == 0.0).count();
-    let _ = writeln!(
-        s,
-        "\nSessions: {} (background {bg}, clips {}, empty {empty})",
-        sessions.len(),
-        sessions.len() - bg
-    );
+    let _ =
+        writeln!(s, "\nSessions: {} (background {bg}, clips {}, empty {empty})", sessions.len(), sessions.len() - bg);
     for x in sessions {
         let _ = writeln!(
             s,

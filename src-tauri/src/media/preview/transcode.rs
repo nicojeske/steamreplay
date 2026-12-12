@@ -13,8 +13,8 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use super::SegmentPlan;
-use steamreplay_core::error::{AppError, AppResult};
 use crate::media::encoders::Capabilities;
+use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 
@@ -77,13 +77,19 @@ impl Backend {
     /// `yuvj420p`, which some encoders refuse).
     fn encode_args(self) -> &'static [&'static str] {
         match self {
-            Self::Cuda => &["-vf", "scale_cuda=-2:720:format=yuv420p", "-c:v", "h264_nvenc", "-preset", "p2", "-cq", "23"],
-            Self::D3d11vaAmf => &["-vf", "scale=-2:720,format=yuv420p", "-c:v", "h264_amf", "-quality", "speed", "-b:v", "6M"],
+            Self::Cuda => {
+                &["-vf", "scale_cuda=-2:720:format=yuv420p", "-c:v", "h264_nvenc", "-preset", "p2", "-cq", "23"]
+            }
+            Self::D3d11vaAmf => {
+                &["-vf", "scale=-2:720,format=yuv420p", "-c:v", "h264_amf", "-quality", "speed", "-b:v", "6M"]
+            }
             Self::D3d11vaQsv | Self::Qsv => {
                 &["-vf", "scale=-2:720,format=nv12", "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23"]
             }
             Self::Vaapi => &["-vf", "scale_vaapi=w=-2:h=720:format=nv12", "-c:v", "h264_vaapi", "-qp", "22"],
-            Self::Software => &["-vf", "scale=-2:720,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22"],
+            Self::Software => {
+                &["-vf", "scale=-2:720,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+            }
         }
     }
 }
@@ -194,9 +200,8 @@ pub async fn transcode(
 
     // Video: init + chunks streamed into stdin (about 8 MB per chunk).
     let mut stdin = child.stdin.take().expect("stdin is piped");
-    let files: Vec<PathBuf> = std::iter::once(dir.join(VIDEO_INIT))
-        .chain(plan.chunks.iter().map(|&n| dir.join(video_chunk(n))))
-        .collect();
+    let files: Vec<PathBuf> =
+        std::iter::once(dir.join(VIDEO_INIT)).chain(plan.chunks.iter().map(|&n| dir.join(video_chunk(n)))).collect();
     let writer = tokio::spawn(async move {
         for f in files {
             let data = tokio::fs::read(&f).await.map_err(|e| AppError::io(f.display(), e))?;
@@ -274,7 +279,11 @@ mod tests {
         let out = Path::new("out.mp4");
         let audio = Path::new("a.mp4");
         let cuda = joined(&args(Backend::Cuda, Some(audio), 10251.0025, out));
-        assert!(cuda.starts_with("-copyts -hwaccel cuda -hwaccel_output_format cuda -i pipe:0 -i a.mp4 -map 0:v:0 -map 1:a:0"));
+        assert!(
+            cuda.starts_with(
+                "-copyts -hwaccel cuda -hwaccel_output_format cuda -i pipe:0 -i a.mp4 -map 0:v:0 -map 1:a:0"
+            )
+        );
         assert!(cuda.contains("scale_cuda=-2:720:format=yuv420p -c:v h264_nvenc"));
         assert!(cuda.contains("-c:a copy -output_ts_offset -10251.0025 "));
         assert!(cuda.ends_with("+frag_keyframe+empty_moov+default_base_moof+frag_discont -f mp4 -y out.mp4"));
@@ -314,9 +323,10 @@ mod tests {
         let (inv, _) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let cancel = CancellationToken::new();
-        let v0 = steamreplay_core::media::chunks::probe_start(&paths, &dir, VIDEO_INIT, &video_chunk(inv.first), &cancel)
-            .await
-            .unwrap();
+        let v0 =
+            steamreplay_core::media::chunks::probe_start(&paths, &dir, VIDEO_INIT, &video_chunk(inv.first), &cancel)
+                .await
+                .unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let plan = super::super::segment_plan(&inv, 0).unwrap();
         let mut backends = vec![Backend::Software];
@@ -327,10 +337,19 @@ mod tests {
             for shift in [0.0, 12.0] {
                 let out = tmp.path().join(format!("{backend:?}-{shift}.mp4"));
                 let started = std::time::Instant::now();
-                transcode(&Source { paths: &paths, dir: &dir, v0: v0 - shift, tmp_dir: tmp.path() }, backend, &plan, &out, &cancel).await.unwrap();
+                transcode(
+                    &Source { paths: &paths, dir: &dir, v0: v0 - shift, tmp_dir: tmp.path() },
+                    backend,
+                    &plan,
+                    &out,
+                    &cancel,
+                )
+                .await
+                .unwrap();
                 eprintln!("{backend:?}: {:?}", started.elapsed());
                 let mut cmd = ffmpeg::ffprobe_command(&paths);
-                cmd.args(["-show_entries", "stream=codec_name,profile,level,height,start_time", "-of", "csv=p=0"]).arg(&out);
+                cmd.args(["-show_entries", "stream=codec_name,profile,level,height,start_time", "-of", "csv=p=0"])
+                    .arg(&out);
                 let probe = String::from_utf8(ffmpeg::run(cmd, None, None, &cancel).await.unwrap()).unwrap();
                 eprintln!("{probe}");
                 let mut lines = probe.lines();

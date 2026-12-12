@@ -194,7 +194,8 @@ impl Suggestion {
             object.get(field).and_then(serde_json::Value::as_f64).ok_or_else(|| format!("{field} must be a number"))
         };
         let text = |field: &str| -> Result<String, String> {
-            let text = object.get(field).and_then(serde_json::Value::as_str).ok_or_else(|| format!("{field} must be text"))?;
+            let text =
+                object.get(field).and_then(serde_json::Value::as_str).ok_or_else(|| format!("{field} must be text"))?;
             if text.trim().is_empty() {
                 return Err(format!("{field} must not be empty"));
             }

@@ -57,9 +57,7 @@ fn windows_registry_roots() -> Vec<PathBuf> {
         (HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
     ];
     for (hive, key, value) in lookups {
-        let found = RegKey::predef(hive)
-            .open_subkey(key)
-            .and_then(|k| k.get_value::<String, _>(value));
+        let found = RegKey::predef(hive).open_subkey(key).and_then(|k| k.get_value::<String, _>(value));
         match found {
             // The value uses forward slashes (`c:/program files (x86)/steam`). Windows accepts
             // them, and canonicalisation turns them into a normal path.
@@ -225,10 +223,7 @@ pub fn discover_accounts(roots: &[PathBuf], override_root: Option<&Path>) -> Vec
     for root in roots {
         for id in account_ids(root) {
             let settings = read_settings(root, &id);
-            let export_dir = settings
-                .get("ExportDirectory")
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from);
+            let export_dir = settings.get("ExportDirectory").filter(|s| !s.is_empty()).map(PathBuf::from);
             let recordings_root = custom_recordings_root(&settings).or_else(|| {
                 let p = root.join("userdata").join(&id).join("gamerecordings");
                 p.is_dir().then_some(p)
@@ -243,9 +238,9 @@ pub fn discover_accounts(roots: &[PathBuf], override_root: Option<&Path>) -> Vec
         let recordings_root = resolve_recordings_root(ov).unwrap_or_else(|| ov.to_path_buf());
         let canon = dunce::canonicalize(&recordings_root).unwrap_or(recordings_root.clone());
         // Keep the account id and export dir when the override is a known account's folder.
-        let known = found.iter().find(|a| {
-            dunce::canonicalize(&a.recordings_root).map(|c| path_key(&c)).ok() == Some(path_key(&canon))
-        });
+        let known = found
+            .iter()
+            .find(|a| dunce::canonicalize(&a.recordings_root).map(|c| path_key(&c)).ok() == Some(path_key(&canon)));
         return vec![SteamAccount {
             account_id: known
                 .map(|a| a.account_id.clone())

@@ -141,8 +141,18 @@ pub fn spawn(cmd: &mut Command) -> AppResult<Child> {
 
 /// Keys that ffmpeg writes with `-progress`. Those lines are not error output.
 const PROGRESS_KEYS: &[&str] = &[
-    "frame", "fps", "stream_", "bitrate", "total_size", "out_time_us", "out_time_ms", "out_time", "dup_frames",
-    "drop_frames", "speed", "progress",
+    "frame",
+    "fps",
+    "stream_",
+    "bitrate",
+    "total_size",
+    "out_time_us",
+    "out_time_ms",
+    "out_time",
+    "dup_frames",
+    "drop_frames",
+    "speed",
+    "progress",
 ];
 
 /// `out_time_us=12345` → `Some(Some(12345))`; another progress line → `Some(None)`;

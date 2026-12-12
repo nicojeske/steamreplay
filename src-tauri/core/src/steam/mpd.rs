@@ -113,11 +113,7 @@ enum Kind {
 }
 
 fn set_kind(set: &RawAdaptationSet, rep: &RawRepresentation) -> Option<Kind> {
-    let hint = set
-        .content_type
-        .as_deref()
-        .or(set.mime_type.as_deref())
-        .or(rep.mime_type.as_deref())?;
+    let hint = set.content_type.as_deref().or(set.mime_type.as_deref()).or(rep.mime_type.as_deref())?;
     if hint.starts_with("video") {
         Some(Kind::Video)
     } else if hint.starts_with("audio") {
@@ -128,16 +124,12 @@ fn set_kind(set: &RawAdaptationSet, rep: &RawRepresentation) -> Option<Kind> {
 }
 
 pub fn parse_mpd(xml: &str) -> AppResult<MpdInfo> {
-    let raw: RawMpd = quick_xml::de::from_str(xml)
-        .map_err(|e| AppError::Parse(format!("session.mpd: {e}")))?;
-    let period = raw
-        .periods
-        .into_iter()
-        .next()
-        .ok_or_else(|| AppError::Parse("session.mpd: no Period".into()))?;
+    let raw: RawMpd = quick_xml::de::from_str(xml).map_err(|e| AppError::Parse(format!("session.mpd: {e}")))?;
+    let period = raw.periods.into_iter().next().ok_or_else(|| AppError::Parse("session.mpd: no Period".into()))?;
     let period_start_s = match period.start.as_deref() {
-        Some(s) => parse_iso_duration(s)
-            .ok_or_else(|| AppError::Parse(format!("session.mpd: bad Period start '{s}'")))?,
+        Some(s) => {
+            parse_iso_duration(s).ok_or_else(|| AppError::Parse(format!("session.mpd: bad Period start '{s}'")))?
+        }
         None => 0.0,
     };
 
@@ -153,17 +145,13 @@ pub fn parse_mpd(xml: &str) -> AppResult<MpdInfo> {
             }
         }
     }
-    let (video, video_tpl) =
-        video.ok_or_else(|| AppError::Parse("session.mpd: no video representation".into()))?;
-    let (audio, _) =
-        audio.ok_or_else(|| AppError::Parse("session.mpd: no audio representation".into()))?;
-    let tpl = video_tpl
-        .ok_or_else(|| AppError::Parse("session.mpd: video has no SegmentTemplate".into()))?;
+    let (video, video_tpl) = video.ok_or_else(|| AppError::Parse("session.mpd: no video representation".into()))?;
+    let (audio, _) = audio.ok_or_else(|| AppError::Parse("session.mpd: no audio representation".into()))?;
+    let tpl = video_tpl.ok_or_else(|| AppError::Parse("session.mpd: video has no SegmentTemplate".into()))?;
 
     let timescale = tpl.timescale.unwrap_or(1).max(1);
-    let duration = tpl
-        .duration
-        .ok_or_else(|| AppError::Parse("session.mpd: SegmentTemplate has no duration".into()))?;
+    let duration =
+        tpl.duration.ok_or_else(|| AppError::Parse("session.mpd: SegmentTemplate has no duration".into()))?;
 
     Ok(MpdInfo {
         segment_duration_s: duration as f64 / timescale as f64,
@@ -189,11 +177,7 @@ fn stream_info(rep: &RawRepresentation) -> StreamInfo {
         width: rep.width,
         height: rep.height,
         sample_rate: rep.audio_sampling_rate,
-        channels: rep
-            .audio_channels
-            .as_ref()
-            .and_then(|c| c.value.as_deref())
-            .and_then(|v| v.trim().parse().ok()),
+        channels: rep.audio_channels.as_ref().and_then(|c| c.value.as_deref()).and_then(|v| v.trim().parse().ok()),
     }
 }
 

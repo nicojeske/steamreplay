@@ -70,9 +70,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
 #[cfg(debug_assertions)]
 fn export_bindings(builder: &Builder<tauri::Wry>) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/bindings.ts");
-    builder
-        .export(specta_typescript::Typescript::default(), path)
-        .expect("failed to export TypeScript bindings");
+    builder.export(specta_typescript::Typescript::default(), path).expect("failed to export TypeScript bindings");
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

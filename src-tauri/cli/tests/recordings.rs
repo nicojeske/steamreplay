@@ -4,19 +4,11 @@ use common::{CLIP_ID, EMPTY_ID, MAIN_ID, PRUNED_ID, TestEnv};
 use serde_json::{Value, json};
 
 fn ids(out: &Value) -> Vec<&str> {
-    out.as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["id"].as_str().unwrap())
-        .collect()
+    out.as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect()
 }
 
 fn find<'a>(out: &'a Value, id: &str) -> &'a Value {
-    out.as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["id"] == id)
-        .unwrap()
+    out.as_array().unwrap().iter().find(|r| r["id"] == id).unwrap()
 }
 
 fn highlights_path(t: &TestEnv, id: &str) -> std::path::PathBuf {
@@ -63,87 +55,38 @@ fn without_the_override_no_recordings_are_found() {
 #[test]
 fn kind_and_min_length_filters_narrow_the_list() {
     let t = TestEnv::with_recordings();
-    assert_eq!(
-        ids(&t.run(&["recordings", "--kind", "clip"]).ok()),
-        [CLIP_ID]
-    );
-    assert_eq!(
-        ids(&t.run(&["recordings", "--kind", "background"]).ok()),
-        [EMPTY_ID, MAIN_ID, PRUNED_ID]
-    );
-    assert_eq!(
-        ids(&t.run(&["recordings", "--min-length", "120"]).ok()),
-        [MAIN_ID]
-    );
+    assert_eq!(ids(&t.run(&["recordings", "--kind", "clip"]).ok()), [CLIP_ID]);
+    assert_eq!(ids(&t.run(&["recordings", "--kind", "background"]).ok()), [EMPTY_ID, MAIN_ID, PRUNED_ID]);
+    assert_eq!(ids(&t.run(&["recordings", "--min-length", "120"]).ok()), [MAIN_ID]);
     // Inclusive bound.
-    assert_eq!(
-        ids(&t.run(&["recordings", "--min-length", "6"]).ok()),
-        [MAIN_ID, PRUNED_ID, CLIP_ID]
-    );
-    assert_eq!(
-        ids(&t
-            .run(&["recordings", "--kind", "background", "--min-length", "120"])
-            .ok()),
-        [MAIN_ID]
-    );
+    assert_eq!(ids(&t.run(&["recordings", "--min-length", "6"]).ok()), [MAIN_ID, PRUNED_ID, CLIP_ID]);
+    assert_eq!(ids(&t.run(&["recordings", "--kind", "background", "--min-length", "120"]).ok()), [MAIN_ID]);
 }
 
 #[test]
 fn game_filter_is_a_case_insensitive_substring() {
     let t = TestEnv::with_recordings();
-    assert_eq!(
-        ids(&t.run(&["recordings", "--game", "app 1623"]).ok()),
-        [EMPTY_ID, PRUNED_ID]
-    );
-    assert_eq!(
-        ids(&t.run(&["recordings", "--game", "nothing"]).ok()),
-        Vec::<&str>::new()
-    );
+    assert_eq!(ids(&t.run(&["recordings", "--game", "app 1623"]).ok()), [EMPTY_ID, PRUNED_ID]);
+    assert_eq!(ids(&t.run(&["recordings", "--game", "nothing"]).ok()), Vec::<&str>::new());
 }
 
 #[test]
 fn days_count_back_from_now() {
     // Now is 2026-10-20 12:00.
     let t = TestEnv::with_recordings();
-    assert_eq!(
-        ids(&t.run(&["recordings", "--days", "5"]).ok()),
-        [EMPTY_ID, MAIN_ID]
-    );
-    assert_eq!(
-        ids(&t.run(&["recordings", "--days", "10"]).ok()),
-        [EMPTY_ID, MAIN_ID, PRUNED_ID]
-    );
-    assert_eq!(
-        ids(&t.run(&["recordings", "--days", "0"]).ok()),
-        Vec::<&str>::new()
-    );
+    assert_eq!(ids(&t.run(&["recordings", "--days", "5"]).ok()), [EMPTY_ID, MAIN_ID]);
+    assert_eq!(ids(&t.run(&["recordings", "--days", "10"]).ok()), [EMPTY_ID, MAIN_ID, PRUNED_ID]);
+    assert_eq!(ids(&t.run(&["recordings", "--days", "0"]).ok()), Vec::<&str>::new());
 }
 
 #[test]
 fn since_and_until_are_whole_days_inclusive() {
     let t = TestEnv::with_recordings();
+    assert_eq!(ids(&t.run(&["recordings", "--since", "2026-10-15"]).ok()), [EMPTY_ID, MAIN_ID]);
+    assert_eq!(ids(&t.run(&["recordings", "--since", "2026-10-16"]).ok()), [EMPTY_ID]);
+    assert_eq!(ids(&t.run(&["recordings", "--until", "2026-10-15"]).ok()), [MAIN_ID, PRUNED_ID, CLIP_ID]);
     assert_eq!(
-        ids(&t.run(&["recordings", "--since", "2026-10-15"]).ok()),
-        [EMPTY_ID, MAIN_ID]
-    );
-    assert_eq!(
-        ids(&t.run(&["recordings", "--since", "2026-10-16"]).ok()),
-        [EMPTY_ID]
-    );
-    assert_eq!(
-        ids(&t.run(&["recordings", "--until", "2026-10-15"]).ok()),
-        [MAIN_ID, PRUNED_ID, CLIP_ID]
-    );
-    assert_eq!(
-        ids(&t
-            .run(&[
-                "recordings",
-                "--since",
-                "2026-10-10",
-                "--until",
-                "2026-10-15"
-            ])
-            .ok()),
+        ids(&t.run(&["recordings", "--since", "2026-10-10", "--until", "2026-10-15"]).ok()),
         [MAIN_ID, PRUNED_ID]
     );
 }
@@ -199,32 +142,19 @@ fn gathered_last_run_and_counts_follow_the_highlights_file() {
     });
     write_highlights(&t, MAIN_ID, &file);
     // Records but no run yet: not gathered.
-    write_highlights(
-        &t,
-        PRUNED_ID,
-        &json!({"version": 1, "records": [record("p1", "suggested")], "runs": []}),
-    );
+    write_highlights(&t, PRUNED_ID, &json!({"version": 1, "records": [record("p1", "suggested")], "runs": []}));
     let out = t.run(&["recordings"]).ok();
     let main = find(&out, MAIN_ID);
     assert_eq!(main["gathered"], true);
     assert_eq!(main["lastRunAt"], "2026-10-17T09:00:00+02:00");
-    assert_eq!(
-        main["counts"],
-        json!({"suggested": 2, "kept": 1, "ignored": 3})
-    );
+    assert_eq!(main["counts"], json!({"suggested": 2, "kept": 1, "ignored": 3}));
     let pruned = find(&out, PRUNED_ID);
     assert_eq!(pruned["gathered"], false);
     assert!(pruned.get("lastRunAt").is_none());
-    assert_eq!(
-        pruned["counts"],
-        json!({"suggested": 1, "kept": 0, "ignored": 0})
-    );
+    assert_eq!(pruned["counts"], json!({"suggested": 1, "kept": 0, "ignored": 0}));
     let clip = find(&out, CLIP_ID);
     assert_eq!(clip["gathered"], false);
-    assert_eq!(
-        clip["counts"],
-        json!({"suggested": 0, "kept": 0, "ignored": 0})
-    );
+    assert_eq!(clip["counts"], json!({"suggested": 0, "kept": 0, "ignored": 0}));
 }
 
 #[test]
@@ -245,13 +175,7 @@ fn bad_flag_values_are_usage_errors() {
         &["recordings", "--min-length", "-5"],
         &["recordings", "--days", "3", "--since", "2026-10-01"],
         &["recordings", "--until", "2026-10-01", "--days", "3"],
-        &[
-            "recordings",
-            "--since",
-            "2026-10-20",
-            "--until",
-            "2026-10-01",
-        ],
+        &["recordings", "--since", "2026-10-20", "--until", "2026-10-01"],
     ] {
         let err = t.run(args).err(2);
         assert_eq!(err["kind"], "usage", "{args:?}: {err}");

@@ -144,7 +144,9 @@ fn parse_failure(e: clap::Error) -> Output {
     use clap::error::ErrorKind;
     let text = e.render().to_string();
     match e.kind() {
-        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => Output { exit_code: 0, stdout: text, stderr: String::new() },
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+            Output { exit_code: 0, stdout: text, stderr: String::new() }
+        }
         // A command without its subcommand: clap would print the help text.
         ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => usage_error("missing command (see --help)".into()),
         _ => {

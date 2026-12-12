@@ -376,7 +376,10 @@ fn a_second_run_counts_only_the_records_added_since_the_first_run() {
     let second = suggest(&t, MAIN_ID, &[suggestion(200.0, 230.0)]).ok();
     assert!(second.get("run").is_none(), "{second}");
     let second_done = suggest_done(&t, MAIN_ID, &json!([suggestion(300.0, 330.0)]).to_string()).ok();
-    assert_eq!(second_done["run"], json!({"finishedAt": "2026-10-20T13:00:00+02:00", "model": MODEL, "suggestions": 2}));
+    assert_eq!(
+        second_done["run"],
+        json!({"finishedAt": "2026-10-20T13:00:00+02:00", "model": MODEL, "suggestions": 2})
+    );
 
     at(&mut t, "2026-10-20T14:00:00+02:00");
     let third = suggest_done(&t, MAIN_ID, "[]").ok();

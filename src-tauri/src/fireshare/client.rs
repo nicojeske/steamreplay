@@ -58,7 +58,10 @@ pub fn chunk_plan(size: u64, chunk: u64) -> AppResult<Vec<(u64, u64)>> {
 /// What a non-success answer means for the user.
 pub fn status_error(status: StatusCode, body: &str) -> AppError {
     let msg = match status.as_u16() {
-        401 => "Fireshare rejected the upload token. It may have been deleted, or the account lost the upload permission.".into(),
+        401 => {
+            "Fireshare rejected the upload token. It may have been deleted, or the account lost the upload permission."
+                .into()
+        }
         403..=405 => "This server has no upload-token API. Is it Fireshare 1.8 or newer?".into(),
         415 => "Fireshare says the file has no video stream.".into(),
         400 => serde_json::from_str::<ServerMessage>(body)
@@ -246,7 +249,12 @@ impl Client {
             default_folder: raw.default_folder,
             games: raw.games,
             tags: raw.tags,
-            folder_rules: raw.folder_rules.video.into_iter().map(|r| FolderRule { folder: r.folder, game_id: r.game_id }).collect(),
+            folder_rules: raw
+                .folder_rules
+                .video
+                .into_iter()
+                .map(|r| FolderRule { folder: r.folder, game_id: r.game_id })
+                .collect(),
         })
     }
 
@@ -378,7 +386,8 @@ impl Client {
                     match status.as_u16() {
                         201 => return Ok(ChunkReply::Done),
                         202 => {
-                            let reply: PartialReply = serde_json::from_str(&body).map_err(|_| status_error(status, &body))?;
+                            let reply: PartialReply =
+                                serde_json::from_str(&body).map_err(|_| status_error(status, &body))?;
                             return Ok(ChunkReply::Partial(reply.received));
                         }
                         409 => {
@@ -502,14 +511,23 @@ mod tests {
 
     #[test]
     fn maps_error_statuses() {
-        assert!(message(status_error(StatusCode::UNAUTHORIZED, "Invalid upload token.")).contains("rejected the upload token"));
+        assert!(
+            message(status_error(StatusCode::UNAUTHORIZED, "Invalid upload token."))
+                .contains("rejected the upload token")
+        );
         assert!(message(status_error(StatusCode::NOT_FOUND, "<html>")).contains("no upload-token API"));
         assert!(message(status_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "")).contains("no video stream"));
         assert_eq!(
-            message(status_error(StatusCode::BAD_REQUEST, r#"{"error":"unknown_game","message":"No game named \"X\""}"#)),
+            message(status_error(
+                StatusCode::BAD_REQUEST,
+                r#"{"error":"unknown_game","message":"No game named \"X\""}"#
+            )),
             "No game named \"X\""
         );
-        assert_eq!(message(status_error(StatusCode::BAD_REQUEST, "Unsupported file type.\n")), "Unsupported file type.");
+        assert_eq!(
+            message(status_error(StatusCode::BAD_REQUEST, "Unsupported file type.\n")),
+            "Unsupported file type."
+        );
         let long = "x".repeat(500);
         let m = message(status_error(StatusCode::BAD_GATEWAY, &long));
         assert!(m.starts_with("HTTP 502: ") && m.len() == "HTTP 502: ".len() + 200);
@@ -554,7 +572,12 @@ mod tests {
         ])
         .await;
         let (_dir, path) = clip();
-        let meta = UploadMeta { title: Some("Ace".into()), game_id: Some(7), tag_ids: vec![1, 3], folder: Some("Deadlock".into()) };
+        let meta = UploadMeta {
+            title: Some("Ace".into()),
+            game_id: Some(7),
+            tag_ids: vec![1, 3],
+            folder: Some("Deadlock".into()),
+        };
         let fractions = Arc::new(Mutex::new(Vec::new()));
         let f = fractions.clone();
         let progress: ProgressFn = Arc::new(move |x| f.lock().unwrap().push(x));
@@ -596,7 +619,10 @@ mod tests {
         .await;
         let (_dir, path) = clip();
         let progress: ProgressFn = Arc::new(|_| {});
-        let r = test_client(&base).upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new()).await.unwrap();
+        let r = test_client(&base)
+            .upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new())
+            .await
+            .unwrap();
         assert!(!r.duplicate);
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 7);
@@ -610,7 +636,10 @@ mod tests {
         let (base, seen) = mock(vec![(200, r#"{"exists":true,"url":"/w/abc"}"#)]).await;
         let (_dir, path) = clip();
         let progress: ProgressFn = Arc::new(|_| {});
-        let r = test_client(&base).upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new()).await.unwrap();
+        let r = test_client(&base)
+            .upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new())
+            .await
+            .unwrap();
         assert!(r.duplicate);
         assert_eq!(r.url, format!("{base}/w/abc"));
         assert_eq!(seen.lock().unwrap().len(), 1);
@@ -646,7 +675,10 @@ mod tests {
         .await;
         let (_dir, path) = clip();
         let progress: ProgressFn = Arc::new(|_| {});
-        let r = test_client(&base).upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new()).await.unwrap();
+        let r = test_client(&base)
+            .upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new())
+            .await
+            .unwrap();
         assert!(r.duplicate);
         assert_eq!(r.url, format!("{base}/w/abc"));
     }
@@ -656,7 +688,10 @@ mod tests {
         let (base, seen) = mock(vec![(200, r#"{"exists":false}"#), (401, "Invalid upload token.")]).await;
         let (_dir, path) = clip();
         let progress: ProgressFn = Arc::new(|_| {});
-        let e = test_client(&base).upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new()).await.unwrap_err();
+        let e = test_client(&base)
+            .upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new())
+            .await
+            .unwrap_err();
         assert!(message(e).contains("rejected the upload token"));
         assert_eq!(seen.lock().unwrap().len(), 2);
     }

@@ -525,12 +525,22 @@ mod tests {
         let params = [
             SpikeParams::default(),
             SpikeParams { threshold_db: 4.0, min_len_ms: 100, merge_gap_s: 0.0, pad_s: 0.0, ..SpikeParams::default() },
-            SpikeParams { short_ms: 50, baseline_s: 120.0, threshold_db: 6.0, max_results: 5, ..SpikeParams::default() },
+            SpikeParams {
+                short_ms: 50,
+                baseline_s: 120.0,
+                threshold_db: 6.0,
+                max_results: 5,
+                ..SpikeParams::default()
+            },
             SpikeParams { baseline_s: 5.0, merge_gap_s: 20.0, pad_s: 5.0, ..SpikeParams::default() },
         ];
         for (fi, x) in fixtures.iter().enumerate() {
             for p in &params {
-                assert_eq!(regions(&curves(x, p.short_ms, p.baseline_s), p), detect_reference(x, p), "fixture {fi}, {p:?}");
+                assert_eq!(
+                    regions(&curves(x, p.short_ms, p.baseline_s), p),
+                    detect_reference(x, p),
+                    "fixture {fi}, {p:?}"
+                );
             }
         }
     }

@@ -22,8 +22,8 @@ fn configure_webkit_renderer() {
     if env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some() {
         return;
     }
-    let wayland = env::var_os("WAYLAND_DISPLAY").is_some()
-        && !env::var("GDK_BACKEND").is_ok_and(|b| b.starts_with("x11"));
+    let wayland =
+        env::var_os("WAYLAND_DISPLAY").is_some() && !env::var("GDK_BACKEND").is_ok_and(|b| b.starts_with("x11"));
     let nvidia = std::path::Path::new("/proc/driver/nvidia/version").exists();
     // SAFETY: runs first in `main`, before any other thread exists.
     unsafe {

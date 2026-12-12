@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio_util::sync::CancellationToken;
 
-use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use super::preview::Backend;
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 
 /// Audio bitrate of a precise export, in kbit/s.
 pub const AUDIO_KBPS: u32 = 160;
@@ -170,7 +170,14 @@ pub fn rate_args(encoder: &str, target: Quality, duration_s: f64) -> AppResult<V
             }
             let v = kbps.floor() as u64;
             let mut a = if nvenc { s(&["-rc", "vbr"]) } else { Vec::new() };
-            a.extend(["-b:v".into(), format!("{v}k"), "-maxrate".into(), format!("{v}k"), "-bufsize".into(), format!("{}k", 2 * v)]);
+            a.extend([
+                "-b:v".into(),
+                format!("{v}k"),
+                "-maxrate".into(),
+                format!("{v}k"),
+                "-bufsize".into(),
+                format!("{}k", 2 * v),
+            ]);
             a
         }
         Quality::Crf { q } => {

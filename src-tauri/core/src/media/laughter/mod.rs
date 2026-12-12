@@ -195,7 +195,12 @@ impl Shared<'_> {
 }
 
 /// Feeds the blocks from the decoder to the workers. Blocking.
-fn feed(rx: &mut mpsc::Receiver<Block>, total: usize, jobs: &std_mpsc::SyncSender<Job>, cancel: &CancellationToken) -> AppResult<()> {
+fn feed(
+    rx: &mut mpsc::Receiver<Block>,
+    total: usize,
+    jobs: &std_mpsc::SyncSender<Job>,
+    cancel: &CancellationToken,
+) -> AppResult<()> {
     let mut feeder = WindowFeeder::new(total);
     let send = |feeder: &mut WindowFeeder, finished: bool| -> AppResult<()> {
         while let Some(w) = feeder.next_window(finished) {
@@ -305,7 +310,14 @@ pub async fn analyze(
 
 /// Runs where the curve is above `threshold`, merged when closer than `merge_gap_s`, padded by
 /// `pad_s`, scored by their peak, best first. A port of `common.regions` with an absolute threshold.
-pub fn regions(curve: &[f32], duration_s: f64, threshold: f32, merge_gap_s: f32, pad_s: f32, max_results: usize) -> Vec<Spike> {
+pub fn regions(
+    curve: &[f32],
+    duration_s: f64,
+    threshold: f32,
+    merge_gap_s: f32,
+    pad_s: f32,
+    max_results: usize,
+) -> Vec<Spike> {
     let mut runs: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
     while i < curve.len() {

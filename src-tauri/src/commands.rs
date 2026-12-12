@@ -11,25 +11,24 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_store::StoreExt;
 use tokio_util::sync::CancellationToken;
 
-use steamreplay_core::app as app_dirs;
-use steamreplay_core::error::{AppError, AppResult};
-use crate::labels::{self, Label, PoolCandidate};
 use crate::fireshare::{self, ConnectInfo, FireshareConfig, FireshareOptions, UploadMeta, UploadResult};
-use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
-use steamreplay_core::media::pyramid::Samples;
-use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
-use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
+use crate::labels::{self, Label, PoolCandidate};
 use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{
     self, ExportMode, ExportModeKind, ExportPrefs, ExportRequest, ExportResult, RecentEntry, RecentExport, Snap,
 };
-use steamreplay_core::media::laughter::{self, LaughState};
+use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::{MediaState, thumbs};
+use steamreplay_core::app as app_dirs;
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
+use steamreplay_core::media::laughter::{self, LaughState};
+use steamreplay_core::media::pyramid::Samples;
+use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
 use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, chunks};
+use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
-use steamreplay_core::steam::diagnostics;
-
 
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -42,10 +41,7 @@ pub struct DiscoveryInfo {
 
 fn read_path_setting(app: &AppHandle, key: &str) -> AppResult<Option<PathBuf>> {
     let store = app.store(app_dirs::SETTINGS_FILE).map_err(|e| AppError::Store(e.to_string()))?;
-    Ok(store
-        .get(key)
-        .and_then(|v| v.as_str().map(PathBuf::from))
-        .filter(|p| !p.as_os_str().is_empty()))
+    Ok(store.get(key).and_then(|v| v.as_str().map(PathBuf::from)).filter(|p| !p.as_os_str().is_empty()))
 }
 
 fn discover(app: &AppHandle) -> AppResult<DiscoveryInfo> {
@@ -61,9 +57,7 @@ fn discover(app: &AppHandle) -> AppResult<DiscoveryInfo> {
 
 /// Runs filesystem work off the async runtime.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| AppError::Io(format!("background task failed: {e}")))?
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -314,7 +308,12 @@ fn laughter_model(app: &AppHandle, laugh: &LaughState) -> AppResult<Arc<laughter
 fn laughs_from_cache(detail: &SessionDetail) -> AppResult<Option<laughter::Laughs>> {
     let (first, last) = (detail.chunks.first, detail.chunks.last);
     let path = laughter::cache_path(&laughter_cache_dir()?, &detail.summary.id, first, last);
-    Ok(laughter::load(&path).map(|curve| laughter::Laughs { curve, duration_s: media::duration_s(detail), first, last }))
+    Ok(laughter::load(&path).map(|curve| laughter::Laughs {
+        curve,
+        duration_s: media::duration_s(detail),
+        first,
+        last,
+    }))
 }
 
 /// The loaded laughter curve, or the one in the disk cache. Never runs the model.
@@ -376,11 +375,7 @@ pub async fn analyze_laughter(
     let curve =
         laughter::analyze(&paths, &detail.summary.dir, &detail.chunks, seg, model, on_progress, &job.token).await?;
     let duration_s = media::duration_s(&detail);
-    log::info!(
-        "laughter analysis of {id}: {:.0} s of audio in {:.1} s",
-        duration_s,
-        t.elapsed().as_secs_f64()
-    );
+    log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
     let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
     let l = Arc::new(laughter::Laughs { curve, duration_s, first, last });
     let saved = l.clone();
@@ -445,10 +440,8 @@ pub async fn get_spike_params(app: AppHandle, app_id: String) -> AppResult<Spike
 pub async fn set_spike_params(app: AppHandle, app_id: String, params: Option<SpikeParams>) -> AppResult<()> {
     let mut presets = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY).unwrap_or_default();
     match params {
-        Some(p) => presets.insert(
-            app_id.clone(),
-            serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?,
-        ),
+        Some(p) => presets
+            .insert(app_id.clone(), serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?),
         None => presets.remove(&app_id),
     };
     write_setting(&app, SPIKE_PRESETS_KEY, (!presets.is_empty()).then_some(presets))
@@ -539,7 +532,11 @@ pub async fn get_ffmpeg_info(app: AppHandle, state: State<'_, MediaState>) -> Ap
 /// Sets (or clears) the folder that holds ffmpeg and ffprobe.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_ffmpeg_dir(app: AppHandle, state: State<'_, MediaState>, path: Option<PathBuf>) -> AppResult<FfmpegPaths> {
+pub async fn set_ffmpeg_dir(
+    app: AppHandle,
+    state: State<'_, MediaState>,
+    path: Option<PathBuf>,
+) -> AppResult<FfmpegPaths> {
     let store = app.store(app_dirs::SETTINGS_FILE).map_err(|e| AppError::Store(e.to_string()))?;
     match path {
         Some(p) => {
@@ -653,8 +650,14 @@ pub async fn get_preview_info(
     }
     let paths = ffmpeg_paths(&app, &media).await?;
     let dir = detail.summary.dir.clone();
-    let v0 = chunks::probe_start(&paths, &dir, chunks::VIDEO_INIT, &chunks::video_chunk(detail.chunks.first), &CancellationToken::new())
-        .await?;
+    let v0 = chunks::probe_start(
+        &paths,
+        &dir,
+        chunks::VIDEO_INIT,
+        &chunks::video_chunk(detail.chunks.first),
+        &CancellationToken::new(),
+    )
+    .await?;
     {
         let (cache, id, first) = (preview.cache.clone(), id.clone(), detail.chunks.first);
         blocking(move || {
@@ -909,7 +912,8 @@ pub async fn export_clip(
         ExportMode::Fast => (export::Plan::Copy, snap.actual_in_s, snap.actual_out_s),
         ExportMode::Precise(opts) => {
             let caps = capabilities(&state, &paths).await;
-            let backend = preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, detail.chunks.first).await;
+            let backend =
+                preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, detail.chunks.first).await;
             let choice = encoders::choose(backend, opts.codec, &caps)
                 .ok_or_else(|| AppError::Ffmpeg(format!("this ffmpeg has no {:?} encoder", opts.codec)))?;
             let fallback = encoders::software(opts.codec, &caps);
@@ -927,8 +931,9 @@ pub async fn export_clip(
         let _ = progress.send(Progress { fraction });
     });
     let started = std::time::Instant::now();
-    let done = export::export(&paths, &detail.summary.dir, &snap, seg, &title, &out, &job_dir, &plan, on_progress, &job.token)
-        .await?;
+    let done =
+        export::export(&paths, &detail.summary.dir, &snap, seg, &title, &out, &job_dir, &plan, on_progress, &job.token)
+            .await?;
     log::info!(
         "exported {} chunks to {} with {}{} in {:?}",
         snap.chunks(),
@@ -1023,7 +1028,8 @@ const RECENT_EXPORTS_KEY: &str = "recentExports";
 #[specta::specta]
 pub async fn get_recent_exports(app: AppHandle) -> AppResult<Vec<RecentEntry>> {
     let list = read_setting::<Vec<RecentExport>>(&app, RECENT_EXPORTS_KEY).unwrap_or_default();
-    blocking(move || Ok(list.into_iter().map(|entry| RecentEntry { exists: entry.path.is_file(), entry }).collect())).await
+    blocking(move || Ok(list.into_iter().map(|entry| RecentEntry { exists: entry.path.is_file(), entry }).collect()))
+        .await
 }
 
 #[tauri::command]
@@ -1061,7 +1067,11 @@ pub async fn get_fireshare_config(app: AppHandle) -> AppResult<FireshareConfig> 
 /// `url`: `None` or empty clears it. `token`: `None` keeps the stored one, `""` removes it.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_fireshare_config(app: AppHandle, url: Option<String>, token: Option<String>) -> AppResult<FireshareConfig> {
+pub async fn set_fireshare_config(
+    app: AppHandle,
+    url: Option<String>,
+    token: Option<String>,
+) -> AppResult<FireshareConfig> {
     let url = match url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
         Some(u) => Some(fireshare::client::normalize_url(u)?),
         None => None,

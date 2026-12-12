@@ -47,8 +47,7 @@ pub struct RecordingsArgs {
 }
 
 fn parse_date(s: &str) -> Result<NaiveDate, String> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .map_err(|_| format!("'{s}' is not a date like 2026-10-15"))
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| format!("'{s}' is not a date like 2026-10-15"))
 }
 
 #[derive(Serialize)]
@@ -74,17 +73,13 @@ pub fn recordings(env: &Env, args: &RecordingsArgs) -> CliResult<Vec<RecordingEn
     if let (Some(since), Some(until)) = (args.since, args.until)
         && since > until
     {
-        return Err(CliError::Usage(format!(
-            "--since {since} is after --until {until}"
-        )));
+        return Err(CliError::Usage(format!("--since {since} is after --until {until}")));
     }
     let settings = Settings::read(&env.data_dir)?;
     let found = discover(env, &settings);
     let names = locate::read_game_names(&found.steam_roots);
     let game = args.game.as_ref().map(|g| g.to_lowercase());
-    let cutoff = args
-        .days
-        .map(|d| env.now.naive_local() - TimeDelta::days(i64::from(d)));
+    let cutoff = args.days.map(|d| env.now.naive_local() - TimeDelta::days(i64::from(d)));
 
     let mut out = Vec::new();
     for s in recordings::list_sessions(&found.accounts, &names) {
@@ -94,9 +89,7 @@ pub fn recordings(env: &Env, args: &RecordingsArgs) -> CliResult<Vec<RecordingEn
             && cutoff.is_none_or(|c| s.started >= c)
             && args.since.is_none_or(|d| night >= d)
             && args.until.is_none_or(|d| night <= d)
-            && game
-                .as_ref()
-                .is_none_or(|g| s.game_name.to_lowercase().contains(g));
+            && game.as_ref().is_none_or(|g| s.game_name.to_lowercase().contains(g));
         if keep {
             let file = highlights::load(&env.data_dir, &s.id)?;
             out.push(RecordingEntry {

@@ -90,10 +90,8 @@ impl TestEnv {
     /// Sets one key in the app's `settings.json`, keeping the others.
     pub fn set_setting(&self, key: &str, value: Value) {
         let path = self.settings_file();
-        let mut map: Map<String, Value> = fs::read_to_string(&path)
-            .ok()
-            .map(|s| serde_json::from_str(&s).unwrap())
-            .unwrap_or_default();
+        let mut map: Map<String, Value> =
+            fs::read_to_string(&path).ok().map(|s| serde_json::from_str(&s).unwrap()).unwrap_or_default();
         map.insert(key.to_owned(), value);
         fs::create_dir_all(&self.env.data_dir).unwrap();
         fs::write(path, serde_json::to_string_pretty(&map).unwrap()).unwrap();
@@ -137,12 +135,18 @@ pub fn build_recordings_tree(root: &Path) {
     fs::create_dir_all(root.join("video/bg_1623730_20261016_100000")).unwrap();
     fs::create_dir_all(root.join("video/not_a_session")).unwrap();
     fs::create_dir_all(root.join("timelines")).unwrap();
-    fs::write(root.join("timelines/timeline_144579020261015_210113.json"), fixture("timeline_144579020261015_210113.json"))
-        .unwrap();
+    fs::write(
+        root.join("timelines/timeline_144579020261015_210113.json"),
+        fixture("timeline_144579020261015_210113.json"),
+    )
+    .unwrap();
     let clip = root.join("clips/clip_1478500_20260913_011121");
     touch_chunks(&clip.join("video/bg_1478500_20260912_225341"), 1..=2);
     fs::write(clip.join("video/bg_1478500_20260912_225341/session.mpd"), fixture("session_clip_1478500.mpd")).unwrap();
     fs::create_dir_all(clip.join("timelines")).unwrap();
-    fs::write(clip.join("timelines/timeline_147850020260912_225333.json"), fixture("timeline_147850020260912_225333.json"))
-        .unwrap();
+    fs::write(
+        clip.join("timelines/timeline_147850020260912_225333.json"),
+        fixture("timeline_147850020260912_225333.json"),
+    )
+    .unwrap();
 }

@@ -241,15 +241,12 @@ async fn decode_run<R: Send + 'static>(
     let mut child = ffmpeg::spawn(&mut cmd)?;
 
     let mut stdin = child.stdin.take().expect("stdin is piped");
-    let files: Vec<PathBuf> = std::iter::once(dir.join(AUDIO_INIT))
-        .chain((run.first..=run.last).map(|n| dir.join(audio_chunk(n))))
-        .collect();
+    let files: Vec<PathBuf> =
+        std::iter::once(dir.join(AUDIO_INIT)).chain((run.first..=run.last).map(|n| dir.join(audio_chunk(n)))).collect();
     let writer = tokio::spawn(async move {
         let mut last_reported = 0.0;
         for f in files {
-            let data = tokio::fs::read(&f)
-                .await
-                .map_err(|e| AppError::io(f.display(), e))?;
+            let data = tokio::fs::read(&f).await.map_err(|e| AppError::io(f.display(), e))?;
             if stdin.write_all(&data).await.is_err() {
                 break; // ffmpeg exited; its stderr tells why
             }
@@ -267,9 +264,7 @@ async fn decode_run<R: Send + 'static>(
     let stderr = ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), None);
 
     let status = ffmpeg::wait_or_kill(&mut child, cancel).await;
-    let write_result = writer
-        .await
-        .map_err(|e| AppError::Io(format!("writer task: {e}")))?;
+    let write_result = writer.await.map_err(|e| AppError::Io(format!("writer task: {e}")))?;
     let status = status?;
     let out = reader
         .await
@@ -283,9 +278,7 @@ async fn decode_run<R: Send + 'static>(
 /// Bytes `decode_run` will feed for all runs, for progress.
 fn input_bytes(dir: &Path, runs: &[Run]) -> AppResult<u64> {
     let init = dir.join(AUDIO_INIT);
-    let init_len = std::fs::metadata(&init)
-        .map_err(|e| AppError::io(init.display(), e))?
-        .len();
+    let init_len = std::fs::metadata(&init).map_err(|e| AppError::io(init.display(), e))?.len();
     Ok(runs
         .iter()
         .flat_map(|r| r.first..=r.last)
@@ -307,29 +300,26 @@ async fn run_starts(
     segment_s: f64,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<f64>> {
-    let video_start =
-        match probe_start(paths, dir, VIDEO_INIT, &video_chunk(inv.first), cancel).await {
-            Err(AppError::Cancelled) => return Err(AppError::Cancelled),
-            Err(e) => {
-                log::warn!("probing video start: {e}; assuming audio and video start together");
-                None
-            }
-            Ok(t) => Some(t),
-        };
+    let video_start = match probe_start(paths, dir, VIDEO_INIT, &video_chunk(inv.first), cancel).await {
+        Err(AppError::Cancelled) => return Err(AppError::Cancelled),
+        Err(e) => {
+            log::warn!("probing video start: {e}; assuming audio and video start together");
+            None
+        }
+        Ok(t) => Some(t),
+    };
     let mut out = Vec::with_capacity(runs.len());
     for run in runs {
         let nominal = f64::from(run.first - inv.first) * segment_s;
         out.push(match video_start {
-            Some(v0) => {
-                match probe_start(paths, dir, AUDIO_INIT, &audio_chunk(run.first), cancel).await {
-                    Ok(a) => a - v0,
-                    Err(AppError::Cancelled) => return Err(AppError::Cancelled),
-                    Err(e) => {
-                        log::warn!("probing audio start of chunk {}: {e}", run.first);
-                        nominal
-                    }
+            Some(v0) => match probe_start(paths, dir, AUDIO_INIT, &audio_chunk(run.first), cancel).await {
+                Ok(a) => a - v0,
+                Err(AppError::Cancelled) => return Err(AppError::Cancelled),
+                Err(e) => {
+                    log::warn!("probing audio start of chunk {}: {e}", run.first);
+                    nominal
                 }
-            }
+            },
             None => nominal,
         });
     }
@@ -351,36 +341,20 @@ async fn decode_placed<S: Sink<Out = Vec<T>>, T: Copy + Default + Send + 'static
 ) -> AppResult<(Vec<T>, Vec<Run>)> {
     let runs = plan_runs(dir, inv);
     if runs.is_empty() {
-        return Err(AppError::NotFound(format!(
-            "no audio chunks in {}",
-            dir.display()
-        )));
+        return Err(AppError::NotFound(format!("no audio chunks in {}", dir.display())));
     }
     let total_bytes = input_bytes(dir, &runs)?;
     let starts = run_starts(paths, dir, inv, &runs, segment_s, cancel).await?;
     let written = Arc::new(AtomicU64::new(0));
     let mut out = vec![T::default(); total];
     for (run, start_s) in runs.iter().zip(starts) {
-        let items = decode_run(
-            paths,
-            dir,
-            run,
-            rate,
-            written.clone(),
-            on_progress.clone(),
-            total_bytes,
-            cancel,
-            None,
-            |out| tokio::spawn(read_into::<S>(out)),
-        )
-        .await?;
+        let items =
+            decode_run(paths, dir, run, rate, written.clone(), on_progress.clone(), total_bytes, cancel, None, |out| {
+                tokio::spawn(read_into::<S>(out))
+            })
+            .await?;
         let offset = (start_s * per_s).round() as i64;
-        log::info!(
-            "audio run {}–{}: {} items at {offset}",
-            run.first,
-            run.last,
-            items.len()
-        );
+        log::info!("audio run {}–{}: {} items at {offset}", run.first, run.last, items.len());
         for (i, b) in items.into_iter().enumerate() {
             let at = offset + i as i64;
             if (0..total as i64).contains(&at) {
@@ -416,18 +390,9 @@ pub async fn stream_placed(
         let at = (start_s * f64::from(rate)).round() as i64;
         tx.send(Block::Run(at)).await.map_err(|_| AppError::Cancelled)?;
         let tx = tx.clone();
-        decode_run(
-            paths,
-            dir,
-            run,
-            rate,
-            Arc::new(AtomicU64::new(0)),
-            Arc::new(|_| {}),
-            1,
-            cancel,
-            filter,
-            |out| tokio::spawn(read_to_channel(out, tx)),
-        )
+        decode_run(paths, dir, run, rate, Arc::new(AtomicU64::new(0)), Arc::new(|_| {}), 1, cancel, filter, |out| {
+            tokio::spawn(read_to_channel(out, tx))
+        })
         .await?;
     }
     Ok(())
@@ -436,7 +401,11 @@ pub async fn stream_placed(
 /// Number of samples at `rate` for the chunk range of the inventory (the length [`stream_placed`]
 /// and [`extract_samples`] cover).
 pub fn total_samples(inv: &ChunkInventory, segment_s: f64, rate: u32) -> usize {
-    if inv.count == 0 { 0 } else { (f64::from(inv.last - inv.first + 1) * segment_s * f64::from(rate)).round() as usize }
+    if inv.count == 0 {
+        0
+    } else {
+        (f64::from(inv.last - inv.first + 1) * segment_s * f64::from(rate)).round() as usize
+    }
 }
 
 /// Decodes all audio of the inventory into level-0 bins that start at video time 0.
@@ -470,7 +439,8 @@ pub async fn extract_samples(
     let per_s = f64::from(rate);
     let total = total_samples(inv, segment_s, rate);
     let (samples, _) =
-        decode_placed::<RawSamples, f32>(paths, dir, inv, segment_s, rate, (total, per_s), Arc::new(|_| {}), cancel).await?;
+        decode_placed::<RawSamples, f32>(paths, dir, inv, segment_s, rate, (total, per_s), Arc::new(|_| {}), cancel)
+            .await?;
     Ok(samples)
 }
 
@@ -500,10 +470,7 @@ mod tests {
         // 13: both missing; 15: video exists, audio missing; 18: audio missing at the end.
         let inv = ChunkInventory { first: 10, last: 18, count: 8, missing: vec![13] };
         let runs = plan_runs(dir.path(), &inv);
-        assert_eq!(
-            runs,
-            vec![Run { first: 10, last: 12 }, Run { first: 14, last: 14 }, Run { first: 16, last: 17 }]
-        );
+        assert_eq!(runs, vec![Run { first: 10, last: 12 }, Run { first: 14, last: 14 }, Run { first: 16, last: 17 }]);
         assert_eq!(
             gaps(&runs, &inv, 3.0),
             vec![
@@ -524,8 +491,7 @@ mod tests {
         let paths = ffmpeg::locate(None).unwrap();
         let inv = ChunkInventory { first: 1, last: 2, count: 2, missing: vec![] };
         // The fixture has no video chunks, so the video probe fails and runs use nominal times.
-        let (bins, gaps) =
-            extract(&paths, &dir, &inv, 3.0, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        let (bins, gaps) = extract(&paths, &dir, &inv, 3.0, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
         assert_eq!(bins.len(), 600);
         assert!(gaps.is_empty());
         let silent_tail = bins.iter().rev().take_while(|b| b[2] == 0.0).count();
