@@ -73,13 +73,7 @@ pnpm fetch-model      # the laughter model (needs `gh auth login` or GH_TOKEN: t
 pnpm tauri dev
 ```
 
-Checks (CI runs the same ones):
-
-```sh
-cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cd ..
-pnpm lint
-pnpm tsc --noEmit
-```
+Checks (CI runs the same ones): `pnpm check` runs rustfmt, clippy, the Rust tests, the `bindings.ts` diff, ESLint and tsc, and fails on the first problem. `pnpm check:rust` runs only the Rust part.
 
 Without the model, the app falls back to loud moments and the model tests are skipped. `cargo test` regenerates `src/bindings.ts`. Commit it when it changes.
 
