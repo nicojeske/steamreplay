@@ -157,6 +157,9 @@ enum HighlightsCommand {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]
         recording: String,
+        /// Keep only records created at or after this time (RFC 3339 with an offset, like `date -Iseconds`).
+        #[arg(long)]
+        since: Option<String>,
     },
     /// Adds suggestions, a JSON list on stdin, to a recording's highlights. Never changes or removes existing records.
     Suggest {
@@ -198,8 +201,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
         Command::Frames { recording, at, span, tiles } => {
             commands::frames(env, &recording, at, span, tiles).map(|r| json(&r))
         }
-        Command::Highlights { command: HighlightsCommand::List { recording } } => {
-            commands::highlights_list(env, &recording).map(|r| json(&r))
+        Command::Highlights { command: HighlightsCommand::List { recording, since } } => {
+            commands::highlights_list(env, &recording, since.as_deref()).map(|r| json(&r))
         }
         Command::Highlights { command: HighlightsCommand::Suggest { recording, model, done } } => {
             commands::highlights_suggest(env, &recording, &model, done, stdin).map(|r| json(&r))

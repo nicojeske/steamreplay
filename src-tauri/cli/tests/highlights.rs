@@ -82,3 +82,44 @@ fn list_without_recording_is_a_usage_error() {
     let t = TestEnv::with_recordings();
     assert_eq!(t.run(&["highlights", "list"]).err(2)["kind"], "usage");
 }
+
+fn record_at(id: &str, created_at: &str) -> Value {
+    let mut r = record(id, 10.0, "suggested");
+    r["createdAt"] = json!(created_at);
+    r
+}
+
+fn record_ids(out: &Value) -> Vec<&str> {
+    out["records"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn list_since_keeps_records_created_at_or_after_the_instant_in_any_offset() {
+    let t = TestEnv::with_recordings();
+    let file = json!({
+        "version": 1,
+        "records": [
+            record_at("before", "2026-10-16T10:59:59.999+02:00"),
+            record_at("at", "2026-10-16T11:00:00+02:00"),
+            // Before "2026-10-16T11:00:00+02:00" as a string, but 30 minutes after it as an instant.
+            record_at("after", "2026-10-16T09:30:00.250Z"),
+        ],
+        "runs": [{"finishedAt": "2026-10-16T10:05:00+02:00", "model": "opus", "suggestions": 3}]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    for since in ["2026-10-16T09:00:00Z", "2026-10-16T11:00:00+02:00", "2026-10-16T10:00:00+01:00"] {
+        let out = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", since]).ok();
+        assert_eq!(record_ids(&out), ["at", "after"], "since {since}");
+        assert_eq!(out["runs"], file["runs"]);
+    }
+}
+
+#[test]
+fn list_since_a_malformed_time_is_a_usage_error_naming_the_flag() {
+    let t = TestEnv::with_recordings();
+    for since in ["yesterday", "2026-10-16", "2026-10-16T10:00:00", ""] {
+        let err = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", since]).err(2);
+        assert_eq!(err["kind"], "usage", "{err}");
+        assert!(err["message"].as_str().unwrap().contains("--since"), "{err}");
+    }
+}

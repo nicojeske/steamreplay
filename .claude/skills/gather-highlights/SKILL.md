@@ -40,7 +40,7 @@ The step is done when every pick is skipped or its reader has returned, with the
 
 ## 4. Report
 
-For each recording, run `steamreplay-cli highlights list --recording <id>`. This run's suggestions are the `records` whose `createdAt` is at or after the run start.
+For each recording, run `steamreplay-cli highlights list --recording <id> --since <run start>` (the `date -Iseconds` value from the start). Its `records` are this run's suggestions.
 
 Write, per recording in table order:
 
