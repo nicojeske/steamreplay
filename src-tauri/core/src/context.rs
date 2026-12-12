@@ -30,12 +30,29 @@
 //!   At the same second a marked line comes before a transcript line.
 //!
 //! A line belongs to the page its time falls in (a record: its start).
+//!
+//! # Overview
+//!
+//! Beside the pages, [`overview`] writes `overview.txt` (UTF-8, `\n` line endings), the map of the
+//! whole recording, in this order:
+//!
+//! - a header: `Recording <id>`, `Game: …`, `Steam app id: …`, `Started: <local ISO time of
+//!   second 0>`, `Length: <time>`, `Pages: N (1: from–to, …)` and `Records: n suggested, n kept,
+//!   n ignored`;
+//! - the legend ([`OVERVIEW_LEGEND`]);
+//! - every record of the recording, as a record line on the pages;
+//! - one row per minute from 0, `12:00  laugh 000300  shout 000000  crash 010000  loud 000100
+//!   talk 568743  M G R`: the minute's start as a time stamp, then per signal one digit per
+//!   [`BIN_S`] bin, `min(9, floor(percentile / 10))` (so 9 is the recording's top 10 %), `-` for
+//!   a bin in missing footage; a last, partial minute has fewer digits. Then the flags, in this
+//!   order, only those that apply: `M` a marker falls in the minute, `G` a speech gap of
+//!   [`crate::signals::SPEECH_GAP_S`] or more starts in it, `R` a record starts in it.
 
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
 use crate::highlights::{Kind, Record, Status};
-use crate::signals::Event;
+use crate::signals::{BIN_S, Event, Signal, Signals};
 use crate::steam::recordings::file_stem;
 use crate::transcript::Word;
 
@@ -64,10 +81,25 @@ pub const LEGEND: &[&str] = &[
     "- [time] ~no footage 1:20: the recording is missing here; nothing to find inside.",
 ];
 
+/// The legend under the overview's header, one entry per line.
+pub const OVERVIEW_LEGEND: &[&str] = &[
+    "Legend:",
+    "- Times are seconds from the recording's start: m:ss, or h:mm:ss from an hour on.",
+    "- Records: every existing record of this recording (suggested, kept or ignored); don't suggest them again.",
+    "- One row per minute. Per signal one digit per 10-s stretch: its percentile band within this recording, 0 (lowest) to 9 (top 10 %); - is missing footage. A last minute may be shorter.",
+    "- Signals: laugh, shout, crash (audio model), loud (louder than the minute around it), talk (words said).",
+    "- Flags: M a Steam marker, G a speech gap of 30 s or more starts, R a record starts in that minute.",
+    "- The pages have the transcript and the events in detail.",
+];
+
 /// A recording as the pages show it.
 pub struct Recording<'a> {
     pub id: &'a str,
     pub game: &'a str,
+    /// The Steam app id.
+    pub app_id: &'a str,
+    /// Local ISO 8601 time of the recording's second 0.
+    pub started_at: &'a str,
     pub duration_s: f64,
     /// The transcript's words, in any order.
     pub words: Vec<&'a Word>,
@@ -134,6 +166,84 @@ pub fn pages(rec: &Recording) -> Vec<Page> {
         page.lines += 1;
     }
     pages
+}
+
+/// The overview's text: header, legend, records and one row per minute (see the module docs).
+pub fn overview(rec: &Recording, signals: &Signals) -> String {
+    let ranges = page_ranges(rec.duration_s);
+    let pages: Vec<String> = ranges
+        .iter()
+        .enumerate()
+        .map(|(i, &(from, to))| format!("{}: {}–{}", i + 1, format_time(from), format_time(to)))
+        .collect();
+    let count = |status| rec.records.iter().filter(|r| r.status == status).count();
+    let mut text = format!(
+        "Recording {}\nGame: {}\nSteam app id: {}\nStarted: {}\nLength: {}\nPages: {} ({})\nRecords: {} suggested, {} kept, {} ignored\n\n",
+        rec.id,
+        rec.game,
+        rec.app_id,
+        rec.started_at,
+        format_time(rec.duration_s),
+        ranges.len(),
+        pages.join(", "),
+        count(Status::Suggested),
+        count(Status::Kept),
+        count(Status::Ignored),
+    );
+    for entry in OVERVIEW_LEGEND {
+        text.push_str(entry);
+        text.push('\n');
+    }
+    text.push('\n');
+    let mut records: Vec<Line> = rec.records.iter().map(record_line).collect();
+    records.sort_by(|a, b| a.at_s.total_cmp(&b.at_s));
+    for line in &records {
+        text.push_str(&line.text);
+        text.push('\n');
+    }
+    if !records.is_empty() {
+        text.push('\n');
+    }
+    let minutes = (rec.duration_s / 60.0).ceil() as usize;
+    let minute_of = |s: f64| (s.max(0.0) / 60.0) as usize;
+    // Per minute: a marker, a speech gap, a record.
+    let mut flags = vec![[false; 3]; minutes];
+    for e in rec.events {
+        let flag = match e {
+            Event::Marker { .. } => 0,
+            Event::NoSpeech { .. } => 1,
+            _ => continue,
+        };
+        if let Some(f) = flags.get_mut(minute_of(e.at_s())) {
+            f[flag] = true;
+        }
+    }
+    for r in rec.records {
+        if let Some(f) = flags.get_mut(minute_of(r.start_s)) {
+            f[2] = true;
+        }
+    }
+    let per_minute = 60 / BIN_S;
+    for (minute, f) in flags.iter().enumerate() {
+        text.push_str(&format_time(minute as f64 * 60.0));
+        for signal in Signal::ALL {
+            let bins = minute * per_minute..((minute + 1) * per_minute).min(signals.bin_count());
+            let digits: String = bins
+                .map(|bin| match signals.percentile(signal, bin) {
+                    Some(p) => char::from_digit(((p / 10.0).floor() as u32).min(9), 10).expect("a digit"),
+                    None => '-',
+                })
+                .collect();
+            text.push_str(&format!("  {} {digits}", signal.name()));
+        }
+        let set: Vec<&str> = ["M", "G", "R"].into_iter().zip(f).filter(|&(_, &on)| on).map(|(n, _)| n).collect();
+        if !set.is_empty() {
+            text.push_str("  ");
+            text.push_str(&set.join(" "));
+        }
+        text.push('\n');
+    }
+    text
 }
 
 /// A timed line of a page.
@@ -256,17 +366,30 @@ pub fn page_path(dir: &Path, number: usize) -> PathBuf {
     dir.join(format!("page-{number:02}.txt"))
 }
 
+/// The overview's file in a recording's pages folder.
+pub fn overview_path(dir: &Path) -> PathBuf {
+    dir.join("overview.txt")
+}
+
 /// Writes `page` into `dir` through a temp file and a rename. Returns its path.
 pub fn write_page(dir: &Path, page: &Page) -> AppResult<PathBuf> {
+    write_text(dir, &page_path(dir, page.number), &page.text)
+}
+
+/// Writes the overview `text` into `dir` through a temp file and a rename. Returns its path.
+pub fn write_overview(dir: &Path, text: &str) -> AppResult<PathBuf> {
+    write_text(dir, &overview_path(dir), text)
+}
+
+fn write_text(dir: &Path, path: &Path, text: &str) -> AppResult<PathBuf> {
     std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
-    let path = page_path(dir, page.number);
     let tmp = path.with_extension("tmp");
-    let result = std::fs::write(&tmp, &page.text).and_then(|()| std::fs::rename(&tmp, &path));
+    let result = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path));
     if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
         return Err(AppError::io(path.display(), e));
     }
-    Ok(path)
+    Ok(path.to_owned())
 }
 
 /// Removes page files numbered beyond `count` (left from an earlier, longer layout) and leftover temp files.

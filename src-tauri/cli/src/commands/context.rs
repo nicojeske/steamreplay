@@ -14,6 +14,7 @@ use crate::{CliError, CliResult, Env};
 pub struct Written {
     recording: String,
     duration_s: f64,
+    overview: PathBuf,
     pages: Vec<WrittenPage>,
 }
 
@@ -49,6 +50,8 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
     let rec = Recording {
         id: &summary.id,
         game: &summary.game_name,
+        app_id: &summary.app_id,
+        started_at: &summary.started_at,
         duration_s,
         words: transcript.segments.iter().flat_map(|s| &s.words).collect(),
         records: &records,
@@ -56,10 +59,11 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
     };
     let dir = context::dir(&env.cache_root.join(app::CONTEXT_DIR), &summary.id);
     context::remove_stale_pages(&dir, count);
+    let overview = context::write_overview(&dir, &context::overview(&rec, &signals))?;
     let mut pages = Vec::new();
     for p in context::pages(&rec).into_iter().filter(|p| page.is_none_or(|n| n == p.number)) {
         let path = context::write_page(&dir, &p)?;
         pages.push(WrittenPage { page: p.number, from_s: p.from_s, to_s: p.to_s, path, lines: p.lines });
     }
-    Ok(Written { recording: summary.id.clone(), duration_s, pages })
+    Ok(Written { recording: summary.id.clone(), duration_s, overview, pages })
 }
