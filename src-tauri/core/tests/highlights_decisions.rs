@@ -358,6 +358,7 @@ fn a_record_that_is_gone_is_not_found_and_changes_nothing() {
         highlights::restore(dir.path(), ID, "h99", Some(&range)),
         highlights::unapprove(dir.path(), ID, "h99"),
         highlights::approve(dir.path(), ID, "h99", Status::Suggested, &range, &[], no_export),
+        highlights::record_upload(dir.path(), ID, "h99", "https://fireshare.example/w/x"),
     ] {
         assert!(matches!(result, Err(AppError::NotFound(_))), "{result:?}");
     }
@@ -421,6 +422,10 @@ fn decisions_keep_other_records_runs_and_unknown_fields_as_they_were() {
     highlights::restore(dir.path(), ID, "h2", Some(&titled(100.5, 120.0, "Titel"))).unwrap();
     // Un-approving and restoring keep the people the approval saved.
     assert_eq!(on_disk_json(), with_h2(serde_json::json!({"people": ["Nico"]})));
+
+    highlights::record_upload(dir.path(), ID, "h2", "https://fireshare.example/w/h2").unwrap();
+    let uploaded = serde_json::json!({"people": ["Nico"], "fireshareUrl": "https://fireshare.example/w/h2"});
+    assert_eq!(on_disk_json(), with_h2(uploaded));
     // Deciding never closes or opens a run: the gathered state is as before.
     assert_eq!(highlights::list(dir.path(), ID).unwrap().gathered, listed_before.gathered);
 }
@@ -437,9 +442,85 @@ fn a_broken_or_newer_file_is_refused_and_not_rewritten() {
             highlights::restore(dir.path(), ID, "h1", None),
             highlights::unapprove(dir.path(), ID, "h1"),
             highlights::approve(dir.path(), ID, "h1", Status::Suggested, &range, &[], no_export),
+            highlights::record_upload(dir.path(), ID, "h1", "https://fireshare.example/w/x"),
         ] {
             assert!(matches!(result, Err(AppError::Parse(_))), "{result:?}");
         }
         assert_eq!(on_disk(dir.path()), content);
     }
+}
+
+const LINK: &str = "https://fireshare.example/w/abc123";
+
+#[test]
+fn recording_an_upload_sets_the_link_on_a_kept_record_and_changes_nothing_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0, 300.0]);
+    let kept = highlights::approve(
+        dir.path(),
+        ID,
+        &added[0].id,
+        Status::Suggested,
+        &titled(98.5, 125.0, "Mein Titel"),
+        &["Nico".to_owned()],
+        exporter,
+    )
+    .unwrap();
+
+    let uploaded = highlights::record_upload(dir.path(), ID, &added[0].id, LINK).unwrap();
+
+    assert_eq!(uploaded, HighlightRecord { fireshare_url: Some(LINK.into()), ..kept.clone() });
+    assert_eq!(listed(dir.path(), &added[0].id), uploaded);
+    assert_eq!(clip_text(&uploaded), "98.5..125 Mein Titel");
+    assert_eq!(listed(dir.path(), &added[1].id), added[1]);
+}
+
+#[test]
+fn an_upload_that_finishes_after_un_approve_or_undo_still_records_its_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0, 300.0]);
+    let ignored = highlights::ignore(dir.path(), ID, &added[0].id).unwrap();
+
+    let late_on_ignored = highlights::record_upload(dir.path(), ID, &added[0].id, LINK).unwrap();
+    let late_on_suggested = highlights::record_upload(dir.path(), ID, &added[1].id, LINK).unwrap();
+
+    assert_eq!(late_on_ignored, HighlightRecord { fireshare_url: Some(LINK.into()), ..ignored });
+    assert_eq!(late_on_suggested, HighlightRecord { fireshare_url: Some(LINK.into()), ..added[1].clone() });
+    assert_eq!(listed(dir.path(), &added[0].id), late_on_ignored);
+    assert_eq!(listed(dir.path(), &added[1].id), late_on_suggested);
+}
+
+#[test]
+fn a_second_upload_replaces_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    highlights::record_upload(dir.path(), ID, &added[0].id, LINK).unwrap();
+
+    let again = highlights::record_upload(dir.path(), ID, &added[0].id, "https://fireshare.example/w/new").unwrap();
+
+    assert_eq!(again.fireshare_url.as_deref(), Some("https://fireshare.example/w/new"));
+    assert_eq!(listed(dir.path(), &added[0].id), again);
+}
+
+#[test]
+fn un_approve_ignore_restore_and_approving_again_keep_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0, 300.0]);
+    let (a, b) = (&added[0].id, &added[1].id);
+    let range = titled(95.0, 128.0, "T");
+    let kept = highlights::approve(dir.path(), ID, a, Status::Suggested, &range, &[], exporter).unwrap();
+    highlights::record_upload(dir.path(), ID, a, LINK).unwrap();
+    highlights::record_upload(dir.path(), ID, b, LINK).unwrap();
+
+    let unapproved = highlights::unapprove(dir.path(), ID, a).unwrap();
+    let again = highlights::approve(dir.path(), ID, a, Status::Ignored, &range, &[], exporter).unwrap();
+    let restored = highlights::restore(dir.path(), ID, a, None).unwrap();
+    let ignored = highlights::ignore(dir.path(), ID, b).unwrap();
+
+    for record in [&unapproved, &again, &restored, &ignored] {
+        assert_eq!(record.fireshare_url.as_deref(), Some(LINK), "{record:?}");
+    }
+    assert!(!std::path::Path::new(&kept.clip.unwrap()).exists());
+    assert_eq!(listed(dir.path(), a), restored);
+    assert_eq!(listed(dir.path(), b), ignored);
 }

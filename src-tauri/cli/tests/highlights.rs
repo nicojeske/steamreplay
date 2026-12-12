@@ -97,7 +97,7 @@ fn list_shows_a_suggestion_the_app_ignored_with_everything_claude_proposed() {
 }
 
 #[test]
-fn list_shows_a_suggestion_the_app_approved_with_its_clip_path_and_people() {
+fn list_shows_a_suggestion_the_app_approved_and_uploaded_with_its_clip_path_people_and_link() {
     let t = TestEnv::with_recordings();
     let batch =
         json!([{"startS": 10.0, "endS": 40.5, "kind": "funny", "title": "Titel", "reason": "Grund", "rank": 5}]);
@@ -116,6 +116,9 @@ fn list_shows_a_suggestion_the_app_approved_with_its_clip_path_and_people() {
         Ok(())
     })
     .unwrap();
+    // Then the clip's upload to Fireshare finishes.
+    let link = "https://fireshare.example/w/abc";
+    steamreplay_core::highlights::record_upload(&t.env.data_dir, MAIN_ID, id, link).unwrap();
 
     let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
     let clip = steamreplay_core::highlights::clip_path(&t.env.data_dir, MAIN_ID, id);
@@ -126,6 +129,7 @@ fn list_shows_a_suggestion_the_app_approved_with_its_clip_path_and_people() {
     expected["title"] = json!("Mein Titel");
     expected["clip"] = json!(clip.to_str().unwrap());
     expected["people"] = json!(["Nico", "Jonas"]);
+    expected["fireshareUrl"] = json!(link);
     assert_eq!(out["records"], json!([expected]));
     assert!(clip.exists());
 }

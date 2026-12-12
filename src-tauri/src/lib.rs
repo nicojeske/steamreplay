@@ -47,6 +47,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         commands::restore_highlight,
         commands::approve_highlight,
         commands::unapprove_highlight,
+        commands::record_highlight_upload,
         commands::get_export_dir_override,
         commands::set_export_dir_override,
         commands::get_recent_exports,
