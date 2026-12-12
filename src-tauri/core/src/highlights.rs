@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use specta::Type;
 
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::file_stem;
@@ -19,7 +20,7 @@ use crate::steam::recordings::file_stem;
 /// The file format version this build reads and writes.
 pub const VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Funny,
@@ -29,7 +30,7 @@ pub enum Kind {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
     Suggested,
@@ -38,14 +39,16 @@ pub enum Status {
 }
 
 /// One suggested moment and what became of it. `id` is unique in its file and never reused or changed.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct Record {
+pub struct HighlightRecord {
     pub id: String,
     /// The recording id this record belongs to.
     pub recording: String,
     /// Seconds from the recording's start.
+    #[specta(type = specta_typescript::Number)]
     pub start_s: f64,
+    #[specta(type = specta_typescript::Number)]
     pub end_s: f64,
     pub kind: Kind,
     pub title: String,
@@ -80,7 +83,7 @@ pub struct Run {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HighlightsFile {
     pub version: u32,
-    pub records: Vec<Record>,
+    pub records: Vec<HighlightRecord>,
     pub runs: Vec<Run>,
 }
 
@@ -91,7 +94,7 @@ impl Default for HighlightsFile {
 }
 
 /// How many records of a file have each status.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Type)]
 pub struct StatusCounts {
     pub suggested: u32,
     pub kept: u32,
@@ -122,11 +125,29 @@ impl HighlightsFile {
     }
 
     /// The records in time order (stable for equal start times).
-    pub fn records_by_time(&self) -> Vec<Record> {
+    pub fn records_by_time(&self) -> Vec<HighlightRecord> {
         let mut records = self.records.clone();
         records.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
         records
     }
+}
+
+/// What the app shows of a recording's highlights.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Listing {
+    /// In time order.
+    pub records: Vec<HighlightRecord>,
+    pub counts: StatusCounts,
+    /// Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions".
+    pub gathered: bool,
+}
+
+/// The records of recording `id` with its counts and gathered state. A file that can't be read
+/// or is from a newer version is an error, never an empty listing.
+pub fn list(data_dir: &Path, id: &str) -> AppResult<Listing> {
+    let file = load(data_dir, id)?;
+    Ok(Listing { records: file.records_by_time(), counts: file.counts(), gathered: file.is_gathered() })
 }
 
 /// Where the highlights of recording `id` live.
@@ -267,7 +288,7 @@ pub struct Dropped {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Suggested {
-    pub added: Vec<Record>,
+    pub added: Vec<HighlightRecord>,
     pub dropped: Vec<Dropped>,
     /// The run this call closed, if it was given `done`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -380,7 +401,7 @@ pub fn add_suggestions(
 
     // Records are never deleted, so the highest number in use is the most that was ever handed out.
     let mut next = file.records.iter().filter_map(|r| id_number(&r.id)).max().map_or(1, |n| n + 1);
-    let mut added: Vec<Record> = Vec::new();
+    let mut added: Vec<HighlightRecord> = Vec::new();
     // The batch position of each added record, to name it when a later item overlaps it.
     let mut added_at: Vec<usize> = Vec::new();
     let mut dropped: Vec<Dropped> = Vec::new();
@@ -403,7 +424,7 @@ pub fn add_suggestions(
         }
         let id = format!("h{next}");
         next += 1;
-        added.push(Record {
+        added.push(HighlightRecord {
             id,
             recording: recording.to_owned(),
             start_s: s.start_s,
@@ -445,6 +466,272 @@ pub fn add_suggestions(
         write_atomic(&path, &stored.render())?;
     }
     Ok(Suggested { added, dropped, run })
+}
+
+// ---- Decisions ----
+
+/// One record's fields as their exact text, in file order, so a decision changes only the
+/// fields it sets.
+struct Fields(Vec<(String, Box<RawValue>)>);
+
+impl<'de> Deserialize<'de> for Fields {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Fields;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a record object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Fields, A::Error> {
+                let mut fields = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    fields.push(entry);
+                }
+                Ok(Fields(fields))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+impl Fields {
+    /// Replaces `key`'s value where it stands, or appends it.
+    fn set(&mut self, key: &str, value: &impl Serialize) -> AppResult<()> {
+        let value = to_raw(value)?;
+        match self.0.iter_mut().find(|(k, _)| k == key) {
+            Some((_, v)) => *v = value,
+            None => self.0.push((key.to_owned(), value)),
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.0.retain(|(k, _)| k != key);
+    }
+
+    fn render(&self) -> AppResult<Box<RawValue>> {
+        let mut out = String::from("{");
+        for (i, (key, value)) in self.0.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&serde_json::to_string(key).expect("a string is JSON"));
+            out.push(':');
+            out.push_str(value.get());
+        }
+        out.push('}');
+        RawValue::from_string(out).map_err(|e| AppError::Parse(e.to_string()))
+    }
+}
+
+/// A range and title a person saves on a record: the selection and title confirmed on approve,
+/// or the ones a record had before, put back by Undo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TitledRange {
+    /// Seconds from the recording's start.
+    #[specta(type = specta_typescript::Number)]
+    pub start_s: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub end_s: f64,
+    pub title: String,
+}
+
+/// What [`approve`] asks its exporter for: the clip of `start_s..end_s` written to `out`.
+#[derive(Debug)]
+pub struct ClipRequest<'a> {
+    /// The clip file. Its folder exists; a file already there is to be replaced.
+    pub out: &'a Path,
+    pub start_s: f64,
+    pub end_s: f64,
+    /// The highlight's title, for the clip's metadata.
+    pub title: &'a str,
+}
+
+/// Where the clip of record `id` of `recording` is written: the `clips` folder next to the
+/// highlights files, named after both, so approving again replaces it.
+pub fn clip_path(data_dir: &Path, recording: &str, id: &str) -> PathBuf {
+    data_dir.join("highlights").join("clips").join(format!("{}.{}.mp4", file_stem(recording), file_stem(id)))
+}
+
+/// What a decision does to the record's `clip`.
+enum ClipChange {
+    Keep,
+    Set(String),
+    /// Removes the field and, once the file is written, the clip file it named.
+    Delete,
+}
+
+/// The fields a decision writes besides `status`.
+struct RecordEdit<'a> {
+    saved: Option<&'a TitledRange>,
+    clip: ClipChange,
+}
+
+const NO_EDIT: RecordEdit<'static> = RecordEdit { saved: None, clip: ClipChange::Keep };
+
+/// The record `id` of `recording` as the file has it now, with the file as read.
+struct FoundRecord {
+    path: PathBuf,
+    stored: Stored,
+    index: usize,
+    record: HighlightRecord,
+}
+
+/// A missing file or record is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
+fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundRecord> {
+    let path = path(data_dir, recording);
+    let not_found = || AppError::NotFound(format!("highlight {id} of {recording} is not on record (any more)"));
+    let data = read(&path)?.ok_or_else(not_found)?;
+    let mut file = parse(&path, &data)?;
+    let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    // `file.records` and `stored.records` are the same array, read twice.
+    let index = file.records.iter().position(|r| r.id == id).ok_or_else(not_found)?;
+    Ok(FoundRecord { path, stored, index, record: file.records.swap_remove(index) })
+}
+
+/// [`AppError::Conflict`] unless `record`'s status is one of `from`.
+fn allow(record: &HighlightRecord, verb: &str, from: &[Status]) -> AppResult<()> {
+    if from.contains(&record.status) {
+        return Ok(());
+    }
+    Err(AppError::Conflict(format!(
+        "highlight {} is {}; only {} ones can be {verb}",
+        record.id,
+        status_name(record.status),
+        from.iter().map(|&s| status_name(s)).collect::<Vec<_>>().join(" or ")
+    )))
+}
+
+/// Moves record `id` of `recording` to status `to` with `change`, if `check` allows it for the
+/// record as it is on disk now, and returns it as written. Read-modify-write: the file is read
+/// just before writing, so records a gather run added meanwhile survive; every other record, the
+/// runs and unknown fields (also the record's own) stay as their exact text. A missing record is
+/// [`AppError::NotFound`]; a status `check` refuses (also when it changed on disk since the caller
+/// read it) is [`AppError::Conflict`]. Either way, and for a broken or newer file, nothing is written.
+fn decide(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    check: impl FnOnce(&HighlightRecord) -> AppResult<()>,
+    to: Status,
+    change: &RecordEdit,
+) -> AppResult<HighlightRecord> {
+    let FoundRecord { path, mut stored, index, record } = find(data_dir, recording, id)?;
+    check(&record)?;
+    let mut fields: Fields = serde_json::from_str(stored.records[index].get()).map_err(|e| parse_error(&path, e))?;
+    let mut after = HighlightRecord { status: to, ..record.clone() };
+    fields.set("status", &to)?;
+    if let Some(saved) = change.saved {
+        fields.set("startS", &saved.start_s)?;
+        fields.set("endS", &saved.end_s)?;
+        fields.set("title", &saved.title)?;
+        (after.start_s, after.end_s, after.title) = (saved.start_s, saved.end_s, saved.title.clone());
+    }
+    match &change.clip {
+        ClipChange::Keep => {}
+        ClipChange::Set(clip) => {
+            fields.set("clip", clip)?;
+            after.clip = Some(clip.clone());
+        }
+        ClipChange::Delete => {
+            fields.remove("clip");
+            after.clip = None;
+        }
+    }
+    stored.records[index] = fields.render()?;
+    write_atomic(&path, &stored.render())?;
+    // Only once the record no longer names it, so a failed write never leaves a kept highlight without footage.
+    if let (ClipChange::Delete, Some(clip)) = (&change.clip, &record.clip) {
+        delete_clip(data_dir, clip);
+    }
+    Ok(after)
+}
+
+/// Deletes a clip a record named; a relative path is taken from the highlights folder. A clip
+/// that is already gone is fine; one that can't be deleted stays behind as a stray file.
+fn delete_clip(data_dir: &Path, clip: &str) {
+    let path = data_dir.join("highlights").join(clip);
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => log::warn!("could not delete {}: {e}", path.display()),
+        _ => {}
+    }
+}
+
+/// The status as the file spells it, so messages say what the file says.
+fn status_name(status: Status) -> String {
+    match serde_json::to_value(status) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => unreachable!("a status serializes to its name"),
+    }
+}
+
+/// Approves record `id`, a suggestion or an ignored one, into a kept highlight with `saved` as
+/// its range and title. `export` writes the clip (see [`ClipRequest`]); only when it succeeds does
+/// the record become `kept`, with `clip` naming the file. Kind, rank, reason, quote, model and
+/// creation time stay as they are. `expected` is the status the caller read: a record whose
+/// status differs now is a [`AppError::Conflict`], checked before exporting and again before
+/// writing. On any error, the exporter's included, the file is unchanged and no clip is left behind.
+pub fn approve(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    expected: Status,
+    saved: &TitledRange,
+    export: impl FnOnce(&ClipRequest) -> AppResult<()>,
+) -> AppResult<HighlightRecord> {
+    let check = |record: &HighlightRecord| {
+        allow(record, "approved", &[Status::Suggested, Status::Ignored])?;
+        if record.status != expected {
+            return Err(AppError::Conflict(format!(
+                "highlight {id} is {} now, not {} as it was read",
+                status_name(record.status),
+                status_name(expected)
+            )));
+        }
+        Ok(())
+    };
+    check(&find(data_dir, recording, id)?.record)?;
+    let out = clip_path(data_dir, recording, id);
+    let dir = out.parent().expect("a clip path has a folder");
+    std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
+    let decided = export(&ClipRequest { out: &out, start_s: saved.start_s, end_s: saved.end_s, title: &saved.title })
+        .and_then(|()| {
+            let clip = ClipChange::Set(out.to_string_lossy().into_owned());
+            decide(data_dir, recording, id, check, Status::Kept, &RecordEdit { saved: Some(saved), clip })
+        });
+    if decided.is_err() {
+        let _ = std::fs::remove_file(&out);
+    }
+    decided
+}
+
+/// Ignores suggestion `id`: it stays on record with Claude's range and title, so a gather run
+/// doesn't suggest it again. Only a suggested record can be ignored (a kept one is un-approved).
+/// See [`decide`] for errors.
+pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
+    let check = |r: &HighlightRecord| allow(r, "ignored", &[Status::Suggested]);
+    decide(data_dir, recording, id, check, Status::Ignored, &NO_EDIT)
+}
+
+/// Un-approves kept highlight `id`: it becomes ignored with the range and title the person saved,
+/// and its clip is deleted. See [`decide`] for errors.
+pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
+    let check = |r: &HighlightRecord| allow(r, "un-approved", &[Status::Kept]);
+    decide(data_dir, recording, id, check, Status::Ignored, &RecordEdit { saved: None, clip: ClipChange::Delete })
+}
+
+/// Puts record `id` back among the suggestions: Undo of an ignore, or of an approve, which also
+/// deletes the clip. `put_back` is the range and title the record had before the decision; `None`
+/// keeps the ones it has. See [`decide`] for errors.
+pub fn restore(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    put_back: Option<&TitledRange>,
+) -> AppResult<HighlightRecord> {
+    let check = |r: &HighlightRecord| allow(r, "restored", &[Status::Ignored, Status::Kept]);
+    decide(data_dir, recording, id, check, Status::Suggested, &RecordEdit { saved: put_back, clip: ClipChange::Delete })
 }
 
 /// The overlap rule: the ranges' intersection is more than half of the shorter range.

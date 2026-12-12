@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
+import { useUi } from "../state/ui";
 
-export type ShortcutGroup = "Playback" | "Navigation" | "Selection" | "Timeline" | "General" | "Labelling";
+export type ShortcutGroup = "Playback" | "Navigation" | "Selection" | "Highlights" | "Timeline" | "General";
 
 type Match = (e: KeyboardEvent) => boolean;
 
@@ -11,6 +12,9 @@ const ctrl = (key: string): Match => (e) =>
   (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === key;
 /** Ignores Shift: `?` and `+` need it on some layouts. */
 const symbol = (...keys: string[]): Match => (e) => !mods(e) && keys.includes(e.key);
+
+/** Keys that only count while the Highlights tab is open; listed before the same keys of the Moments tab. */
+const onHighlights = (m: Match): Match => (e) => useUi.getState().inspectorTab === "highlights" && m(e);
 
 const DEFS = [
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
@@ -24,6 +28,8 @@ const DEFS = [
   { id: "forward5", keys: "Shift+→", action: "Forward 5 s", group: "Navigation", match: plain("arrowright", true) },
   { id: "prevFrame", keys: ",", action: "Previous frame", group: "Navigation", match: symbol(",") },
   { id: "nextFrame", keys: ".", action: "Next frame", group: "Navigation", match: symbol(".") },
+  { id: "nextHighlight", keys: "N", action: "Next suggestion (Highlights tab)", group: "Navigation", match: onHighlights(plain("n")) },
+  { id: "prevHighlight", keys: "P", action: "Previous suggestion (Highlights tab)", group: "Navigation", match: onHighlights(plain("p")) },
   { id: "nextSpike", keys: "N", action: "Next loud moment by rank", group: "Navigation", match: plain("n") },
   { id: "prevSpike", keys: "P", action: "Previous loud moment by rank", group: "Navigation", match: plain("p") },
   { id: "nextSpikeTime", keys: "Shift+N", action: "Next loud moment in time", group: "Navigation", match: plain("n", true) },
@@ -34,6 +40,8 @@ const DEFS = [
   { id: "clearSelection", keys: "Esc", action: "Clear the selection", group: "Selection", match: plain("escape") },
   { id: "loop", keys: "Ctrl+L", action: "Loop playback inside the selection", group: "Selection", match: ctrl("l") },
   { id: "export", keys: "Ctrl+E", action: "Export the selection", group: "Selection", match: ctrl("e") },
+  { id: "approveHighlight", keys: "A", action: "Approve the selected suggestion with the selection as its range (Highlights tab)", group: "Highlights", match: onHighlights(plain("a")) },
+  { id: "ignoreHighlight", keys: "X", action: "Ignore the selected suggestion (Highlights tab)", group: "Highlights", match: onHighlights(plain("x")) },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
   { id: "zoomOut", keys: "−", action: "Zoom out", group: "Timeline", match: symbol("-") },
   { id: "zoomFit", keys: "0", action: "Show the whole recording", group: "Timeline", match: symbol("0") },
@@ -42,10 +50,6 @@ const DEFS = [
   { id: "library", keys: "Ctrl+B", action: "Show / hide the library", group: "General", match: ctrl("b") },
   { id: "settings", keys: "Ctrl+,", action: "Settings", group: "General", match: ctrl(",") },
   { id: "shortcuts", keys: "?", action: "Keyboard shortcuts", group: "General", match: symbol("?") },
-  { id: "rateGood", keys: "1", action: "Rate the candidate good (labelling mode)", group: "Labelling", match: symbol("1") },
-  { id: "rateMeh", keys: "2", action: "Rate the candidate meh (labelling mode)", group: "Labelling", match: symbol("2") },
-  { id: "rateBad", keys: "3", action: "Rate the candidate bad (labelling mode)", group: "Labelling", match: symbol("3") },
-  { id: "markMissed", keys: "X", action: "Mark a missed moment at the playhead (labelling mode)", group: "Labelling", match: plain("x") },
 ] as const satisfies readonly { id: string; keys: string; action: string; group: ShortcutGroup; match: Match }[];
 
 export type ShortcutId = (typeof DEFS)[number]["id"];
@@ -53,7 +57,7 @@ export type ShortcutId = (typeof DEFS)[number]["id"];
 /** Every shortcut, for the `?` overlay and the tooltips. The handlers register with `useShortcut`. */
 export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS;
 
-export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Timeline", "General", "Labelling"];
+export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "General"];
 
 export function shortcutKeys(id: ShortcutId): string {
   return DEFS.find((d) => d.id === id)?.keys ?? "";

@@ -15,7 +15,7 @@ function ToastItem({ t }: { t: Toast }) {
   useEffect(() => {
     timer.current = window.setTimeout(() => toast.dismiss(t.id), TOAST_MS[t.kind]);
     return () => window.clearTimeout(timer.current);
-  }, [t.id, t.kind]);
+  }, [t.id, t.kind, t.text]);
 
   const Icon = ICONS[t.kind];
   return (

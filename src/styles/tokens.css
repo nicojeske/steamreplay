@@ -30,6 +30,11 @@
   --wave: #47505f;
   --wave-rms: #a3aec0;
   --spike: #ff5c7a;
+  --kind-funny: #f5c451;
+  --kind-hype: #ff8a4c;
+  --kind-fail: #ff5c7a;
+  --kind-story: #a78bfa;
+  --kind-other: #8aa0b8;
   --playhead: #ff4d4d;
   --selection: #2dd4bf;
   --video-bg: #000000;
@@ -82,6 +87,11 @@
     --wave: #a7b0bf;
     --wave-rms: #4b5567;
     --spike: #e11d48;
+    --kind-funny: #b7860b;
+    --kind-hype: #d9611e;
+    --kind-fail: #e11d48;
+    --kind-story: #7c3aed;
+    --kind-other: #5b6b80;
     --playhead: #dc2626;
     --selection: #0d9488;
     --overlay: rgb(0 0 0 / 0.5);
@@ -115,6 +125,11 @@
   --wave: #a7b0bf;
   --wave-rms: #4b5567;
   --spike: #e11d48;
+  --kind-funny: #b7860b;
+  --kind-hype: #d9611e;
+  --kind-fail: #e11d48;
+  --kind-story: #7c3aed;
+  --kind-other: #5b6b80;
   --playhead: #dc2626;
   --selection: #0d9488;
   --overlay: rgb(0 0 0 / 0.5);

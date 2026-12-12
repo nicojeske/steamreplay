@@ -158,13 +158,35 @@ export const commands = {
 } | null) => typedError<null, AppError>(__TAURI_INVOKE("set_spike_defaults", { params })),
 	/**  Removes every game's preset. */
 	clearSpikePresets: () => typedError<null, AppError>(__TAURI_INVOKE("clear_spike_presets")),
-	/**  Where the experiment scripts put candidate pools and read the ratings. */
-	labelsDir: () => typedError<string, AppError>(__TAURI_INVOKE("labels_dir")),
-	/**  The session's candidate pool in time order, or `None` when the scripts made none. */
-	getLabelPool: (id: string) => typedError<PoolCandidate[] | null, AppError>(__TAURI_INVOKE("get_label_pool", { id })),
-	getLabels: (id: string) => typedError<Label[], AppError>(__TAURI_INVOKE("get_labels", { id })),
-	/**  Replaces the rating of the same candidate (or missed moment), or removes it. Returns all labels. */
-	setLabel: (id: string, label: Label, remove: boolean) => typedError<Label[], AppError>(__TAURI_INVOKE("set_label", { id, label, remove })),
+	/**
+	 *  The highlights of a recording (records in time order, counts, gathered or not). A file that
+	 *  can't be read is an error, never an empty list.
+	 */
+	getHighlights: (id: string) => typedError<Listing_Serialize, AppError>(__TAURI_INVOKE("get_highlights", { id })),
+	/**
+	 *  Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
+	 *  status no longer allows it is `conflict`.
+	 */
+	ignoreHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
+	/**
+	 *  Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
+	 *  approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
+	 */
+	restoreHighlight: (recording: string, highlight: string, putBack: {
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	title: string,
+} | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
+	/**
+	 *  Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
+	 *  highlight with `saved` as its range and title. Its clip is a Fast export (stream copy snapped to
+	 *  chunk boundaries) into the app's highlights folder, run as job `job_id` for `cancel_job`; the
+	 *  record is kept only once the clip is written. A failed or cancelled export changes nothing.
+	 */
+	approveHighlight: (recording: string, highlight: string, expected: Status, saved: TitledRange, jobId: string, progress: Channel<Progress>) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("approve_highlight", { recording, highlight, expected, saved, jobId, progress })),
+	/**  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted. */
+	unapproveHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
@@ -213,7 +235,7 @@ export type AppError = {
 	message: string,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "cancelled";
 
 /**  How a segment is decoded, scaled and encoded. */
 export type Backend = 
@@ -363,18 +385,83 @@ export type Gap = {
 	endS: number,
 };
 
-/**  Times are stored with the label, so it still matches by overlap after the pool is rebuilt. */
-export type Label = {
-	/**  `None` for `Missed`. */
-	candidateId: string | null,
+/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
+export type HighlightRecord = HighlightRecord_Serialize | HighlightRecord_Deserialize;
+
+/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
+export type HighlightRecord_Deserialize = {
+	id: string,
+	/**  The recording id this record belongs to. */
+	recording: string,
+	/**  Seconds from the recording's start. */
 	startS: number,
 	endS: number,
-	rating: Rating,
+	kind: Kind,
+	title: string,
+	reason: string,
+	quote?: string | null,
+	/**  1 to 5. */
+	rank: number,
+	status: Status,
+	/**  The model that suggested it. */
+	model: string,
+	createdAt: string,
+	/**  The exported clip; set only on `kept`. */
+	clip?: string | null,
+	people?: string[],
+	fireshareUrl?: string | null,
 };
+
+/**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
+export type HighlightRecord_Serialize = {
+	id: string,
+	/**  The recording id this record belongs to. */
+	recording: string,
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	kind: Kind,
+	title: string,
+	reason: string,
+	quote?: string | null,
+	/**  1 to 5. */
+	rank: number,
+	status: Status,
+	/**  The model that suggested it. */
+	model: string,
+	createdAt: string,
+	/**  The exported clip; set only on `kept`. */
+	clip?: string | null,
+	people: string[],
+	fireshareUrl?: string | null,
+};
+
+export type Kind = "funny" | "hype" | "fail" | "story" | "other";
 
 export type LevelInfo = {
 	bins: number,
 	binMs: number,
+};
+
+/**  What the app shows of a recording's highlights. */
+export type Listing = Listing_Serialize | Listing_Deserialize;
+
+/**  What the app shows of a recording's highlights. */
+export type Listing_Deserialize = {
+	/**  In time order. */
+	records: HighlightRecord_Deserialize[],
+	counts: StatusCounts,
+	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
+	gathered: boolean,
+};
+
+/**  What the app shows of a recording's highlights. */
+export type Listing_Serialize = {
+	/**  In time order. */
+	records: HighlightRecord_Serialize[],
+	counts: StatusCounts,
+	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
+	gathered: boolean,
 };
 
 export type Marker = {
@@ -401,13 +488,6 @@ export type MpdInfo = {
 	audio: StreamInfo,
 	mediaTemplate: string,
 	initTemplate: string,
-};
-
-/**  A region to rate. The pool does not say which method found it, so the rating is blind. */
-export type PoolCandidate = {
-	id: string,
-	startS: number,
-	endS: number,
 };
 
 export type PreciseOpts = {
@@ -468,10 +548,6 @@ export type Quality =
 { kind: "crf"; q: number } | 
 /**  Average bitrate chosen so the file stays below `mb` megabytes. */
 { kind: "maxSizeMb"; mb: number };
-
-export type Rating = "good" | "meh" | "bad" | 
-/**  A good moment that no candidate covers; for recall. */
-"missed";
 
 export type RecentEntry = {
 	entry: RecentExport,
@@ -578,6 +654,15 @@ export type SpikeParams = {
 	laughThreshold: number,
 };
 
+export type Status = "suggested" | "kept" | "ignored";
+
+/**  How many records of a file have each status. */
+export type StatusCounts = {
+	suggested: number,
+	kept: number,
+	ignored: number,
+};
+
 export type SteamAccount = {
 	accountId: string,
 	recordingsRoot: string,
@@ -599,6 +684,17 @@ export type Tag = {
 	name: string,
 	/**  CSS colour, e.g. `#ff5500`. */
 	color: string | null,
+};
+
+/**
+ *  A range and title a person saves on a record: the selection and title confirmed on approve,
+ *  or the ones a record had before, put back by Undo.
+ */
+export type TitledRange = {
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	title: string,
 };
 
 export type UploadMeta = {

@@ -12,7 +12,6 @@ use tauri_plugin_store::StoreExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::fireshare::{self, ConnectInfo, FireshareConfig, FireshareOptions, UploadMeta, UploadResult};
-use crate::labels::{self, Label, PoolCandidate};
 use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{
     self, ExportMode, ExportModeKind, ExportPrefs, ExportRequest, ExportResult, RecentEntry, RecentExport, Snap,
@@ -21,6 +20,7 @@ use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMod
 use crate::media::{MediaState, thumbs};
 use steamreplay_core::app as app_dirs;
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::highlights;
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use steamreplay_core::media::laughter::{self, LaughState};
 use steamreplay_core::media::pyramid::Samples;
@@ -476,42 +476,100 @@ pub async fn clear_spike_presets(app: AppHandle) -> AppResult<()> {
     write_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY, None)
 }
 
-// --- labelling (M14) -------------------------------------------------------------------------------
-
-/// Where the experiment scripts put candidate pools and read the ratings.
+/// The highlights of a recording (records in time order, counts, gathered or not). A file that
+/// can't be read is an error, never an empty list.
 #[tauri::command]
 #[specta::specta]
-pub async fn labels_dir() -> AppResult<PathBuf> {
-    Ok(app_dirs::data_dir()?.join("labels"))
+pub async fn get_highlights(id: String) -> AppResult<highlights::Listing> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::list(&dir, &id)).await
 }
 
-/// The session's candidate pool in time order, or `None` when the scripts made none.
+/// Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
+/// status no longer allows it is `conflict`.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_label_pool(id: String) -> AppResult<Option<Vec<PoolCandidate>>> {
-    let dir = labels_dir().await?;
-    blocking(move || Ok(labels::load_pool(&dir, &id))).await
+pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
 }
 
+/// Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
+/// approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_labels(id: String) -> AppResult<Vec<Label>> {
-    let dir = labels_dir().await?;
-    blocking(move || Ok(labels::load_labels(&dir, &id))).await
+pub async fn restore_highlight(
+    recording: String,
+    highlight: String,
+    put_back: Option<highlights::TitledRange>,
+) -> AppResult<highlights::HighlightRecord> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::restore(&dir, &recording, &highlight, put_back.as_ref())).await
 }
 
-/// Replaces the rating of the same candidate (or missed moment), or removes it. Returns all labels.
+/// Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
+/// highlight with `saved` as its range and title. Its clip is a Fast export (stream copy snapped to
+/// chunk boundaries) into the app's highlights folder, run as job `job_id` for `cancel_job`; the
+/// record is kept only once the clip is written. A failed or cancelled export changes nothing.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
-pub async fn set_label(id: String, label: Label, remove: bool) -> AppResult<Vec<Label>> {
-    let dir = labels_dir().await?;
+pub async fn approve_highlight(
+    app: AppHandle,
+    state: State<'_, MediaState>,
+    recording: String,
+    highlight: String,
+    expected: highlights::Status,
+    saved: highlights::TitledRange,
+    job_id: String,
+    progress: Channel<Progress>,
+) -> AppResult<highlights::HighlightRecord> {
+    let job = state.start_job(&job_id);
+    let dir = app_dirs::data_dir()?;
+    let detail = {
+        let (app, id) = (app.clone(), recording.clone());
+        blocking(move || session(&app, &id)).await?
+    };
+    let paths = ffmpeg_paths(&app, &state).await?;
+    let job_dir = export_cache_dir()?.join(&job_id);
+    let cancel = job.token.clone();
+    let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
+        let _ = progress.send(Progress { fraction });
+    });
     blocking(move || {
-        let mut all = labels::load_labels(&dir, &id);
-        labels::apply(&mut all, label, remove);
-        labels::save_labels(&dir, &id, &all)?;
-        Ok(all)
+        highlights::approve(&dir, &recording, &highlight, expected, &saved, |req| {
+            export_highlight_clip(&paths, &detail, req, &job_dir, on_progress, &cancel)
+        })
     })
     .await
+}
+
+/// A highlight's clip: the Fast export (stream copy, snapped to chunk boundaries) of the
+/// requested range. Runs on a blocking thread, as [`highlights::approve`] calls its exporter there.
+fn export_highlight_clip(
+    paths: &FfmpegPaths,
+    detail: &SessionDetail,
+    req: &highlights::ClipRequest,
+    job_dir: &Path,
+    progress: ffmpeg::ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<()> {
+    let snap = snap(detail, req.start_s, req.end_s)?;
+    let seg = detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s);
+    let (src, plan) = (&detail.summary.dir, export::Plan::Copy);
+    tauri::async_runtime::block_on(export::export(
+        paths, src, &snap, seg, req.title, req.out, job_dir, &plan, progress, cancel,
+    ))?;
+    log::info!("saved a highlight clip ({} chunks) to {}", snap.chunks(), req.out.display());
+    Ok(())
+}
+
+/// Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted.
+#[tauri::command]
+#[specta::specta]
+pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
 }
 
 #[tauri::command]

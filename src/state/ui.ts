@@ -1,10 +1,11 @@
 import { create } from "zustand";
 
 export type Theme = "system" | "dark" | "light";
-export type InspectorTab = "moments" | "export" | "info";
+export type InspectorTab = "moments" | "highlights" | "export" | "info";
 export type KindFilter = "all" | "background" | "clip";
 export type MomentsFilter = "all" | "loud" | "markers";
 export type MomentsSort = "rank" | "time";
+export type HighlightsSort = "time" | "rank";
 
 /** Layout and view preferences of this machine. Kept in `localStorage`; the defaults must work without it. */
 type Prefs = {
@@ -22,8 +23,8 @@ type Prefs = {
   loudnessLane: boolean;
   momentsFilter: MomentsFilter;
   momentsSort: MomentsSort;
-  /** M14: rate the experiment's candidate pool instead of tuning the detector. */
-  labelling: boolean;
+  highlightsSort: HighlightsSort;
+  highlightsShowIgnored: boolean;
   /** Preview volume, 0–1 on the slider (the video gets its square). */
   volume: number;
   muted: boolean;
@@ -56,7 +57,8 @@ const DEFAULTS: Prefs = {
   loudnessLane: false,
   momentsFilter: "all",
   momentsSort: "rank",
-  labelling: false,
+  highlightsSort: "time",
+  highlightsShowIgnored: false,
   volume: 1,
   muted: false,
 };

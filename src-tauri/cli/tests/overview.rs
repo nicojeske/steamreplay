@@ -2,7 +2,7 @@ mod common;
 
 use common::{CLIP_ID, MAIN_ID, TestEnv};
 use serde_json::Value;
-use steamreplay_core::highlights::{Kind, Record, Status};
+use steamreplay_core::highlights::{HighlightRecord, Kind, Status};
 
 fn overview(r: &Value) -> String {
     std::fs::read_to_string(r["overview"].as_str().expect("overview path in the reply")).unwrap()
@@ -25,8 +25,8 @@ fn flags(row: &str) -> &str {
     after.split_once("  ").map_or("", |(_, f)| f.trim())
 }
 
-fn record(id: &str, status: Status, start_s: f64, end_s: f64) -> Record {
-    Record {
+fn record(id: &str, status: Status, start_s: f64, end_s: f64) -> HighlightRecord {
+    HighlightRecord {
         id: id.to_owned(),
         recording: MAIN_ID.to_owned(),
         start_s,

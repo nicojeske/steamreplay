@@ -20,6 +20,10 @@ pub enum AppError {
     /// The laughter model is missing or failed (M15).
     #[error("{0}")]
     Model(String),
+    /// What is stored doesn't allow the change, e.g. a highlight decision on a record whose status
+    /// changed since it was read.
+    #[error("{0}")]
+    Conflict(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -35,6 +39,7 @@ pub enum AppErrorKind {
     Ffmpeg,
     Fireshare,
     Model,
+    Conflict,
     Cancelled,
 }
 
@@ -61,6 +66,7 @@ impl AppError {
             Self::Ffmpeg(s) => Self::Ffmpeg(m(s)),
             Self::Fireshare(s) => Self::Fireshare(m(s)),
             Self::Model(s) => Self::Model(m(s)),
+            Self::Conflict(s) => Self::Conflict(m(s)),
             Self::Cancelled => Self::Cancelled,
         }
     }
@@ -74,6 +80,7 @@ impl AppError {
             Self::Ffmpeg(_) => AppErrorKind::Ffmpeg,
             Self::Fireshare(_) => AppErrorKind::Fireshare,
             Self::Model(_) => AppErrorKind::Model,
+            Self::Conflict(_) => AppErrorKind::Conflict,
             Self::Cancelled => AppErrorKind::Cancelled,
         };
         AppErrorPayload { kind, message: self.to_string() }
