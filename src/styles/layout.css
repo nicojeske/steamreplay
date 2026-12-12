@@ -633,3 +633,6 @@
 .highlight.status-kept { box-shadow: inset 2px 0 var(--spike); }
 .highlight.selected { background: var(--surface-hover); outline: 1px solid var(--accent); outline-offset: -1px; }
 .highlight.status-ignored { opacity: 0.55; }
+.highlight-approve { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; font-size: var(--text-sm); }
+.highlight-approve .input { width: 100%; font-weight: 600; }
+.highlight-actions { display: flex; justify-content: flex-end; margin-top: 4px; }

@@ -40,6 +40,7 @@ const DEFS = [
   { id: "clearSelection", keys: "Esc", action: "Clear the selection", group: "Selection", match: plain("escape") },
   { id: "loop", keys: "Ctrl+L", action: "Loop playback inside the selection", group: "Selection", match: ctrl("l") },
   { id: "export", keys: "Ctrl+E", action: "Export the selection", group: "Selection", match: ctrl("e") },
+  { id: "approveHighlight", keys: "A", action: "Approve the selected suggestion with the selection as its range (Highlights tab)", group: "Highlights", match: onHighlights(plain("a")) },
   { id: "ignoreHighlight", keys: "X", action: "Ignore the selected suggestion (Highlights tab)", group: "Highlights", match: onHighlights(plain("x")) },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
   { id: "zoomOut", keys: "−", action: "Zoom out", group: "Timeline", match: symbol("-") },
