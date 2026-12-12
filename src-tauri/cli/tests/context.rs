@@ -400,6 +400,32 @@ fn line_breaks_in_words_and_titles_are_written_as_spaces() {
     );
 }
 
+/// Opt-in, needs the mn10 and ASR models, ffmpeg and a real recording:
+/// `STEAMREPLAY_SESSION_DIR=<…/gamerecordings/video/bg_…> cargo test --release -p steamreplay-cli --test context -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn a_real_recording_goes_from_analyze_through_context_to_frames() {
+    let Some(dir) = common::real_recording() else { return };
+    let t = TestEnv::with_recordings_root(dir.ancestors().nth(2).unwrap());
+    let id = t.id_of(&dir);
+    t.run(&["analyze", "--recording", &id]).ok();
+    let r = t.run(&["context", "--recording", &id]).ok();
+    let length = r["durationS"].as_f64().unwrap();
+    assert!(std::path::Path::new(r["overview"].as_str().unwrap()).is_file(), "{r}");
+    let pages = r["pages"].as_array().unwrap();
+    assert!(!pages.is_empty());
+    let mut end = 0.0;
+    for p in pages {
+        assert!(std::path::Path::new(p["path"].as_str().unwrap()).is_file(), "{p}");
+        assert_eq!(p["fromS"].as_f64().unwrap(), end, "pages follow one another: {r}");
+        end = p["toS"].as_f64().unwrap();
+    }
+    assert_eq!(end, length, "the pages cover the whole recording");
+    let at = (length / 2.0).to_string();
+    let f = t.run(&["frames", "--recording", &id, "--at", &at]).ok();
+    assert!(std::path::Path::new(f["path"].as_str().unwrap()).is_file(), "{f}");
+}
+
 #[test]
 fn a_leftover_overview_temp_file_is_cleaned_up() {
     let t = TestEnv::with_recordings();

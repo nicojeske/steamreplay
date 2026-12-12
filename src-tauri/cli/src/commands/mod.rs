@@ -72,6 +72,12 @@ pub(crate) fn ensure_chunks(detail: &SessionDetail, action: &str) -> CliResult<(
     Ok(())
 }
 
+/// A step's result and whether it came from a valid cache instead of being made now.
+pub(crate) struct Cached<T> {
+    pub cached: bool,
+    pub value: T,
+}
+
 /// What the media-heavy commands (`analyze`, `transcript`, `context`) work with: one recording and the
 /// settings and runtime its steps share.
 pub(crate) struct Work<'a> {
