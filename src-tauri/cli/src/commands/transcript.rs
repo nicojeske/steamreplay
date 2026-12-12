@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use serde::Serialize;
 use steamreplay_core::app::{self, Settings};
 use steamreplay_core::error::AppError;
@@ -40,7 +42,7 @@ pub fn transcript(
     }
     let runtime = runtime()?;
     let threads = threads.unwrap_or_else(laughter::default_threads);
-    let (full, cached) = load_or_transcribe(&runtime, env, &detail, threads)?;
+    let (full, cached) = load_or_transcribe(&runtime, env, &detail, settings.ffmpeg_dir.as_deref(), threads)?;
     Ok(Transcribed { recording: detail.summary.id, cached, transcript: full.overlapping(from, to) })
 }
 
@@ -56,6 +58,7 @@ pub(super) fn load_or_transcribe(
     runtime: &tokio::runtime::Runtime,
     env: &Env,
     detail: &SessionDetail,
+    ffmpeg_dir: Option<&Path>,
     threads: usize,
 ) -> Result<(Transcript, bool), AppError> {
     let dir = env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
@@ -63,7 +66,7 @@ pub(super) fn load_or_transcribe(
     if let Some(t) = transcript::load(&path) {
         return Ok((t, true));
     }
-    let t = runtime.block_on(transcript::transcribe(detail, threads, &CancellationToken::new()))?;
+    let t = runtime.block_on(transcript::transcribe(detail, ffmpeg_dir, threads, &CancellationToken::new()))?;
     transcript::save(&path, &t)?;
     Ok((t, false))
 }

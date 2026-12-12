@@ -82,7 +82,7 @@ enum Command {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]
         recording: String,
-        /// Worker threads for the laughter model (default: cores minus 2, at most 8).
+        /// Worker threads for the laughter model and the transcription (default: cores minus 2, at most 8).
         #[arg(long)]
         threads: Option<usize>,
     },

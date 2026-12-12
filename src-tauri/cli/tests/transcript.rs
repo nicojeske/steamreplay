@@ -1,6 +1,6 @@
 mod common;
 
-use common::{CLIP_ID, EMPTY_ID, MAIN_ID, TestEnv};
+use common::{CLIP_ID, EMPTY_ID, MAIN_ID, TestEnv, assert_transcription_attempted};
 
 fn texts(r: &serde_json::Value) -> Vec<String> {
     r["transcript"]["segments"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap().to_owned()).collect()
@@ -54,6 +54,10 @@ fn an_unknown_recording_is_not_found_and_a_pruned_one_fails_clearly() {
 
 #[test]
 fn without_a_cache_and_without_the_models_it_fails_with_a_model_error() {
+    if common::asr_models_findable() {
+        eprintln!("the ASR models are findable through a fallback, skipping");
+        return;
+    }
     let t = TestEnv::with_recordings();
     let e = t.run(&["transcript", "--recording", CLIP_ID]).err(1);
     assert_eq!(e["kind"], "model", "{e}");
@@ -72,7 +76,7 @@ fn a_stale_model_or_pipeline_version_is_not_cached() {
         assert!(text.contains(from), "{text}");
         std::fs::write(&path, text.replacen(from, to, 1)).unwrap();
         let e = t.run(&["transcript", "--recording", MAIN_ID]).err(1);
-        assert_eq!(e["kind"], "model", "{e}");
+        assert_transcription_attempted(&e);
     }
 }
 
@@ -82,7 +86,7 @@ fn a_broken_cache_file_counts_as_missing() {
     let path = t.place_transcript(MAIN_ID);
     std::fs::write(&path, b"{\"pipelineVersion\":1,\"mod").unwrap();
     let e = t.run(&["transcript", "--recording", MAIN_ID]).err(1);
-    assert_eq!(e["kind"], "model", "{e}");
+    assert_transcription_attempted(&e);
 }
 
 #[test]
@@ -93,5 +97,115 @@ fn a_cache_for_an_older_chunk_range_is_not_used() {
     assert_ne!(older, path, "the range is part of the file name");
     std::fs::rename(&path, &older).unwrap();
     let e = t.run(&["transcript", "--recording", MAIN_ID]).err(1);
-    assert_eq!(e["kind"], "model", "{e}");
+    assert_transcription_attempted(&e);
+}
+
+#[test]
+fn with_the_models_fake_chunks_fail_as_a_decode_error_and_nothing_is_cached() {
+    if !common::asr_models_findable() {
+        eprintln!("ASR models missing (run `pnpm fetch-asr-model`), skipping");
+        return;
+    }
+    let t = TestEnv::with_recordings();
+    let e = t.run(&["transcript", "--recording", CLIP_ID]).err(1);
+    assert_eq!(e["kind"], "ffmpeg", "{e}");
+    assert!(t.env.cache_root.join("transcript").read_dir().is_err(), "nothing cached after a failed run");
+}
+
+/// Every word of a transcript JSON as `(start, end, text)`, in order.
+fn words(transcript: &serde_json::Value) -> Vec<(f64, f64, String)> {
+    let segments = transcript["segments"].as_array().unwrap();
+    segments
+        .iter()
+        .flat_map(|s| s["words"].as_array().unwrap())
+        .map(|w| (w[0].as_f64().unwrap(), w[1].as_f64().unwrap(), w[2].as_str().unwrap().to_owned()))
+        .collect()
+}
+
+/// Opt-in, needs the ASR and laughter models, ffmpeg and a real recording:
+/// `STEAMREPLAY_SESSION_DIR=<…/gamerecordings/video/bg_…> cargo test --release -p steamreplay-cli --test transcript -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn a_real_recording_is_transcribed_cached_and_warmed_up() {
+    let Some(dir) = common::real_recording() else { return };
+    let t = TestEnv::with_recordings_root(dir.ancestors().nth(2).unwrap());
+    let id = t.id_of(&dir);
+
+    let started = std::time::Instant::now();
+    let r = t.run(&["transcript", "--recording", &id]).ok();
+    let seconds = started.elapsed().as_secs_f64();
+    assert_eq!(r["cached"], false, "no cache yet");
+    let duration = r["transcript"]["durationS"].as_f64().unwrap();
+    let all = words(&r["transcript"]);
+    eprintln!(
+        "{} words in {duration:.0} s of audio, transcribed in {seconds:.1} s ({:.0} s per audio hour)",
+        all.len(),
+        seconds * 3600.0 / duration
+    );
+    assert!(!all.is_empty(), "{r}");
+    for pair in all.windows(2) {
+        assert!(pair[0].0 <= pair[1].0, "word starts go forward: {pair:?}");
+    }
+    for w in &all {
+        assert!(0.0 <= w.0 && w.0 <= w.1 && w.1 <= duration, "inside the recording: {w:?}");
+        assert!(!w.2.is_empty(), "{w:?}");
+    }
+
+    let again = t.run(&["transcript", "--recording", &id]).ok();
+    assert_eq!(again["cached"], true);
+    assert_eq!(again["transcript"], r["transcript"]);
+    let cache = t.env.cache_root.join("transcript");
+    assert_eq!(cache.read_dir().unwrap().count(), 1, "one cache file");
+
+    let a = t.run(&["analyze", "--recording", &id]).ok();
+    assert_eq!(a["steps"]["transcript"]["cached"], true, "{a}");
+    assert_eq!(a["steps"]["transcript"]["words"], all.len(), "{a}");
+    let a = t.run(&["analyze", "--recording", &id]).ok();
+    for step in ["waveform", "laughter", "transcript"] {
+        assert_eq!(a["steps"][step]["cached"], true, "{a}");
+    }
+}
+
+/// Opt-in like the test above: ten minutes of the real recording copied into a temp tree, without
+/// the minute in their middle (chunks 100–119 of the 200).
+#[test]
+#[ignore]
+fn missing_chunks_get_no_words_and_no_segment_spans_them() {
+    let Some(dir) = common::real_recording() else { return };
+    let t = TestEnv::new();
+    let root = t.scratch().join("gamerecordings");
+    let copy = root.join("video").join(dir.file_name().unwrap());
+    std::fs::create_dir_all(&copy).unwrap();
+    let mut numbers: Vec<u32> = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        match name.strip_prefix("chunk-stream0-").and_then(|n| n.strip_suffix(".m4s")) {
+            Some(n) => numbers.push(n.parse().unwrap()),
+            None if name.starts_with("chunk-") => {}
+            None => _ = std::fs::copy(entry.path(), copy.join(&name)).unwrap(),
+        }
+    }
+    numbers.sort_unstable();
+    // From the 20th minute on, so the slice is inside the evening's talk.
+    let first = numbers[0] + 400;
+    assert!(numbers.contains(&(first + 199)), "the recording is shorter than 30 min");
+    for n in (first..first + 200).filter(|n| !(first + 100..first + 120).contains(n)) {
+        for stream in [0, 1] {
+            let name = format!("chunk-stream{stream}-{n:05}.m4s");
+            std::fs::copy(dir.join(&name), copy.join(&name)).unwrap();
+        }
+    }
+    t.set_setting("recordingsRootOverride", serde_json::Value::String(root.to_string_lossy().into_owned()));
+
+    let r = t.run(&["transcript", "--recording", &t.id_of(&copy)]).ok();
+    let (gap_start, gap_end) = (300.0, 360.0);
+    let segments = r["transcript"]["segments"].as_array().unwrap();
+    assert!(!segments.is_empty(), "{r}");
+    for s in segments {
+        let (start, end) = (s["startS"].as_f64().unwrap(), s["endS"].as_f64().unwrap());
+        assert!(end <= gap_start + 0.5 || start >= gap_end - 0.5, "segment {start}–{end} reaches into the gap");
+    }
+    for w in words(&r["transcript"]) {
+        assert!(w.1 <= gap_start + 0.5 || w.0 >= gap_end - 0.5, "word in the gap: {w:?}");
+    }
 }

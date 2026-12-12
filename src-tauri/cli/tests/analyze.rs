@@ -33,8 +33,11 @@ fn a_failing_transcript_step_names_itself_and_keeps_the_earlier_caches() {
     let (waveform, laughter) = t.place_caches(MAIN_ID, true, true);
     let e = t.run(&["analyze", "--recording", MAIN_ID]).err(1);
     assert!(e["message"].as_str().unwrap().starts_with("transcript: "), "{e}");
-    assert_eq!(e["kind"], "model", "{e}");
-    assert!(e["message"].as_str().unwrap().contains("pnpm fetch-asr-model"), "{e}");
+    // Without the ASR files: `model`; with them, the fake chunks fail to decode.
+    common::assert_transcription_attempted(&e);
+    if !common::asr_models_findable() {
+        assert!(e["message"].as_str().unwrap().contains("pnpm fetch-asr-model"), "{e}");
+    }
     assert!(waveform.is_file() && laughter.is_file());
 }
 
