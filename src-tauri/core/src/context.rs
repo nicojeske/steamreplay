@@ -64,8 +64,10 @@ pub const PAGE_S: f64 = 30.0 * 60.0;
 pub const MIN_LAST_PAGE_S: f64 = 5.0 * 60.0;
 /// A pause from one word's start to the next over this starts a new transcript line.
 pub const LINE_PAUSE_S: f64 = 2.0;
-/// A transcript line that already spans this long ends before the next word.
-pub const LINE_SPAN_S: f64 = 30.0;
+/// A transcript line that already spans this long ends before the next word. Lively talk has no
+/// pause to split on, and a line shows only its start time: short lines let the reader place a
+/// punchline to within a few seconds and cut a highlight tight around it.
+pub const LINE_SPAN_S: f64 = 10.0;
 /// What a marked (non-transcript) line starts with after its time stamp.
 pub const MARK: char = '~';
 
@@ -73,7 +75,7 @@ pub const MARK: char = '~';
 pub const LEGEND: &[&str] = &[
     "Legend:",
     "- [m:ss] or [h:mm:ss]: seconds from the recording's start, on every line.",
-    "- [time] text: what was said (machine transcript); a line starts after a pause over 2 s and spans at most 30 s.",
+    "- [time] text: what was said (machine transcript); a line starts after a pause over 2 s and spans at most 10 s.",
     "- [time] ~...: not speech; something that happens at that time.",
     "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again.",
     "- [time] ~laugh|~shout|~crash p99.7 (0.290) 20s: that sound is in this recording's top 1 % of 10-s stretches, or is its highest one in a short recording (the percentile is relative to this recording only); in brackets the audio model's raw probability at the peak (0 to 1, small on game audio); then how long the top stretch lasts. The time is its peak.",

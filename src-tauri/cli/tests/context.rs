@@ -91,7 +91,7 @@ fn said_and_records(text: &str) -> Vec<&str> {
 }
 
 #[test]
-fn words_split_into_lines_at_a_pause_over_two_seconds_and_at_thirty_seconds() {
+fn words_split_into_lines_at_a_pause_over_two_seconds_and_at_ten_seconds() {
     let t = TestEnv::with_recordings();
     let mut words: Vec<(f64, String)> = vec![
         (100.0, "a".into()),
@@ -99,7 +99,7 @@ fn words_split_into_lines_at_a_pause_over_two_seconds_and_at_thirty_seconds() {
         (103.0, "c".into()), // a 2 s pause keeps the line
         (105.5, "d".into()), // a 2.5 s pause starts a new one
     ];
-    // Talk without pauses from 200 s, a word every 1.5 s: the line ends once it spans 30 s.
+    // Talk without pauses from 200 s, a word every 1.5 s: the line ends once it spans 10 s.
     words.extend((0..25).map(|i| (200.0 + 1.5 * f64::from(i), format!("w{i}"))));
     words.push((3725.4, "late".into())); // past the end of page 1, and past an hour
     // Given out of order: lines follow start times, never the order in the file.
@@ -117,8 +117,10 @@ fn words_split_into_lines_at_a_pause_over_two_seconds_and_at_thirty_seconds() {
         [
             "[1:40] a b c".to_owned(),
             "[1:45] d".to_owned(),
-            format!("[3:20] {}", w(0..20)),
-            format!("[3:50] {}", w(20..25)),
+            format!("[3:20] {}", w(0..7)),
+            format!("[3:30] {}", w(7..14)),
+            format!("[3:41] {}", w(14..21)),
+            format!("[3:51] {}", w(21..25)),
         ],
         "{first}"
     );
