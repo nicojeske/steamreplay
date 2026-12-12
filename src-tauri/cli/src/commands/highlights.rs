@@ -36,11 +36,11 @@ pub fn suggest(env: &Env, recording: &str, model: &str, done: bool, stdin: &mut 
     let batch = if input.trim().is_empty() {
         Vec::new()
     } else {
-        highlights::parse_batch(&input, rec.duration_s).map_err(CliError::Usage)?
+        highlights::parse_batch(&input, rec.duration_s).map_err(CliError::Invalid)?
     };
     if batch.is_empty() && !done {
-        return Err(CliError::Usage("no suggestions on stdin (an empty list is only allowed with --done)".into()));
+        return Err(CliError::Invalid("no suggestions on stdin (an empty list is only allowed with --done)".into()));
     }
-    let created_at = env.now.to_rfc3339_opts(SecondsFormat::Secs, false);
+    let created_at = env.now.to_rfc3339_opts(SecondsFormat::AutoSi, false);
     Ok(highlights::add_suggestions(&env.data_dir, &rec.id, model, &created_at, &batch, done)?)
 }
