@@ -193,12 +193,13 @@ impl Suggestion {
         let object = value.as_object().ok_or("must be an object")?;
         // A time is seconds as a number, or a string `parse_time` reads (`"754"`, `"12:34"`, `"1:02:03"`).
         let time = |field: &str| -> Result<f64, String> {
+            let not_a_time = || format!("{field} must be a number or a time like 12:34");
             match object.get(field) {
                 Some(serde_json::Value::String(text)) => {
                     crate::context::parse_time(text).map_err(|e| format!("{field}: {e}"))
                 }
-                Some(v) => v.as_f64().ok_or_else(|| format!("{field} must be a number or a time like 12:34")),
-                None => Err(format!("{field} must be a number or a time like 12:34")),
+                Some(v) => v.as_f64().ok_or_else(not_a_time),
+                None => Err(not_a_time()),
             }
         };
         let text = |field: &str| -> Result<String, String> {
