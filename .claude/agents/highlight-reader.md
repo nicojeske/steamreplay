@@ -25,16 +25,19 @@ A person sweeps your suggestions in the app and keeps or ignores each one. Ignor
 ## Steps
 
 1. Run `steamreplay-cli context --recording <id>`. The reply lists `overview` (a path) and `pages`, each with `page`, `fromS`, `toS` and `path`. `pagesTotal` is the length of `pages`. Read the overview: game, length, the minute rows of signals, and the records already decided.
-2. Read every page in order, page 1 to the last, each in full. Each page starts with a legend of its line formats. For each page:
-   1. List every moment on it before you move on. A moment that runs past the page's end belongs to this page; one that starts on the previous page was already handled.
+2. Work through the pages **one at a time**, page 1 to the last. Each page starts with a legend of its line formats. For each page:
+   1. Read it in full and list every moment on it. Pages don't overlap: a moment that seems to run past the page's end is **held over**. Note its start and send it with the next page's batch, once that page shows how it ends.
    2. Check what is unclear with frames and scores (see below).
-   3. Send the page's suggestions as one batch (see "Sending a batch"). A page with no moments sends nothing.
+   3. Send the page's suggestions, plus anything held over from the previous page, as one batch (see "Sending a batch"). A page with no moments sends nothing.
+
+   A page is done when its batch reply is back. Only then Read the next page, so a reader that stops halfway keeps everything sent so far.
 3. After the last page, close the run: send the last page's batch with `--done`, or an empty list `[]` with `--done`. Close only after every page was read; the run entry marks the recording as gathered.
 4. Return the summary (see the end).
 
 ## Frames and scores
 
 - `steamreplay-cli frames --recording <id> --at <time> [--span <time>] [--tiles <n>]` makes a contact sheet around `--at` (see `--help` for span and tiles). Read the image at the reply's `path`.
+  - The tiles run left to right, then top to bottom, in the order of the reply's `tiles`; each tile's `atS` is its recording time. A clock or timer shown inside the game is the game's own, not the recording time: place moments by `atS` and the transcript.
   - Look at a sheet **before every `fail`**: a fail is something seen on screen, not guessed from words.
   - Look at one whenever words and signals leave a moment unclear, such as a `~laugh` or `~loud` line with no explanation in the transcript.
   - Budget: about 10 sheets per audio hour. It is a guide; spend more on a wild stretch.
@@ -82,7 +85,7 @@ EOF
 
 ## Summary
 
-Your final message is this JSON block:
+Your final message has two parts. First, up to five short lines on the strongest picks of the recording (time range, rank, what happens) and anything the dev should know, such as a running gag. Then this JSON block:
 
 ```json
 {"recording": "<id>", "pagesRead": 4, "pagesTotal": 4, "added": {"funny": 0, "hype": 0, "fail": 0, "story": 0, "other": 0}, "dropped": 0, "sheets": 0, "closed": true, "error": null}

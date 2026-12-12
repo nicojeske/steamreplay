@@ -46,5 +46,6 @@ Write, per recording in table order:
 
 1. One line: game, start, length, suggestions by kind (from `added`), overlaps dropped, and the error if any. Name a recording **not gathered** when it was skipped at warm-up, its reader returned `closed: false`, or its reader returned no JSON summary, with the reason. For a reader without a summary, still list the suggestions created in this run from `highlights list`, marked as partial; the line's counts and drops are unknown.
 2. Then every suggestion of this run, in time order: `mm:ss–mm:ss` from `startS`/`endS` (`h:mm:ss` past an hour), kind, rank and the German `title`.
+3. Then the reader's lines on its strongest picks, in the chat's language.
 
 End with one line: scrub to these times in the app's recording timeline; a Highlights tab to approve or ignore them arrives in M5.
