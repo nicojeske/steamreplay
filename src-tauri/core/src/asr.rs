@@ -43,6 +43,12 @@ pub const PARAKEET_FILES: [Pin; 5] = [
 pub const VAD_FILE: &str = "silero_vad_v6.onnx";
 pub const VAD_SHA256: &str = "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2";
 
+/// The id of the ASR model in transcripts and their caches: the first 16 hex digits of the pinned
+/// encoder's sha256.
+pub fn model_id() -> String {
+    PARAKEET_FILES[0].sha256[..16].to_owned()
+}
+
 fn source_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(ASR_DIR)
 }

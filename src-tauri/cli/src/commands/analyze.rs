@@ -12,6 +12,7 @@ use steamreplay_core::steam::recordings::SessionDetail;
 use tokio_util::sync::CancellationToken;
 
 use super::find_detail;
+use super::transcript::load_or_transcribe;
 use crate::{CliError, CliResult, Env};
 
 #[derive(Serialize)]
@@ -26,6 +27,16 @@ pub struct Analyzed {
 struct Steps {
     waveform: Step,
     laughter: Step,
+    transcript: TranscriptStep,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptStep {
+    cached: bool,
+    seconds: f64,
+    words: usize,
+    speech_s: f64,
 }
 
 #[derive(Serialize)]
@@ -51,10 +62,19 @@ pub fn analyze(env: &Env, recording: &str, threads: Option<usize>) -> CliResult<
     let waveform = step("waveform", || waveform(&runtime, env, &detail, ffmpeg_dir))?;
     let threads = threads.unwrap_or_else(laughter::default_threads);
     let laughter = step("laughter", || laughter(&runtime, env, &detail, ffmpeg_dir, threads))?;
+    let mut made = None;
+    let timed = step("transcript", || {
+        let (t, cached) = load_or_transcribe(&runtime, env, &detail, threads)?;
+        made = Some(t);
+        Ok(cached)
+    })?;
+    let t = made.expect("a finished transcript step has its transcript");
+    let transcript =
+        TranscriptStep { cached: timed.cached, seconds: timed.seconds, words: t.word_count(), speech_s: t.speech_s };
     Ok(Analyzed {
         recording: detail.summary.id.clone(),
         duration_s: media::duration_s(&detail),
-        steps: Steps { waveform, laughter },
+        steps: Steps { waveform, laughter, transcript },
     })
 }
 

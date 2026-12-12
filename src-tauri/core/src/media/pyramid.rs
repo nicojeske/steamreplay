@@ -135,7 +135,7 @@ pub fn write_cache(path: &Path, data: &[u8]) -> AppResult<()> {
     Ok(())
 }
 
-/// Deletes other `<stem>-*.bin` files next to `keep` (the session was pruned or grew).
+/// Deletes other `<stem>-*.bin`/`.json` files next to `keep` (the session was pruned or grew).
 fn remove_stale(keep: &Path) {
     let (Some(dir), Some(name)) = (keep.parent(), keep.file_name().and_then(|n| n.to_str())) else { return };
     let Some((stem, _)) = name.split_once('-') else { return };
@@ -146,7 +146,7 @@ fn remove_stale(keep: &Path) {
         let Some(n) = n.to_str() else { continue };
         if n.starts_with(&prefix)
             && n != name
-            && (n.ends_with(".bin") || n.ends_with(".tmp"))
+            && (n.ends_with(".bin") || n.ends_with(".json") || n.ends_with(".tmp"))
             && let Err(e) = std::fs::remove_file(entry.path())
         {
             log::warn!("removing stale cache {n}: {e}");
