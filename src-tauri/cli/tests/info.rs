@@ -92,3 +92,27 @@ fn info_reports_the_asr_and_vad_models_as_a_path_or_an_error_and_the_onnxruntime
     let ort = info["onnxruntime"].as_str().unwrap_or_else(|| panic!("{}", info["onnxruntime"]));
     assert!(ort.chars().next().is_some_and(|c| c.is_ascii_digit()), "{ort}");
 }
+
+/// The skill compares `builtFrom` with the same `git log` to tell a stale install from a fresh one.
+#[test]
+fn info_reports_the_last_commit_that_changed_the_cli_sources() {
+    let t = TestEnv::new();
+    let info = t.run(&["info"]).ok();
+    let out = std::process::Command::new("git")
+        .args([
+            "log",
+            "-1",
+            "--format=%H",
+            "--",
+            "src-tauri/cli",
+            "src-tauri/core",
+            "src-tauri/Cargo.toml",
+            "src-tauri/Cargo.lock",
+        ])
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .output()
+        .expect("git runs");
+    let expected = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    assert_eq!(expected.len(), 40, "git log printed {expected:?}");
+    assert_eq!(info["builtFrom"], expected);
+}

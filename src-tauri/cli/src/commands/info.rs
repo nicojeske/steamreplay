@@ -25,6 +25,8 @@ pub struct Info {
     vad_model: Lookup<PathBuf>,
     /// The onnxruntime version this CLI was built with.
     onnxruntime: Option<String>,
+    /// The last commit that changed the CLI's sources when this binary was built (see `build.rs`).
+    built_from: &'static str,
 }
 
 #[derive(Serialize)]
@@ -68,5 +70,6 @@ pub fn info(env: &Env) -> CliResult<Info> {
         asr_model: asr::find_asr_dir(None).into(),
         vad_model: asr::find_vad_model(None).into(),
         onnxruntime: asr::onnxruntime_version(),
+        built_from: env!("STEAMREPLAY_BUILT_FROM"),
     })
 }

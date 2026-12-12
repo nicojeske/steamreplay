@@ -3,11 +3,14 @@
     "allow": [
       "Bash(steamreplay-cli *)",
       "Bash(date -Iseconds)",
+      "Bash(git log -1 --format=%H -- src-tauri/cli src-tauri/core src-tauri/Cargo.toml src-tauri/Cargo.lock)",
       "Read(~/.cache/de.steamreplay.app/steamreplay/context/**)",
       "Read(~/.cache/de.steamreplay.app/steamreplay/frames/**)"
     ]
   },
   "worktree": {
-    "symlinkDirectories": ["src-tauri/asr-models"]
+    "symlinkDirectories": [
+      "src-tauri/asr-models"
+    ]
   }
 }
