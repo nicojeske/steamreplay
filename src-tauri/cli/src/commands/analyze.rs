@@ -5,11 +5,14 @@ use serde::Serialize;
 use steamreplay_core::app::{self, Settings};
 use steamreplay_core::error::AppError;
 use steamreplay_core::media;
+use steamreplay_core::media::Analysis;
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
-use steamreplay_core::media::laughter::{self, model::Model};
+use steamreplay_core::media::laughter::{self, SoundCurves, model::Model, sounds};
+use steamreplay_core::signals::{Signals, Sources};
+use steamreplay_core::transcript::{Transcript, Word};
 use tokio_util::sync::CancellationToken;
 
-use super::{Work, ensure_chunks, find_detail, threads_or_default};
+use super::{Cached, Work, ensure_chunks, find_detail, threads_or_default};
 use crate::{CliResult, Env};
 
 #[derive(Serialize)]
@@ -23,7 +26,7 @@ pub struct Analyzed {
 #[derive(Serialize)]
 struct Steps {
     waveform: Step,
-    laughter: Step,
+    sounds: Step,
     transcript: TranscriptStep,
 }
 
@@ -42,7 +45,7 @@ struct Step {
     seconds: f64,
 }
 
-/// The warm-up: waveform, laughter, then transcript, each skipped when its cache is valid. Caches
+/// The warm-up: waveform, sounds (laughter, shout and crash from one pass), then transcript, each skipped when its cache is valid. Caches
 /// are the app's own files, so the app opens a warmed-up recording instantly. A failing step ends
 /// the call with its name in front of the message; earlier steps keep their caches.
 pub fn analyze(env: &Env, recording: &str, threads: Option<usize>) -> CliResult<Analyzed> {
@@ -51,9 +54,9 @@ pub fn analyze(env: &Env, recording: &str, threads: Option<usize>) -> CliResult<
     let detail = find_detail(env, &settings, recording)?;
     ensure_chunks(&detail, "analyze")?;
     let work = Work::new(env, &settings, detail, threads)?;
-    let (waveform, ()) = step("waveform", || work.waveform())?;
-    let (laughter, ()) = step("laughter", || work.laughter())?;
-    let (timed, made) = step("transcript", || work.load_or_transcribe().map(|(t, cached)| (cached, t)))?;
+    let (waveform, _) = step("waveform", || work.waveform())?;
+    let (sounds, _) = step("sounds", || work.sounds())?;
+    let (timed, made) = step("transcript", || work.load_or_transcribe())?;
     let transcript = TranscriptStep {
         cached: timed.cached,
         seconds: timed.seconds,
@@ -62,17 +65,16 @@ pub fn analyze(env: &Env, recording: &str, threads: Option<usize>) -> CliResult<
     };
     Ok(Analyzed {
         recording: work.detail.summary.id.clone(),
-        duration_s: media::round_s(media::duration_s(&work.detail)),
-        steps: Steps { waveform, laughter, transcript },
+        duration_s: media::duration_s(&work.detail),
+        steps: Steps { waveform, sounds, transcript },
     })
 }
 
-/// Runs one step, timing it and naming it in its error. `run` returns whether the cache was used
-/// and the step's result.
-fn step<T>(name: &str, run: impl FnOnce() -> Result<(bool, T), AppError>) -> Result<(Step, T), AppError> {
+/// Runs one step, timing it and naming it in its error.
+fn step<T>(name: &str, run: impl FnOnce() -> Result<Cached<T>, AppError>) -> Result<(Step, T), AppError> {
     log::info!("{name}: start");
     let t = Instant::now();
-    let (cached, value) = run().map_err(|e| e.prefixed(name))?;
+    let Cached { cached, value } = run().map_err(|e| e.prefixed(name))?;
     let seconds = t.elapsed().as_secs_f64();
     log::info!("{name}: {} in {seconds:.1} s", if cached { "cached" } else { "done" });
     Ok((Step { cached, seconds }, value))
@@ -83,44 +85,69 @@ fn progress(name: &'static str) -> ProgressFn {
 }
 
 impl Work<'_> {
-    /// Whether the cache was used (first), for [`step`].
-    fn waveform(&self) -> Result<(bool, ()), AppError> {
+    /// The waveform, from the cache or made now.
+    pub(super) fn waveform(&self) -> Result<Cached<Analysis>, AppError> {
         let dir = self.env.cache_root.join(app::WAVEFORM_CACHE_DIR);
-        if media::load_cached(&dir, &self.detail).is_some() {
-            return Ok((true, ()));
+        if let Some(a) = media::load_cached(&dir, &self.detail) {
+            return Ok(Cached { cached: true, value: a });
         }
         let paths: FfmpegPaths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
-        self.runtime.block_on(media::analyze(
+        let a = self.runtime.block_on(media::analyze(
             &paths,
             &dir,
             &self.detail,
             progress("waveform"),
             &CancellationToken::new(),
         ))?;
-        Ok((false, ()))
+        Ok(Cached { cached: false, value: a })
     }
 
-    fn laughter(&self) -> Result<(bool, ()), AppError> {
+    /// The laugh, shout and crash curves. Cached only when both the laughter file and the sounds
+    /// file are valid; otherwise one pass rewrites both.
+    pub(super) fn sounds(&self) -> Result<Cached<SoundCurves>, AppError> {
         let detail = &self.detail;
         let (first, last) = (detail.chunks.first, detail.chunks.last);
-        let path =
-            laughter::cache_path(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), &detail.summary.id, first, last);
-        if laughter::load(&path).is_some() {
-            return Ok((true, ()));
+        let id = &detail.summary.id;
+        let laugh_path = laughter::cache_path(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), id, first, last);
+        let sounds_path = sounds::cache_path(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), id, first, last);
+        if let (Some(laugh), Some(s)) = (laughter::load(&laugh_path), sounds::load(&sounds_path)) {
+            return Ok(Cached { cached: true, value: SoundCurves { laugh, shout: s.shout, crash: s.crash } });
         }
-        let model = Arc::new(Model::load(&app::find_model(laughter::MODEL_FILE, None)?)?);
+        let model_path = app::find_model_in(laughter::MODEL_FILE, self.models_dir.as_deref())?;
+        let model = Arc::new(Model::load(&model_path)?);
         let paths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
-        let curve = self.runtime.block_on(laughter::analyze(
+        let curves = self.runtime.block_on(laughter::analyze_sounds(
             &paths,
             &detail.summary.dir,
             &detail.chunks,
             media::segment_s(detail),
             model,
             self.threads,
-            progress("laughter"),
+            progress("sounds"),
             &CancellationToken::new(),
         ))?;
-        laughter::save(&path, &curve)?;
-        Ok((false, ()))
+        laughter::save(&laugh_path, &curves.laugh)?;
+        sounds::save(&sounds_path, &(&curves).into())?;
+        Ok(Cached { cached: false, value: curves })
+    }
+
+    /// The recording's signals and transcript, each cache made first when missing (in `analyze`'s
+    /// order: waveform, sounds, transcript), each failure named after its step.
+    pub(super) fn signals(&self) -> Result<(Signals, Transcript), AppError> {
+        let waveform = self.waveform().map_err(|e| e.prefixed("waveform"))?.value;
+        let curves = self.sounds().map_err(|e| e.prefixed("sounds"))?.value;
+        let transcript = self.load_or_transcribe().map_err(|e| e.prefixed("transcript"))?.value;
+        let words: Vec<&Word> = transcript.segments.iter().flat_map(|s| &s.words).collect();
+        let signals = Signals::new(&Sources {
+            duration_s: media::duration_s(&self.detail),
+            level0: waveform.pyramid.level0(),
+            gaps: &waveform.gaps,
+            laugh: &curves.laugh,
+            shout: &curves.shout,
+            crash: &curves.crash,
+            words: &words,
+            markers: &self.detail.markers,
+        });
+        Ok((signals, transcript))
     }
 }

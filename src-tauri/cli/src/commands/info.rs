@@ -64,7 +64,7 @@ pub fn info(env: &Env) -> CliResult<Info> {
         steam_roots: found.steam_roots,
         recordings_roots: found.accounts.into_iter().map(|a| a.recordings_root).collect(),
         ffmpeg: ffmpeg.into(),
-        laughter_model: app::find_model(laughter::MODEL_FILE, None).into(),
+        laughter_model: app::find_model_in(laughter::MODEL_FILE, settings.models_dir.as_deref()).into(),
         asr_model: asr::find_asr_dir(None).into(),
         vad_model: asr::find_vad_model(None).into(),
         onnxruntime: asr::onnxruntime_version(),

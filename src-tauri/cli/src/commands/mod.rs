@@ -2,9 +2,12 @@
 //! serialisable, or a [`CliError`](crate::CliError).
 
 mod analyze;
+mod context;
+mod frames;
 mod highlights;
 mod info;
 mod recordings;
+mod scores;
 mod transcript;
 
 use std::path::PathBuf;
@@ -18,9 +21,12 @@ use steamreplay_core::steam::recordings::{self as core_recordings, SessionDetail
 use crate::{CliError, CliResult, Env};
 
 pub use analyze::analyze;
+pub use context::context;
+pub use frames::frames;
 pub use highlights::{list as highlights_list, suggest as highlights_suggest};
 pub use info::info;
 pub use recordings::{RecordingsArgs, recordings};
+pub use scores::scores;
 pub use transcript::transcript;
 
 /// The recording with this id, or `notFound`. Shared by every command that works on one recording.
@@ -66,7 +72,13 @@ pub(crate) fn ensure_chunks(detail: &SessionDetail, action: &str) -> CliResult<(
     Ok(())
 }
 
-/// What the media-heavy commands (`analyze`, `transcript`) work with: one recording and the
+/// A step's result and whether it came from a valid cache instead of being made now.
+pub(crate) struct Cached<T> {
+    pub cached: bool,
+    pub value: T,
+}
+
+/// What the media-heavy commands (`analyze`, `transcript`, `context`) work with: one recording and the
 /// settings and runtime its steps share.
 pub(crate) struct Work<'a> {
     pub env: &'a Env,
@@ -74,6 +86,7 @@ pub(crate) struct Work<'a> {
     pub runtime: tokio::runtime::Runtime,
     pub ffmpeg_dir: Option<PathBuf>,
     pub asr_dir: Option<PathBuf>,
+    pub models_dir: Option<PathBuf>,
     pub threads: usize,
 }
 
@@ -85,6 +98,7 @@ impl<'a> Work<'a> {
             runtime: runtime()?,
             ffmpeg_dir: settings.ffmpeg_dir.clone(),
             asr_dir: settings.asr_models_dir.clone(),
+            models_dir: settings.models_dir.clone(),
             threads,
         })
     }

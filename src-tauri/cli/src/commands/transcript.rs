@@ -5,7 +5,7 @@ use steamreplay_core::media;
 use steamreplay_core::transcript::{self, Transcript};
 use tokio_util::sync::CancellationToken;
 
-use super::{Work, ensure_chunks, find_detail, threads_or_default};
+use super::{Cached, Work, ensure_chunks, find_detail, threads_or_default};
 use crate::{CliError, CliResult, Env};
 
 #[derive(Serialize)]
@@ -36,19 +36,19 @@ pub fn transcript(
         )));
     }
     let work = Work::new(env, &settings, detail, threads)?;
-    let (mut full, cached) = work.load_or_transcribe()?;
+    let Cached { cached, value: mut full } = work.load_or_transcribe()?;
     full.duration_s = media::round_s(full.duration_s);
     Ok(Transcribed { recording: work.detail.summary.id.clone(), cached, transcript: full.overlapping(from, to) })
 }
 
 impl Work<'_> {
-    /// The cached transcript, or a new one that is cached after its complete run. Also says whether the cache was used.
-    pub(super) fn load_or_transcribe(&self) -> Result<(Transcript, bool), AppError> {
+    /// The cached transcript, or a new one that is cached after its complete run.
+    pub(super) fn load_or_transcribe(&self) -> Result<Cached<Transcript>, AppError> {
         let detail = &self.detail;
         let dir = self.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
         let path = transcript::cache_path(&dir, &detail.summary.id, detail.chunks.first, detail.chunks.last);
         if let Some(t) = transcript::load(&path) {
-            return Ok((t, true));
+            return Ok(Cached { cached: true, value: t });
         }
         let t = self.runtime.block_on(transcript::transcribe(
             detail,
@@ -58,6 +58,6 @@ impl Work<'_> {
             &CancellationToken::new(),
         ))?;
         transcript::save(&path, &t)?;
-        Ok((t, false))
+        Ok(Cached { cached: false, value: t })
     }
 }

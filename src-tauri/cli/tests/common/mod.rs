@@ -4,7 +4,7 @@
 //!
 //! CLI tests assert only on the exit code, the stdout and stderr JSON and the files on disk, so
 //! the store and the commands can be reshaped without rewriting them. Highlights files a test
-//! needs up front are written by hand into `<data dir>/highlights/`.
+//! needs up front are written with core's types by [`TestEnv::place_records`].
 #![allow(dead_code)]
 
 use std::fs;
@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use chrono::DateTime;
 use serde_json::{Map, Value};
 use steamreplay_cli::{Env, run};
+use steamreplay_core::media::laughter::sounds;
 use tempfile::TempDir;
 
 /// "Now" in every test: a Tuesday noon, a few days after the fake recordings.
@@ -93,6 +94,44 @@ impl TestEnv {
         self.set_setting("asrModelsDir", Value::String(empty.to_string_lossy().into_owned()));
     }
 
+    /// Makes the bundled mn10 model unfindable for this env, even on a machine that has it: the
+    /// `modelsDir` setting points at an empty folder, which is then the only place looked in.
+    pub fn hide_models(&self) {
+        let empty = self.scratch().join("no-models");
+        fs::create_dir_all(&empty).unwrap();
+        self.set_setting("modelsDir", Value::String(empty.to_string_lossy().into_owned()));
+    }
+
+    /// Removes both streams' files of chunks `numbers` of the `MAIN_ID` recording: footage that
+    /// is gone from the middle (a gap) or the end (a shorter recording).
+    pub fn remove_chunks(&self, numbers: std::ops::RangeInclusive<u32>) {
+        let dir = self.recordings_root().join("video/bg_1445790_20261015_210120");
+        for n in numbers {
+            for stream in [0, 1] {
+                fs::remove_file(dir.join(format!("chunk-stream{stream}-{n:05}.m4s"))).unwrap();
+            }
+        }
+    }
+
+    /// Recording `id`'s detail as core finds it.
+    pub fn detail(&self, id: &str) -> steamreplay_core::steam::recordings::SessionDetail {
+        use steamreplay_core::app;
+        use steamreplay_core::steam::{locate, recordings};
+        let settings = app::Settings::read(&self.env.data_dir).unwrap();
+        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
+        recordings::get_session(&found.accounts, &Default::default(), id).unwrap()
+    }
+
+    /// Writes the highlights file of `MAIN_ID` through core's types, so tests can have kept and
+    /// ignored records (there is no CLI command that makes them).
+    pub fn place_records(&self, records: Vec<steamreplay_core::highlights::Record>) {
+        use steamreplay_core::highlights::{self, HighlightsFile};
+        let path = highlights::path(&self.env.data_dir, MAIN_ID);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = HighlightsFile { records, ..Default::default() };
+        fs::write(path, serde_json::to_string_pretty(&file).unwrap()).unwrap();
+    }
+
     /// Scratch folder for anything else a test needs (outside the data and cache folders).
     pub fn scratch(&self) -> &Path {
         self.dir.path()
@@ -135,10 +174,7 @@ impl TestEnv {
     pub fn place_caches(&self, id: &str, waveform: bool, laughter: bool) -> (PathBuf, PathBuf) {
         use steamreplay_core::app;
         use steamreplay_core::media::{self, audio, laughter as laugh, pyramid};
-        use steamreplay_core::steam::{locate, recordings};
-        let settings = app::Settings::read(&self.env.data_dir).unwrap();
-        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
-        let detail = recordings::get_session(&found.accounts, &Default::default(), id).unwrap();
+        let detail = self.detail(id);
         let seg = media::segment_s(&detail);
         let (first, last) = (detail.chunks.first, detail.chunks.last);
         let w = pyramid::cache_path(&self.env.cache_root.join(app::WAVEFORM_CACHE_DIR), id, first, last);
@@ -154,15 +190,84 @@ impl TestEnv {
 }
 
 impl TestEnv {
+    /// Writes the sounds cache (shout and crash curves) of recording `id` through core's save
+    /// function, as long as the recording. `last_delta` shifts the chunk range's end the file is
+    /// keyed by (0 = the current range); `damage` writes a file core refuses to load.
+    pub fn place_sounds_as(&self, id: &str, last_delta: i32, damage: Option<sounds::Damage>) -> PathBuf {
+        use steamreplay_core::{app, media};
+        let detail = self.detail(id);
+        let n = media::duration_s(&detail) as usize;
+        let curves = sounds::Sounds { shout: vec![0.0; n], crash: vec![0.0; n] };
+        let last = detail.chunks.last.checked_add_signed(last_delta).unwrap();
+        let path = sounds::cache_path(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), id, detail.chunks.first, last);
+        match damage {
+            Some(d) => sounds::save_damaged(&path, &curves, d).unwrap(),
+            None => sounds::save(&path, &curves).unwrap(),
+        }
+        path
+    }
+
+    pub fn place_sounds(&self, id: &str) -> PathBuf {
+        self.place_sounds_as(id, 0, None)
+    }
+}
+
+/// Crafted per-second curves of a recording, one value per second of its length: the sound level
+/// (dB) the waveform cache gets, and the laugh, shout and crash probabilities.
+pub struct Curves {
+    pub level_db: Vec<f32>,
+    pub laugh: Vec<f32>,
+    pub shout: Vec<f32>,
+    pub crash: Vec<f32>,
+}
+
+/// The steady sound level of [`TestEnv::quiet_curves`]: not digital silence, so it is a baseline.
+pub const QUIET_DB: f32 = -40.0;
+
+impl TestEnv {
+    /// Curves for recording `id`: a steady [`QUIET_DB`] and no laugh, shout or crash.
+    pub fn quiet_curves(&self, id: &str) -> Curves {
+        use steamreplay_core::media;
+        let n = media::duration_s(&self.detail(id)) as usize;
+        Curves { level_db: vec![QUIET_DB; n], laugh: vec![0.0; n], shout: vec![0.0; n], crash: vec![0.0; n] }
+    }
+
+    /// Writes the waveform, laughter and sounds caches of recording `id` from `c` through core's
+    /// save functions.
+    pub fn place_curves(&self, id: &str, c: &Curves) {
+        use steamreplay_core::app;
+        use steamreplay_core::media::{self, audio, laughter as laugh, pyramid};
+        let detail = self.detail(id);
+        let (first, last) = (detail.chunks.first, detail.chunks.last);
+        let bins_per_s = audio::BINS_PER_S as usize;
+        let bin = |db: f32| {
+            let r = 10f32.powf(db / 20.0);
+            [-r * 1.4, r * 1.4, r]
+        };
+        let mut level0: Vec<[f32; 3]> =
+            c.level_db.iter().flat_map(|&db| std::iter::repeat_n(bin(db), bins_per_s)).collect();
+        // A fraction of a second at the end keeps the last second's level.
+        level0.resize(audio::total_bins(&detail.chunks, media::segment_s(&detail)), bin(QUIET_DB));
+        let root = &self.env.cache_root;
+        pyramid::save(&pyramid::cache_path(&root.join(app::WAVEFORM_CACHE_DIR), id, first, last), &level0).unwrap();
+        laugh::save(&laugh::cache_path(&root.join(app::LAUGHTER_CACHE_DIR), id, first, last), &c.laugh).unwrap();
+        let s = sounds::Sounds { shout: c.shout.clone(), crash: c.crash.clone() };
+        sounds::save(&sounds::cache_path(&root.join(app::SOUNDS_CACHE_DIR), id, first, last), &s).unwrap();
+    }
+
+    /// Quiet waveform, laughter and sounds caches for recording `id` (see [`Self::quiet_curves`]).
+    pub fn place_quiet(&self, id: &str) {
+        self.place_curves(id, &self.quiet_curves(id));
+    }
+}
+
+impl TestEnv {
     /// Writes a transcript cache for recording `id` through core's save function: four 4 s
     /// segments at 0, 10, 20 and 30 s with two words each. Returns its path.
     pub fn place_transcript(&self, id: &str) -> PathBuf {
-        use steamreplay_core::steam::{locate, recordings};
         use steamreplay_core::transcript::{self, Segment, Transcript, Word};
         use steamreplay_core::{app, asr, media};
-        let settings = app::Settings::read(&self.env.data_dir).unwrap();
-        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
-        let detail = recordings::get_session(&found.accounts, &Default::default(), id).unwrap();
+        let detail = self.detail(id);
         let segment = |start: f64, text: &str, (a, b): (&str, &str)| Segment {
             start_s: start,
             end_s: start + 4.0,
@@ -184,6 +289,27 @@ impl TestEnv {
         let path = transcript::cache_path(&dir, id, detail.chunks.first, detail.chunks.last);
         transcript::save(&path, &t).unwrap();
         path
+    }
+
+    /// Writes a transcript cache for recording `id` through core's save function with these words
+    /// (start time, text; each 0.5 s long), all in one segment as given.
+    pub fn place_words(&self, id: &str, words: &[(f64, &str)]) {
+        use steamreplay_core::transcript::{self, Segment, Transcript, Word};
+        use steamreplay_core::{app, asr, media};
+        let detail = self.detail(id);
+        let words: Vec<Word> = words.iter().map(|&(start, text)| Word::new(start, start + 0.5, text)).collect();
+        let segments = match (words.first(), words.last()) {
+            (Some(first), Some(last)) => vec![Segment {
+                start_s: first.start_s,
+                end_s: last.end_s,
+                text: words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "),
+                words: words.clone(),
+            }],
+            _ => Vec::new(),
+        };
+        let t = Transcript { model: asr::model_id(), duration_s: media::duration_s(&detail), speech_s: 0.0, segments };
+        let dir = self.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
+        transcript::save(&transcript::cache_path(&dir, id, detail.chunks.first, detail.chunks.last), &t).unwrap();
     }
 }
 

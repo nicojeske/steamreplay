@@ -1302,7 +1302,8 @@ pub async fn get_cache_sizes() -> AppResult<CacheSizes> {
     blocking(move || {
         Ok(CacheSizes {
             waveform: dir_size(&root.join(app_dirs::WAVEFORM_CACHE_DIR))
-                + dir_size(&root.join(app_dirs::LAUGHTER_CACHE_DIR)),
+                + dir_size(&root.join(app_dirs::LAUGHTER_CACHE_DIR))
+                + dir_size(&root.join(app_dirs::SOUNDS_CACHE_DIR)),
             preview: dir_size(&root.join(app_dirs::PREVIEW_CACHE_DIR)),
             export: dir_size(&root.join(app_dirs::EXPORT_CACHE_DIR)),
             thumbs: dir_size(&root.join(app_dirs::THUMBS_CACHE_DIR)),
@@ -1326,6 +1327,7 @@ pub async fn clear_caches(
     let skipped = blocking(move || {
         let mut skipped = remove_contents(&root.join(app_dirs::WAVEFORM_CACHE_DIR), &|_| false);
         skipped += remove_contents(&root.join(app_dirs::LAUGHTER_CACHE_DIR), &|_| false);
+        skipped += remove_contents(&root.join(app_dirs::SOUNDS_CACHE_DIR), &|_| false);
         skipped += remove_contents(&root.join(app_dirs::THUMBS_CACHE_DIR), &|_| false);
         cache.clear();
         // `tmp` holds the files of running transcodes.

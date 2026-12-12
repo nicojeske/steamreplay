@@ -33,7 +33,7 @@ use steamreplay_core::steam::locate;
 pub struct Env {
     /// The app's data folder (settings, labels, highlights).
     pub data_dir: PathBuf,
-    /// The app's cache root (waveform, laughter, preview, export).
+    /// The app's cache root (waveform, laughter, sounds, preview, export).
     pub cache_root: PathBuf,
     /// Steam install folders to look in, not checked for existence.
     pub steam_candidates: Vec<PathBuf>,
@@ -77,7 +77,7 @@ enum Command {
     Info,
     /// The recordings the app would show, newest first, with their gathered state.
     Recordings(commands::RecordingsArgs),
-    /// Warms a recording up: caches its waveform, laughter curve and transcript, skipping what is cached.
+    /// Warms a recording up: caches its waveform, sounds (laughter, shout, crash) and transcript, skipping what is cached.
     Analyze {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]
@@ -100,6 +100,48 @@ enum Command {
         /// Worker threads (default: cores minus 2, at most 8).
         #[arg(long)]
         threads: Option<usize>,
+    },
+    /// Writes a recording as context pages (30-min text files for Claude to read) and lists them. Transcribes first when needed.
+    Context {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// Rewrite and list only this page (from 1).
+        #[arg(long)]
+        page: Option<usize>,
+        /// Worker threads for the transcription (default: cores minus 2, at most 8).
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+    /// Per-second laugh, shout, crash, loudness and talk values of a stretch (at most 600 s), raw and as percentile.
+    Scores {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// Range start in seconds from the recording's start.
+        #[arg(long, allow_negative_numbers = true)]
+        from: f64,
+        /// Range end in seconds from the recording's start.
+        #[arg(long, allow_negative_numbers = true)]
+        to: f64,
+        /// Worker threads for any missing cache (default: cores minus 2, at most 8).
+        #[arg(long)]
+        threads: Option<usize>,
+    },
+    /// A contact sheet (JPEG) of frames around a time of a recording, to see what the game did.
+    Frames {
+        /// The recording id, as `recordings` prints it.
+        #[arg(long)]
+        recording: String,
+        /// The time to look at, in seconds from the recording's start.
+        #[arg(long, allow_negative_numbers = true)]
+        at: f64,
+        /// Seconds the sheet covers, centred on `--at` (1 to 600, default 30).
+        #[arg(long, allow_negative_numbers = true)]
+        span: Option<f64>,
+        /// Frames on the sheet, three per row (1 to 12, default 6).
+        #[arg(long)]
+        tiles: Option<u32>,
     },
     /// A recording's highlights.
     Highlights {
@@ -146,6 +188,15 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
         Command::Analyze { recording, threads } => commands::analyze(env, &recording, threads).map(|r| json(&r)),
         Command::Transcript { recording, from, to, threads } => {
             commands::transcript(env, &recording, from, to, threads).map(|r| json(&r))
+        }
+        Command::Context { recording, page, threads } => {
+            commands::context(env, &recording, page, threads).map(|r| json(&r))
+        }
+        Command::Scores { recording, from, to, threads } => {
+            commands::scores(env, &recording, from, to, threads).map(|r| json(&r))
+        }
+        Command::Frames { recording, at, span, tiles } => {
+            commands::frames(env, &recording, at, span, tiles).map(|r| json(&r))
         }
         Command::Highlights { command: HighlightsCommand::List { recording } } => {
             commands::highlights_list(env, &recording).map(|r| json(&r))
