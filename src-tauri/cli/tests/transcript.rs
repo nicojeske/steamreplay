@@ -13,7 +13,7 @@ fn a_cached_transcript_is_returned_whole() {
     let r = t.run(&["transcript", "--recording", MAIN_ID]).ok();
     assert_eq!(r["recording"], MAIN_ID);
     assert_eq!(r["cached"], true);
-    assert_eq!(r["transcript"]["model"], "6139d2fa7e1b0860");
+    assert_eq!(r["transcript"]["model"], "4ff87b71bed2f2fd");
     assert!(r["transcript"]["durationS"].as_f64().unwrap() > 3000.0, "{r}");
     assert_eq!(r["transcript"]["speechS"], 16.0);
     assert_eq!(texts(&r), ["first", "second", "third", "fourth"]);
@@ -67,7 +67,7 @@ fn without_a_cache_and_without_the_models_it_fails_with_a_model_error() {
 #[test]
 fn a_stale_model_or_pipeline_version_is_not_cached() {
     for (from, to) in [
-        ("\"model\":\"6139d2fa7e1b0860\"", "\"model\":\"0000000000000000\""),
+        ("\"model\":\"4ff87b71bed2f2fd\"", "\"model\":\"0000000000000000\""),
         ("\"pipelineVersion\":1", "\"pipelineVersion\":0"),
     ] {
         let t = TestEnv::with_recordings();
