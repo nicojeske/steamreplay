@@ -12,6 +12,10 @@ Default labels: needs-triage, needs-info, ready-for-agent, ready-for-human, wont
 
 When grilling the user (the `grilling` skill, or any skill that calls it), ask each round's questions with the `AskUserQuestion` tool, not as plain text. Up to 4 questions per call: split a larger round across several calls. Put the recommended answer first, with "(Recommended)" in its label.
 
+### Model and effort per ticket
+
+When cutting tickets (`to-tickets`, or `to-spec` if it lists tickets), give each ticket a `Model / effort:` line in its body, such as `sonnet / medium` for routine CLI or cache work and `opus / high` for a hard port or tricky numerics. Pick the cheapest pair that can do the ticket well. `implement-spec` passes that line to each implementer's Agent call as `model` and `effort`. A ticket without the line gets one from the user before its agent starts.
+
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
