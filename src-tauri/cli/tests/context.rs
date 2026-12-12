@@ -195,12 +195,7 @@ fn pages_left_from_a_longer_layout_are_removed() {
     assert!(third.is_file());
 
     // Steam prunes the recording's end: 1000 chunks of 3.387 s are 56 min, two pages.
-    let dir = t.recordings_root().join("video/bg_1445790_20261015_210120");
-    for n in 1001..=1240 {
-        for stream in [0, 1] {
-            std::fs::remove_file(dir.join(format!("chunk-stream{stream}-{n:05}.m4s"))).unwrap();
-        }
-    }
+    t.remove_chunks(1001..=1240);
     warm(&t, MAIN_ID);
     let short = t.run(&["context", "--recording", MAIN_ID]).ok();
     assert_eq!(short["pages"].as_array().unwrap().len(), 2, "{short}");
@@ -310,12 +305,7 @@ fn a_pause_of_thirty_seconds_or_more_between_word_starts_is_a_no_speech_line() {
 fn missing_footage_is_a_line_is_left_out_of_the_percentiles_and_splits_speech_gaps() {
     let t = TestEnv::with_recordings();
     // Chunks 301–360 (15:00–18:00) are gone.
-    let dir = t.recordings_root().join("video/bg_1445790_20261015_210120");
-    for n in 301..=360 {
-        for stream in [0, 1] {
-            std::fs::remove_file(dir.join(format!("chunk-stream{stream}-{n:05}.m4s"))).unwrap();
-        }
-    }
+    t.remove_chunks(301..=360);
     let mut words: Vec<(f64, String)> = (0..372).map(|i| (10.0 * f64::from(i), format!("w{i}"))).collect();
     // No word from 14:10 to 18:20: 50 s before the hole, 20 s after it.
     words.retain(|(s, _)| *s <= 850.0 || *s >= 1100.0);

@@ -47,12 +47,7 @@ fn a_stretch_returns_per_second_raw_values_and_bin_percentiles_for_all_five_sign
 fn seconds_in_a_missing_chunk_are_null() {
     let t = TestEnv::with_recordings();
     // Chunks 301-360 (15:00-18:00) are gone.
-    let dir = t.recordings_root().join("video/bg_1445790_20261015_210120");
-    for n in 301..=360 {
-        for stream in [0, 1] {
-            std::fs::remove_file(dir.join(format!("chunk-stream{stream}-{n:05}.m4s"))).unwrap();
-        }
-    }
+    t.remove_chunks(301..=360);
     warm(&t);
     let r = scores(&t, "898", "902");
     for sig in ["laugh", "shout", "crash", "loud", "talk"] {
