@@ -17,8 +17,8 @@ pub struct Info {
     settings_file: PathBuf,
     steam_roots: Vec<PathBuf>,
     recordings_roots: Vec<PathBuf>,
-    ffmpeg: Found<Ffmpeg>,
-    laughter_model: Found<PathBuf>,
+    ffmpeg: Lookup<Ffmpeg>,
+    laughter_model: Lookup<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -28,17 +28,18 @@ struct Ffmpeg {
     source: FfmpegSource,
 }
 
-/// What a lookup found, or `{error}`: a missing tool is part of the report, not a failure.
+/// The result of looking for a tool: where it was found, or `{error}`. A missing tool is part of
+/// the report, not a failure.
 #[derive(Serialize)]
 #[serde(untagged)]
-enum Found<T> {
-    Yes(T),
-    No { error: String },
+enum Lookup<T> {
+    Found(T),
+    Missing { error: String },
 }
 
-impl<T> From<Result<T, AppError>> for Found<T> {
+impl<T> From<Result<T, AppError>> for Lookup<T> {
     fn from(r: Result<T, AppError>) -> Self {
-        r.map_or_else(|e| Self::No { error: e.to_string() }, Self::Yes)
+        r.map_or_else(|e| Self::Missing { error: e.to_string() }, Self::Found)
     }
 }
 

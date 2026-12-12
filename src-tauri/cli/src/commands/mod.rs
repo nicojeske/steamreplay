@@ -5,11 +5,9 @@ mod highlights;
 mod info;
 mod recordings;
 
-use std::path::PathBuf;
-
 use steamreplay_core::app::Settings;
 use steamreplay_core::error::AppError;
-use steamreplay_core::steam::locate::{self, SteamAccount};
+use steamreplay_core::steam::locate::{self, Discovery};
 use steamreplay_core::steam::recordings::{self as core_recordings, SessionSummary};
 
 use crate::Env;
@@ -27,13 +25,6 @@ pub(crate) fn find_recording(env: &Env, settings: &Settings, id: &str) -> Result
 
 /// The Steam installs and recording accounts the app would see. With `recordingsRootOverride`
 /// set, that folder is the only account, as in the app.
-pub(crate) struct Discovery {
-    pub steam_roots: Vec<PathBuf>,
-    pub accounts: Vec<SteamAccount>,
-}
-
 pub(crate) fn discover(env: &Env, settings: &Settings) -> Discovery {
-    let steam_roots = locate::steam_roots(&locate::check_roots(&env.steam_candidates));
-    let accounts = locate::discover_accounts(&steam_roots, settings.recordings_root_override.as_deref());
-    Discovery { steam_roots, accounts }
+    locate::discover(&env.steam_candidates, settings.recordings_root_override.as_deref())
 }

@@ -21,9 +21,16 @@ pub fn cache_root() -> AppResult<PathBuf> {
     Ok(dir.join(IDENTIFIER).join("steamreplay"))
 }
 
+/// The settings file's name in the data folder.
+pub const SETTINGS_FILE: &str = "settings.json";
+/// Settings key: use this recordings folder instead of Steam's.
+pub const RECORDINGS_ROOT_OVERRIDE_KEY: &str = "recordingsRootOverride";
+/// Settings key: the folder with ffmpeg and ffprobe chosen in the app's settings.
+pub const FFMPEG_DIR_KEY: &str = "ffmpegDir";
+
 /// The settings file the app writes through `tauri-plugin-store`.
 pub fn settings_file(data_dir: &Path) -> PathBuf {
-    data_dir.join("settings.json")
+    data_dir.join(SETTINGS_FILE)
 }
 
 /// The app's settings that matter outside the app. Read-only: only the app writes the file.
@@ -48,7 +55,7 @@ impl Settings {
         let map: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(&text).map_err(|e| AppError::Parse(format!("{}: {e}", path.display())))?;
         let path_of = |key: &str| map.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(PathBuf::from);
-        Ok(Self { recordings_root_override: path_of("recordingsRootOverride"), ffmpeg_dir: path_of("ffmpegDir") })
+        Ok(Self { recordings_root_override: path_of(RECORDINGS_ROOT_OVERRIDE_KEY), ffmpeg_dir: path_of(FFMPEG_DIR_KEY) })
     }
 }
 
