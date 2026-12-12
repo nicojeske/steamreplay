@@ -79,6 +79,8 @@ Without the model, the app falls back to loud moments and the model tests are sk
 
 The Rust code is a workspace: the app in `src-tauri`, the Tauri-free `steamreplay-core` in `src-tauri/core`, and `steamreplay-cli` in `src-tauri/cli`, a JSON command line for Claude Code that works with the app closed. Install it with `cargo install --path src-tauri/cli`, then run `steamreplay-cli info` to see which folders, ffmpeg and model it finds.
 
+**Gathering highlights with Claude Code.** Install the CLI as above (again after pulling CLI changes), fetch the models with `pnpm fetch-model` and `pnpm fetch-asr-model`, and check that `steamreplay-cli info` finds ffmpeg, `laughterModel`, `asrModel` and `vadModel`. Then open Claude Code in the repo and type `/gather-highlights`, optionally with a hint such as `Friday` or `again <game>`. The skill (`.claude/skills/gather-highlights`) starts one `highlight-reader` subagent (`.claude/agents`, on Opus) per recording. The allow rules in `.claude/settings.json` cover the CLI and its `context` and `frames` cache folders on Linux, so runs need no permission prompts.
+
 Every push to `main` runs the checks on Linux and Windows and builds the Windows installer as a workflow artifact (`.github/workflows/build.yml`). That build also warms the Rust cache that the Windows release job restores.
 
 ## Releasing
