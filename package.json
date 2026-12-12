@@ -11,8 +11,9 @@
     "tauri": "tauri",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json",
+    "test:web": "vitest run",
     "check:rust": "cd src-tauri && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
-    "check": "pnpm check:rust && git diff --exit-code -- src/bindings.ts && pnpm lint && pnpm typecheck",
+    "check": "pnpm check:rust && git diff --exit-code -- src/bindings.ts && pnpm lint && pnpm typecheck && pnpm test:web",
     "fetch-ffmpeg": "node scripts/fetch-ffmpeg.ts",
     "fetch-model": "node scripts/fetch-model.ts",
     "fetch-asr-model": "node scripts/fetch-asr-model.ts",
@@ -45,7 +46,8 @@
     "globals": "^17.13.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.71.2",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@12.11.2"
 }
