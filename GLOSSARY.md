@@ -32,6 +32,14 @@ _Avoid_: Best moment, pick, clip
 A stretch of a recording that Claude proposes as a highlight, with its kind, title and reason, but no clip. A person approves it, which saves it as a highlight, or ignores it, which keeps it on record so Claude doesn't suggest it again. Un-approving a highlight ignores it again and drops its clip.
 _Avoid_: Proposed highlight, pick, candidate, rejected highlight
 
+**Gather run**:
+One pass in which Claude reads a whole recording and suggests moments from it. A recording counts as gathered once a run over it has finished, even if it suggested nothing.
+_Avoid_: Analysis, scan, processing
+
+**Gaming night**:
+The recordings made from midday until 6 am the next morning, counted as one evening of play.
+_Avoid_: Session, evening
+
 **Highlight kind**:
 What makes a highlight worth keeping: funny, hype, fail, story or other.
 _Avoid_: Category, type, tag
