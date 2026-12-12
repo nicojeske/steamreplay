@@ -22,9 +22,9 @@ use tokio_util::sync::CancellationToken;
 pub use cache::PreviewCache;
 pub use transcode::Backend;
 
-use super::ffmpeg::FfmpegPaths;
-use crate::error::{AppError, AppResult};
-use crate::steam::recordings::ChunkInventory;
+use steamreplay_core::media::ffmpeg::FfmpegPaths;
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::steam::recordings::ChunkInventory;
 
 pub const SEGMENT_CHUNKS: u32 = 4;
 /// MSE type of every segment: `-profile:v high -level 5.1` and Steam's AAC-LC.

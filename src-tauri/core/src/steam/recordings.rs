@@ -80,6 +80,12 @@ pub struct SessionDetail {
     pub timeline_end_s: Option<f64>,
 }
 
+/// `115461900/bg/bg_1445790_…` → `115461900__bg__bg_1445790_…`: a recording id as a file name.
+/// The experiment scripts use the same rule.
+pub fn file_stem(id: &str) -> String {
+    id.replace(['/', '\\'], "__")
+}
+
 /// `<prefix><appid>_<YYYYMMDD_HHMMSS>` → `(appid, local time)`. Used for `bg_` and `clip_` folders.
 pub fn parse_folder_name(name: &str, prefix: &str) -> Option<(u64, NaiveDateTime)> {
     let rest = name.get(..prefix.len()).filter(|p| p.eq_ignore_ascii_case(prefix)).map(|_| &name[prefix.len()..])?;
@@ -346,6 +352,12 @@ mod tests {
     use crate::steam::timeline::parse_timeline;
     use chrono::NaiveDate;
     use std::fs;
+
+    #[test]
+    fn file_stem_replaces_separators() {
+        assert_eq!(file_stem("115461900/bg/bg_1445790_20261015_210120"), "115461900__bg__bg_1445790_20261015_210120");
+        assert_eq!(file_stem("1\\clip\\x"), "1__clip__x");
+    }
 
     fn fixture(name: &str) -> String {
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()

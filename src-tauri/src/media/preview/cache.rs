@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use crate::media::pyramid::cache_stem;
+use steamreplay_core::media::pyramid::cache_stem;
 
 pub const DEFAULT_LIMIT_MB: u32 = 2048;
 /// Where jobs put their temp files. Emptied on start.

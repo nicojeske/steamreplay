@@ -13,11 +13,11 @@ use specta::Type;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
-use super::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
+use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
 use super::encoders::{self, AUDIO_KBPS, EncoderChoice, Quality, VideoCodec};
-use super::ffmpeg::{self, FfmpegPaths, ProgressFn};
-use crate::error::{AppError, AppResult};
-use crate::steam::recordings::ChunkInventory;
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::steam::recordings::ChunkInventory;
 
 /// A manifest changed more recently than this belongs to a running game: its last chunk may still
 /// be being written.
@@ -654,7 +654,7 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let (inv, size) = crate::steam::recordings::inventory(&dir).unwrap();
+        let (inv, size) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let snap = chunk_range(&inv, 3.0, 0.0, 30.0, false, size).unwrap();
         let tmp = tempfile::tempdir().unwrap();
@@ -811,11 +811,11 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let (inv, size) = crate::steam::recordings::inventory(&dir).unwrap();
+        let (inv, size) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let cancel = CancellationToken::new();
         let caps = encoders::Capabilities::probe(&paths, &cancel).await;
-        let mpd = std::fs::read_to_string(dir.join("session.mpd")).ok().and_then(|x| crate::steam::mpd::parse_mpd(&x).ok());
+        let mpd = std::fs::read_to_string(dir.join("session.mpd")).ok().and_then(|x| steamreplay_core::steam::mpd::parse_mpd(&x).ok());
         let src = mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
         let (in_s, out_s) = (1.5, 4.2);
         let snap = chunk_range(&inv, 3.0, in_s, out_s, false, size).unwrap();
