@@ -685,7 +685,7 @@ mod tests {
         let paths = crate::media::ffmpeg::locate(None).unwrap();
         let model = Arc::new(Model::load(&path).unwrap());
         let t = std::time::Instant::now();
-        let c = analyze(&paths, &dir, &inv, 3.0, model, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        let c = analyze(&paths, &dir, &inv, 3.0, model, 2, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
         let runtime = t.elapsed().as_secs_f64();
         let duration = audio::total_samples(&inv, 3.0, SAMPLE_RATE) as f64 / f64::from(SAMPLE_RATE);
         let p = crate::media::spikes::SpikeParams::default();
