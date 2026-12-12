@@ -326,7 +326,9 @@ impl TimeMap {
         Self { ends, silence, parts }
     }
 
-    /// `get_original_time`, kept inside the piece's part so no time crosses a gap.
+    /// `get_original_time`, kept inside the piece's part so no time crosses a gap. The clamp only acts on
+    /// a time past its part's last piece (which faster-whisper would push over the gap): an end exactly at
+    /// a piece end is found by the exact match first and a start never precedes its chunk, so nothing else moves.
     fn original(&self, t: f64, is_end: bool, part: usize) -> f64 {
         let sample = (t * f64::from(RATE)) as i64;
         let exact = if is_end { self.ends.iter().position(|&e| e == sample) } else { None };
