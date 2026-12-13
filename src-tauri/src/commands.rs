@@ -20,6 +20,7 @@ use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMod
 use crate::media::{MediaState, thumbs};
 use steamreplay_core::app as app_dirs;
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::exports::{self, ExportedClip};
 use steamreplay_core::highlights;
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use steamreplay_core::media::laughter::{self, LaughState};
@@ -483,6 +484,15 @@ pub async fn clear_spike_presets(app: AppHandle) -> AppResult<()> {
 pub async fn get_highlights(id: String) -> AppResult<highlights::Listing> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::list(&dir, &id)).await
+}
+
+/// The clips exported from a recording since the export log exists, in time order. A file that
+/// can't be read is an error, never an empty list.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_exported_clips(id: String) -> AppResult<Vec<ExportedClip>> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || exports::list(&dir, &id)).await
 }
 
 /// Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
@@ -1024,14 +1034,34 @@ pub async fn export_clip(
         if done.fell_back { " (software fallback)" } else { "" },
         started.elapsed()
     );
+    let mode = if exact { ExportModeKind::Precise } else { ExportModeKind::Fast };
+    let finished_at = chrono::Local::now().to_rfc3339();
+    let logged = ExportedClip {
+        path: out.clone(),
+        name: name.clone(),
+        in_s: actual_in_s,
+        out_s: actual_out_s,
+        mode,
+        size_bytes: done.size_bytes,
+        finished_at: finished_at.clone(),
+        fireshare_url: None,
+    };
+    match app_dirs::data_dir() {
+        Ok(dir) => {
+            if let Err(e) = exports::record(&dir, &req.id, &logged) {
+                log::warn!("could not log the exported clip: {e}");
+            }
+        }
+        Err(e) => log::warn!("could not log the exported clip: {e}"),
+    }
     let recent = RecentExport {
         path: out.clone(),
         game_name: detail.summary.game_name.clone(),
         in_s: actual_in_s,
         out_s: actual_out_s,
-        mode: if exact { ExportModeKind::Precise } else { ExportModeKind::Fast },
+        mode,
         size_bytes: done.size_bytes,
-        finished_at: chrono::Local::now().to_rfc3339(),
+        finished_at,
         fireshare_url: None,
         name,
     };

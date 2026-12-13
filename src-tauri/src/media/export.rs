@@ -77,13 +77,8 @@ pub struct ExportResult {
     pub fell_back: bool,
 }
 
-/// What the export panel remembers between runs (settings keys `exportMode`, `exportPrecise`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum ExportModeKind {
-    Fast,
-    Precise,
-}
+// The export mode, defined in core because the export log stores it.
+pub use steamreplay_core::exports::ExportModeKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

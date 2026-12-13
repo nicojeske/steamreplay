@@ -5,6 +5,7 @@ pub mod app;
 pub mod asr;
 pub mod context;
 pub mod error;
+pub mod exports;
 pub mod highlights;
 pub mod media;
 pub mod signals;
