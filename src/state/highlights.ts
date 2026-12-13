@@ -479,7 +479,7 @@ function upload(
       // Undo came while the options loaded, before the job existed to be cancelled.
       if (cancelled) return;
       const result = await unwrap(
-        commands.fireshareUpload(clip, meta, jobId, progress),
+        commands.fireshareUpload(clip, meta, null, jobId, progress),
       );
       await recordLink(recording, id, result.url);
     } catch (e) {

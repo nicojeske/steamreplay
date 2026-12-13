@@ -56,6 +56,29 @@ fn recordings_keep_their_clips_apart() {
 }
 
 #[test]
+fn setting_a_link_by_path_shows_in_the_listing_and_leaves_other_clips_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = ExportedClip { fireshare_url: None, ..clip("a.mp4", 1.0) };
+    let b = ExportedClip { fireshare_url: None, ..clip("b.mp4", 2.0) };
+    exports::record(dir.path(), ID, &a).unwrap();
+    exports::record(dir.path(), ID, &b).unwrap();
+    exports::set_link(dir.path(), ID, &PathBuf::from("b.mp4"), "https://fireshare.example/w/xyz").unwrap();
+    let b_linked = ExportedClip { fireshare_url: Some("https://fireshare.example/w/xyz".to_owned()), ..b };
+    assert_eq!(exports::list(dir.path(), ID).unwrap(), [a, b_linked]);
+}
+
+#[test]
+fn setting_a_link_for_an_unknown_path_is_a_no_op() {
+    let dir = tempfile::tempdir().unwrap();
+    exports::set_link(dir.path(), ID, &PathBuf::from("nope.mp4"), "https://x").unwrap();
+    assert!(!exports::path(dir.path(), ID).exists());
+    let a = ExportedClip { fireshare_url: None, ..clip("a.mp4", 1.0) };
+    exports::record(dir.path(), ID, &a).unwrap();
+    exports::set_link(dir.path(), ID, &PathBuf::from("nope.mp4"), "https://x").unwrap();
+    assert_eq!(exports::list(dir.path(), ID).unwrap(), [a]);
+}
+
+#[test]
 fn a_corrupt_or_newer_file_is_an_error_and_stays_as_it_is() {
     for content in ["{ not json", r#"{"version": 2, "clips": []}"#] {
         let dir = tempfile::tempdir().unwrap();

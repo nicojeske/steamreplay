@@ -242,8 +242,13 @@ export const commands = {
 	 */
 	getFireshareLastPeople: () => typedError<string[], AppError>(__TAURI_INVOKE("get_fireshare_last_people")),
 	setFireshareLastPeople: (people: string[]) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_last_people", { people })),
-	/**  Uploads a file, unless the server already has it. `job_id` is for `cancel_job`. */
-	fireshareUpload: (path: string, meta: UploadMeta, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, jobId, progress })),
+	/**
+	 *  Uploads a file, unless the server already has it, and stores the share link on its Recent
+	 *  exports entry and in the export log of its recording. `recording` is the recording the file was
+	 *  exported from, when the caller knows it; else the Recent exports entry tells. With neither, the
+	 *  log is not updated. `job_id` is for `cancel_job`.
+	 */
+	fireshareUpload: (path: string, meta: UploadMeta, recording: string | null, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, recording, jobId, progress })),
 };
 
 /* Types */
@@ -624,6 +629,11 @@ export type RecentExport = {
 	fireshareUrl?: string | null,
 	/**  The name the user gave the clip (M16), the suggested Fireshare title. */
 	name?: string | null,
+	/**
+	 *  The recording it was exported from, to find its export log when the file is uploaded later.
+	 *  Entries from before the export log have none.
+	 */
+	recording?: string | null,
 };
 
 /**  A Steam root candidate and what was found there (for the empty state and diagnostics). */

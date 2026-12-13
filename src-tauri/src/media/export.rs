@@ -127,6 +127,10 @@ pub struct RecentExport {
     /// The name the user gave the clip (M16), the suggested Fireshare title.
     #[serde(default)]
     pub name: Option<String>,
+    /// The recording it was exported from, to find its export log when the file is uploaded later.
+    /// Entries from before the export log have none.
+    #[serde(default)]
+    pub recording: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -840,6 +844,14 @@ mod tests {
     }
 
     #[test]
+    fn a_recent_export_from_before_the_recording_id_still_loads() {
+        let old =
+            r#"{"path":"a.mp4","gameName":"G","inS":1.0,"outS":2.0,"mode":"fast","sizeBytes":5,"finishedAt":"x"}"#;
+        let entry: RecentExport = serde_json::from_str(old).unwrap();
+        assert_eq!(entry.recording, None);
+    }
+
+    #[test]
     fn recent_exports_newest_first_trimmed() {
         let entry = |i: u32| RecentExport {
             path: PathBuf::from(format!("clip{i}.mp4")),
@@ -851,6 +863,7 @@ mod tests {
             finished_at: String::new(),
             fireshare_url: None,
             name: None,
+            recording: None,
         };
         let mut list = Vec::new();
         for i in 0..25 {
