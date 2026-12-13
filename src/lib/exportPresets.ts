@@ -1,4 +1,4 @@
-import type { ExportPreset, PreciseOpts, VideoCodec } from "../bindings";
+import { ORIGINAL_OPTS, type ExportPreset, type PreciseOpts, type VideoCodec } from "../bindings";
 
 /** Presets of a precise export. `custom` takes the options from "Advanced". */
 export const PRESETS: Record<Exclude<ExportPreset, "custom">, { label: string; opts: PreciseOpts }> = {
@@ -12,7 +12,8 @@ export const PRESETS: Record<Exclude<ExportPreset, "custom">, { label: string; o
   },
   original: {
     label: "Original quality",
-    opts: { codec: "hevc", maxHeight: null, fps: null, crop16x9: false, target: { kind: "crf", q: 22 } },
+    // Defined in Rust: approving a highlight cuts its clip with it too.
+    opts: ORIGINAL_OPTS,
   },
 };
 

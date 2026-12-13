@@ -4,6 +4,7 @@ import { formatTimecode } from "../../lib/format";
 import { useHoverFrame } from "../../lib/hoverFrames";
 import { snapSelection } from "../../lib/selection";
 import type { WaveformTiles } from "../../lib/waveform";
+import { suggestionOwnsSelection, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
 import { useView, zoomToRange } from "../../state/view";
 
@@ -168,13 +169,14 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
       ctx.restore();
 
       // Selection: the band and solid in/out edges. A fast export cuts at chunk boundaries, shown
-      // as a lighter band with dashed ghost edges.
+      // as a lighter band with dashed ghost edges; not while a suggestion owns the selection, as
+      // approving it cuts exactly the band.
       if (inS !== null && outS !== null) {
         const top = OVERVIEW_H + RULER_H;
         const h = FLAGS_H + MAIN_H;
         ctx.save();
         ctx.fillStyle = c.selection;
-        if (exportMode === "fast") {
+        if (exportMode === "fast" && !suggestionOwnsSelection()) {
           const [g0, g1] = snapSelection(inS, outS, segS, durationS);
           ctx.globalAlpha = 0.08;
           ctx.fillRect(toX(g0), top, toX(g1) - toX(g0), h);
@@ -262,10 +264,15 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     const redraw = schedule.current;
     const unsubscribeTiles = tiles.subscribe(redraw);
     const unsubscribeView = useView.subscribe(redraw);
+    // Whether a suggestion owns the selection; not on every progress tick of an approval.
+    const unsubscribeHighlights = useHighlights.subscribe((s, prev) => {
+      if (s.selectedId !== prev.selectedId || s.state !== prev.state) redraw();
+    });
     const unsubscribeTheme = onThemeChange(redraw);
     return () => {
       unsubscribeTiles();
       unsubscribeView();
+      unsubscribeHighlights();
       unsubscribeTheme();
     };
   }, [tiles]);

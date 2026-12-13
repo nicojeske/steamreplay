@@ -186,7 +186,7 @@ export const commands = {
 	/**
 	 *  Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
 	 *  highlight with `saved` as its range and title and `people` (Fireshare tag names) as the people
-	 *  in it. Its clip is a Fast export (stream copy snapped to chunk boundaries) into the app's
+	 *  in it. Its clip re-encodes exactly that range with the Original preset into the app's
 	 *  highlights folder, run as job `job_id` for `cancel_job`; the record is kept only once the clip
 	 *  is written. A failed or cancelled export changes nothing.
 	 */
@@ -250,6 +250,9 @@ export const commands = {
 	 */
 	fireshareUpload: (path: string, meta: UploadMeta, recording: string | null, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, recording, jobId, progress })),
 };
+
+/* Constants */
+export const ORIGINAL_OPTS = {"codec":"hevc","crop16x9":false,"fps":null,"maxHeight":null,"target":{"kind":"crf","q":22}} as const;
 
 /* Types */
 export type AppError = {

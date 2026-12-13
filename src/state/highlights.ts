@@ -147,6 +147,22 @@ export function selectedRecord(): HighlightRecord | undefined {
   );
 }
 
+/** Whether the in/out selection overlaps `r` at all; approving `r` needs it to. */
+function selectionOverlaps(r: HighlightRecord): boolean {
+  const { inS, outS } = useView.getState();
+  return inS !== null && outS !== null && inS < r.endS && outS > r.startS;
+}
+
+/**
+ * True while the selected suggestion (or ignored record) owns the in/out selection, that is the
+ * selection still overlaps it: approving cuts exactly that range, so the timeline shows no
+ * Fast-export snap.
+ */
+export function suggestionOwnsSelection(): boolean {
+  const r = selectedRecord();
+  return r !== undefined && r.status !== "kept" && selectionOverlaps(r);
+}
+
 /** Makes the suggestion the in/out selection, seeks to its start and plays. */
 export function selectHighlight(r: HighlightRecord) {
   const view = useView.getState();
@@ -273,7 +289,8 @@ async function undoKept(
 /**
  * Opens the title row for approving `r` (a suggestion or an ignored record); the current in/out
  * selection is the range it will save. False when `r` is missing or kept, its clip is already
- * still saving or uploading, or there is no selection to save.
+ * still saving or uploading, or there is no selection to save. A selection that doesn't overlap
+ * `r` at all is refused with a hint and left as it is (true: the key was handled).
  */
 export function openApproveFor(r: HighlightRecord | undefined): boolean {
   const { id: recording } = useHighlights.getState();
@@ -287,6 +304,10 @@ export function openApproveFor(r: HighlightRecord | undefined): boolean {
     outS === null
   )
     return false;
+  if (!selectionOverlaps(r)) {
+    toast.info("Selection is outside this suggestion");
+    return true;
+  }
   useHighlights.setState({ approvingId: r.id });
   return true;
 }

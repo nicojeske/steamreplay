@@ -1,6 +1,8 @@
 # Saving a highlight exports its clip; no clip, no highlight
 
-Steam rotates background recordings out (the M14/M15 labelled sessions' videos are already gone), so a highlight that only points at a time range in a recording can lose its footage before a recap is made. Saving a highlight therefore also exports its clip: a stream copy snapped to keyframes, written to a highlights folder that SteamReplay owns, kept apart from the user's exports. If the export fails, the save fails, so every kept highlight has footage. Un-approving a highlight (it becomes an ignored suggestion) deletes its clip but keeps the record; approving it again, with the same or a new range, exports the clip again.
+Steam rotates background recordings out (the M14/M15 labelled sessions' videos are already gone), so a highlight that only points at a time range in a recording can lose its footage before a recap is made. Saving a highlight therefore also exports its clip: re-encoded at exactly the saved range with the Original preset (HEVC at the source size and frame rate, CRF 22), written to a highlights folder that SteamReplay owns, kept apart from the user's exports. If the export fails, the save fails, so every kept highlight has footage. Un-approving a highlight (it becomes an ignored suggestion) deletes its clip but keeps the record; approving it again, with the same or a new range, exports the clip again.
+
+**Amended 2026-12-13:** the clip used to be a stream copy snapped outward to keyframes (whole chunks of about 3 s). A suggestion trimmed before approving then kept the untrimmed footage, so the user exported it again by hand to get the cut they had chosen. Trimmed ranges have to show up in the clip, so approving re-encodes the exact range. Clips kept before this change stay as they are.
 
 ## Considered Options
 

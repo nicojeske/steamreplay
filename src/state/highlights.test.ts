@@ -1,6 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { Game, HighlightRecord } from "../bindings";
-import { fireshareRowState, needsGame } from "./highlights";
+import {
+  fireshareRowState,
+  needsGame,
+  openApproveFor,
+  suggestionOwnsSelection,
+  useHighlights,
+} from "./highlights";
+import { useToasts } from "./toasts";
+import { useView } from "./view";
 
 const record = (over: Partial<HighlightRecord>): HighlightRecord => ({
   id: "h1",
@@ -70,5 +78,84 @@ describe("needsGame", () => {
 
   it("doesn't ask when the server has no games", () => {
     expect(needsGame(null, [])).toBe(false);
+  });
+});
+
+describe("approving a suggestion", () => {
+  const suggestion = record({ startS: 10, endS: 20 });
+
+  beforeEach(() => {
+    useHighlights.setState({
+      id: "rec",
+      state: {
+        kind: "ready",
+        listing: { records: [suggestion] } as never,
+      },
+      selectedId: suggestion.id,
+      approvingId: null,
+      inFlight: [],
+    });
+    useView.setState({ durationS: 100 });
+    useToasts.setState({ toasts: [] });
+  });
+
+  it("opens the title row for a selection trimmed, extended or shifted from the suggestion", () => {
+    for (const [a, b] of [[11, 19], [5, 30], [18, 25], [2, 11]]) {
+      useHighlights.setState({ approvingId: null });
+      useView.getState().setSelection(a, b);
+      expect(openApproveFor(suggestion)).toBe(true);
+      expect(useHighlights.getState().approvingId).toBe(suggestion.id);
+    }
+  });
+
+  it("refuses a selection outside the suggestion with a hint and keeps the selection", () => {
+    useView.getState().setSelection(30, 40);
+    openApproveFor(suggestion);
+    expect(useHighlights.getState().approvingId).toBeNull();
+    expect(useToasts.getState().toasts.map((t) => t.text)).toEqual([
+      "Selection is outside this suggestion",
+    ]);
+    expect(useView.getState()).toMatchObject({ inS: 30, outS: 40 });
+  });
+
+  it("treats a selection that only touches the suggestion's edge as outside", () => {
+    useView.getState().setSelection(20, 25);
+    openApproveFor(suggestion);
+    expect(useHighlights.getState().approvingId).toBeNull();
+  });
+});
+
+describe("suggestionOwnsSelection", () => {
+  beforeEach(() => {
+    useView.setState({ durationS: 100 });
+    useView.getState().setSelection(10, 20);
+    useHighlights.setState({
+      id: "rec",
+      state: {
+        kind: "ready",
+        listing: {
+          records: [record({ id: "s" }), record({ id: "k", status: "kept" })],
+        } as never,
+      },
+      selectedId: null,
+    });
+  });
+
+  it("is true while a suggestion is selected and the selection overlaps it", () => {
+    useHighlights.setState({ selectedId: "s" });
+    useView.getState().setSelection(12, 25);
+    expect(suggestionOwnsSelection()).toBe(true);
+  });
+
+  it("is false once the selection has moved off the selected suggestion", () => {
+    useHighlights.setState({ selectedId: "s" });
+    useView.getState().setSelection(40, 50);
+    expect(suggestionOwnsSelection()).toBe(false);
+  });
+
+  it("is false with nothing selected or a kept highlight selected", () => {
+    expect(suggestionOwnsSelection()).toBe(false);
+    useHighlights.setState({ selectedId: "k" });
+    expect(suggestionOwnsSelection()).toBe(false);
   });
 });

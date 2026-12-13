@@ -12,7 +12,7 @@ use tauri_plugin_store::StoreExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::fireshare::{self, ConnectInfo, FireshareConfig, FireshareOptions, UploadMeta, UploadResult};
-use crate::media::encoders::{self, Capabilities, VideoCodec};
+use crate::media::encoders::{self, Capabilities, EncoderChoice, VideoCodec};
 use crate::media::export::{
     self, ExportMode, ExportModeKind, ExportPrefs, ExportRequest, ExportResult, RecentEntry, RecentExport, Snap,
 };
@@ -519,7 +519,7 @@ pub async fn restore_highlight(
 
 /// Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
 /// highlight with `saved` as its range and title and `people` (Fireshare tag names) as the people
-/// in it. Its clip is a Fast export (stream copy snapped to chunk boundaries) into the app's
+/// in it. Its clip re-encodes exactly that range with the Original preset into the app's
 /// highlights folder, run as job `job_id` for `cancel_job`; the record is kept only once the clip
 /// is written. A failed or cancelled export changes nothing.
 #[allow(clippy::too_many_arguments)]
@@ -528,6 +528,7 @@ pub async fn restore_highlight(
 pub async fn approve_highlight(
     app: AppHandle,
     state: State<'_, MediaState>,
+    preview: State<'_, PreviewState>,
     recording: String,
     highlight: String,
     expected: highlights::Status,
@@ -543,6 +544,7 @@ pub async fn approve_highlight(
         blocking(move || session(&app, &id)).await?
     };
     let paths = ffmpeg_paths(&app, &state).await?;
+    let encoder = encoder(&app, &preview, &state, &paths, &detail, export::ORIGINAL_OPTS.codec).await?;
     let job_dir = export_cache_dir()?.join(&job_id);
     let cancel = job.token.clone();
     let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
@@ -550,17 +552,41 @@ pub async fn approve_highlight(
     });
     blocking(move || {
         highlights::approve(&dir, &recording, &highlight, expected, &saved, &people, |req| {
-            export_highlight_clip(&paths, &detail, req, &job_dir, on_progress, &cancel)
+            export_highlight_clip(&paths, &detail, &encoder, req, &job_dir, on_progress, &cancel)
         })
     })
     .await
 }
 
-/// A highlight's clip: the Fast export (stream copy, snapped to chunk boundaries) of the
-/// requested range. Runs on a blocking thread, as [`highlights::approve`] calls its exporter there.
+/// The encoder of a precise export, and the software one to retry with.
+struct Encoder {
+    choice: EncoderChoice,
+    fallback: Option<EncoderChoice>,
+}
+
+/// The encoder for `codec` on this machine: hardware where the preview backend has it.
+async fn encoder(
+    app: &AppHandle,
+    preview: &PreviewState,
+    state: &MediaState,
+    paths: &FfmpegPaths,
+    detail: &SessionDetail,
+    codec: VideoCodec,
+) -> AppResult<Encoder> {
+    let caps = capabilities(state, paths).await;
+    let backend = preview_backend(app, preview, state, paths, &detail.summary.dir, detail.chunks.first).await;
+    let choice = encoders::choose(backend, codec, &caps)
+        .ok_or_else(|| AppError::Ffmpeg(format!("this ffmpeg has no {codec:?} encoder")))?;
+    Ok(Encoder { choice, fallback: encoders::software(codec, &caps) })
+}
+
+/// A highlight's clip: the requested range re-encoded exactly with the Original preset
+/// ([`export::highlight_plan`]). Runs on a blocking thread, as [`highlights::approve`] calls its
+/// exporter there.
 fn export_highlight_clip(
     paths: &FfmpegPaths,
     detail: &SessionDetail,
+    encoder: &Encoder,
     req: &highlights::ClipRequest,
     job_dir: &Path,
     progress: ffmpeg::ProgressFn,
@@ -568,11 +594,29 @@ fn export_highlight_clip(
 ) -> AppResult<()> {
     let snap = snap(detail, req.start_s, req.end_s)?;
     let seg = detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s);
-    let (src, plan) = (&detail.summary.dir, export::Plan::Copy);
-    tauri::async_runtime::block_on(export::export(
-        paths, src, &snap, seg, req.title, req.out, job_dir, &plan, progress, cancel,
+    let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
+    let plan =
+        export::highlight_plan(&snap, req.start_s, req.end_s, encoder.choice.clone(), encoder.fallback.clone(), src);
+    let done = tauri::async_runtime::block_on(export::export(
+        paths,
+        &detail.summary.dir,
+        &snap,
+        seg,
+        req.title,
+        req.out,
+        job_dir,
+        &plan,
+        progress,
+        cancel,
     ))?;
-    log::info!("saved a highlight clip ({} chunks) to {}", snap.chunks(), req.out.display());
+    log::info!(
+        "saved a highlight clip ({:.2}–{:.2} s) to {} with {}{}",
+        req.start_s,
+        req.end_s,
+        req.out.display(),
+        done.encoder,
+        if done.fell_back { " (software fallback)" } else { "" },
+    );
     Ok(())
 }
 
@@ -1003,12 +1047,7 @@ pub async fn export_clip(
     let (plan, actual_in_s, actual_out_s) = match req.mode {
         ExportMode::Fast => (export::Plan::Copy, snap.actual_in_s, snap.actual_out_s),
         ExportMode::Precise(opts) => {
-            let caps = capabilities(&state, &paths).await;
-            let backend =
-                preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, detail.chunks.first).await;
-            let choice = encoders::choose(backend, opts.codec, &caps)
-                .ok_or_else(|| AppError::Ffmpeg(format!("this ffmpeg has no {:?} encoder", opts.codec)))?;
-            let fallback = encoders::software(opts.codec, &caps);
+            let Encoder { choice, fallback } = encoder(&app, &preview, &state, &paths, &detail, opts.codec).await?;
             let frame_s = 1.0 / f64::from(opts.fps.unwrap_or(60).max(1));
             let range = export::precise_range(&snap, req.in_s, req.out_s, frame_s);
             let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
