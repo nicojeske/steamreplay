@@ -47,6 +47,11 @@ describe("laneMarks with jobs", () => {
     expect(laneMarks("rec1", [], jobs)).toEqual([]);
   });
 
+  it("leaves out an export-then-upload job in its upload phase: its clip is already logged", () => {
+    const marks = laneMarks("rec1", [clip({})], [job({ kind: "running", phase: "upload", fraction: 0.2 })]);
+    expect(marks.map((m) => m.kind)).toEqual(["finished"]);
+  });
+
   it("lists finished marks before pending ones", () => {
     const marks = laneMarks("rec1", [clip({})], [job({ kind: "queued" })]);
     expect(marks.map((m) => m.kind)).toEqual(["finished", "pending"]);

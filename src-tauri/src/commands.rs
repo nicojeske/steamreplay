@@ -1046,14 +1046,7 @@ pub async fn export_clip(
         finished_at: finished_at.clone(),
         fireshare_url: None,
     };
-    match app_dirs::data_dir() {
-        Ok(dir) => {
-            if let Err(e) = exports::record(&dir, &req.id, &logged) {
-                log::warn!("could not log the exported clip: {e}");
-            }
-        }
-        Err(e) => log::warn!("could not log the exported clip: {e}"),
-    }
+    update_export_log("could not log the exported clip", |dir| exports::record(dir, &req.id, &logged));
     let recent = RecentExport {
         path: out.clone(),
         game_name: detail.summary.game_name.clone(),
@@ -1297,6 +1290,13 @@ pub async fn set_fireshare_last_people(app: AppHandle, people: Vec<String>) -> A
     write_setting(&app, FIRESHARE_LAST_PEOPLE_KEY, Some(people))
 }
 
+/// Runs `update` on the app's data dir; a failure, also of finding the dir, is only logged as `what`.
+fn update_export_log(what: &str, update: impl FnOnce(&Path) -> AppResult<()>) {
+    if let Err(e) = app_dirs::data_dir().and_then(|dir| update(&dir)) {
+        log::warn!("{what}: {e}");
+    }
+}
+
 /// Uploads a file, unless the server already has it, and stores the share link on its Recent
 /// exports entry and in the export log of its recording. `recording` is the recording the file was
 /// exported from, when the caller knows it; else the Recent exports entry tells. With neither, the
@@ -1327,25 +1327,18 @@ pub async fn fireshare_upload(
         started.elapsed()
     );
     let mut list = read_setting::<Vec<RecentExport>>(&app, RECENT_EXPORTS_KEY).unwrap_or_default();
-    let mut recording = recording;
-    if let Some(entry) = list.iter_mut().find(|e| e.path == path) {
+    let entry = list.iter_mut().find(|e| e.path == path);
+    let recording = recording.or_else(|| entry.as_ref().and_then(|e| e.recording.clone()));
+    if let Some(entry) = entry {
         entry.fireshare_url = Some(result.url.clone());
-        if recording.is_none() {
-            recording = entry.recording.clone();
-        }
         if let Err(e) = write_setting(&app, RECENT_EXPORTS_KEY, Some(list)) {
             log::warn!("could not store the share link: {e}");
         }
     }
     if let Some(id) = recording {
-        match app_dirs::data_dir() {
-            Ok(dir) => {
-                if let Err(e) = exports::set_link(&dir, &id, &path, &result.url) {
-                    log::warn!("could not store the share link in the export log: {e}");
-                }
-            }
-            Err(e) => log::warn!("could not store the share link in the export log: {e}"),
-        }
+        update_export_log("could not store the share link in the export log", |dir| {
+            exports::set_link(dir, &id, &path, &result.url)
+        });
     }
     Ok(result)
 }

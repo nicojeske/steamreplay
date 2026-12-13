@@ -1,17 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { CloudUpload, ExternalLink, FolderOpen, Link, X } from "lucide-react";
 import { MIN_MARK_PX, pickMark, type LaneMark } from "../../lib/exportMarks";
-import { formatBytes, formatRelativeDate } from "../../lib/format";
-import { copyLink, fileName, requestUpload, useExports } from "../../state/exports";
-import { defaultTitle, isConfigured, useFireshare } from "../../state/fireshare";
-import { toast } from "../../state/toasts";
 import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
-import { Button } from "../ui/Button";
+import { MarkDetails } from "./MarkDetails";
 
 const HEIGHT = 22;
+/** A mark's box: this far from the lane's top and bottom, and its outline inset by half the line width. */
+const MARK_INSET_Y = 3;
+const OUTLINE_INSET = 0.75;
 
 /** The clips exported from the recording on the timeline's time axis; overlapping ones show through each other. */
 export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly LaneMark[]; sessionId: string; gameName: string }) {
@@ -55,20 +52,20 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
         if (m.kind === "pending") {
           // Pending: an outline, a faint fill and a stronger fill up to the progress.
           ctx.globalAlpha = 0.15;
-          ctx.fillRect(x0, 3, x1 - x0, HEIGHT - 6);
+          fillMark(ctx, x0, x1 - x0);
           ctx.globalAlpha = 0.45;
-          ctx.fillRect(x0, 3, (x1 - x0) * m.fraction, HEIGHT - 6);
+          fillMark(ctx, x0, (x1 - x0) * m.fraction);
           ctx.globalAlpha = 0.9;
           ctx.setLineDash([4, 3]);
-          ctx.strokeRect(x0 + 0.75, 3.75, x1 - x0 - 1.5, HEIGHT - 7.5);
+          outlineMark(ctx, x0, x1 - x0);
           ctx.setLineDash([]);
           continue;
         }
         // Each fill is translucent, so a stretch exported twice is drawn darker.
         ctx.globalAlpha = 0.35;
-        ctx.fillRect(x0, 3, x1 - x0, HEIGHT - 6);
+        fillMark(ctx, x0, x1 - x0);
         ctx.globalAlpha = 0.9;
-        ctx.strokeRect(x0 + 0.75, 3.75, x1 - x0 - 1.5, HEIGHT - 7.5);
+        outlineMark(ctx, x0, x1 - x0);
         if (m.shared) {
           // The shared indicator: a small solid dot inside the mark's start.
           ctx.beginPath();
@@ -148,65 +145,20 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
   );
 }
 
+function fillMark(ctx: CanvasRenderingContext2D, x: number, w: number) {
+  ctx.fillRect(x, MARK_INSET_Y, w, HEIGHT - 2 * MARK_INSET_Y);
+}
+
+function outlineMark(ctx: CanvasRenderingContext2D, x: number, w: number) {
+  ctx.strokeRect(
+    x + OUTLINE_INSET,
+    MARK_INSET_Y + OUTLINE_INSET,
+    w - 2 * OUTLINE_INSET,
+    HEIGHT - 2 * (MARK_INSET_Y + OUTLINE_INSET),
+  );
+}
+
 /** Identifies a mark across reloads of the list; a pending mark by its job id. */
 function markKey(m: LaneMark): string {
   return m.kind === "pending" ? `pending:${m.jobId}` : `finished:${m.clip.path}`;
-}
-
-/** The popover's content, one case per kind of mark. */
-function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; sessionId: string; gameName: string }) {
-  const configured = useFireshare((s) => isConfigured(s.config));
-  switch (mark.kind) {
-    case "pending":
-      return (
-        <div className="mark-details">
-          <div className="mark-title truncate">{mark.name ?? "Export"}</div>
-          <div className="muted">
-            {mark.mode === "fast" ? "Fast" : "Precise"} · {mark.fraction > 0 ? `${Math.round(mark.fraction * 100)}%` : "Queued"}
-          </div>
-          <div className="mark-actions">
-            <Button size="sm" icon={<X size={14} />} onClick={() => useExports.getState().cancel(mark.jobId)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
-      );
-    case "finished": {
-      const { clip } = mark;
-      const url = clip.fireshareUrl ?? null;
-      return (
-        <div className="mark-details">
-          <div className="mark-title truncate">{clip.name ?? fileName(clip.path)}</div>
-          <div className="muted">
-            {clip.mode === "fast" ? "Fast" : "Precise"} · {formatBytes(clip.sizeBytes)} · {formatRelativeDate(clip.finishedAt)}
-          </div>
-          <div className="mark-actions">
-            <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => void revealItemInDir(clip.path).catch(toast.error)}>
-              Show in folder
-            </Button>
-            {url ? (
-              <>
-                <Button size="sm" icon={<Link size={14} />} onClick={() => void copyLink(url)}>
-                  Copy link
-                </Button>
-                <Button size="sm" icon={<ExternalLink size={14} />} onClick={() => void openUrl(url).catch(toast.error)}>
-                  Open
-                </Button>
-              </>
-            ) : (
-              configured && (
-                <Button
-                  size="sm"
-                  icon={<CloudUpload size={14} />}
-                  onClick={() => requestUpload(clip.path, gameName, clip.name ?? defaultTitle(gameName, new Date(clip.finishedAt)), sessionId)}
-                >
-                  Upload to Fireshare
-                </Button>
-              )
-            )}
-          </div>
-        </div>
-      );
-    }
-  }
 }

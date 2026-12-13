@@ -49,13 +49,14 @@ export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: read
   for (const j of jobs) {
     if (!j.export || j.export.sessionId !== id) continue;
     if (j.status.kind !== "queued" && j.status.kind !== "running") continue;
+    // An export-then-upload job in its upload phase has finished cutting: its clip is logged, so it is a finished mark.
+    if (j.status.kind === "running" && j.status.phase === "upload") continue;
     pending.push({
       kind: "pending",
       jobId: j.jobId,
       startS: j.export.inS,
       endS: j.export.outS,
-      // An export-then-upload job in its upload phase has finished cutting.
-      fraction: j.status.kind === "running" ? (j.status.phase === "upload" ? 1 : j.status.fraction) : 0,
+      fraction: j.status.kind === "running" ? j.status.fraction : 0,
       name: j.export.name,
       mode: j.export.mode.kind,
     });

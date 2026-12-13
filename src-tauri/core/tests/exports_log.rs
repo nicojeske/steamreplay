@@ -37,6 +37,14 @@ fn recorded_clips_are_listed_back_in_time_order_with_all_fields() {
 }
 
 #[test]
+fn a_clip_written_by_this_version_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let c = clip("a.mp4", 42.25);
+    exports::record(dir.path(), ID, &c).unwrap();
+    assert_eq!(exports::list(dir.path(), ID).unwrap(), [c]);
+}
+
+#[test]
 fn nothing_is_dropped_however_many_clips_there_are() {
     let dir = tempfile::tempdir().unwrap();
     for i in 0..50 {
