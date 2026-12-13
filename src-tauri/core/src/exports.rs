@@ -95,3 +95,21 @@ pub fn record(data_dir: &Path, id: &str, clip: &ExportedClip) -> AppResult<()> {
         .map_err(|e| AppError::Parse(e.to_string()))?;
     write_atomic(&path, &(text + "\n"))
 }
+
+/// Sets the Fireshare link of the clip at `clip_path` in the log of recording `id`. A path the log
+/// doesn't know (or no log at all) changes nothing. A broken or newer file is an error.
+pub fn set_link(data_dir: &Path, id: &str, clip_path: &Path, url: &str) -> AppResult<()> {
+    let path = path(data_dir, id);
+    let mut clips = load(&path)?;
+    let mut found = false;
+    for clip in clips.iter_mut().filter(|c| c.path == clip_path) {
+        clip.fireshare_url = Some(url.to_owned());
+        found = true;
+    }
+    if !found {
+        return Ok(());
+    }
+    let text = serde_json::to_string_pretty(&ExportsFile { version: VERSION, clips })
+        .map_err(|e| AppError::Parse(e.to_string()))?;
+    write_atomic(&path, &(text + "\n"))
+}

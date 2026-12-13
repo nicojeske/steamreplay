@@ -35,6 +35,8 @@ export type Job = {
   export: ExportSpec | null;
   /** Upload this file (upload-only jobs). */
   path: string | null;
+  /** The recording an upload-only job's file was exported from, when known: its export log gets the link. */
+  recording?: string;
   /** Upload to Fireshare after the export. */
   upload: UploadMeta | null;
   /** The title the upload dialog suggests. */
@@ -81,13 +83,13 @@ export async function copyLink(url: string) {
  * Opens the upload dialog for a file; the upload then runs as a job of the queue. Without a
  * Fireshare setup the dialog shows the way to the settings.
  */
-export function requestUpload(path: string, gameName: string, defaultTitle: string) {
+export function requestUpload(path: string, gameName: string, defaultTitle: string, recording?: string) {
   useFireshare.getState().openUpload({
     gameName,
     defaultTitle,
     submitLabel: "Upload",
     onSubmit: (upload) =>
-      useExports.getState().enqueue({ gameName, export: null, path, upload, defaultTitle, label: "Upload" }),
+      useExports.getState().enqueue({ gameName, export: null, path, recording, upload, defaultTitle, label: "Upload" }),
   });
 }
 
@@ -110,7 +112,8 @@ export const useExports = create<ExportsState>((set, get) => {
     update(job.jobId, { kind: "running", phase: "upload", fraction: 0 });
     const progress = new Channel<Progress>();
     progress.onmessage = (p) => update(job.jobId, { kind: "running", phase: "upload", fraction: p.fraction });
-    return unwrap(commands.fireshareUpload(path, meta, job.jobId, progress));
+    const recording = job.export?.sessionId ?? job.recording ?? null;
+    return unwrap(commands.fireshareUpload(path, meta, recording, job.jobId, progress));
   };
 
   const run = async (job: Job) => {
@@ -128,7 +131,7 @@ export const useExports = create<ExportsState>((set, get) => {
         const exported = path;
         const actions: ToastAction[] = [{ label: "Show in folder", run: () => void revealItemInDir(exported).catch(toast.error) }];
         if (isConfigured(useFireshare.getState().config)) {
-          actions.push({ label: "Upload to Fireshare", run: () => requestUpload(exported, job.gameName, job.defaultTitle) });
+          actions.push({ label: "Upload to Fireshare", run: () => requestUpload(exported, job.gameName, job.defaultTitle, job.export?.sessionId) });
         }
         toast.success(`Exported ${fileName(path)}`, actions);
         return;

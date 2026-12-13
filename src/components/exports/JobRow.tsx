@@ -74,7 +74,7 @@ export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
           label="Retry upload"
           size="sm"
           icon={<RotateCcw size={15} />}
-          onClick={() => requestUpload(retryPath, job.gameName, job.upload?.title ?? job.defaultTitle)}
+          onClick={() => requestUpload(retryPath, job.gameName, job.upload?.title ?? job.defaultTitle, job.export?.sessionId)}
         />
       )}
       {s.kind === "done" && (

@@ -93,7 +93,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         <div className="timeline-body">
           <Timeline id={detail.summary.id} tiles={tiles} spikes={spikes} markers={detail.markers} gaps={status.meta.gaps} segS={segS} />
           {hasMarks && <HighlightsLane sessionId={id} />}
-          {exportMarks.length > 0 && <ExportsLane marks={exportMarks} />}
+          {exportMarks.length > 0 && <ExportsLane marks={exportMarks} sessionId={id} gameName={detail.summary.gameName} />}
           {lane &&
             (detector === "laughter" ? (
               <LaughLane sessionId={detail.summary.id} threshold={params.laughThreshold} />
