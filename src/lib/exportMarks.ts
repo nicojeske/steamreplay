@@ -1,4 +1,5 @@
-import type { ExportedClip } from "../bindings";
+import type { ExportModeKind, ExportedClip } from "../bindings";
+import type { Job } from "../state/exports";
 
 /** Marks are drawn at least this wide, so a short clip stays visible and clickable at any zoom. */
 export const MIN_MARK_PX = 4;
@@ -16,18 +17,50 @@ export type FinishedMark = {
   clip: ExportedClip;
 };
 
-/** What the Exports lane draws. Pending marks join this union with the jobs of the queue. */
-export type LaneMark = FinishedMark;
+/** An export of the recording that is queued or running, at the requested range. */
+export type PendingMark = {
+  kind: "pending";
+  jobId: string;
+  startS: number;
+  endS: number;
+  /** 0 to 1. */
+  fraction: number;
+  /** `null`: the default name. */
+  name: string | null;
+  mode: ExportModeKind;
+};
 
-/** The marks of the Exports lane: one finished mark per logged clip, overlapping ones included. */
-export function laneMarks(clips: readonly ExportedClip[]): LaneMark[] {
-  return clips.map((clip) => ({
+/** What the Exports lane draws. */
+export type LaneMark = FinishedMark | PendingMark;
+
+/**
+ * The marks of the Exports lane: one finished mark per logged clip (overlapping ones included), then one
+ * pending mark per queued or running export job of recording `id`. A done job is not pending: its logged clip takes over.
+ */
+export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: readonly Job[] = []): LaneMark[] {
+  const finished: LaneMark[] = clips.map((clip) => ({
     kind: "finished",
     startS: clip.inS,
     endS: clip.outS,
     shared: !!clip.fireshareUrl,
     clip,
   }));
+  const pending: LaneMark[] = [];
+  for (const j of jobs) {
+    if (!j.export || j.export.sessionId !== id) continue;
+    if (j.status.kind !== "queued" && j.status.kind !== "running") continue;
+    pending.push({
+      kind: "pending",
+      jobId: j.jobId,
+      startS: j.export.inS,
+      endS: j.export.outS,
+      // An export-then-upload job in its upload phase has finished cutting.
+      fraction: j.status.kind === "running" ? (j.status.phase === "upload" ? 1 : j.status.fraction) : 0,
+      name: j.export.name,
+      mode: j.export.mode.kind,
+    });
+  }
+  return [...finished, ...pending];
 }
 
 /**

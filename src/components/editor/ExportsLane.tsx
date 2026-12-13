@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Popover } from "radix-ui";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { CloudUpload, ExternalLink, FolderOpen, Link } from "lucide-react";
+import { CloudUpload, ExternalLink, FolderOpen, Link, X } from "lucide-react";
 import { MIN_MARK_PX, pickMark, type LaneMark } from "../../lib/exportMarks";
 import { formatBytes, formatRelativeDate } from "../../lib/format";
-import { copyLink, fileName, requestUpload } from "../../state/exports";
+import { copyLink, fileName, requestUpload, useExports } from "../../state/exports";
 import { defaultTitle, isConfigured, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { onThemeChange } from "../../state/ui";
@@ -52,6 +52,18 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
         const x0 = toX(m.startS);
         const x1 = Math.max(toX(m.endS), x0 + MIN_MARK_PX);
         if (x1 < 0 || x0 > width) continue;
+        if (m.kind === "pending") {
+          // Pending: an outline, a faint fill and a stronger fill up to the progress.
+          ctx.globalAlpha = 0.15;
+          ctx.fillRect(x0, 3, x1 - x0, HEIGHT - 6);
+          ctx.globalAlpha = 0.45;
+          ctx.fillRect(x0, 3, (x1 - x0) * m.fraction, HEIGHT - 6);
+          ctx.globalAlpha = 0.9;
+          ctx.setLineDash([4, 3]);
+          ctx.strokeRect(x0 + 0.75, 3.75, x1 - x0 - 1.5, HEIGHT - 7.5);
+          ctx.setLineDash([]);
+          continue;
+        }
         // Each fill is translucent, so a stretch exported twice is drawn darker.
         ctx.globalAlpha = 0.35;
         ctx.fillRect(x0, 3, x1 - x0, HEIGHT - 6);
@@ -98,7 +110,7 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
     const x = e.clientX - e.currentTarget.getBoundingClientRect().left - 1;
     const mark = pickMark(marks, viewStartS + x * pxS, pxS);
     if (!mark) return;
-    useView.getState().setSelection(mark.startS, mark.endS);
+    if (mark.kind === "finished") useView.getState().setSelection(mark.startS, mark.endS);
     const x0 = ((mark.startS - viewStartS) / span) * width;
     setOpen({ key: markKey(mark), x: x0, w: Math.max(((mark.endS - mark.startS) / span) * width, MIN_MARK_PX) });
   };
@@ -136,15 +148,29 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
   );
 }
 
-/** Identifies a mark across reloads of the list. Pending marks (#60) will use their job id. */
+/** Identifies a mark across reloads of the list; a pending mark by its job id. */
 function markKey(m: LaneMark): string {
-  return `${m.kind}:${m.clip.path}`;
+  return m.kind === "pending" ? `pending:${m.jobId}` : `finished:${m.clip.path}`;
 }
 
-/** The popover's content, one case per kind of mark, so the pending variant joins as another case. */
+/** The popover's content, one case per kind of mark. */
 function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; sessionId: string; gameName: string }) {
   const configured = useFireshare((s) => isConfigured(s.config));
   switch (mark.kind) {
+    case "pending":
+      return (
+        <div className="mark-details">
+          <div className="mark-title truncate">{mark.name ?? "Export"}</div>
+          <div className="muted">
+            {mark.mode === "fast" ? "Fast" : "Precise"} · {mark.fraction > 0 ? `${Math.round(mark.fraction * 100)}%` : "Queued"}
+          </div>
+          <div className="mark-actions">
+            <Button size="sm" icon={<X size={14} />} onClick={() => useExports.getState().cancel(mark.jobId)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      );
     case "finished": {
       const { clip } = mark;
       const url = clip.fireshareUrl ?? null;

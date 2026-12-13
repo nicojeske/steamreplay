@@ -4,6 +4,7 @@ import type { SessionDetail } from "../../bindings";
 import { formatDuration } from "../../lib/format";
 import { laneMarks } from "../../lib/exportMarks";
 import { useShortcut } from "../../lib/shortcuts";
+import { useExports } from "../../state/exports";
 import { useExportedClips } from "../../state/exportedClips";
 import { useHighlights } from "../../state/highlights";
 import { useUi } from "../../state/ui";
@@ -36,7 +37,8 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   const id = detail.summary.id;
   const hasMarks = useHighlights((s) => s.id === id && s.state.kind === "ready" && s.state.listing.records.some((r) => r.status !== "ignored"));
   const clips = useExportedClips((s) => (s.id === id ? s.clips : null));
-  const exportMarks = useMemo(() => laneMarks(clips ?? []), [clips]);
+  const jobs = useExports((s) => s.jobs);
+  const exportMarks = useMemo(() => laneMarks(id, clips ?? [], jobs), [id, clips, jobs]);
   const segS = detail.mpd?.segmentDurationS ?? 3;
   const ready = status.kind === "ready" && tiles !== null && params !== null;
 
