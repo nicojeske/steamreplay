@@ -165,7 +165,7 @@ pub fn load(data_dir: &Path, id: &str) -> AppResult<HighlightsFile> {
     }
 }
 
-fn read(path: &Path) -> AppResult<Option<Vec<u8>>> {
+pub(crate) fn read(path: &Path) -> AppResult<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(data) => Ok(Some(data)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -389,7 +389,7 @@ fn to_raw(value: &impl Serialize) -> AppResult<Box<RawValue>> {
 
 /// Writes `text` to `path` through a `.tmp` file next to it and a rename, so a crash leaves
 /// either the old file or the new one.
-fn write_atomic(path: &Path, text: &str) -> AppResult<()> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> AppResult<()> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;

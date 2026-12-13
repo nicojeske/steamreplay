@@ -164,6 +164,11 @@ export const commands = {
 	 */
 	getHighlights: (id: string) => typedError<Listing_Serialize, AppError>(__TAURI_INVOKE("get_highlights", { id })),
 	/**
+	 *  The clips exported from a recording since the export log exists, in time order. A file that
+	 *  can't be read is an error, never an empty list.
+	 */
+	getExportedClips: (id: string) => typedError<ExportedClip_Serialize[], AppError>(__TAURI_INVOKE("get_exported_clips", { id })),
+	/**
 	 *  Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
 	 *  status no longer allows it is `conflict`.
 	 */
@@ -322,7 +327,10 @@ export type ExportMode =
 	kind: "precise",
 } & PreciseOpts;
 
-/**  What the export panel remembers between runs (settings keys `exportMode`, `exportPrecise`). */
+/**
+ *  How an export cut its clip; also what the export panel remembers between runs (settings keys
+ *  `exportMode`, `exportPrecise`).
+ */
 export type ExportModeKind = "fast" | "precise";
 
 export type ExportPrefs = {
@@ -355,6 +363,41 @@ export type ExportResult = {
 	encoder: string,
 	/**  The hardware encoder failed and the software one made the file. */
 	fellBack: boolean,
+};
+
+/**  One clip exported from a recording. */
+export type ExportedClip = ExportedClip_Serialize | ExportedClip_Deserialize;
+
+/**  One clip exported from a recording. */
+export type ExportedClip_Deserialize = {
+	path: string,
+	/**  The name the user gave the clip. */
+	name?: string | null,
+	/**  The actual (snapped) range, in seconds from the recording's start. */
+	inS: number,
+	outS: number,
+	mode: ExportModeKind,
+	sizeBytes: number,
+	/**  RFC 3339 local time. */
+	finishedAt: string,
+	/**  The share link once the clip was uploaded to Fireshare. */
+	fireshareUrl?: string | null,
+};
+
+/**  One clip exported from a recording. */
+export type ExportedClip_Serialize = {
+	path: string,
+	/**  The name the user gave the clip. */
+	name?: string | null,
+	/**  The actual (snapped) range, in seconds from the recording's start. */
+	inS: number,
+	outS: number,
+	mode: ExportModeKind,
+	sizeBytes: number,
+	/**  RFC 3339 local time. */
+	finishedAt: string,
+	/**  The share link once the clip was uploaded to Fireshare. */
+	fireshareUrl?: string | null,
 };
 
 export type FfmpegPaths = {

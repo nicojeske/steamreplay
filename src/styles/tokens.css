@@ -35,6 +35,7 @@
   --kind-fail: #ff5c7a;
   --kind-story: #a78bfa;
   --kind-other: #8aa0b8;
+  --export-mark: #c4cad6;
   --playhead: #ff4d4d;
   --selection: #2dd4bf;
   --video-bg: #000000;
@@ -92,6 +93,7 @@
     --kind-fail: #e11d48;
     --kind-story: #7c3aed;
     --kind-other: #5b6b80;
+    --export-mark: #4b5567;
     --playhead: #dc2626;
     --selection: #0d9488;
     --overlay: rgb(0 0 0 / 0.5);
@@ -130,6 +132,7 @@
   --kind-fail: #e11d48;
   --kind-story: #7c3aed;
   --kind-other: #5b6b80;
+  --export-mark: #4b5567;
   --playhead: #dc2626;
   --selection: #0d9488;
   --overlay: rgb(0 0 0 / 0.5);
