@@ -1,12 +1,17 @@
+import { useMemo } from "react";
 import { AudioLines, Crosshair, Maximize2, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from "lucide-react";
 import type { SessionDetail } from "../../bindings";
 import { formatDuration } from "../../lib/format";
+import { laneMarks } from "../../lib/exportMarks";
 import { useShortcut } from "../../lib/shortcuts";
+import { useExports } from "../../state/exports";
+import { useExportedClips } from "../../state/exportedClips";
 import { useHighlights } from "../../state/highlights";
 import { useUi } from "../../state/ui";
 import { useView, zoomBy, zoomFit, zoomToRange } from "../../state/view";
 import { Button, IconButton } from "../ui/Button";
 import { ProgressBar } from "../ui/misc";
+import { ExportsLane } from "./ExportsLane";
 import { HighlightsLane } from "./HighlightsLane";
 import { LaughLane } from "./LaughLane";
 import { LoudnessLane } from "./LoudnessLane";
@@ -31,6 +36,9 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   const lane = useUi((s) => s.loudnessLane);
   const id = detail.summary.id;
   const hasMarks = useHighlights((s) => s.id === id && s.state.kind === "ready" && s.state.listing.records.some((r) => r.status !== "ignored"));
+  const clips = useExportedClips((s) => (s.id === id ? s.clips : null));
+  const jobs = useExports((s) => s.jobs);
+  const exportMarks = useMemo(() => laneMarks(id, clips ?? [], jobs), [id, clips, jobs]);
   const segS = detail.mpd?.segmentDurationS ?? 3;
   const ready = status.kind === "ready" && tiles !== null && params !== null;
 
@@ -87,6 +95,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         <div className="timeline-body">
           <Timeline id={detail.summary.id} tiles={tiles} spikes={spikes} markers={detail.markers} gaps={status.meta.gaps} segS={segS} />
           {hasMarks && <HighlightsLane sessionId={id} />}
+          {exportMarks.length > 0 && <ExportsLane marks={exportMarks} sessionId={id} gameName={detail.summary.gameName} />}
           {lane &&
             (detector === "laughter" ? (
               <LaughLane sessionId={detail.summary.id} threshold={params.laughThreshold} />

@@ -54,6 +54,11 @@
     conic-gradient(var(--accent) calc(var(--p) * 1turn), var(--surface-3) 0);
 }
 .exports-popover { width: 440px; }
+.exports-lane { position: relative; cursor: pointer; }
+.mark-popover { width: 280px; padding: var(--space-3) var(--space-4); }
+.mark-details { display: flex; flex-direction: column; gap: var(--space-2); }
+.mark-title { font-weight: 600; }
+.mark-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
 .recent-exports { padding: var(--space-2) 0 var(--space-2); border-top: 1px solid var(--border); }
 .recent-exports h4 {
   padding: var(--space-2) var(--space-4) 4px;

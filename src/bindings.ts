@@ -164,6 +164,11 @@ export const commands = {
 	 */
 	getHighlights: (id: string) => typedError<Listing_Serialize, AppError>(__TAURI_INVOKE("get_highlights", { id })),
 	/**
+	 *  The clips exported from a recording since the export log exists, in time order. A file that
+	 *  can't be read is an error, never an empty list.
+	 */
+	getExportedClips: (id: string) => typedError<ExportedClip_Serialize[], AppError>(__TAURI_INVOKE("get_exported_clips", { id })),
+	/**
 	 *  Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
 	 *  status no longer allows it is `conflict`.
 	 */
@@ -237,8 +242,13 @@ export const commands = {
 	 */
 	getFireshareLastPeople: () => typedError<string[], AppError>(__TAURI_INVOKE("get_fireshare_last_people")),
 	setFireshareLastPeople: (people: string[]) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_last_people", { people })),
-	/**  Uploads a file, unless the server already has it. `job_id` is for `cancel_job`. */
-	fireshareUpload: (path: string, meta: UploadMeta, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, jobId, progress })),
+	/**
+	 *  Uploads a file, unless the server already has it, and stores the share link on its Recent
+	 *  exports entry and in the export log of its recording. `recording` is the recording the file was
+	 *  exported from, when the caller knows it; else the Recent exports entry tells. With neither, the
+	 *  log is not updated. `job_id` is for `cancel_job`.
+	 */
+	fireshareUpload: (path: string, meta: UploadMeta, recording: string | null, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, recording, jobId, progress })),
 };
 
 /* Types */
@@ -322,7 +332,10 @@ export type ExportMode =
 	kind: "precise",
 } & PreciseOpts;
 
-/**  What the export panel remembers between runs (settings keys `exportMode`, `exportPrecise`). */
+/**
+ *  How an export cut its clip; also what the export panel remembers between runs (settings keys
+ *  `exportMode`, `exportPrecise`).
+ */
 export type ExportModeKind = "fast" | "precise";
 
 export type ExportPrefs = {
@@ -355,6 +368,41 @@ export type ExportResult = {
 	encoder: string,
 	/**  The hardware encoder failed and the software one made the file. */
 	fellBack: boolean,
+};
+
+/**  One clip exported from a recording. */
+export type ExportedClip = ExportedClip_Serialize | ExportedClip_Deserialize;
+
+/**  One clip exported from a recording. */
+export type ExportedClip_Deserialize = {
+	path: string,
+	/**  The name the user gave the clip. */
+	name?: string | null,
+	/**  The actual (snapped) range, in seconds from the recording's start. */
+	inS: number,
+	outS: number,
+	mode: ExportModeKind,
+	sizeBytes: number,
+	/**  RFC 3339 local time. */
+	finishedAt: string,
+	/**  The share link once the clip was uploaded to Fireshare. */
+	fireshareUrl?: string | null,
+};
+
+/**  One clip exported from a recording. */
+export type ExportedClip_Serialize = {
+	path: string,
+	/**  The name the user gave the clip. */
+	name?: string | null,
+	/**  The actual (snapped) range, in seconds from the recording's start. */
+	inS: number,
+	outS: number,
+	mode: ExportModeKind,
+	sizeBytes: number,
+	/**  RFC 3339 local time. */
+	finishedAt: string,
+	/**  The share link once the clip was uploaded to Fireshare. */
+	fireshareUrl?: string | null,
 };
 
 export type FfmpegPaths = {
@@ -581,6 +629,11 @@ export type RecentExport = {
 	fireshareUrl?: string | null,
 	/**  The name the user gave the clip (M16), the suggested Fireshare title. */
 	name?: string | null,
+	/**
+	 *  The recording it was exported from, to find its export log when the file is uploaded later.
+	 *  Entries from before the export log have none.
+	 */
+	recording?: string | null,
 };
 
 /**  A Steam root candidate and what was found there (for the empty state and diagnostics). */
