@@ -343,9 +343,7 @@ fn missing_footage_is_a_line_is_left_out_of_the_percentiles_and_splits_speech_ga
     let mut c = t.quiet_curves(MAIN_ID);
     c.laugh[755] = 0.29;
     // Inside the hole: louder laughs than any in the footage, as a model might give for silence.
-    for s in 900..1080 {
-        c.laugh[s] = 0.5;
-    }
+    c.laugh[900..1080].fill(0.5);
     t.place_curves(MAIN_ID, &c);
     let r = t.run(&["context", "--recording", MAIN_ID]).ok();
     assert_eq!(events(&r, "no footage"), ["[15:00] ~no footage 3:00"]);

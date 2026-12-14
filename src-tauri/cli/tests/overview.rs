@@ -112,9 +112,7 @@ fn one_row_per_minute_with_a_digit_per_bin_from_the_percentile_band() {
     t.place_transcript(MAIN_ID); // words start at 0, 2, 10, 12, 20, 22, 30 and 32 s
     let mut c = t.quiet_curves(MAIN_ID);
     c.laugh[755] = 0.29; // bin 75 (12:30–12:40), the recording's top one of 372
-    for s in 1200..1210 {
-        c.crash[s] = 0.3; // bin 120 (20:00–20:10)
-    }
+    c.crash[1200..1210].fill(0.3); // bin 120 (20:00–20:10)
     t.place_curves(MAIN_ID, &c);
     let text = overview(&t.run(&["context", "--recording", MAIN_ID]).ok());
     assert_eq!(rows(&text).len(), 62, "{text}");
