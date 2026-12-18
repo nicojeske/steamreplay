@@ -19,8 +19,8 @@ import {
 const transcript: ClipTranscript = {
   language: "de",
   speakers: [
-    { label: "speaker_0", status: "confirmed", name: "Ana", personId: 3, score: null },
-    { label: "speaker_1", status: "suggested", name: "Ben", personId: 4, score: 0.8 },
+    { label: "speaker_0", status: "confirmed", name: "Ana", personId: 3, score: null, hasVoice: true },
+    { label: "speaker_1", status: "suggested", name: "Ben", personId: 4, score: 0.8, hasVoice: true },
   ],
   words: [
     { text: "hello", start: 0, end: 0.5, speaker: "speaker_0", logprob: -0.1, unsure: false },
@@ -45,7 +45,7 @@ describe("fromTranscript / toSave", () => {
     });
   });
   it("keeps a Speaker without words by a null Person, as the server lists it", () => {
-    const d = fromTranscript({ ...transcript, speakers: [...transcript.speakers, { label: "speaker_2", status: "anonymous", name: null, personId: null, score: null }] });
+    const d = fromTranscript({ ...transcript, speakers: [...transcript.speakers, { label: "speaker_2", status: "anonymous", name: null, personId: null, score: null, hasVoice: false }] });
     expect(speakerLabels(d)).toEqual(["speaker_0", "speaker_1", "speaker_2"]);
     expect(toSave(d).persons).toEqual({ speaker_0: 3, speaker_2: null });
   });

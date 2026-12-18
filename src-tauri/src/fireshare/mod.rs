@@ -143,6 +143,25 @@ pub struct TranscriptSpeaker {
     /// How sure the suggestion is, 0–1.
     #[specta(type = Option<specta_typescript::Number>)]
     pub score: Option<f64>,
+    /// Fireshare has the Speaker's voice (an embedded Speaker row with this label), so it can
+    /// suggest a Person. A Speaker split off or added in an editor has none.
+    pub has_voice: bool,
+}
+
+/// A Person a Speaker can be named as.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Person {
+    pub id: u32,
+    pub name: String,
+}
+
+/// A clip's Speakers as Fireshare names them now, and every Person to pick from (by name).
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerList {
+    pub speakers: Vec<TranscriptSpeaker>,
+    pub persons: Vec<Person>,
 }
 
 /// A word of a Clip transcript; times in seconds of the clip.

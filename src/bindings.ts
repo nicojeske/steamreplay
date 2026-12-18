@@ -267,6 +267,13 @@ export const commands = {
 	fireshareRevertCorrection: (videoId: string) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId })),
 	/**  Marks a clip reviewed (`true`) or removes the mark; the clip's new review section. */
 	fireshareSetReviewed: (videoId: string, reviewed: boolean) => typedError<ClipReview, AppError>(__TAURI_INVOKE("fireshare_set_reviewed", { videoId, reviewed })),
+	/**  A clip's Speakers as Fireshare names them now, and every Person to pick from. */
+	fireshareSpeakers: (videoId: string) => typedError<SpeakerList, AppError>(__TAURI_INVOKE("fireshare_speakers", { videoId })),
+	/**
+	 *  Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now. Used for
+	 *  names-only edits on a clip with no Correction.
+	 */
+	fireshareSetSpeakerPerson: (videoId: string, label: string, personId: number | null) => typedError<TranscriptSpeaker, AppError>(__TAURI_INVOKE("fireshare_set_speaker_person", { videoId, label, personId })),
 	/**
 	 *  Opens an uploaded clip's local file for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
 	 *  Only the clip file of an upload SteamReplay lists can be opened.
@@ -658,6 +665,12 @@ export type MpdInfo = {
 	initTemplate: string,
 };
 
+/**  A Person a Speaker can be named as. */
+export type Person = {
+	id: number,
+	name: string,
+};
+
 export type PreciseOpts = {
 	codec: VideoCodec,
 	/**  1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height. */
@@ -815,6 +828,12 @@ export type Snap = {
 	estBytes: number,
 };
 
+/**  A clip's Speakers as Fireshare names them now, and every Person to pick from (by name). */
+export type SpeakerList = {
+	speakers: TranscriptSpeaker[],
+	persons: Person[],
+};
+
 /**
  *  How Fireshare names a Speaker of a Clip transcript: a confirmed Person, a suggested one (not
  *  part of the Correction until someone accepts it), or none.
@@ -900,6 +919,11 @@ export type TranscriptSpeaker = {
 	status: SpeakerStatus,
 	/**  How sure the suggestion is, 0–1. */
 	score: number | null,
+	/**
+	 *  Fireshare has the Speaker's voice (an embedded Speaker row with this label), so it can
+	 *  suggest a Person. A Speaker split off or added in an editor has none.
+	 */
+	hasVoice: boolean,
 };
 
 /**  A word of a Clip transcript; times in seconds of the clip. */
