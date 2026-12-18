@@ -1,4 +1,4 @@
-import type { ClipReviewState } from "../bindings";
+import type { ClipReviewState, UploadedClip } from "../bindings";
 
 /** What a chip says. */
 export type ChipKind = "transcribing" | "awaiting" | "reviewed" | "skipped" | "failed";
@@ -73,4 +73,27 @@ export function videoIdOf(url: string, server: string | null): string | null {
   if (link.length <= base.length || link.slice(0, base.length).toLowerCase() !== base) return null;
   const match = /^\/w\/([0-9a-fA-F]+)\/?$/.exec(link.slice(base.length));
   return match ? match[1] : null;
+}
+
+/** One row of the "To review" queue. */
+export type QueueEntry = UploadedClip & { videoId: string };
+
+/**
+ * The "To review" queue for the uploads of the connected server `server`: Awaiting review and
+ * Transcription failed. A clip uploaded twice appears once.
+ */
+export function queueOf(
+  uploads: readonly UploadedClip[],
+  states: ReadonlyMap<string, ClipReviewState>,
+  server: string | null,
+): { awaiting: QueueEntry[]; failed: QueueEntry[] } {
+  const seen = new Set<string>();
+  const entries: QueueEntry[] = [];
+  for (const u of uploads) {
+    const videoId = videoIdOf(u.url, server);
+    if (!videoId || seen.has(videoId)) continue;
+    seen.add(videoId);
+    entries.push({ ...u, videoId });
+  }
+  return groupQueue(entries, states);
 }

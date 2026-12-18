@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ClipReviewState, ReviewState, ScribeStatus } from "../bindings";
-import { chipOf, groupQueue, shouldPoll, videoIdOf } from "./reviewState";
+import type { ClipReviewState, ReviewState, ScribeStatus, UploadedClip } from "../bindings";
+import { chipOf, groupQueue, queueOf, shouldPoll, videoIdOf } from "./reviewState";
 
 const state = (
   scribeStatus: ScribeStatus | null,
@@ -114,5 +114,34 @@ describe("shouldPoll", () => {
   it("stops once nothing is Transcribing, failed and awaiting clips included", () => {
     expect(shouldPoll([state("failed", null), state("done", "awaiting_review"), state("done", null)])).toBe(false);
     expect(shouldPoll([])).toBe(false);
+  });
+});
+
+describe("queueOf", () => {
+  const server = "https://clips.example.com";
+  const up = (id: string, exists: boolean): UploadedClip => ({
+    kind: "export",
+    recording: "rec",
+    title: id,
+    clipPath: exists ? `/x/${id}.mp4` : null,
+    exists,
+    url: `${server}/w/${id}`,
+  });
+  const states = new Map([
+    ["aa", state("done", "awaiting_review", false, "aa")],
+    ["bb", state("failed", null, false, "bb")],
+    ["cc", state("done", "reviewed", false, "cc")],
+    ["dd", state("done", "awaiting_review", false, "dd")],
+  ]);
+
+  it("groups the uploads by queue, with video id and whether the local file is there", () => {
+    const q = queueOf([up("aa", true), up("bb", true), up("cc", true), up("dd", false), up("ee", true)], states, server);
+    expect(q.awaiting.map((e) => [e.videoId, e.exists])).toEqual([["aa", true], ["dd", false]]);
+    expect(q.failed.map((e) => e.videoId)).toEqual(["bb"]);
+  });
+
+  it("lists a clip uploaded twice once, and nothing with no server", () => {
+    expect(queueOf([up("aa", true), up("aa", true)], states, server).awaiting).toHaveLength(1);
+    expect(queueOf([up("aa", true)], states, null)).toEqual({ awaiting: [], failed: [] });
   });
 });

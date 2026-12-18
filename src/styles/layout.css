@@ -647,3 +647,11 @@
 .tag-chip .tag-num { margin-right: 6px; opacity: 0.7; }
 .highlight-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 4px; }
 .highlight-fireshare { margin-right: auto; font-size: var(--text-xs); }
+
+.review-queue { border-bottom: 1px solid var(--border); }
+.review-queue-body { padding: 0 var(--space-3) var(--space-2); max-height: 30vh; overflow-y: auto; }
+.review-queue-group ul { list-style: none; margin: 0; padding: 0; }
+.review-queue-entry { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 4px 0; font-size: var(--text-sm); min-width: 0; }
+.review-queue-open { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 2px 4px; color: var(--accent); cursor: pointer; font: inherit; white-space: nowrap; }
+.review-queue-open:hover { text-decoration: underline; }
+.review-queue-main { flex: 1; min-width: 0; color: var(--text); text-align: left; }
