@@ -1,10 +1,10 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Check, Sparkles, UserRoundPlus } from "lucide-react";
 import type { Person } from "../../bindings";
 import { acceptAll, addSpeaker, mergeSpeakers, setPerson, suggestionFor, type Doc, type Suggestion } from "../../lib/correctionModel";
 import { Button, IconButton } from "../ui/Button";
 import { Kbd } from "../ui/misc";
-import { percent, speakerColor } from "./speakers";
+import { percent, speakerColor, speakerNumberName } from "./speakers";
 
 type Props = {
   doc: Doc;
@@ -26,9 +26,9 @@ type Props = {
 const leave = (e: ChangeEvent<HTMLSelectElement>) => e.currentTarget.blur();
 
 /**
- * The compact Speaker list: a row per Speaker with its number for 1–9, a Person picker,
- * Fireshare's suggestion with Accept (or why there is none) and Merge… (asks which Person stays);
- * Accept all and Add Speaker above.
+ * The compact Speaker list: one line per Speaker with its number for 1–9, a Person picker that
+ * names it ("Speaker n" while anonymous), Fireshare's suggestion with Accept (or why there is none)
+ * and Merge… (asks which Person stays); Accept all and Add Speaker above.
  */
 export function SpeakerList({ doc, labels, persons, suggestions, isAddedInEditor, nameOf, personName, apply }: Props) {
   const pending = labels.filter((l) => suggestionFor(doc, suggestions, l)).length;
@@ -92,8 +92,15 @@ type RowProps = {
 function SpeakerRow({ doc, label, index, labels, persons, suggestion, addedInEditor, nameOf, personName, apply }: RowProps) {
   /** The Speaker this one is about to be merged into, and the Person that stays. */
   const [merge, setMerge] = useState<{ into: string; keep: number | null } | null>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
+  // The list scrolls; the question just asked must be in view.
+  useEffect(() => {
+    confirmRef.current?.scrollIntoView({ block: "nearest" });
+  }, [merge?.into]);
   const mine = doc.persons[label] ?? null;
   const count = doc.words.filter((w) => w.speaker === label).length;
+  /** "Speaker 2": how the Speaker shows while it has no Person. */
+  const numbered = speakerNumberName(label);
   // A Person picked that the list doesn't have (it failed to load) still shows by name.
   const options = mine !== null && !persons.some((p) => p.id === mine) ? [...persons, { id: mine, name: personName(mine) }] : persons;
   const keepOptions = merge ? [...new Set([doc.persons[merge.into] ?? null, mine])] : [];
@@ -109,9 +116,25 @@ function SpeakerRow({ doc, label, index, labels, persons, suggestion, addedInEdi
           <Kbd>{index + 1}</Kbd>
         </span>
         <span className="sl-swatch" style={{ background: speakerColor(label) }} />
-        <span className={`speaker-row-name truncate ${mine !== null ? "named" : ""}`} title={`${nameOf(label)} · ${count} word(s)`}>
-          {nameOf(label)}
-        </span>
+        <select
+          className={`select speaker-select speaker-person ${mine !== null ? "named" : ""}`}
+          aria-label={`Person of ${nameOf(label)}`}
+          title={`${nameOf(label)} · ${count} word(s)`}
+          value={mine ?? ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            leave(e);
+            apply((d) => setPerson(d, label, v === "" ? null : Number(v)));
+          }}
+        >
+          <option value="">{mine === null ? numbered : `${numbered} (anonymous)`}</option>
+          {options.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+              {suggestion?.personId === p.id ? ` (suggested ${percent(suggestion.score)})` : ""}
+            </option>
+          ))}
+        </select>
         <span className="speaker-row-hint">
           {mine === null &&
             (suggestion ? (
@@ -128,27 +151,14 @@ function SpeakerRow({ doc, label, index, labels, persons, suggestion, addedInEdi
                 />
               </>
             ) : (
-              <span className="faint speaker-row-none">{addedInEditor ? "no suggestion: new Speaker" : "no suggestion"}</span>
+              <span
+                className="faint speaker-row-none"
+                title={addedInEditor ? "Fireshare has no voice for a Speaker made here; name it by hand" : undefined}
+              >
+                {addedInEditor ? "no suggestion: new Speaker" : "no suggestion"}
+              </span>
             ))}
         </span>
-        <select
-          className="select speaker-select"
-          aria-label={`Person of ${nameOf(label)}`}
-          value={mine ?? ""}
-          onChange={(e) => {
-            const v = e.target.value;
-            leave(e);
-            apply((d) => setPerson(d, label, v === "" ? null : Number(v)));
-          }}
-        >
-          <option value="">{suggestion ? "Pick…" : "Anonymous"}</option>
-          {options.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-              {suggestion?.personId === p.id ? ` (suggested ${percent(suggestion.score)})` : ""}
-            </option>
-          ))}
-        </select>
         <select
           className="select speaker-select speaker-merge"
           aria-label={`Merge ${nameOf(label)} into another Speaker`}
@@ -171,7 +181,7 @@ function SpeakerRow({ doc, label, index, labels, persons, suggestion, addedInEdi
         </select>
       </div>
       {merge && labels.includes(merge.into) && (
-        <div className="speaker-merge-confirm">
+        <div className="speaker-merge-confirm" ref={confirmRef}>
           <span>
             Merge {nameOf(label)} into {nameOf(merge.into)}. Person that stays:
           </span>

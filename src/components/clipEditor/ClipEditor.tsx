@@ -194,7 +194,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
             <IconButton label="Close the editor" shortcut="clipEscape" size="sm" icon={<X size={16} />} onClick={close} />
           </div>
         </div>
-        <ReviewBar ed={ed} reviewed={reviewed} unsure={words.filter((w) => w.unsure).length} flash={flash} />
+        <ReviewBar ed={ed} reviewed={reviewed} unsure={words.filter((w) => w.unsure).length} />
         <Notices ed={ed} />
         <div className="clip-panel-body">
           {ed.loadError ? null : !doc || !ed.ctx ? (
@@ -245,6 +245,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
         <div className="timeline-toolbar">
           <span className="toolbar-text muted">Speakers lane</span>
           <span className="toolbar-text faint">{selected.size ? `${selected.size} word(s) selected` : "Drag to select words"}</span>
+          {/* What a key did, or why it did nothing; here, so the review bar never reflows. */}
+          {flash && <span className="review-flash">{flash}</span>}
           <span className="spacer" />
           <span className="toolbar-text faint hide-narrow">
             <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> unsure ·{" "}
@@ -292,7 +294,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
 }
 
 /** Review state, save state and Mark reviewed / Unmark. */
-function ReviewBar({ ed, reviewed, unsure, flash }: { ed: ClipReviewEditor; reviewed: boolean; unsure: number; flash: string | null }) {
+function ReviewBar({ ed, reviewed, unsure }: { ed: ClipReviewEditor; reviewed: boolean; unsure: number }) {
   const label = ed.review?.state ? REVIEW_LABEL[ed.review.state] : null;
   const saveLabel = SAVE_LABEL[ed.save.status];
   return (
@@ -305,7 +307,6 @@ function ReviewBar({ ed, reviewed, unsure, flash }: { ed: ClipReviewEditor; revi
       {ed.save.correctionId && <Badge tone="accent">Corrected</Badge>}
       {saveLabel && <span className="faint review-bar-text">{saveLabel}</span>}
       {ed.doc && <span className="muted review-bar-text">{unsure ? `${unsure} unsure` : "No unsure words"}</span>}
-      {flash && <span className="review-flash">{flash}</span>}
       <span className="spacer" />
       {ed.doc && (
         <Tip label={reviewed ? "Reopen this clip for review" : "Mark reviewed"} shortcut={reviewed ? undefined : "markReviewed"}>

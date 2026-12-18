@@ -19,12 +19,16 @@ export function personNames(persons: readonly Person[], speakers: readonly Trans
   return (id) => names.get(id) ?? `Person ${id}`;
 }
 
+/** "Speaker n" for label `speaker_<n-1>`. */
+export function speakerNumberName(label: string): string {
+  const n = labelNumber(label);
+  return n >= 0 ? `Speaker ${n + 1}` : label;
+}
+
 /** A named Speaker shows its Person, any other "Speaker n". */
 export function speakerName(doc: Doc, personName: (id: number) => string, label: string): string {
   const id = doc.persons[label];
-  if (id != null) return personName(id);
-  const n = labelNumber(label);
-  return n >= 0 ? `Speaker ${n + 1}` : label;
+  return id != null ? personName(id) : speakerNumberName(label);
 }
 
 export const percent = (score: number) => `${Math.round(score * 100)}%`;
