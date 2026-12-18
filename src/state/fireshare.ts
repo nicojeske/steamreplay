@@ -30,6 +30,11 @@ type FireshareState = {
 
 export const isConfigured = (c: FireshareConfig | null) => !!c?.url && c.hasToken;
 
+/** The Fireshare URL when a server is connected (URL and API token set), else `null`. */
+export const connectedServer = (c: FireshareConfig | null): string | null => (isConfigured(c) ? (c?.url ?? null) : null);
+
+export const useConnectedServer = () => useFireshare((s) => connectedServer(s.config));
+
 export const useFireshare = create<FireshareState>((set, get) => ({
   config: null,
   options: null,

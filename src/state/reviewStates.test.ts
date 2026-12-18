@@ -117,4 +117,17 @@ describe("review states store", () => {
     await first;
     expect(useReviewStates.getState().states.get("aa")?.reviewState).toBe("reviewed");
   });
+
+  it("drops a read that finishes after polling was stopped, and schedules nothing", async () => {
+    mocks.listUploadedClips.mockReturnValue(ok([upload("aa")]));
+    let release: (v: unknown) => void = () => {};
+    mocks.fireshareReviewStates.mockReturnValueOnce(new Promise((r) => (release = r)));
+    const read = refreshReviewStates();
+    await vi.advanceTimersByTimeAsync(0);
+    stopReviewPolling();
+    release({ status: "ok", data: { supported: true, clips: [answer("aa", "running")] } });
+    await read;
+    await vi.advanceTimersByTimeAsync(POLL_MS * 3);
+    expect(mocks.fireshareReviewStates).toHaveBeenCalledTimes(1);
+  });
 });

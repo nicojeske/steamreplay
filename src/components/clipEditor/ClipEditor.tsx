@@ -95,8 +95,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
 
   /** Stores the last edit, then leaves. */
   const close = useCallback(() => {
-    void ed.flushed().finally(closeClipEditor);
-  }, [ed]);
+    void ed.flushed().finally(() => closeClipEditor(entry.videoId));
+  }, [ed, entry.videoId]);
 
   const jump = (dir: 1 | -1) => {
     // Step from the selected word, not only the playhead.
