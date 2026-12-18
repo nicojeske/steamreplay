@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClipReviewState, ReviewState, ScribeStatus, UploadedClip } from "../bindings";
-import { chipOf, groupQueue, queueOf, shouldPoll, videoIdOf } from "./reviewState";
+import { chipOf, entryOfUrl, groupQueue, hasTranscript, queueOf, shouldPoll, videoIdOf } from "./reviewState";
 
 const state = (
   scribeStatus: ScribeStatus | null,
@@ -143,5 +143,43 @@ describe("queueOf", () => {
   it("lists a clip uploaded twice once, and nothing with no server", () => {
     expect(queueOf([up("aa", true), up("aa", true)], states, server).awaiting).toHaveLength(1);
     expect(queueOf([up("aa", true)], states, null)).toEqual({ awaiting: [], failed: [] });
+  });
+});
+
+describe("entryOfUrl", () => {
+  const server = "https://clips.example.com";
+  const up = (id: string, exists: boolean): UploadedClip => ({
+    kind: "highlight",
+    recording: "rec",
+    title: id,
+    clipPath: exists ? `/x/${id}.mp4` : null,
+    exists,
+    url: `${server}/w/${id}`,
+  });
+
+  it("finds the upload behind a share link, local file or not", () => {
+    const uploads = [up("aa", true), up("bb", false)];
+    expect(entryOfUrl(uploads, `${server}/w/bb/`, server)).toMatchObject({ videoId: "bb", exists: false, title: "bb" });
+    expect(entryOfUrl(uploads, `${server}/w/aa`, server)?.clipPath).toBe("/x/aa.mp4");
+  });
+
+  it("is null for a foreign link, an unknown clip or no server", () => {
+    const uploads = [up("aa", true)];
+    expect(entryOfUrl(uploads, "https://other.example/w/aa", server)).toBeNull();
+    expect(entryOfUrl(uploads, `${server}/w/cc`, server)).toBeNull();
+    expect(entryOfUrl(uploads, `${server}/w/aa`, null)).toBeNull();
+  });
+});
+
+describe("hasTranscript", () => {
+  it("is true once Scribe is done, whatever the Review state", () => {
+    for (const r of ["awaiting_review", "reviewed", "skipped"] as const) {
+      expect(hasTranscript(chipOf(state("done", r)) as NonNullable<ReturnType<typeof chipOf>>)).toBe(true);
+    }
+  });
+
+  it("is false while Transcribing and after a failure", () => {
+    expect(hasTranscript(chipOf(state("running", null)) as NonNullable<ReturnType<typeof chipOf>>)).toBe(false);
+    expect(hasTranscript(chipOf(state("failed", null)) as NonNullable<ReturnType<typeof chipOf>>)).toBe(false);
   });
 });

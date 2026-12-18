@@ -1,8 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { commands, type ClipReviewState, type UploadedClip } from "../bindings";
 import { unwrap } from "../lib/ipc";
-import { chipOf, shouldPoll, videoIdOf, type Chip } from "../lib/reviewState";
+import { chipOf, entryOfUrl, shouldPoll, videoIdOf, type Chip, type QueueEntry } from "../lib/reviewState";
 import { useExports } from "./exports";
 import { connectedServer, useConnectedServer, useFireshare } from "./fireshare";
 
@@ -75,6 +75,13 @@ export function useReviewChip(url: string | null | undefined): Chip | null {
   const server = useConnectedServer();
   const id = url ? videoIdOf(url, server) : null;
   return useReviewStates((s) => (id ? chipOfCached(s.states.get(id)) : null));
+}
+
+/** The upload behind a share link, for opening its clip editor; `null` for a link SteamReplay did not upload. */
+export function useClipEntry(url: string | null | undefined): QueueEntry | null {
+  const server = useConnectedServer();
+  const uploads = useReviewStates((s) => s.uploads);
+  return useMemo(() => (url ? entryOfUrl(uploads, url, server) : null), [uploads, url, server]);
 }
 
 // `chipOf` makes a new object on each call; zustand would re-render on every store change without this.
