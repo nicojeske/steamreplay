@@ -4,6 +4,7 @@
 pub mod client;
 pub mod connect;
 pub mod hash;
+mod review;
 #[cfg(test)]
 mod test_server;
 
@@ -82,10 +83,10 @@ pub struct ConnectInfo {
     pub verification_url: String,
 }
 
-/// Where a clip's Scribe step stands on Fireshare.
+/// Where an enrichment step of a clip (Scribe, Gemini, …) stands on Fireshare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
-pub enum ScribeStatus {
+pub enum StepStatus {
     Pending,
     Running,
     Done,
@@ -107,7 +108,7 @@ pub enum ReviewState {
 #[serde(rename_all = "camelCase")]
 pub struct ClipReviewState {
     pub video_id: String,
-    pub scribe_status: Option<ScribeStatus>,
+    pub scribe_status: Option<StepStatus>,
     pub review_state: Option<ReviewState>,
     pub has_correction: bool,
 }
@@ -212,12 +213,12 @@ pub struct Laughter {
     pub end: f64,
 }
 
-/// An enrichment step of a clip and its status (`pending`, `running`, `done`, `failed`).
+/// An enrichment step of a clip and its status.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipStep {
     pub name: String,
-    pub status: String,
+    pub status: StepStatus,
 }
 
 /// A clip's Review state and the Correction's last save. `state: None`: the clip has none.

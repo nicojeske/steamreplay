@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ClipReviewState, ReviewState, ScribeStatus, UploadedClip } from "../bindings";
+import type { ClipReviewState, ReviewState, StepStatus, UploadedClip } from "../bindings";
 import { chipOf, entryOfUrl, groupQueue, hasTranscript, queueOf, shouldPoll, videoIdOf } from "./reviewState";
 
 const state = (
-  scribeStatus: ScribeStatus | null,
+  scribeStatus: StepStatus | null,
   reviewState: ReviewState | null,
   hasCorrection = false,
   videoId = "aa",
