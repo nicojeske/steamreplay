@@ -66,10 +66,10 @@ pub fn chunk_plan(size: u64, chunk: u64) -> AppResult<Vec<(u64, u64)>> {
 pub fn status_error(status: StatusCode, body: &str) -> AppError {
     let msg = match status.as_u16() {
         401 => {
-            "Fireshare rejected the API token. It may have been deleted, or its account was disabled or lost the upload permission."
+            "Fireshare rejected the API token. It may have been deleted, or its account was disabled or lost its permissions."
                 .into()
         }
-        403..=405 => "This server has no upload-token API. Is it Fireshare 1.8 or newer?".into(),
+        403..=405 => "This server has no API token routes. Is it Fireshare 1.8 or newer?".into(),
         415 => "Fireshare says the file has no video stream.".into(),
         400 => serde_json::from_str::<ServerMessage>(body)
             .ok()
@@ -105,6 +105,8 @@ fn clip_error(status: StatusCode, body: &str) -> AppError {
     match (status.as_u16(), text) {
         (401, _) => status_error(status, body),
         (400..=499, Some(text)) => AppError::Fireshare(text),
+        // A refusal with no message of Fireshare's: the account, not the server version, is the problem.
+        (403, None) => AppError::Fireshare("This Fireshare account may not edit this clip.".into()),
         (404 | 405, None) => {
             AppError::Fireshare("This Fireshare has no transcript review. Update it to review transcripts here.".into())
         }
@@ -849,7 +851,7 @@ mod tests {
         assert!(
             message(status_error(StatusCode::UNAUTHORIZED, "Invalid API token.")).contains("rejected the API token")
         );
-        assert!(message(status_error(StatusCode::NOT_FOUND, "<html>")).contains("no upload-token API"));
+        assert!(message(status_error(StatusCode::NOT_FOUND, "<html>")).contains("no API token routes"));
         assert!(message(status_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "")).contains("no video stream"));
         assert_eq!(
             message(status_error(
@@ -1391,6 +1393,17 @@ mod tests {
         ];
         for e in errors {
             assert_eq!(message(e), "You can only edit your own uploads.");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bodyless_403_on_a_clip_route_means_missing_edit_rights() {
+        let (base, _) = mock(vec![(403, ""), (403, "<html>Forbidden</html>")]).await;
+        let client = test_client(&base);
+        for e in [client.clip_context("ab12").await.unwrap_err(), client.set_reviewed("ab12", true).await.unwrap_err()] {
+            let m = message(e);
+            assert!(m.contains("may not edit this clip"), "{m}");
+            assert!(!m.contains("upload"), "{m}");
         }
     }
 
