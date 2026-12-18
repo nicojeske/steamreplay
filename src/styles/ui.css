@@ -438,3 +438,23 @@
 .toast-text { overflow-wrap: anywhere; font-size: var(--text-sm); line-height: 1.4; }
 .toast-actions { display: flex; gap: 4px; margin-left: -8px; }
 .toast-close { flex-shrink: 0; }
+
+/* Review state of a clip's transcript on Fireshare. */
+.review-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+  background: var(--surface-3);
+  color: var(--muted);
+}
+.review-chip em { font-style: normal; opacity: 0.75; }
+.review-chip em::before { content: "· "; }
+.review-transcribing { background: var(--accent-soft); color: var(--accent); }
+.review-awaiting { background: var(--warn-soft); color: var(--warn); }
+.review-reviewed { background: var(--surface-3); color: var(--success); }
+.review-failed { background: var(--danger-soft); color: var(--danger); }

@@ -1,6 +1,6 @@
 //! Connecting to Fireshare without a hand-made token (M12): a device-code flow. The app asks
 //! for a code, the user allows it on `<server>/connect?code=…` in the browser, and the app
-//! collects an upload token of its own by polling.
+//! collects an API token of its own by polling.
 
 use std::time::{Duration, Instant};
 
@@ -71,7 +71,7 @@ fn unreachable(base: &str, e: &reqwest::Error) -> AppError {
 
 fn no_connect_api() -> AppError {
     AppError::Fireshare(
-        "This Fireshare can't connect apps yet. Update the server, or paste an upload token under Advanced.".into(),
+        "This Fireshare can't connect apps yet. Update the server, or paste an API token under Advanced.".into(),
     )
 }
 

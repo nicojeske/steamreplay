@@ -21,6 +21,7 @@ import { isConfigured, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { useUi, type HighlightsSort } from "../../state/ui";
 import { useView } from "../../state/view";
+import { ReviewChip } from "../fireshare/ReviewChip";
 import { Button } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
 import { EmptyState } from "../ui/misc";
@@ -139,6 +140,7 @@ function HighlightRow({ r, gameName }: { r: HighlightRecord; gameName: string })
           {"★".repeat(r.rank)}
         </span>
         <span className="highlight-status faint num">{status}</span>
+        <ReviewChip url={r.fireshareUrl} />
         <span className="spacer" />
         <span className="mono">
           {formatTimecode(r.startS)}–{formatTimecode(r.endS)}

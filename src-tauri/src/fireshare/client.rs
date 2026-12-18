@@ -1,4 +1,4 @@
-//! Calls to Fireshare's upload-token API (`/api/upload/token*`).
+//! Calls to Fireshare's API-token routes: uploads (`/api/upload/token*`) and review states (`/api/clips/review-states`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,7 +12,9 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
-use super::{FireshareOptions, FolderRule, Game, Tag, UploadMeta, UploadResult, hash};
+use super::{
+    ClipReviewState, FireshareOptions, FolderRule, Game, ReviewState, ScribeStatus, Tag, UploadMeta, UploadResult, hash,
+};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::media::ffmpeg::ProgressFn;
 
@@ -22,6 +24,8 @@ pub const CHUNK_BYTES: u64 = 8 * 1024 * 1024;
 const SLICE_BYTES: usize = 256 * 1024;
 const RETRY_DELAYS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(9)];
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// The most video ids the batch review-state route takes in one request.
+const REVIEW_BATCH: usize = 500;
 
 pub struct Client {
     base: String,
@@ -59,7 +63,7 @@ pub fn chunk_plan(size: u64, chunk: u64) -> AppResult<Vec<(u64, u64)>> {
 pub fn status_error(status: StatusCode, body: &str) -> AppError {
     let msg = match status.as_u16() {
         401 => {
-            "Fireshare rejected the upload token. It may have been deleted, or the account lost the upload permission."
+            "Fireshare rejected the API token. It may have been deleted, or its account was disabled or lost the upload permission."
                 .into()
         }
         403..=405 => "This server has no upload-token API. Is it Fireshare 1.8 or newer?".into(),
@@ -91,6 +95,19 @@ struct CheckReply {
 struct ExistsReply {
     exists: bool,
     url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ReviewStatesReply {
+    clips: Vec<RawReviewState>,
+}
+
+#[derive(Deserialize)]
+struct RawReviewState {
+    video_id: String,
+    scribe_status: Option<ScribeStatus>,
+    review_state: Option<ReviewState>,
+    has_correction: bool,
 }
 
 #[derive(Deserialize)]
@@ -264,6 +281,32 @@ impl Client {
         let req = self.get(&format!("/api/upload/token/exists?video_id={video_id}"));
         let reply: ExistsReply = self.json(self.send(req, cancel).await?).await?;
         Ok(reply.exists.then(|| share_url(&self.base, reply.url.as_deref().unwrap_or(&format!("/w/{video_id}")))))
+    }
+
+    /// Scribe status, Review state and Correction flag of the clips with these ids that this token may
+    /// edit; ids the server doesn't know or the account may not edit are left out. `None`: the server has
+    /// no review route (404/405), so there is nothing to show and nothing wrong.
+    pub async fn review_states(&self, video_ids: &[String]) -> AppResult<Option<Vec<ClipReviewState>>> {
+        let mut out = Vec::new();
+        for batch in video_ids.chunks(REVIEW_BATCH) {
+            let req = self
+                .http
+                .post(format!("{}/api/clips/review-states", self.base))
+                .bearer_auth(&self.token)
+                .json(&serde_json::json!({ "video_ids": batch }));
+            let resp = self.send(req, &CancellationToken::new()).await?;
+            if matches!(resp.status().as_u16(), 404 | 405) {
+                return Ok(None);
+            }
+            let reply: ReviewStatesReply = self.json(resp).await?;
+            out.extend(reply.clips.into_iter().map(|c| ClipReviewState {
+                video_id: c.video_id,
+                scribe_status: c.scribe_status,
+                review_state: c.review_state,
+                has_correction: c.has_correction,
+            }));
+        }
+        Ok(Some(out))
     }
 
     /// Uploads the file in chunks, unless the server already has it.
@@ -512,8 +555,7 @@ mod tests {
     #[test]
     fn maps_error_statuses() {
         assert!(
-            message(status_error(StatusCode::UNAUTHORIZED, "Invalid upload token."))
-                .contains("rejected the upload token")
+            message(status_error(StatusCode::UNAUTHORIZED, "Invalid API token.")).contains("rejected the API token")
         );
         assert!(message(status_error(StatusCode::NOT_FOUND, "<html>")).contains("no upload-token API"));
         assert!(message(status_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "")).contains("no video stream"));
@@ -685,14 +727,14 @@ mod tests {
 
     #[tokio::test]
     async fn stops_on_a_bad_token() {
-        let (base, seen) = mock(vec![(200, r#"{"exists":false}"#), (401, "Invalid upload token.")]).await;
+        let (base, seen) = mock(vec![(200, r#"{"exists":false}"#), (401, "Invalid API token.")]).await;
         let (_dir, path) = clip();
         let progress: ProgressFn = Arc::new(|_| {});
         let e = test_client(&base)
             .upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new())
             .await
             .unwrap_err();
-        assert!(message(e).contains("rejected the upload token"));
+        assert!(message(e).contains("rejected the API token"));
         assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
@@ -729,6 +771,100 @@ mod tests {
         drop(listener);
         let e = test_client(&base).check().await.unwrap_err();
         assert!(message(e).starts_with(&format!("Cannot reach {base}: ")));
+    }
+
+    #[tokio::test]
+    async fn reads_review_states() {
+        let (base, seen) = mock(vec![(
+            200,
+            r#"{"clips":[
+                {"video_id":"aa","scribe_status":"running","review_state":null,"has_correction":false},
+                {"video_id":"bb","scribe_status":"done","review_state":"awaiting_review","has_correction":true},
+                {"video_id":"cc","scribe_status":"failed","review_state":null,"has_correction":false},
+                {"video_id":"dd","scribe_status":null,"review_state":"skipped","has_correction":false}]}"#,
+        )])
+        .await;
+        let ids: Vec<String> = ["aa", "bb", "cc", "dd", "gone"].map(String::from).to_vec();
+        let states = test_client(&base).review_states(&ids).await.unwrap().expect("review is supported");
+        assert_eq!(
+            states,
+            vec![
+                ClipReviewState {
+                    video_id: "aa".into(),
+                    scribe_status: Some(ScribeStatus::Running),
+                    review_state: None,
+                    has_correction: false
+                },
+                ClipReviewState {
+                    video_id: "bb".into(),
+                    scribe_status: Some(ScribeStatus::Done),
+                    review_state: Some(ReviewState::AwaitingReview),
+                    has_correction: true
+                },
+                ClipReviewState {
+                    video_id: "cc".into(),
+                    scribe_status: Some(ScribeStatus::Failed),
+                    review_state: None,
+                    has_correction: false
+                },
+                ClipReviewState {
+                    video_id: "dd".into(),
+                    scribe_status: None,
+                    review_state: Some(ReviewState::Skipped),
+                    has_correction: false
+                },
+            ]
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let (line, body) = seen[0].split_once('\n').unwrap();
+        assert!(line.starts_with("POST /api/clips/review-states "), "{line}");
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body, serde_json::json!({"video_ids": ["aa", "bb", "cc", "dd", "gone"]}));
+    }
+
+    #[tokio::test]
+    async fn no_ids_means_no_call() {
+        let (base, seen) = mock(vec![]).await;
+        assert_eq!(test_client(&base).review_states(&[]).await.unwrap(), Some(vec![]));
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn asks_for_at_most_500_ids_at_a_time() {
+        let (base, seen) = mock(vec![
+            (200, r#"{"clips":[{"video_id":"i0","scribe_status":"done","review_state":"reviewed","has_correction":false}]}"#),
+            (200, r#"{"clips":[{"video_id":"i500","scribe_status":"done","review_state":"reviewed","has_correction":false}]}"#),
+        ])
+        .await;
+        let ids: Vec<String> = (0..501).map(|i| format!("i{i}")).collect();
+        let states = test_client(&base).review_states(&ids).await.unwrap().unwrap();
+        assert_eq!(states.iter().map(|s| s.video_id.as_str()).collect::<Vec<_>>(), ["i0", "i500"]);
+        let seen = seen.lock().unwrap();
+        let count = |req: &str| {
+            serde_json::from_str::<serde_json::Value>(req.split_once('\n').unwrap().1).unwrap()["video_ids"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        assert_eq!((count(&seen[0]), count(&seen[1])), (500, 1));
+    }
+
+    #[tokio::test]
+    async fn a_server_without_the_route_has_no_review_support() {
+        for status in [404, 405] {
+            let (base, seen) = mock(vec![(status, "<html>Not Found</html>")]).await;
+            let ids = vec!["aa".to_owned()];
+            assert_eq!(test_client(&base).review_states(&ids).await.unwrap(), None, "{status}");
+            assert_eq!(seen.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn review_states_name_the_api_token_on_401() {
+        let (base, _) = mock(vec![(401, r#"{"error":"Invalid API token."}"#)]).await;
+        let e = test_client(&base).review_states(&["aa".to_owned()]).await.unwrap_err();
+        assert!(message(e).contains("API token"));
     }
 
     /// Uploads a real file to a real Fireshare, twice (the second time must find it):

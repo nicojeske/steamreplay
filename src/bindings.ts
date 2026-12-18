@@ -249,6 +249,13 @@ export const commands = {
 	 *  log is not updated. `job_id` is for `cancel_job`.
 	 */
 	fireshareUpload: (path: string, meta: UploadMeta, recording: string | null, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, recording, jobId, progress })),
+	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
+	listUploadedClips: () => typedError<UploadedClip[], AppError>(__TAURI_INVOKE("list_uploaded_clips")),
+	/**
+	 *  Where the clips with these video ids stand on Fireshare. A Fireshare without review support
+	 *  answers `supported: false` and no clips, which is no error.
+	 */
+	fireshareReviewStates: (videoIds: string[]) => typedError<ReviewStates, AppError>(__TAURI_INVOKE("fireshare_review_states", { videoIds })),
 };
 
 /* Constants */
@@ -295,6 +302,17 @@ export type ChunkInventory = {
 export type ClearResult = {
 	/**  Files or job folders that could not be removed because they are in use. */
 	skipped: number,
+};
+
+/**
+ *  One clip's answer from the batch review-state route. No `scribe_status` means no scribe row; no
+ *  `review_state` means the clip was never held (or has none yet).
+ */
+export type ClipReviewState = {
+	videoId: string,
+	scribeStatus: ScribeStatus | null,
+	reviewState: ReviewState | null,
+	hasCorrection: boolean,
 };
 
 /**  A started connection: the code to show and the page to approve it on. */
@@ -639,6 +657,18 @@ export type RecentExport = {
 	recording?: string | null,
 };
 
+/**  A held clip's Review state on Fireshare. */
+export type ReviewState = "awaiting_review" | "reviewed" | "skipped";
+
+/**
+ *  The review states of a batch of clips. `supported: false`: the connected Fireshare has no
+ *  review support, so `clips` is empty and that is no error.
+ */
+export type ReviewStates = {
+	supported: boolean,
+	clips: ClipReviewState[],
+};
+
 /**  A Steam root candidate and what was found there (for the empty state and diagnostics). */
 export type RootCheck = {
 	path: string,
@@ -648,6 +678,9 @@ export type RootCheck = {
 
 /**  Flat `[min, max, rms]*` as sent to the frontend. */
 export type Samples = number[];
+
+/**  Where a clip's Scribe step stands on Fireshare. */
+export type ScribeStatus = "pending" | "running" | "done" | "failed";
 
 export type SessionDetail = {
 	summary: SessionSummary,
@@ -765,6 +798,8 @@ export type TitledRange = {
 	title: string,
 };
 
+export type UploadKind = "highlight" | "export";
+
 export type UploadMeta = {
 	title: string | null,
 	gameId: number | null,
@@ -779,6 +814,21 @@ export type UploadResult = {
 	url: string,
 	/**  The server already had this clip; nothing was uploaded. */
 	duplicate: boolean,
+};
+
+/**  One uploaded clip. */
+export type UploadedClip = {
+	kind: UploadKind,
+	/**  The recording id the clip was cut from. */
+	recording: string,
+	/**  The highlight's title, or the export's name (its file name when it has none). */
+	title: string,
+	/**  The local clip file; `None` for a highlight that was un-approved (its clip is deleted). */
+	clipPath: string | null,
+	/**  Whether `clip_path` is a file on disk now. */
+	exists: boolean,
+	/**  The share link as stored: `<server>/w/<video id>`. */
+	url: string,
 };
 
 export type VideoCodec = "h264" | "hevc" | "av1";
