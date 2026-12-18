@@ -356,15 +356,15 @@ export type ClipReview = {
  */
 export type ClipReviewState = {
 	videoId: string,
-	scribeStatus: ScribeStatus | null,
+	scribeStatus: StepStatus | null,
 	reviewState: ReviewState | null,
 	hasCorrection: boolean,
 };
 
-/**  An enrichment step of a clip and its status (`pending`, `running`, `done`, `failed`). */
+/**  An enrichment step of a clip and its status. */
 export type ClipStep = {
 	name: string,
-	status: string,
+	status: StepStatus,
 };
 
 /**  The effective Clip transcript: the Correction if there is one, else Scribe's. */
@@ -779,9 +779,6 @@ export type RootCheck = {
 /**  Flat `[min, max, rms]*` as sent to the frontend. */
 export type Samples = number[];
 
-/**  Where a clip's Scribe step stands on Fireshare. */
-export type ScribeStatus = "pending" | "running" | "done" | "failed";
-
 export type SessionDetail = {
 	summary: SessionSummary,
 	mpd: MpdInfo | null,
@@ -881,6 +878,9 @@ export type SteamAccount = {
 	recordingsRoot: string,
 	exportDir: string | null,
 };
+
+/**  Where an enrichment step of a clip (Scribe, Gemini, …) stands on Fireshare. */
+export type StepStatus = "pending" | "running" | "done" | "failed";
 
 export type StreamInfo = {
 	repId: string,

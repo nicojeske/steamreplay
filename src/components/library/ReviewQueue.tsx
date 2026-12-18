@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ExternalLink } from "lucide-react";
 import { queueOf, type QueueEntry } from "../../lib/reviewState";
-import { isConfigured, useFireshare } from "../../state/fireshare";
+import { useConnectedServer } from "../../state/fireshare";
 import { openInFireshare, openQueueEntry } from "../../state/reviewQueue";
 import { refreshReviewStates, useReviewStates } from "../../state/reviewStates";
 import { Badge } from "../ui/misc";
@@ -9,7 +9,7 @@ import { Badge } from "../ui/misc";
 /** The clips waiting for a transcript review, with a count that follows the polled states. Hidden when there is nothing to show. */
 export function ReviewQueue() {
   const [open, setOpen] = useState(false);
-  const server = useFireshare((s) => (isConfigured(s.config) ? (s.config?.url ?? null) : null));
+  const server = useConnectedServer();
   const states = useReviewStates((s) => s.states);
   const uploads = useReviewStates((s) => s.uploads);
   const { awaiting, failed } = useMemo(() => queueOf(uploads, states, server), [uploads, states, server]);

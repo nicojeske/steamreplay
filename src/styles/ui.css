@@ -452,6 +452,9 @@
   background: var(--surface-3);
   color: var(--muted);
 }
+.review-chip-button { border: 0; font: inherit; font-size: var(--text-xs); line-height: 1.6; cursor: pointer; }
+.review-chip-button:hover { filter: brightness(1.2); }
+.review-chip-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .review-chip em { font-style: normal; opacity: 0.75; }
 .review-chip em::before { content: "· "; }
 .review-transcribing { background: var(--accent-soft); color: var(--accent); }

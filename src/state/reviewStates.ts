@@ -1,10 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { commands, type ClipReviewState, type UploadedClip } from "../bindings";
 import { unwrap } from "../lib/ipc";
-import { chipOf, shouldPoll, videoIdOf, type Chip } from "../lib/reviewState";
+import { chipOf, entryOfUrl, shouldPoll, videoIdOf, type Chip, type QueueEntry } from "../lib/reviewState";
 import { useExports } from "./exports";
-import { isConfigured, useFireshare } from "./fireshare";
+import { connectedServer, useConnectedServer, useFireshare } from "./fireshare";
 
 /** How long to wait between two reads while a clip is Transcribing. A guess until real scribe times are known. */
 export const POLL_MS = 30_000;
@@ -22,10 +22,15 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 /** Counts reads; an answer that arrives after a newer read started is dropped. */
 let readSeq = 0;
 
-/** Cancels the next poll. */
-export function stopReviewPolling() {
+function cancelTimer() {
   if (timer !== null) clearTimeout(timer);
   timer = null;
+}
+
+/** Cancels the next poll and drops a read still in flight, so it cannot schedule another. */
+export function stopReviewPolling() {
+  cancelTimer();
+  readSeq++;
 }
 
 /**
@@ -34,15 +39,15 @@ export function stopReviewPolling() {
  * support, no connection or no linked upload leaves no states. A failed read keeps the earlier ones.
  */
 export async function refreshReviewStates(): Promise<void> {
-  stopReviewPolling();
+  cancelTimer();
   const seq = ++readSeq;
-  const config = useFireshare.getState().config;
+  const server = connectedServer(useFireshare.getState().config);
   let uploads: readonly UploadedClip[] = [];
   let states = new Map<string, ClipReviewState>();
   try {
-    if (isConfigured(config)) {
+    if (server) {
       uploads = await unwrap(commands.listUploadedClips());
-      const ids = [...new Set(uploads.flatMap((u) => videoIdOf(u.url, config?.url ?? null) ?? []))];
+      const ids = [...new Set(uploads.flatMap((u) => videoIdOf(u.url, server) ?? []))];
       if (ids.length > 0) {
         const reply = await unwrap(commands.fireshareReviewStates(ids));
         if (reply.supported) states = new Map(reply.clips.map((c) => [c.videoId, c]));
@@ -61,15 +66,22 @@ export async function refreshReviewStates(): Promise<void> {
 }
 
 function schedule() {
-  stopReviewPolling();
+  cancelTimer();
   timer = setTimeout(() => void refreshReviewStates(), POLL_MS);
 }
 
 /** The chip for a clip's share link; `null` for a foreign, deleted, never-held or unsupported link, or no link. */
 export function useReviewChip(url: string | null | undefined): Chip | null {
-  const server = useFireshare((s) => (isConfigured(s.config) ? s.config?.url ?? null : null));
+  const server = useConnectedServer();
   const id = url ? videoIdOf(url, server) : null;
   return useReviewStates((s) => (id ? chipOfCached(s.states.get(id)) : null));
+}
+
+/** The upload behind a share link, for opening its clip editor; `null` for a link SteamReplay did not upload. */
+export function useClipEntry(url: string | null | undefined): QueueEntry | null {
+  const server = useConnectedServer();
+  const uploads = useReviewStates((s) => s.uploads);
+  return useMemo(() => (url ? entryOfUrl(uploads, url, server) : null), [uploads, url, server]);
 }
 
 // `chipOf` makes a new object on each call; zustand would re-render on every store change without this.
@@ -85,7 +97,7 @@ function chipOfCached(s: ClipReviewState | undefined): Chip | null {
  * finishes (`recentSeq`), so a clip uploaded now shows Transcribing. Mounted once, with the app.
  */
 export function useReviewStatesLoading() {
-  const server = useFireshare((s) => (isConfigured(s.config) ? (s.config?.url ?? null) : null));
+  const server = useConnectedServer();
   const seq = useExports((s) => s.recentSeq);
   useEffect(() => {
     void refreshReviewStates();

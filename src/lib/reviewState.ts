@@ -78,6 +78,17 @@ export function videoIdOf(url: string, server: string | null): string | null {
 /** One row of the "To review" queue. */
 export type QueueEntry = UploadedClip & { videoId: string };
 
+/** The upload behind a share link of the connected server, as an editor entry; `null` for a link SteamReplay did not upload. */
+export function entryOfUrl(uploads: readonly UploadedClip[], url: string, server: string | null): QueueEntry | null {
+  const videoId = videoIdOf(url, server);
+  if (!videoId) return null;
+  const upload = uploads.find((u) => videoIdOf(u.url, server) === videoId);
+  return upload ? { ...upload, videoId } : null;
+}
+
+/** Whether the chip's clip has a Clip transcript to open in the editor (not Transcribing, not failed). */
+export const hasTranscript = (chip: Chip): boolean => chip.kind === "awaiting" || chip.kind === "reviewed" || chip.kind === "skipped";
+
 /**
  * The "To review" queue for the uploads of the connected server `server`: Awaiting review and
  * Transcription failed. A clip uploaded twice appears once.
