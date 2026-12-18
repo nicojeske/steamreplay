@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, ExternalLink, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
-import { commands, type ClipReview } from "../../bindings";
-import { buildTurns, editWord, moveBoundary, speakerLabels, type Turn } from "../../lib/correctionModel";
-import { errorMessage, unwrap } from "../../lib/ipc";
-import { reviewClipUrl } from "../../lib/replay";
+import type { ClipReview } from "../../bindings";
+import { buildTurns, editWord, moveBoundary, moveWords, speakerLabels, splitWords, type Turn } from "../../lib/correctionModel";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
 import { openInFireshare } from "../../state/reviewQueue";
@@ -20,6 +18,7 @@ import { personNames, speakerName, suggestionText } from "./speakers";
 import { SpeakersLane, type Range } from "./SpeakersLane";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
+import { useClipSource } from "./useClipSource";
 import { useClipShortcuts } from "./useClipShortcuts";
 
 /** How long a short message ("No more unsure words that way") shows. */
@@ -36,9 +35,8 @@ const REVIEW_LABEL = { awaiting_review: "Awaiting review", reviewed: "Reviewed",
  */
 export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const ed = useClipReview(entry.videoId);
-  const [src, setSrc] = useState<string | null>(null);
-  const [openError, setOpenError] = useState<string | null>(null);
-  const fileError = entry.clipPath ? openError : "The clip file is gone.";
+  const { source, onUnplayable } = useClipSource(entry.clipPath);
+  const src = source.kind === "ready" ? source.src : null;
   const [range, setRange] = useState<Range | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
@@ -46,19 +44,6 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const timelineHeight = useUi((s) => s.timelineHeight);
   const set = useUi((s) => s.set);
   const videoDuration = useClipPlayback((s) => s.duration);
-
-  // The local clip file, served by `replay://…/clip/<n>.mp4`.
-  useEffect(() => {
-    let live = true;
-    if (!entry.clipPath) return;
-    unwrap(commands.openReviewClip(entry.clipPath)).then(
-      (n) => live && setSrc(reviewClipUrl(n)),
-      (e: unknown) => live && setOpenError(errorMessage(e)),
-    );
-    return () => {
-      live = false;
-    };
-  }, [entry.clipPath]);
 
   useEffect(() => {
     if (!flash) return;
@@ -86,6 +71,14 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   }, []);
   const { apply } = ed;
   const onEdit = useCallback((id: string, text: string) => apply((d) => editWord(d, id, text)), [apply]);
+  const onMoveTurn = useCallback(
+    (tu: Turn, label: string | null) => {
+      const ids = tu.words.map((w) => w.id);
+      apply((d) => (label === null ? splitWords(d, ids) : moveWords(d, ids, label)));
+      setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
+    },
+    [apply, nameOf],
+  );
   const onBoundary = useCallback((before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at)), [apply]);
 
   const reviewed = ed.review?.state === "reviewed";
@@ -101,18 +94,19 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   return (
     <div className="editor clip-editor">
       <div className="stage">
-        {src ? (
-          <ClipStage src={src} />
-        ) : fileError ? (
+        {source.kind === "ready" ? (
+          <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
+        ) : source.kind === "failed" ? (
           <EmptyState icon={<VideoOff size={28} />} title="Cannot play the clip here">
-            <p className="muted">{fileError}</p>
+            <p className="muted">{source.message}</p>
             <Button icon={<ExternalLink size={14} />} onClick={() => openInFireshare(entry)}>
               Open in Fireshare
             </Button>
           </EmptyState>
         ) : (
-          <div className="center-fill">
+          <div className="center-fill clip-stage-opening">
             <Spinner size={22} />
+            {source.proxy && <span>This player cannot show the clip as recorded. Making a copy it can show…</span>}
           </div>
         )}
       </div>
@@ -169,14 +163,20 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 personName={personName}
                 apply={apply}
               />
-              <p className="faint transcript-hint">Click a word to edit it. Enter saves, an empty word is deleted, extra words are inserted after it. Esc cancels.</p>
+              <p className="faint transcript-hint">
+                Click a word to edit it. Enter saves, an empty word is deleted, extra words are inserted after it. Esc cancels. A turn's Speaker menu moves the
+                whole turn.
+              </p>
               <TranscriptPanel
                 words={words}
                 turns={turns}
                 nameOf={nameOf}
                 suggestionOf={suggestionOf}
                 selected={selected}
+                labels={labels}
+                editable={editable}
                 onSelectTurn={selectTurn}
+                onMoveTurn={onMoveTurn}
                 onSeek={seekClip}
                 onEdit={onEdit}
               />

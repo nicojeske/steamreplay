@@ -63,7 +63,7 @@ impl Backend {
     }
 
     /// Options before `-i`.
-    fn input_args(self) -> &'static [&'static str] {
+    pub(crate) fn input_args(self) -> &'static [&'static str] {
         match self {
             Self::Cuda => &["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"],
             Self::D3d11vaAmf | Self::D3d11vaQsv => &["-hwaccel", "d3d11va"],
@@ -75,7 +75,7 @@ impl Backend {
 
     /// Filter and encoder options. Every path ends in 8-bit 4:2:0 (Steam writes full-range
     /// `yuvj420p`, which some encoders refuse).
-    fn encode_args(self) -> &'static [&'static str] {
+    pub(crate) fn encode_args(self) -> &'static [&'static str] {
         match self {
             Self::Cuda => {
                 &["-vf", "scale_cuda=-2:720:format=yuv420p", "-c:v", "h264_nvenc", "-preset", "p2", "-cq", "23"]
@@ -135,7 +135,7 @@ pub fn args(backend: Backend, audio: Option<&Path>, v0: f64, out: &Path) -> Vec<
 }
 
 /// Unique names for temp files of concurrent jobs.
-fn temp_name(suffix: &str) -> String {
+pub(crate) fn temp_name(suffix: &str) -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     format!("{}-{}-{suffix}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
 }

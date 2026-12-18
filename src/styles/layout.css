@@ -84,6 +84,7 @@
 .main { display: flex; min-width: 0; min-height: 0; }
 .main > * { flex: 1; min-width: 0; }
 .center-fill { display: grid; place-items: center; color: var(--muted); }
+.clip-stage-opening { align-content: center; gap: 10px; padding: 24px; text-align: center; }
 
 .splitter {
   position: relative;
@@ -672,7 +673,8 @@
 .transcript-scroll { flex: 1; overflow-y: auto; padding-right: 6px; outline: none; }
 .transcript-turn { margin-bottom: 8px; padding-left: 8px; border-left: 2px solid; }
 .transcript-turn-head { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); }
-.transcript-turn-head strong { color: var(--text); font-weight: 600; }
+.transcript-turn-head .turn-speaker { max-width: 160px; height: 26px; line-height: normal; color: var(--text); font-weight: 600; }
+.transcript-turn-seek { display: inline-flex; align-items: center; gap: 6px; }
 .transcript-words { display: flex; flex-wrap: wrap; gap: 0 3px; font-size: var(--text-md); line-height: 1.65; }
 .transcript-word { padding: 0 2px; border-radius: 3px; cursor: text; }
 .transcript-word:hover { background: var(--surface-hover); }

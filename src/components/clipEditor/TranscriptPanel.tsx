@@ -6,13 +6,21 @@ import { Button } from "../ui/Button";
 import { useClipPlayback } from "./playback";
 import { speakerColor } from "./speakers";
 
+/** The turn menu's entry for a new Speaker; Speaker labels are never empty. */
+const NEW_SPEAKER = "";
+
 type Props = {
   words: readonly Word[];
   turns: readonly Turn[];
   nameOf: (label: string) => string;
   suggestionOf: (label: string) => string | null;
   selected: ReadonlySet<string>;
+  /** The Speakers in the order of the 1–9 keys. */
+  labels: readonly string[];
+  editable: boolean;
   onSelectTurn: (turn: Turn) => void;
+  /** Moves the turn's words to Speaker `label`, or to a new Speaker with `null`. */
+  onMoveTurn: (turn: Turn, label: string | null) => void;
   onSeek: (t: number) => void;
   /** Enter in a word's field: an empty text deletes the word, extra words are inserted after it. */
   onEdit: (id: string, text: string) => void;
@@ -22,7 +30,7 @@ type Props = {
  * The turns as editable words. The only part of the editor that follows playback; scrolling it by
  * hand pauses that until "Follow playback".
  */
-export function TranscriptPanel({ words, turns, nameOf, suggestionOf, selected, onSelectTurn, onSeek, onEdit }: Props) {
+export function TranscriptPanel({ words, turns, nameOf, suggestionOf, selected, labels, editable, onSelectTurn, onMoveTurn, onSeek, onEdit }: Props) {
   const currentId = useClipPlayback((s) => currentWordId(words, s.t));
   const boxRef = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
@@ -58,11 +66,31 @@ export function TranscriptPanel({ words, turns, nameOf, suggestionOf, selected, 
           const suggestion = suggestionOf(tu.speaker);
           return (
             <div key={k} className="transcript-turn" style={{ borderColor: speakerColor(tu.speaker) }}>
-              <button type="button" className="link-button transcript-turn-head" onClick={() => onSelectTurn(tu)} title="Select this turn and seek">
-                <strong>{nameOf(tu.speaker)}</strong>
-                {suggestion && <span className="suggestion-chip">{suggestion}</span>}
-                <span className="mono faint">{formatDuration(tu.start, true)}</span>
-              </button>
+              <div className="transcript-turn-head">
+                <select
+                  className="select speaker-select turn-speaker"
+                  aria-label={`Speaker of the turn at ${formatDuration(tu.start, true)}`}
+                  title="Move this turn to another Speaker"
+                  value={tu.speaker}
+                  disabled={!editable}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    e.currentTarget.blur();
+                    onMoveTurn(tu, v === NEW_SPEAKER ? null : v);
+                  }}
+                >
+                  {labels.map((l) => (
+                    <option key={l} value={l}>
+                      {nameOf(l)}
+                    </option>
+                  ))}
+                  <option value={NEW_SPEAKER}>New Speaker</option>
+                </select>
+                <button type="button" className="link-button transcript-turn-seek" onClick={() => onSelectTurn(tu)} title="Select this turn and seek">
+                  {suggestion && <span className="suggestion-chip">{suggestion}</span>}
+                  <span className="mono faint">{formatDuration(tu.start, true)}</span>
+                </button>
+              </div>
               <div className="transcript-words">
                 {tu.words.map((w) =>
                   editing === w.id ? (

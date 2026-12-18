@@ -1461,12 +1461,60 @@ pub async fn fireshare_set_reviewed(app: AppHandle, video_id: String, reviewed: 
 #[tauri::command]
 #[specta::specta]
 pub async fn open_review_clip(path: PathBuf) -> AppResult<u32> {
+    check_uploaded_clip(&path).await?;
+    Ok(review_clip::open(path))
+}
+
+/// Opens the proxy of an uploaded clip for the clip editor, when the webview cannot decode the clip
+/// itself: a 720p H.264 copy in the preview cache, made on the first call (seconds with a GPU
+/// encoder, longer in software). Same number scheme as `open_review_clip`.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_review_clip_proxy(
+    app: AppHandle,
+    media: State<'_, MediaState>,
+    preview: State<'_, PreviewState>,
+    path: PathBuf,
+) -> AppResult<u32> {
+    check_uploaded_clip(&path).await?;
+    let meta = tokio::fs::metadata(&path).await.map_err(|e| AppError::io(path.display(), e))?;
+    let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+    let out = review_clip::proxy_path(&preview.cache.root, &path, meta.len(), modified);
+    if out.is_file() {
+        PreviewCache::touch(&out);
+        return Ok(review_clip::open(out));
+    }
+    let paths = ffmpeg_paths(&app, &media).await?;
+    let caps = capabilities(&media, &paths).await;
+    // The preview's backend first; the rest in detection order, software last.
+    let preferred = read_setting::<Backend>(&app, PREVIEW_BACKEND_KEY)
+        .or(*preview.detected.lock().expect("detected lock"))
+        .or_else(|| read_setting::<Backend>(&app, PREVIEW_DETECTED_KEY));
+    let mut order: Vec<Backend> = preferred.into_iter().collect();
+    order.extend(preview::transcode::available(&caps).into_iter().filter(|b| Some(*b) != preferred));
+    if !order.contains(&Backend::Software) {
+        order.push(Backend::Software);
+    }
+    let started = std::time::Instant::now();
+    let used = review_clip::make_proxy(&paths, &order, &path, &out, &CancellationToken::new()).await?;
+    log::info!("clip proxy of {} with {used:?} in {:?}", path.display(), started.elapsed());
+    let cache = preview.cache.clone();
+    blocking(move || {
+        cache.evict();
+        Ok(())
+    })
+    .await?;
+    Ok(review_clip::open(out))
+}
+
+/// Only the clip file of an upload SteamReplay lists may be played or copied.
+async fn check_uploaded_clip(path: &Path) -> AppResult<()> {
     let dir = app_dirs::data_dir()?;
     let uploads = blocking(move || uploads::list(&dir)).await?;
-    if !uploads.iter().any(|u| u.exists && u.clip_path.as_ref() == Some(&path)) {
+    if !uploads.iter().any(|u| u.exists && u.clip_path.as_deref() == Some(path)) {
         return Err(AppError::NotFound(format!("{} is no uploaded clip on disk", path.display())));
     }
-    Ok(review_clip::open(path))
+    Ok(())
 }
 
 // --- caches (M6) ----------------------------------------------------------------------------------
