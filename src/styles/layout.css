@@ -685,10 +685,27 @@
 .transcript-follow { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); box-shadow: var(--shadow-2); }
 .suggestion-chip { padding: 0 5px; border: 1px dashed var(--muted); border-radius: 9px; color: var(--muted); font-size: 10.5px; font-style: italic; line-height: 15px; white-space: nowrap; }
 
+/* Speaker list (side panel): one line per Speaker */
+.speaker-list { flex: none; max-height: 45%; overflow-y: auto; margin-bottom: var(--space-2); padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.speaker-list-head { display: flex; align-items: center; gap: 2px; }
+.speaker-list-head .section-label { margin: 0; }
+.speaker-list-head .btn-sm { height: 24px; padding: 0 6px; font-size: var(--text-xs); }
+.speaker-row { display: flex; align-items: center; gap: 4px; min-height: 28px; font-size: var(--text-sm); }
+.speaker-row-key { display: inline-flex; flex: none; }
+.speaker-row-hint { display: inline-flex; flex: 0 0.4 auto; align-items: center; gap: 1px; min-width: 0; overflow: hidden; }
+.speaker-row-none { overflow: hidden; font-size: var(--text-xs); font-style: italic; text-overflow: ellipsis; white-space: nowrap; }
+.speaker-accept.btn-sm { flex: none; width: 22px; height: 22px; color: var(--success); }
+.speaker-select { flex: none; height: 24px; padding: 0 2px 0 6px; font-size: var(--text-xs); }
+.speaker-select.speaker-person { flex: 1 1 110px; min-width: 80px; max-width: 160px; }
+.speaker-select.speaker-person.named { color: var(--text); font-weight: 600; }
+.speaker-select.speaker-merge { width: 72px; margin-left: auto; }
+.speaker-merge-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px 22px; padding: 6px 8px; border-radius: var(--radius); background: var(--surface-2); font-size: var(--text-xs); }
+.speaker-merge-confirm .speaker-select { width: auto; max-width: 140px; }
+
 /* Speakers lane */
 .sl-body { overflow-y: auto; }
 .sl { display: flex; gap: 8px; min-height: 0; user-select: none; }
-.sl-labels { flex: none; width: 170px; display: flex; flex-direction: column; }
+.sl-labels { flex: none; width: 190px; display: flex; flex-direction: column; }
 .sl-label { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-xs); white-space: nowrap; }
 .sl-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; }
 .sl-track { position: relative; flex: 1; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); cursor: crosshair; touch-action: none; }
@@ -705,6 +722,11 @@
 .sl-laugh { position: absolute; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--surface-3) 0 4px, var(--border-strong) 4px 8px); }
 .sl-selection { position: absolute; z-index: 2; border-right: 1px solid var(--selection); border-left: 1px solid var(--selection); background: color-mix(in srgb, var(--selection) 18%, transparent); pointer-events: none; }
 .sl-playhead { position: absolute; top: 0; z-index: 4; width: 2px; margin-left: -1px; background: var(--playhead); pointer-events: none; }
+.sl-boundary { position: absolute; z-index: 3; width: 8px; margin-left: -4px; cursor: ew-resize; }
+.sl-boundary::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px; background: var(--text); opacity: 0.35; }
+.sl-boundary:hover::after,
+.sl-boundary.dragging::after { background: var(--selection); opacity: 1; }
+.sl-label .kbd { height: 16px; padding: 0 4px; font-size: 10px; }
 
 .confirm-modal { width: min(460px, calc(100vw - 32px)); }
 .confirm-modal p { margin: 0; padding: var(--space-4) var(--space-5) 0; }

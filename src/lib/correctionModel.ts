@@ -1,4 +1,4 @@
-import type { ClipTranscript, CorrectionWord } from "../bindings";
+import type { ClipTranscript, CorrectionWord, TranscriptSpeaker } from "../bindings";
 
 /**
  * Pure correction model under the clip editor, the same as Fireshare's web editor
@@ -122,8 +122,124 @@ export function speakerLabels(doc: Doc): string[] {
   return [...new Set([...doc.words.map((w) => w.speaker), ...Object.keys(doc.persons)])].sort(byLabel);
 }
 
+// Speaker ops. A Speaker is a label: every word label plus every key of `persons` (a Speaker with
+// no words, e.g. one just added, is kept by a `null` Person), as the server counts them.
+
+/** Several words relabelled at once, as one edit: `{wordId: label}`. Relabelled words are touched. */
+function relabel(doc: Doc, changes: Record<string, string>): Doc {
+  const moves = (w: Word) => changes[w.id] !== undefined && changes[w.id] !== w.speaker;
+  if (!doc.words.some(moves)) return doc;
+  return { ...doc, words: doc.words.map((w) => (moves(w) ? touch(w, { speaker: changes[w.id] }) : w)) };
+}
+
+/** Moves words `ids` to Speaker `label` (1–9). */
+export const moveWords = (doc: Doc, ids: readonly string[], label: string): Doc =>
+  relabel(doc, Object.fromEntries(ids.map((id) => [id, label])));
+
+/** The label a new Speaker gets: one past every label the doc has or the clip had. */
+export function nextLabel(doc: Doc): string {
+  return `speaker_${Math.max(-1, ...[...doc.known, ...speakerLabels(doc)].map(labelNumber)) + 1}`;
+}
+
+const withLabel = (doc: Doc, label: string): Doc => ({ ...doc, known: [...new Set([...doc.known, label])] });
+
+/** A new Speaker with no words yet, for a voice Scribe missed (words are moved to it with 1–9). */
+export function addSpeaker(doc: Doc): Doc {
+  const label = nextLabel(doc);
+  return withLabel({ ...doc, persons: { ...doc.persons, [label]: null } }, label);
+}
+
+/** Splits words `ids` off into a new Speaker (N): no Person, no suggestion. */
+export function splitWords(doc: Doc, ids: readonly string[]): Doc {
+  if (ids.length === 0) return doc;
+  const label = nextLabel(doc);
+  const next = moveWords(doc, ids, label);
+  return next === doc ? doc : withLabel(next, label);
+}
+
 /** A run of words of one Speaker. */
 export type Turn = { speaker: string; start: number; end: number; words: Word[] };
+
+type Persons = Doc["persons"];
+
+const spoken = (doc: Doc, label: string) => doc.words.some((w) => w.speaker === label);
+
+/**
+ * `persons` with `label` set to `personId`. A Speaker with words and no Person needs no entry; one
+ * without words keeps a `null` entry, or it would be gone.
+ */
+function named(doc: Doc, persons: Persons, label: string, personId: number | null): Persons {
+  const out = { ...persons };
+  if (personId === null && spoken(doc, label)) delete out[label];
+  else out[label] = personId;
+  return out;
+}
+
+function samePersons(a: Persons, b: Persons): boolean {
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => k in b && a[k] === b[k]);
+}
+
+/** Names Speaker `label` as Person `personId`, or makes it anonymous with `null`. */
+export function setPerson(doc: Doc, label: string, personId: number | null): Doc {
+  const persons = named(doc, doc.persons, label, personId);
+  return samePersons(persons, doc.persons) ? doc : { ...doc, persons };
+}
+
+/**
+ * Merges Speaker `from` into `into`: all of `from`'s words go to `into`, `from` is gone, and `into`
+ * is Person `keepPersonId` (the one the reviewer picked to stay; `null`: anonymous).
+ */
+export function mergeSpeakers(doc: Doc, from: string, into: string, keepPersonId: number | null): Doc {
+  if (from === into) return doc;
+  const moved = moveWords(
+    doc,
+    doc.words.filter((w) => w.speaker === from).map((w) => w.id),
+    into,
+  );
+  const rest = { ...moved.persons };
+  delete rest[from];
+  return { ...moved, persons: named(moved, rest, into, keepPersonId) };
+}
+
+/** Fireshare's suggested Person for a Speaker. Not part of the Correction until someone accepts it. */
+export type Suggestion = { personId: number; name: string; score: number };
+
+/** The suggestions of a Clip Context transcript, by label. */
+export function suggestionsOf(transcript: ClipTranscript | null): Record<string, Suggestion> {
+  const out: Record<string, Suggestion> = {};
+  for (const s of transcript?.speakers ?? []) {
+    if (s.status === "suggested" && s.personId !== null) out[s.label] = { personId: s.personId, name: s.name ?? `Person ${s.personId}`, score: s.score ?? 0 };
+  }
+  return out;
+}
+
+/** The suggestion to show for Speaker `label`: only while it has no Person. */
+export function suggestionFor(doc: Doc, suggestions: Record<string, Suggestion>, label: string): Suggestion | null {
+  return doc.persons[label] == null && speakerLabels(doc).includes(label) ? (suggestions[label] ?? null) : null;
+}
+
+/** Accepts every suggestion still showing, as one edit. */
+export function acceptAll(doc: Doc, suggestions: Record<string, Suggestion>): Doc {
+  let persons = doc.persons;
+  for (const label of speakerLabels(doc)) {
+    const s = suggestionFor(doc, suggestions, label);
+    if (s) persons = named(doc, persons, label, s.personId);
+  }
+  return persons === doc.persons ? doc : { ...doc, persons };
+}
+
+const mid = (w: Word) => (w.start + w.end) / 2;
+
+/**
+ * A dragged boundary between neighbouring turns `before` and `after` (from `buildTurns`) dropped at
+ * second `at`: their words centred before it go to `before`'s Speaker, the rest to `after`'s.
+ */
+export function moveBoundary(doc: Doc, before: Turn, after: Turn, at: number): Doc {
+  const changes: Record<string, string> = {};
+  for (const w of [...before.words, ...after.words]) changes[w.id] = mid(w) < at ? before.speaker : after.speaker;
+  return relabel(doc, changes);
+}
 
 /** The server's `scribe.TURN_GAP_S`: a longer pause within one Speaker starts a turn. */
 const TURN_GAP_S = 2.0;
@@ -178,4 +294,36 @@ export function unsureWord(words: readonly Word[], from: number, dir: 1 | -1): W
   const list = words.filter((w) => w.unsure);
   const hit = dir === 1 ? list.find((u) => u.start > from + 0.05) : [...list].reverse().find((u) => u.start < from - 0.05);
   return hit ?? null;
+}
+
+/** How an edit is stored: as the whole Correction, or (names only) one Speaker PUT per changed label. */
+export type SaveRoute = { via: "correction" } | { via: "speakers"; names: Record<string, number | null> };
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * How the edit from `prev` to `next` is stored. On a clip with no Correction, an edit that only
+ * changes Speakers' Persons goes through the Speaker route, so naming alone never starts a
+ * Correction. Any word or Speaker-label edit, or any edit once the clip has a Correction, is a
+ * Correction save.
+ */
+export function saveRoute(prev: Doc, next: Doc, hasCorrection: boolean): SaveRoute {
+  if (hasCorrection) return { via: "correction" };
+  const labels = speakerLabels(next);
+  if (!sameJson(speakerLabels(prev), labels) || !sameJson(toSave(prev).words, toSave(next).words)) return { via: "correction" };
+  const names: Record<string, number | null> = {};
+  for (const l of labels) {
+    const now = next.persons[l] ?? null;
+    if ((prev.persons[l] ?? null) !== now) names[l] = now;
+  }
+  return { via: "speakers", names };
+}
+
+/**
+ * The Speaker was split off or added in an editor: Fireshare has no voice for it, so "no
+ * suggestion" is a fact. `speakers` are the Clip Context's; `hasVoice` says an embedded Speaker
+ * row exists. A clip with no voice at all (embedding not done) has none to compare.
+ */
+export function isAddedInEditor(speakers: readonly Pick<TranscriptSpeaker, "label" | "hasVoice">[], label: string): boolean {
+  return speakers.some((s) => s.hasVoice) && !speakers.some((s) => s.label === label && s.hasVoice);
 }

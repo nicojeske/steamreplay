@@ -15,8 +15,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ClipContext, ClipReview, ClipReviewState, ClipStep, ClipTranscript, CorrectionMeta, CorrectionSave,
-    FireshareOptions, FolderRule, Game, Laughter, ReviewState, ScribeStatus, SpeakerStatus, Tag, TranscriptSpeaker,
-    TranscriptWord, UploadMeta, UploadResult, hash,
+    FireshareOptions, FolderRule, Game, Laughter, Person, ReviewState, ScribeStatus, SpeakerList, SpeakerStatus, Tag,
+    TranscriptSpeaker, TranscriptWord, UploadMeta, UploadResult, hash,
 };
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::media::ffmpeg::ProgressFn;
@@ -178,6 +178,29 @@ struct RawSpeaker {
     person_id: Option<u32>,
     status: SpeakerStatus,
     score: Option<f64>,
+    /// Older Fireshares don't send it.
+    #[serde(default)]
+    has_voice: bool,
+}
+
+impl From<RawSpeaker> for TranscriptSpeaker {
+    fn from(s: RawSpeaker) -> Self {
+        Self {
+            label: s.label,
+            name: s.name,
+            person_id: s.person_id,
+            status: s.status,
+            score: s.score,
+            has_voice: s.has_voice,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RawSpeakerList {
+    speakers: Vec<RawSpeaker>,
+    #[serde(default)]
+    persons: Vec<Person>,
 }
 
 #[derive(Deserialize)]
@@ -247,17 +270,7 @@ impl From<RawContext> for ClipContext {
         let t = raw.transcript;
         let transcript = t.words.map(|words| ClipTranscript {
             language: t.language,
-            speakers: t
-                .speakers
-                .into_iter()
-                .map(|s| TranscriptSpeaker {
-                    label: s.label,
-                    name: s.name,
-                    person_id: s.person_id,
-                    status: s.status,
-                    score: s.score,
-                })
-                .collect(),
+            speakers: t.speakers.into_iter().map(TranscriptSpeaker::from).collect(),
             words: words
                 .into_iter()
                 .map(|w| TranscriptWord {
@@ -559,6 +572,33 @@ impl Client {
         let method = if reviewed { reqwest::Method::PUT } else { reqwest::Method::DELETE };
         let req = self.clip_request(method, video_id, "/reviewed")?;
         Ok(self.clip_json::<RawReview>(req).await?.into())
+    }
+
+    /// The clip's Speakers as Fireshare names them now, and every Person to pick from.
+    pub async fn speakers(&self, video_id: &str) -> AppResult<SpeakerList> {
+        let raw =
+            self.clip_json::<RawSpeakerList>(self.clip_request(reqwest::Method::GET, video_id, "/speakers")?).await?;
+        Ok(SpeakerList {
+            speakers: raw.speakers.into_iter().map(TranscriptSpeaker::from).collect(),
+            persons: raw.persons,
+        })
+    }
+
+    /// Names Speaker `label` as Person `person_id` (`None`: anonymous); the Speaker as named now.
+    /// On a clip with a Correction, Fireshare stores the name in the Correction.
+    pub async fn set_speaker_person(
+        &self,
+        video_id: &str,
+        label: &str,
+        person_id: Option<u32>,
+    ) -> AppResult<TranscriptSpeaker> {
+        if label.is_empty() || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(AppError::Fireshare(format!("`{label}` is no Speaker label")));
+        }
+        let req = self
+            .clip_request(reqwest::Method::PUT, video_id, &format!("/speakers/{label}"))?
+            .json(&serde_json::json!({ "person_id": person_id }));
+        Ok(self.clip_json::<RawSpeaker>(req).await?.into())
     }
 
     /// Uploads the file in chunks, unless the server already has it.
@@ -1124,8 +1164,8 @@ mod tests {
         "transcript": {
             "language": "de",
             "speakers": [
-                {"label": "speaker_0", "name": "Ana", "person_id": 3, "status": "confirmed", "score": null},
-                {"label": "speaker_1", "name": "Ben", "person_id": 4, "status": "suggested", "score": 0.79},
+                {"label": "speaker_0", "name": "Ana", "person_id": 3, "status": "confirmed", "score": null, "has_voice": true},
+                {"label": "speaker_1", "name": "Ben", "person_id": 4, "status": "suggested", "score": 0.79, "has_voice": true},
                 {"label": "speaker_2", "name": null, "person_id": null, "status": "anonymous", "score": null}
             ],
             "turns": [{"speaker": "speaker_0", "start": 0.0, "end": 1.0}],
@@ -1177,21 +1217,25 @@ mod tests {
                     name: Some("Ana".into()),
                     person_id: Some(3),
                     status: SpeakerStatus::Confirmed,
-                    score: None
+                    score: None,
+                    has_voice: true
                 },
                 TranscriptSpeaker {
                     label: "speaker_1".into(),
                     name: Some("Ben".into()),
                     person_id: Some(4),
                     status: SpeakerStatus::Suggested,
-                    score: Some(0.79)
+                    score: Some(0.79),
+                    has_voice: true
                 },
+                // An older Fireshare sends no `has_voice`: no voice.
                 TranscriptSpeaker {
                     label: "speaker_2".into(),
                     name: None,
                     person_id: None,
                     status: SpeakerStatus::Anonymous,
-                    score: None
+                    score: None,
+                    has_voice: false
                 },
             ]
         );
@@ -1403,6 +1447,94 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reads_the_speakers_and_persons() {
+        let (base, seen) = mock(vec![(
+            200,
+            r#"{"speakers": [
+                    {"label": "speaker_0", "name": "Ana", "person_id": 3, "status": "confirmed", "score": null, "has_voice": true},
+                    {"label": "speaker_2", "name": null, "person_id": null, "status": "anonymous", "score": null, "has_voice": false}
+                ],
+                "persons": [{"id": 3, "name": "Ana"}, {"id": 4, "name": "Ben"}]}"#,
+        )])
+        .await;
+        let list = test_client(&base).speakers("ab12").await.unwrap();
+        assert!(request(&seen, 0).0.starts_with("GET /api/clips/ab12/speakers "));
+        assert_eq!(list.persons, vec![Person { id: 3, name: "Ana".into() }, Person { id: 4, name: "Ben".into() }]);
+        assert_eq!(
+            list.speakers,
+            vec![
+                TranscriptSpeaker {
+                    label: "speaker_0".into(),
+                    name: Some("Ana".into()),
+                    person_id: Some(3),
+                    status: SpeakerStatus::Confirmed,
+                    score: None,
+                    has_voice: true
+                },
+                TranscriptSpeaker {
+                    label: "speaker_2".into(),
+                    name: None,
+                    person_id: None,
+                    status: SpeakerStatus::Anonymous,
+                    score: None,
+                    has_voice: false
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn names_a_speaker_or_makes_it_anonymous() {
+        let (base, seen) = mock(vec![
+            (
+                200,
+                r#"{"label": "speaker_1", "name": "Ben", "person_id": 4, "status": "confirmed", "score": null, "has_voice": true}"#,
+            ),
+            (
+                200,
+                r#"{"label": "speaker_1", "name": "Ben", "person_id": 4, "status": "suggested", "score": 0.8, "has_voice": true}"#,
+            ),
+        ])
+        .await;
+        let client = test_client(&base);
+        let view = client.set_speaker_person("ab12", "speaker_1", Some(4)).await.unwrap();
+        assert_eq!(
+            (view.status, view.person_id, view.name.as_deref()),
+            (SpeakerStatus::Confirmed, Some(4), Some("Ben"))
+        );
+        let (line, body) = request(&seen, 0);
+        assert!(line.starts_with("PUT /api/clips/ab12/speakers/speaker_1 "), "{line}");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({ "person_id": 4 }));
+
+        let view = client.set_speaker_person("ab12", "speaker_1", None).await.unwrap();
+        assert_eq!(view.status, SpeakerStatus::Suggested);
+        let body = request(&seen, 1).1;
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({ "person_id": null }));
+    }
+
+    #[tokio::test]
+    async fn passes_on_fireshares_refusal_to_name_a_speaker() {
+        let (base, _) = mock(vec![
+            (404, r#"{"error": "Person not found."}"#),
+            (403, r#"{"error": "You can only edit your own uploads."}"#),
+        ])
+        .await;
+        let client = test_client(&base);
+        assert_eq!(
+            message(client.set_speaker_person("ab12", "speaker_0", Some(99)).await.unwrap_err()),
+            "Person not found."
+        );
+        assert_eq!(message(client.speakers("ab12").await.unwrap_err()), "You can only edit your own uploads.");
+    }
+
+    #[tokio::test]
+    async fn refuses_a_label_that_is_no_speaker_label() {
+        let (base, seen) = mock(vec![]).await;
+        assert!(test_client(&base).set_speaker_person("ab12", "../reviewed", None).await.is_err());
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn refuses_a_clip_id_that_is_no_video_id() {
         let (base, seen) = mock(vec![]).await;
         assert!(test_client(&base).clip_context("../upload/token").await.is_err());
@@ -1480,6 +1612,70 @@ mod tests {
 
     /// Uploads a real file to a real Fireshare, twice (the second time must find it):
     /// `FIRESHARE_URL=… FIRESHARE_TOKEN=fsk_… FIRESHARE_CLIP=<mp4> cargo test live_upload -- --ignored --nocapture`.
+    /// Names and fixes Speakers on a real Fireshare as the clip editor does, before and after a
+    /// Correction: `FIRESHARE_URL=… FIRESHARE_TOKEN=fsk_… FIRESHARE_VIDEO=<video id of an uncorrected
+    /// clip whose Speakers are speaker_0 and speaker_1, with a word of speaker_0 after its first>
+    /// cargo test live_speakers -- --ignored --nocapture`. Fireshare needs a Person. Leaves the clip
+    /// uncorrected with its Speakers unnamed.
+    #[tokio::test]
+    #[ignore]
+    async fn live_speakers() {
+        let (Ok(url), Ok(token), Ok(video)) =
+            (std::env::var("FIRESHARE_URL"), std::env::var("FIRESHARE_TOKEN"), std::env::var("FIRESHARE_VIDEO"))
+        else {
+            eprintln!("FIRESHARE_URL, FIRESHARE_TOKEN or FIRESHARE_VIDEO not set, skipping");
+            return;
+        };
+        let client = Client::new(&url, &token).unwrap();
+        let speaker = |t: &ClipTranscript, label: &str| t.speakers.iter().find(|s| s.label == label).cloned().unwrap();
+        let person = client.speakers(&video).await.unwrap().persons.first().cloned().expect("a Person on Fireshare");
+
+        // Names only: through the Speaker route, no Correction.
+        let view = client.set_speaker_person(&video, "speaker_1", Some(person.id)).await.unwrap();
+        assert_eq!((view.status, view.person_id), (SpeakerStatus::Confirmed, Some(person.id)));
+        let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
+        assert_eq!(t.correction, None, "naming alone starts no Correction");
+        assert_eq!(speaker(&t, "speaker_1").name.as_deref(), Some(person.name.as_str()));
+
+        // A word split off into a new Speaker (N) and named, as one Correction save.
+        let mut words: Vec<CorrectionWord> = t
+            .words
+            .iter()
+            .map(|w| CorrectionWord {
+                text: w.text.clone(),
+                start: w.start,
+                end: w.end,
+                speaker: w.speaker.clone(),
+                logprob: w.logprob,
+            })
+            .collect();
+        words[1].speaker = "speaker_2".into();
+        words[1].logprob = None;
+        let persons = [("speaker_1".to_owned(), Some(person.id)), ("speaker_2".to_owned(), Some(person.id))].into();
+        let started = client.save_correction(&video, &CorrectionSave { extends: None, words, persons }).await.unwrap();
+        let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
+        assert_eq!(t.words[1].speaker, "speaker_2");
+        let split = speaker(&t, "speaker_2");
+        assert_eq!(
+            (split.status, split.person_id, split.has_voice),
+            (SpeakerStatus::Confirmed, Some(person.id), false)
+        );
+        assert!(speaker(&t, "speaker_0").has_voice, "Scribe's Speakers have a voice once embedded");
+
+        // Naming on a corrected clip goes into the Correction.
+        let view = client.set_speaker_person(&video, "speaker_2", None).await.unwrap();
+        assert_eq!(view.status, SpeakerStatus::Anonymous);
+        let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
+        assert_eq!(speaker(&t, "speaker_2").person_id, None);
+        assert_eq!(t.correction.map(|c| c.id), Some(started.id));
+
+        client.revert_correction(&video).await.unwrap();
+        client.set_speaker_person(&video, "speaker_1", None).await.unwrap();
+        let e = client.set_speaker_person(&video, "speaker_1", Some(u32::MAX)).await.unwrap_err();
+        assert_eq!(message(e), "Person not found.");
+        println!("live speakers of {video}: ok");
+    }
+
     #[tokio::test]
     #[ignore]
     async fn live_upload() {

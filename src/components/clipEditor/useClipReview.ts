@@ -1,7 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { commands, type ClipContext, type ClipReview } from "../../bindings";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { commands, type ClipContext, type ClipReview, type Person } from "../../bindings";
 import { createAutosaver, type Autosaver, type SaveState } from "../../lib/correctionAutosave";
-import { canUndo, fromTranscript, record, startSession, toSave, undo, type Doc, type Session } from "../../lib/correctionModel";
+import {
+  canUndo,
+  fromTranscript,
+  isAddedInEditor,
+  record,
+  saveRoute,
+  startSession,
+  suggestionsOf,
+  toSave,
+  undo,
+  type Doc,
+  type Session,
+} from "../../lib/correctionModel";
 import { errorMessage, IpcError, unwrap } from "../../lib/ipc";
 import { refreshReviewStates } from "../../state/reviewStates";
 
@@ -15,21 +27,34 @@ export const RESET_NOTICE =
 const messageOf = (e: unknown) => (e instanceof IpcError ? e.message : errorMessage(e));
 
 /**
- * Editor state for one clip on Fireshare: loads its Clip Context, keeps the session (doc + undo)
- * and autosaves every edit as the whole Correction. A reset refusal reloads the clip and sets
- * `notice`. Mount it keyed by the clip.
+ * Editor state for one clip on Fireshare: loads its Clip Context and the Persons, keeps the session
+ * (doc + undo) and stores every edit. On a clip with no Correction, naming Speakers goes through
+ * the Speaker route; the first word or Speaker-label edit starts a Correction, and from then on
+ * every edit autosaves as the whole Correction. A reset refusal reloads the clip and sets `notice`.
+ * Mount it keyed by the clip.
  */
 export function useClipReview(videoId: string) {
   const [ctx, setCtx] = useState<ClipContext | null>(null);
+  const [persons, setPersons] = useState<Person[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
-  const [save, setSave] = useState<SaveState>({ status: "idle", error: null, correctionId: null });
+  const [save, setSave] = useState<SaveState>({
+    status: "idle",
+    error: null,
+    correctionId: null,
+  });
   const [notice, setNotice] = useState<string | null>(null);
   const [review, setReview] = useState<ClipReview | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const sessionRef = useRef<Session | null>(null);
   const saverRef = useRef<Autosaver | null>(null);
+  /** A Correction save was asked for since the last load. */
+  const started = useRef(false);
+  /** Names-only edits: one Speaker PUT per label, in order. */
+  const names = useRef({ queue: Promise.resolve(), pending: 0 });
+  /** Speaker labels whose name could not be stored. */
+  const failedNames = useRef(new Set<string>());
   const alive = useRef(true);
   /** Counts loads; an answer to an older one is dropped. */
   const loadSeq = useRef(0);
@@ -43,9 +68,16 @@ export function useClipReview(videoId: string) {
   const load = useCallback(() => {
     saverRef.current?.dispose();
     const seq = ++loadSeq.current;
+    // The Person picker; without it the Speakers can still be accepted and merged.
+    unwrap(commands.fireshareSpeakers(videoId)).then(
+      (list) => alive.current && seq === loadSeq.current && setPersons(list.persons),
+      () => {},
+    );
     unwrap(commands.fireshareClipContext(videoId)).then(
       (c) => {
         if (!alive.current || seq !== loadSeq.current) return;
+        started.current = false;
+        failedNames.current.clear();
         const s = startSession(fromTranscript(c.transcript));
         const correctionId = c.transcript?.correction?.id ?? null;
         sessionRef.current = s;
@@ -81,51 +113,105 @@ export function useClipReview(videoId: string) {
   useEffect(() => {
     alive.current = true;
     load();
+    const n = names.current;
     return () => {
       alive.current = false;
       // Store a waiting edit, then let the chips and the queue catch up.
       const saver = saverRef.current;
-      if (saver) {
-        saver.flush();
-        void saver.settled().then(() => refreshReviewStates());
-      }
+      saver?.flush();
+      void Promise.all([saver?.settled(), n.queue]).then(() => refreshReviewStates());
     };
   }, [load]);
 
-  const commit = (next: Session) => {
-    sessionRef.current = next;
-    setSession(next);
-    saverRef.current?.edit(toSave(next.doc));
-  };
+  /** Names-only edits, one PUT per Speaker, in order. Fireshare reopens a reviewed clip for each. */
+  const sendNames = useCallback(
+    (changed: Record<string, number | null>) => {
+      const n = names.current;
+      for (const [label, personId] of Object.entries(changed)) {
+        n.pending += 1;
+        setSave((st) => ({ ...st, status: "saving", error: null }));
+        n.queue = n.queue
+          .then(() => unwrap(commands.fireshareSetSpeakerPerson(videoId, label, personId)))
+          .then(
+            () => {
+              n.pending -= 1;
+              failedNames.current.delete(label);
+              if (!alive.current) return;
+              reopen();
+              if (n.pending === 0) setSave((st) => (st.status === "error" ? st : { ...st, status: "saved" }));
+            },
+            (e: unknown) => {
+              n.pending -= 1;
+              failedNames.current.add(label);
+              if (alive.current)
+                setSave((st) => ({
+                  ...st,
+                  status: "error",
+                  error: messageOf(e) || "Could not name the Speaker.",
+                }));
+            },
+          );
+      }
+    },
+    [videoId],
+  );
+
+  /** Stores the edit from `prev` to `next`: names-only through the Speaker route, else as the Correction. */
+  const commit = useCallback(
+    (next: Session, prev: Doc) => {
+      sessionRef.current = next;
+      setSession(next);
+      const saver = saverRef.current;
+      if (!saver) return;
+      const route = saveRoute(prev, next.doc, started.current || saver.state().correctionId !== null);
+      if (route.via === "speakers") return sendNames(route.names);
+      started.current = true;
+      saver.edit(toSave(next.doc));
+    },
+    [sendNames],
+  );
 
   /** Runs `op` on the latest doc; recorded for undo and autosaved. */
-  const apply = useCallback((op: (doc: Doc) => Doc) => {
-    const s = sessionRef.current;
-    if (!s) return;
-    const next = record(s, op(s.doc));
-    if (next !== s) commit(next);
-  }, []);
+  const apply = useCallback(
+    (op: (doc: Doc) => Doc) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      const next = record(s, op(s.doc));
+      if (next !== s) commit(next, s.doc);
+    },
+    [commit],
+  );
 
   const undoLast = useCallback(() => {
     const s = sessionRef.current;
-    if (s && canUndo(s)) commit(undo(s));
-  }, []);
+    if (s && canUndo(s)) commit(undo(s), s.doc);
+  }, [commit]);
 
-  /** Sends a waiting edit now; resolves once it is stored (or refused). */
+  /** Sends a waiting edit now; resolves with the autosave's state once everything is stored (or refused). */
   const flushed = useCallback(async () => {
     const saver = saverRef.current;
-    if (!saver) return;
-    saver.flush();
-    await saver.settled();
+    saver?.flush();
+    const [st] = await Promise.all([saver?.settled(), names.current.queue]);
+    return st;
   }, []);
 
-  // Review actions store the edits first; each answer is the clip's new review section.
+  // Review actions store the edits first; each answer is the clip's new review section. Unless
+  // the Correction is to be discarded anyway, they refuse when an edit or a name was not stored.
   const reviewAction = useCallback(
-    async (call: () => Promise<void>) => {
+    async (call: () => Promise<void>, requireStored = true) => {
       setReviewBusy(true);
       setReviewError(null);
       try {
-        await flushed();
+        const st = await flushed();
+        if (requireStored && st?.status === "error") {
+          throw new Error(`Your last edit was not saved (${st.error}). Redo it before changing the Review state.`);
+        }
+        if (requireStored && st?.status === "reset") {
+          throw new Error("The correction was reset; the editor reloaded the transcript. Check it before changing the Review state.");
+        }
+        if (requireStored && failedNames.current.size > 0) {
+          throw new Error("A Speaker name was not saved. Name the Speaker again before changing the Review state.");
+        }
         await call();
       } catch (e) {
         if (alive.current) setReviewError(messageOf(e));
@@ -149,15 +235,24 @@ export function useClipReview(videoId: string) {
   /** Revert to Scribe: deletes the Correction and its reviewed mark, then reloads Scribe's transcript. */
   const revert = useCallback(
     () =>
+      // The Correction is discarded, so an edit that failed to save does not matter.
       reviewAction(async () => {
         await unwrap(commands.fireshareRevertCorrection(videoId));
         if (alive.current) load();
-      }),
+      }, false),
     [reviewAction, videoId, load],
   );
 
+  const speakers = useMemo(() => ctx?.transcript?.speakers ?? [], [ctx]);
+  const suggestions = useMemo(() => suggestionsOf(ctx?.transcript ?? null), [ctx]);
+  const addedInEditor = useCallback((label: string) => isAddedInEditor(speakers, label), [speakers]);
+
   return {
     ctx,
+    persons,
+    speakers,
+    suggestions,
+    isAddedInEditor: addedInEditor,
     loadError,
     doc: session?.doc ?? null,
     canUndo: session !== null && canUndo(session),

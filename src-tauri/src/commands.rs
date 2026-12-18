@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
-    ReviewStates, UploadMeta, UploadResult,
+    ReviewStates, SpeakerList, TranscriptSpeaker, UploadMeta, UploadResult,
 };
 use crate::media::encoders::{self, Capabilities, EncoderChoice, VideoCodec};
 use crate::media::export::{
@@ -1427,6 +1427,26 @@ pub async fn fireshare_save_correction(
 #[specta::specta]
 pub async fn fireshare_revert_correction(app: AppHandle, video_id: String) -> AppResult<()> {
     fireshare_client(&app)?.revert_correction(&video_id).await
+}
+
+/// A clip's Speakers as Fireshare names them now, and every Person to pick from.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_speakers(app: AppHandle, video_id: String) -> AppResult<SpeakerList> {
+    fireshare_client(&app)?.speakers(&video_id).await
+}
+
+/// Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now. Used for
+/// names-only edits on a clip with no Correction.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_set_speaker_person(
+    app: AppHandle,
+    video_id: String,
+    label: String,
+    person_id: Option<u32>,
+) -> AppResult<TranscriptSpeaker> {
+    fireshare_client(&app)?.set_speaker_person(&video_id, &label, person_id).await
 }
 
 /// Marks a clip reviewed (`true`) or removes the mark; the clip's new review section.
