@@ -11,5 +11,5 @@ This is not a reversal of ADR-0001. SteamReplay still transcribes whole recordin
 
 ## Consequences
 
-- Corrections land after upload, so the Transcript is not final at upload time. Downstream steps (Gemini, Voice Profile learning) re-run once a person marks the Transcript reviewed.
+- Corrections land after upload, so the Transcript is not final at upload time. Downstream steps (Gemini, Voice Profile learning) re-run once a person marks the Transcript reviewed. For new clips, ADR-0004 replaces this: gemini waits for the review instead of running twice.
 - Fireshare needs new storage and routes for corrections, and a credential that SteamReplay can use to write them. Research for the wayfinder map in #61 found that neither exists today.
