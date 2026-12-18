@@ -9,6 +9,7 @@ import { toast } from "./state/toasts";
 import { LIMITS, useUi } from "./state/ui";
 import { useView } from "./state/view";
 import { useFireshare } from "./state/fireshare";
+import { useReviewStatesLoading } from "./state/reviewStates";
 import { Editor } from "./components/editor/Editor";
 import { Library } from "./components/library/Library";
 import { SettingsDialog } from "./components/settings/SettingsDialog";
@@ -112,6 +113,8 @@ export default function App() {
       if (s.settingsSeq !== prev.settingsSeq) setSettingsOpen(true);
     });
   }, []);
+
+  useReviewStatesLoading();
 
   useShortcut("shortcuts", () => setShortcutsOpen(true));
   useShortcut("settings", () => setSettingsOpen(true));

@@ -13,7 +13,7 @@ type Check = { ok: true; user: string } | { ok: false; message: string } | "chec
 /** One wait at a time; a new Connect cancels the previous one in Rust. */
 const CONNECT_JOB = "fireshare-connect";
 
-/** The Fireshare server, connected through the browser (M12) or with a pasted upload token. */
+/** The Fireshare server, connected through the browser (M12) or with a pasted API token. */
 export function FireshareSection() {
   const config = useFireshare((s) => s.config);
   const setConfig = useFireshare((s) => s.setConfig);
@@ -155,10 +155,10 @@ export function FireshareSection() {
         <Callout tone={check.ok ? "info" : "danger"}>{check.ok ? `Connected as ${check.user}.` : check.message}</Callout>
       )}
       <details className="settings-advanced">
-        <summary>Advanced: paste an upload token</summary>
+        <summary>Advanced: paste an API token</summary>
         <Field
-          label="Upload token"
-          description="For servers without Connect. Create one in Fireshare under Settings → Security → Upload tokens."
+          label="API token"
+          description="For servers without Connect. Create one in Fireshare under Settings → Security → API tokens."
           stacked
         >
           <div className="row">
@@ -170,7 +170,7 @@ export function FireshareSection() {
               placeholder={config?.hasToken ? "•••••••• saved" : "fsk_…"}
               spellCheck={false}
               autoComplete="off"
-              aria-label="Fireshare upload token"
+              aria-label="Fireshare API token"
             />
           </div>
         </Field>

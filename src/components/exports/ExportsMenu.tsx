@@ -8,6 +8,7 @@ import { isActive, useExports } from "../../state/exports";
 import { defaultTitle } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { FireshareActions } from "../fireshare/FireshareActions";
+import { ReviewChip } from "../fireshare/ReviewChip";
 import { PathActions } from "../PathActions";
 import { Button, IconButton } from "../ui/Button";
 import { JobRow } from "./JobRow";
@@ -105,6 +106,7 @@ function RecentExports() {
             </div>
             {exists ? (
               <>
+                <ReviewChip url={e.fireshareUrl} />
                 <FireshareActions
                   path={e.path}
                   url={e.fireshareUrl ?? null}
