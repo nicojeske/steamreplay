@@ -1409,6 +1409,75 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty());
     }
 
+    /// Corrects, reviews and reverts a clip on a real Fireshare, as the clip editor does:
+    /// `FIRESHARE_URL=… FIRESHARE_TOKEN=fsk_… FIRESHARE_VIDEO=<video id> [FIRESHARE_OTHER_TOKEN=fsk_… of an
+    /// account that may not edit it] cargo test live_review -- --ignored --nocapture`.
+    /// Leaves the clip uncorrected and awaiting review.
+    #[tokio::test]
+    #[ignore]
+    async fn live_review() {
+        let (Ok(url), Ok(token), Ok(video)) =
+            (std::env::var("FIRESHARE_URL"), std::env::var("FIRESHARE_TOKEN"), std::env::var("FIRESHARE_VIDEO"))
+        else {
+            eprintln!("FIRESHARE_URL, FIRESHARE_TOKEN or FIRESHARE_VIDEO not set, skipping");
+            return;
+        };
+        let client = Client::new(&url, &token).unwrap();
+        let state = |states: Option<Vec<ClipReviewState>>| states.unwrap().into_iter().next().unwrap();
+        let scribe = client.clip_context(&video).await.unwrap().transcript.expect("a transcript");
+        assert_eq!(scribe.correction, None, "start from an uncorrected clip");
+        let mut words: Vec<CorrectionWord> = scribe
+            .words
+            .iter()
+            .map(|w| CorrectionWord {
+                text: w.text.clone(),
+                start: w.start,
+                end: w.end,
+                speaker: w.speaker.clone(),
+                logprob: w.logprob,
+            })
+            .collect();
+        words[0].text = "corrected".into();
+        words[0].logprob = None;
+        let save = CorrectionSave { extends: None, words, persons: Default::default() };
+        let started = client.save_correction(&video, &save).await.unwrap();
+
+        let corrected = client.clip_context(&video).await.unwrap().transcript.unwrap();
+        assert_eq!(corrected.words[0].text, "corrected");
+        assert!(!corrected.words[0].unsure && corrected.words[0].logprob.is_none());
+        assert_eq!(corrected.correction.as_ref().map(|c| c.id.as_str()), Some(started.id.as_str()));
+        let extended = client
+            .save_correction(&video, &CorrectionSave { extends: Some(started.id.clone()), ..save.clone() })
+            .await
+            .unwrap();
+        assert_eq!(extended.id, started.id);
+        let s = state(client.review_states(std::slice::from_ref(&video)).await.unwrap());
+        assert_eq!((s.review_state, s.has_correction), (Some(ReviewState::AwaitingReview), true));
+
+        let review = client.set_reviewed(&video, true).await.unwrap();
+        assert_eq!(review.state, Some(ReviewState::Reviewed));
+        let s = state(client.review_states(std::slice::from_ref(&video)).await.unwrap());
+        assert_eq!(s.review_state, Some(ReviewState::Reviewed), "a reviewed clip leaves the queue");
+        assert_eq!(client.set_reviewed(&video, false).await.unwrap().state, Some(ReviewState::AwaitingReview));
+        client.set_reviewed(&video, true).await.unwrap();
+
+        client.revert_correction(&video).await.unwrap();
+        let reverted = client.clip_context(&video).await.unwrap();
+        assert_eq!(reverted.transcript.unwrap(), scribe, "Revert to Scribe brings Scribe's transcript back");
+        assert_eq!(reverted.review.state, Some(ReviewState::AwaitingReview));
+        let e = client
+            .save_correction(&video, &CorrectionSave { extends: Some(started.id.clone()), ..save })
+            .await
+            .unwrap_err();
+        assert!(matches!(e, AppError::CorrectionReset(_)), "{e:?}");
+
+        if let Ok(other) = std::env::var("FIRESHARE_OTHER_TOKEN") {
+            let e = Client::new(&url, &other).unwrap().clip_context(&video).await.unwrap_err();
+            assert_eq!(message(e), "You can only edit your own uploads.");
+        }
+        println!("live review of {video}: ok");
+    }
+
     /// Uploads a real file to a real Fireshare, twice (the second time must find it):
     /// `FIRESHARE_URL=… FIRESHARE_TOKEN=fsk_… FIRESHARE_CLIP=<mp4> cargo test live_upload -- --ignored --nocapture`.
     #[tokio::test]
