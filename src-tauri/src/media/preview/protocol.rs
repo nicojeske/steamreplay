@@ -4,7 +4,8 @@
 //!   open preview session (direct playback, M11),
 //! - `replay://localhost/thumb/<urlencoded id>.jpg`: the library thumbnail of a session (M9),
 //! - `replay://localhost/frame/<urlencoded id>/<k>.jpg`: the hover frame of chunk index `k` of an
-//!   open preview session (M13).
+//!   open preview session (M13),
+//! - `replay://localhost/clip/<n>.mp4`: the local clip file the clip editor opened (`media/review_clip.rs`).
 
 use std::borrow::Cow;
 
@@ -160,6 +161,9 @@ async fn chunk(
 }
 
 pub async fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    if let Some(n) = crate::media::review_clip::parse_path(request.uri().path()) {
+        return crate::media::review_clip::handle(&request, n).await;
+    }
     if let Some(id) = crate::media::thumbs::parse_path(request.uri().path()) {
         return thumbnail(app, id).await;
     }

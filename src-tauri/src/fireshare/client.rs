@@ -1,4 +1,5 @@
-//! Calls to Fireshare's API-token routes: uploads (`/api/upload/token*`) and review states (`/api/clips/review-states`).
+//! Calls to Fireshare's API-token routes: uploads (`/api/upload/token*`), review states
+//! (`/api/clips/review-states`) and a clip's Transcript review (`/api/clips/<id>/…`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -13,7 +14,9 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    ClipReviewState, FireshareOptions, FolderRule, Game, ReviewState, ScribeStatus, Tag, UploadMeta, UploadResult, hash,
+    ClipContext, ClipReview, ClipReviewState, ClipStep, ClipTranscript, CorrectionMeta, CorrectionSave,
+    FireshareOptions, FolderRule, Game, Laughter, ReviewState, ScribeStatus, SpeakerStatus, Tag, TranscriptSpeaker,
+    TranscriptWord, UploadMeta, UploadResult, hash,
 };
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::media::ffmpeg::ProgressFn;
@@ -84,6 +87,205 @@ pub fn status_error(status: StatusCode, body: &str) -> AppError {
 struct ServerMessage {
     message: Option<String>,
     error: Option<String>,
+    code: Option<String>,
+}
+
+/// The `code` of Fireshare's refusal of a save that extends a Correction that is gone.
+const CORRECTION_RESET: &str = "correction_reset";
+
+/// What a non-success answer of a clip's Transcript or review route means. Fireshare's own message
+/// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset refusal is
+/// its own kind.
+fn clip_error(status: StatusCode, body: &str) -> AppError {
+    let reply = serde_json::from_str::<ServerMessage>(body).ok();
+    let text = reply.as_ref().and_then(|m| m.error.clone().or_else(|| m.message.clone()));
+    if status == StatusCode::CONFLICT && reply.as_ref().and_then(|m| m.code.as_deref()) == Some(CORRECTION_RESET) {
+        return AppError::CorrectionReset(text.unwrap_or_else(|| "The correction was reset.".into()));
+    }
+    match (status.as_u16(), text) {
+        (401, _) => status_error(status, body),
+        (400..=499, Some(text)) => AppError::Fireshare(text),
+        (404 | 405, None) => {
+            AppError::Fireshare("This Fireshare has no transcript review. Update it to review transcripts here.".into())
+        }
+        _ => status_error(status, body),
+    }
+}
+
+/// Fireshare's body of a Correction save; a word's `logprob` only when it has one.
+fn correction_body(save: &CorrectionSave) -> serde_json::Value {
+    let words: Vec<serde_json::Value> = save
+        .words
+        .iter()
+        .map(|w| {
+            let mut word = serde_json::json!({ "text": w.text, "start": w.start, "end": w.end, "speaker": w.speaker });
+            if let Some(lp) = w.logprob {
+                word["logprob"] = lp.into();
+            }
+            word
+        })
+        .collect();
+    serde_json::json!({ "extends": save.extends, "words": words, "persons": save.persons })
+}
+
+/// Fireshare's compact account reference: the name to show.
+#[derive(Deserialize)]
+struct RawMention {
+    username: Option<String>,
+    display_name: Option<String>,
+    name: Option<String>,
+}
+
+fn mention_name(m: Option<RawMention>) -> Option<String> {
+    let m = m?;
+    m.display_name.or(m.name).or(m.username).filter(|n| !n.trim().is_empty())
+}
+
+#[derive(Deserialize, Default)]
+struct RawContext {
+    #[serde(default)]
+    clip: RawClip,
+    #[serde(default)]
+    transcript: RawTranscript,
+    #[serde(default)]
+    audio_cues: Vec<RawCue>,
+    #[serde(default)]
+    steps: std::collections::BTreeMap<String, RawStep>,
+    #[serde(default)]
+    review: RawReview,
+}
+
+#[derive(Deserialize, Default)]
+struct RawClip {
+    title: Option<String>,
+    duration: Option<f64>,
+}
+
+/// `{}` for a clip with no Transcript.
+#[derive(Deserialize, Default)]
+struct RawTranscript {
+    language: Option<String>,
+    #[serde(default)]
+    speakers: Vec<RawSpeaker>,
+    words: Option<Vec<RawWord>>,
+    correction: Option<RawCorrection>,
+}
+
+#[derive(Deserialize)]
+struct RawSpeaker {
+    label: String,
+    name: Option<String>,
+    person_id: Option<u32>,
+    status: SpeakerStatus,
+    score: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct RawWord {
+    text: String,
+    start: f64,
+    end: f64,
+    speaker: String,
+    logprob: Option<f64>,
+    #[serde(default)]
+    unsure: bool,
+}
+
+#[derive(Deserialize)]
+struct RawCorrection {
+    id: String,
+    created_at: Option<String>,
+    saved_by: Option<RawMention>,
+    saved_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawCue {
+    t: f64,
+    end: Option<f64>,
+    source: String,
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct RawStep {
+    status: String,
+}
+
+#[derive(Deserialize, Default)]
+struct RawReview {
+    state: Option<ReviewState>,
+    by: Option<RawMention>,
+    at: Option<String>,
+    #[serde(default)]
+    automatic: bool,
+    saved_by: Option<RawMention>,
+    saved_at: Option<String>,
+}
+
+impl From<RawCorrection> for CorrectionMeta {
+    fn from(c: RawCorrection) -> Self {
+        Self { id: c.id, created_at: c.created_at, saved_by: mention_name(c.saved_by), saved_at: c.saved_at }
+    }
+}
+
+impl From<RawReview> for ClipReview {
+    fn from(r: RawReview) -> Self {
+        Self {
+            state: r.state,
+            by: mention_name(r.by),
+            at: r.at,
+            automatic: r.automatic,
+            saved_by: mention_name(r.saved_by),
+            saved_at: r.saved_at,
+        }
+    }
+}
+
+impl From<RawContext> for ClipContext {
+    fn from(raw: RawContext) -> Self {
+        let t = raw.transcript;
+        let transcript = t.words.map(|words| ClipTranscript {
+            language: t.language,
+            speakers: t
+                .speakers
+                .into_iter()
+                .map(|s| TranscriptSpeaker {
+                    label: s.label,
+                    name: s.name,
+                    person_id: s.person_id,
+                    status: s.status,
+                    score: s.score,
+                })
+                .collect(),
+            words: words
+                .into_iter()
+                .map(|w| TranscriptWord {
+                    text: w.text,
+                    start: w.start,
+                    end: w.end,
+                    speaker: w.speaker,
+                    logprob: w.logprob,
+                    unsure: w.unsure,
+                })
+                .collect(),
+            correction: t.correction.map(CorrectionMeta::from),
+        });
+        Self {
+            title: raw.clip.title,
+            duration: raw.clip.duration,
+            transcript,
+            // Scribe's laughter only: Gemini's cues are points, not spans, and not Scribe's.
+            laughter: raw
+                .audio_cues
+                .into_iter()
+                .filter(|c| c.source == "scribe" && c.kind == "laughter")
+                .map(|c| Laughter { start: c.t, end: c.end.unwrap_or(c.t) })
+                .collect(),
+            steps: raw.steps.into_iter().map(|(name, s)| ClipStep { name, status: s.status }).collect(),
+            review: raw.review.into(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -309,6 +511,56 @@ impl Client {
         Ok(Some(out))
     }
 
+    /// A request to the clip route `/api/clips/<video id><rest>`. Only a hex video id names a clip.
+    fn clip_request(&self, method: reqwest::Method, video_id: &str, rest: &str) -> AppResult<RequestBuilder> {
+        if video_id.is_empty() || !video_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(AppError::Fireshare(format!("`{video_id}` is no Fireshare video id")));
+        }
+        Ok(self.http.request(method, format!("{}/api/clips/{video_id}{rest}", self.base)).bearer_auth(&self.token))
+    }
+
+    /// Sends a clip-route request; the answer's body if it succeeded, else the matching error.
+    async fn clip_send(&self, req: RequestBuilder) -> AppResult<String> {
+        let resp = self.send(req, &CancellationToken::new()).await?;
+        let status = resp.status();
+        let body = resp.text().await.map_err(|e| self.unreachable(&e))?;
+        if !status.is_success() {
+            return Err(clip_error(status, &body));
+        }
+        Ok(body)
+    }
+
+    async fn clip_json<T: serde::de::DeserializeOwned>(&self, req: RequestBuilder) -> AppResult<T> {
+        let body = self.clip_send(req).await?;
+        serde_json::from_str(&body)
+            .map_err(|e| AppError::Fireshare(format!("Fireshare sent an answer SteamReplay can't read: {e}")))
+    }
+
+    /// What the clip editor needs of a clip's Clip Context.
+    pub async fn clip_context(&self, video_id: &str) -> AppResult<ClipContext> {
+        let req = self.clip_request(reqwest::Method::GET, video_id, "/context")?;
+        Ok(self.clip_json::<RawContext>(req).await?.into())
+    }
+
+    /// Saves the whole Correction: starts one (`extends: None`) or extends the one named. A save
+    /// that extends a Correction that is gone is refused with [`AppError::CorrectionReset`].
+    pub async fn save_correction(&self, video_id: &str, save: &CorrectionSave) -> AppResult<CorrectionMeta> {
+        let req = self.clip_request(reqwest::Method::PUT, video_id, "/correction")?.json(&correction_body(save));
+        Ok(self.clip_json::<RawCorrection>(req).await?.into())
+    }
+
+    /// Revert to Scribe: deletes the clip's Correction (and its reviewed mark).
+    pub async fn revert_correction(&self, video_id: &str) -> AppResult<()> {
+        self.clip_send(self.clip_request(reqwest::Method::DELETE, video_id, "/correction")?).await.map(|_| ())
+    }
+
+    /// Marks the clip reviewed, or removes the mark; the clip's new review section.
+    pub async fn set_reviewed(&self, video_id: &str, reviewed: bool) -> AppResult<ClipReview> {
+        let method = if reviewed { reqwest::Method::PUT } else { reqwest::Method::DELETE };
+        let req = self.clip_request(method, video_id, "/reviewed")?;
+        Ok(self.clip_json::<RawReview>(req).await?.into())
+    }
+
     /// Uploads the file in chunks, unless the server already has it.
     pub async fn upload(
         &self,
@@ -516,7 +768,7 @@ impl Chunk<'_> {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::super::test_server;
+    use super::super::{CorrectionWord, test_server};
     use super::*;
 
     #[test]
@@ -865,6 +1117,296 @@ mod tests {
         let (base, _) = mock(vec![(401, r#"{"error":"Invalid API token."}"#)]).await;
         let e = test_client(&base).review_states(&["aa".to_owned()]).await.unwrap_err();
         assert!(message(e).contains("API token"));
+    }
+
+    const CONTEXT: &str = r#"{
+        "clip": {"id": "ab12", "title": "Shots hit 69", "duration": 31.5, "game": "Deadlock"},
+        "transcript": {
+            "language": "de",
+            "speakers": [
+                {"label": "speaker_0", "name": "Ana", "person_id": 3, "status": "confirmed", "score": null},
+                {"label": "speaker_1", "name": "Ben", "person_id": 4, "status": "suggested", "score": 0.79},
+                {"label": "speaker_2", "name": null, "person_id": null, "status": "anonymous", "score": null}
+            ],
+            "turns": [{"speaker": "speaker_0", "start": 0.0, "end": 1.0}],
+            "words": [
+                {"text": "hello", "start": 0.0, "end": 0.5, "speaker": "speaker_0", "logprob": -0.1},
+                {"text": "wrld", "start": 0.6, "end": 1.0, "speaker": "speaker_0", "logprob": -2.0, "unsure": true},
+                {"text": "hi", "start": 3.0, "end": 3.4, "speaker": "speaker_1"}
+            ],
+            "correction": {"id": "c1", "created_at": "2026-12-01T10:00:00Z",
+                           "saved_by": {"username": "nico", "display_name": "Nico", "name": null, "avatar_url": null},
+                           "saved_at": "2026-12-01T10:05:00Z"}
+        },
+        "visual": {},
+        "audio_cues": [
+            {"t": 1.0, "source": "ebur128", "kind": "loudness_jump", "direction": "up", "delta_lu": 9},
+            {"t": 4.0, "end": 5.5, "source": "scribe", "kind": "laughter"},
+            {"t": 6.0, "source": "gemini", "kind": "laughter", "desc": "giggle"}
+        ],
+        "steps": {
+            "scribe": {"status": "done", "stale": false, "error": null},
+            "gemini": {"status": "pending", "stale": false, "error": null}
+        },
+        "review": {"state": "awaiting_review", "by": null, "at": "2026-12-01T09:00:00Z", "automatic": true,
+                   "saved_by": {"username": "nico", "display_name": null, "name": "Nico J"}, "saved_at": "2026-12-01T10:05:00Z"},
+        "hints": {},
+        "used_in": []
+    }"#;
+
+    fn request(seen: &Arc<Mutex<Vec<String>>>, i: usize) -> (String, String) {
+        let seen = seen.lock().unwrap();
+        let (line, body) = seen[i].split_once('\n').unwrap();
+        (line.to_owned(), body.to_owned())
+    }
+
+    #[tokio::test]
+    async fn reads_a_clip_context() {
+        let (base, seen) = mock(vec![(200, CONTEXT)]).await;
+        let ctx = test_client(&base).clip_context("ab12").await.unwrap();
+        assert!(request(&seen, 0).0.starts_with("GET /api/clips/ab12/context "));
+        assert_eq!(ctx.title.as_deref(), Some("Shots hit 69"));
+        assert_eq!(ctx.duration, Some(31.5));
+        let t = ctx.transcript.expect("a transcript");
+        assert_eq!(t.language.as_deref(), Some("de"));
+        assert_eq!(
+            t.speakers,
+            vec![
+                TranscriptSpeaker {
+                    label: "speaker_0".into(),
+                    name: Some("Ana".into()),
+                    person_id: Some(3),
+                    status: SpeakerStatus::Confirmed,
+                    score: None
+                },
+                TranscriptSpeaker {
+                    label: "speaker_1".into(),
+                    name: Some("Ben".into()),
+                    person_id: Some(4),
+                    status: SpeakerStatus::Suggested,
+                    score: Some(0.79)
+                },
+                TranscriptSpeaker {
+                    label: "speaker_2".into(),
+                    name: None,
+                    person_id: None,
+                    status: SpeakerStatus::Anonymous,
+                    score: None
+                },
+            ]
+        );
+        assert_eq!(
+            t.words,
+            vec![
+                TranscriptWord {
+                    text: "hello".into(),
+                    start: 0.0,
+                    end: 0.5,
+                    speaker: "speaker_0".into(),
+                    logprob: Some(-0.1),
+                    unsure: false
+                },
+                TranscriptWord {
+                    text: "wrld".into(),
+                    start: 0.6,
+                    end: 1.0,
+                    speaker: "speaker_0".into(),
+                    logprob: Some(-2.0),
+                    unsure: true
+                },
+                TranscriptWord {
+                    text: "hi".into(),
+                    start: 3.0,
+                    end: 3.4,
+                    speaker: "speaker_1".into(),
+                    logprob: None,
+                    unsure: false
+                },
+            ]
+        );
+        assert_eq!(
+            t.correction,
+            Some(CorrectionMeta {
+                id: "c1".into(),
+                created_at: Some("2026-12-01T10:00:00Z".into()),
+                saved_by: Some("Nico".into()),
+                saved_at: Some("2026-12-01T10:05:00Z".into()),
+            })
+        );
+        // Only Scribe's laughter; Gemini's cues and loudness jumps are no laughter on the lane.
+        assert_eq!(ctx.laughter, vec![Laughter { start: 4.0, end: 5.5 }]);
+        assert_eq!(
+            ctx.steps,
+            vec![
+                ClipStep { name: "gemini".into(), status: "pending".into() },
+                ClipStep { name: "scribe".into(), status: "done".into() },
+            ]
+        );
+        assert_eq!(
+            ctx.review,
+            ClipReview {
+                state: Some(ReviewState::AwaitingReview),
+                by: None,
+                at: Some("2026-12-01T09:00:00Z".into()),
+                automatic: true,
+                saved_by: Some("Nico J".into()),
+                saved_at: Some("2026-12-01T10:05:00Z".into()),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_clip_without_a_transcript_has_none() {
+        let (base, _) = mock(vec![(
+            200,
+            r#"{"clip": {"title": null, "duration": null}, "transcript": {}, "audio_cues": [], "steps": {},
+                "review": {"state": null, "by": null, "at": null, "automatic": false, "saved_by": null, "saved_at": null}}"#,
+        )])
+        .await;
+        let ctx = test_client(&base).clip_context("ab12").await.unwrap();
+        assert_eq!(ctx.transcript, None);
+        assert_eq!(ctx.review.state, None);
+        assert!(ctx.laughter.is_empty() && ctx.steps.is_empty());
+    }
+
+    fn save_body(extends: Option<&str>) -> CorrectionSave {
+        CorrectionSave {
+            extends: extends.map(String::from),
+            words: vec![
+                CorrectionWord {
+                    text: "hello".into(),
+                    start: 0.0,
+                    end: 0.5,
+                    speaker: "speaker_0".into(),
+                    logprob: Some(-0.1),
+                },
+                CorrectionWord {
+                    text: "world".into(),
+                    start: 0.6,
+                    end: 1.0,
+                    speaker: "speaker_0".into(),
+                    logprob: None,
+                },
+            ],
+            persons: [("speaker_0".to_owned(), Some(3)), ("speaker_2".to_owned(), None)].into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn saves_a_whole_correction() {
+        let meta = r#"{"id": "c9", "created_at": "2026-12-01T10:00:00Z", "saved_by": {"username": "nico"}, "saved_at": "2026-12-01T10:00:00Z"}"#;
+        let (base, seen) = mock(vec![(201, meta), (200, meta)]).await;
+        let client = test_client(&base);
+        let first = client.save_correction("ab12", &save_body(None)).await.unwrap();
+        assert_eq!(
+            first,
+            CorrectionMeta {
+                id: "c9".into(),
+                created_at: Some("2026-12-01T10:00:00Z".into()),
+                saved_by: Some("nico".into()),
+                saved_at: Some("2026-12-01T10:00:00Z".into()),
+            }
+        );
+        client.save_correction("ab12", &save_body(Some("c9"))).await.unwrap();
+        let (line, body) = request(&seen, 0);
+        assert!(line.starts_with("PUT /api/clips/ab12/correction "), "{line}");
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "extends": null,
+                "words": [
+                    {"text": "hello", "start": 0.0, "end": 0.5, "speaker": "speaker_0", "logprob": -0.1},
+                    {"text": "world", "start": 0.6, "end": 1.0, "speaker": "speaker_0"}
+                ],
+                "persons": {"speaker_0": 3, "speaker_2": null}
+            })
+        );
+        let body: serde_json::Value = serde_json::from_str(&request(&seen, 1).1).unwrap();
+        assert_eq!(body["extends"], "c9");
+    }
+
+    #[tokio::test]
+    async fn a_save_on_a_reset_correction_is_its_own_error_kind() {
+        let (base, _) =
+            mock(vec![(409, r#"{"error": "The correction was reset.", "code": "correction_reset"}"#)]).await;
+        let e = test_client(&base).save_correction("ab12", &save_body(Some("c1"))).await.unwrap_err();
+        assert!(matches!(&e, AppError::CorrectionReset(m) if m == "The correction was reset."), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn passes_on_fireshares_refusal_for_missing_edit_rights() {
+        let refusal = r#"{"error": "You can only edit your own uploads."}"#;
+        let (base, _) = mock(vec![(403, refusal), (403, refusal), (403, refusal), (403, refusal)]).await;
+        let client = test_client(&base);
+        let errors = [
+            client.clip_context("ab12").await.unwrap_err(),
+            client.save_correction("ab12", &save_body(None)).await.unwrap_err(),
+            client.revert_correction("ab12").await.unwrap_err(),
+            client.set_reviewed("ab12", true).await.unwrap_err(),
+        ];
+        for e in errors {
+            assert_eq!(message(e), "You can only edit your own uploads.");
+        }
+    }
+
+    #[tokio::test]
+    async fn names_a_clip_fireshare_does_not_have() {
+        let (base, _) = mock(vec![(404, r#"{"error": "Clip not found."}"#)]).await;
+        assert_eq!(message(test_client(&base).clip_context("ab12").await.unwrap_err()), "Clip not found.");
+    }
+
+    #[tokio::test]
+    async fn clip_calls_name_the_api_token_on_401() {
+        let (base, _) = mock(vec![(401, r#"{"error": "Invalid API token."}"#)]).await;
+        assert!(message(test_client(&base).set_reviewed("ab12", false).await.unwrap_err()).contains("API token"));
+    }
+
+    #[tokio::test]
+    async fn reverts_to_scribe() {
+        let (base, seen) = mock(vec![(204, "")]).await;
+        test_client(&base).revert_correction("ab12").await.unwrap();
+        assert!(request(&seen, 0).0.starts_with("DELETE /api/clips/ab12/correction "));
+    }
+
+    #[tokio::test]
+    async fn marks_and_unmarks_reviewed() {
+        let (base, seen) = mock(vec![
+            (
+                200,
+                r#"{"state": "reviewed", "by": {"username": "nico", "display_name": "Nico"}, "at": "2026-12-02T08:00:00Z",
+                    "automatic": false, "saved_by": null, "saved_at": null}"#,
+            ),
+            (
+                200,
+                r#"{"state": "awaiting_review", "by": {"username": "nico"}, "at": "2026-12-02T08:01:00Z",
+                    "automatic": false, "saved_by": null, "saved_at": null}"#,
+            ),
+        ])
+        .await;
+        let client = test_client(&base);
+        let marked = client.set_reviewed("ab12", true).await.unwrap();
+        assert_eq!(
+            marked,
+            ClipReview {
+                state: Some(ReviewState::Reviewed),
+                by: Some("Nico".into()),
+                at: Some("2026-12-02T08:00:00Z".into()),
+                automatic: false,
+                saved_by: None,
+                saved_at: None,
+            }
+        );
+        assert_eq!(client.set_reviewed("ab12", false).await.unwrap().state, Some(ReviewState::AwaitingReview));
+        assert!(request(&seen, 0).0.starts_with("PUT /api/clips/ab12/reviewed "));
+        assert!(request(&seen, 1).0.starts_with("DELETE /api/clips/ab12/reviewed "));
+    }
+
+    #[tokio::test]
+    async fn refuses_a_clip_id_that_is_no_video_id() {
+        let (base, seen) = mock(vec![]).await;
+        assert!(test_client(&base).clip_context("../upload/token").await.is_err());
+        assert!(seen.lock().unwrap().is_empty());
     }
 
     /// Uploads a real file to a real Fireshare, twice (the second time must find it):

@@ -24,6 +24,9 @@ pub enum AppError {
     /// changed since it was read.
     #[error("{0}")]
     Conflict(String),
+    /// Fireshare refused a Correction save: the Correction it extends was reverted or replaced since.
+    #[error("{0}")]
+    CorrectionReset(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -40,6 +43,7 @@ pub enum AppErrorKind {
     Fireshare,
     Model,
     Conflict,
+    CorrectionReset,
     Cancelled,
 }
 
@@ -67,6 +71,7 @@ impl AppError {
             Self::Fireshare(s) => Self::Fireshare(m(s)),
             Self::Model(s) => Self::Model(m(s)),
             Self::Conflict(s) => Self::Conflict(m(s)),
+            Self::CorrectionReset(s) => Self::CorrectionReset(m(s)),
             Self::Cancelled => Self::Cancelled,
         }
     }
@@ -81,6 +86,7 @@ impl AppError {
             Self::Fireshare(_) => AppErrorKind::Fireshare,
             Self::Model(_) => AppErrorKind::Model,
             Self::Conflict(_) => AppErrorKind::Conflict,
+            Self::CorrectionReset(_) => AppErrorKind::CorrectionReset,
             Self::Cancelled => AppErrorKind::Cancelled,
         };
         AppErrorPayload { kind, message: self.to_string() }
