@@ -16,9 +16,9 @@ _Avoid_: Spike (code-only legacy name), highlight, candidate
 A 30-minute stretch of a recording written out for Claude to read in time order: what was said, plus the signal and marker events where they happen.
 _Avoid_: Dossier, chunk, excerpt
 
-**Transcript**:
-The machine-written text of what was said in a recording's voice chat, with times.
-_Avoid_: Subtitles, captions
+**Recording transcript**:
+The machine-written text of what was said in a recording's voice chat, with times, read by gather runs.
+_Avoid_: Transcript (on its own), subtitles, captions
 
 **Marker**:
 A point in a recording's timeline that Steam itself stores, such as a game event or a user bookmark.
@@ -47,6 +47,10 @@ _Avoid_: Category, type, tag
 **Clip**:
 An MP4 cut from a recording: exported by the user, saved with a highlight, or saved in Steam by the user. A highlight's clip outlives its recording.
 _Avoid_: Highlight, export
+
+**Clip transcript**:
+The Transcript Fireshare keeps for a clip SteamReplay uploaded: its speech split into turns by Speaker, which a person corrects and marks reviewed. Its Correction and Review state are Fireshare's terms.
+_Avoid_: Transcript (on its own), subtitles
 
 **Recap**:
 A video assembled from several highlights, possibly from several recordings.
