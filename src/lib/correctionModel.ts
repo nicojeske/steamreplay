@@ -106,12 +106,22 @@ export function editWord(doc: Doc, id: string, text: string): Doc {
   return { ...doc, words, seq: doc.seq + added.length };
 }
 
+/**
+ * What leaving a word's field (a click elsewhere) does: the typed text when it differs from the
+ * word, so typing is never dropped silently; `null` when unchanged. Unchanged must not be sent:
+ * `editWord` takes an unsure word saved as it is for checked, and a stray blur is no check.
+ */
+export function textOnBlur(original: string, typed: string): string | null {
+  return typed !== original ? typed : null;
+}
+
 export function deleteWord(doc: Doc, id: string): Doc {
   const words = doc.words.filter((w) => w.id !== id);
   return words.length === doc.words.length ? doc : { ...doc, words };
 }
 
-const labelNumber = (l: string) => {
+/** The trailing number of a Speaker label (`speaker_2` is 2); -1 for a label without one. */
+export const labelNumber = (l: string) => {
   const m = /(\d+)$/.exec(l);
   return m ? Number(m[1]) : -1;
 };

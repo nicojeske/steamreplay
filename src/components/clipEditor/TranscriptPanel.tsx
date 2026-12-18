@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LocateFixed } from "lucide-react";
-import { currentWordId, type Turn, type Word } from "../../lib/correctionModel";
+import { currentWordId, textOnBlur, type Turn, type Word } from "../../lib/correctionModel";
 import { formatDuration } from "../../lib/format";
 import { Button } from "../ui/Button";
 import { useClipPlayback } from "./playback";
@@ -113,8 +113,15 @@ export function TranscriptPanel({ words, turns, nameOf, suggestionOf, selected, 
   );
 }
 
-/** Enter saves, Esc or leaving the field cancels. */
+/** Enter saves; Esc cancels; leaving the field saves what was typed if it changed. `onDone` runs once. */
 function WordInput({ word, onDone }: { word: Word; onDone: (text: string | null) => void }) {
+  const done = useRef(false);
+  const finish = (text: string | null) => {
+    // Enter unmounts the field, which can blur it again.
+    if (done.current) return;
+    done.current = true;
+    onDone(text);
+  };
   return (
     <input
       autoFocus
@@ -123,14 +130,14 @@ function WordInput({ word, onDone }: { word: Word; onDone: (text: string | null)
       aria-label="Edit word"
       style={{ width: `${Math.max(4, word.text.length + 2)}ch` }}
       onFocus={(e) => e.currentTarget.select()}
-      onBlur={() => onDone(null)}
+      onBlur={(e) => finish(textOnBlur(word.text, e.currentTarget.value))}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          onDone(e.currentTarget.value);
+          finish(e.currentTarget.value);
         } else if (e.key === "Escape") {
           e.preventDefault();
-          onDone(null);
+          finish(null);
         }
       }}
     />

@@ -18,6 +18,7 @@ import {
   setPerson,
   speakerLabels,
   splitWords,
+  textOnBlur,
   startSession,
   suggestionFor,
   suggestionsOf,
@@ -364,5 +365,16 @@ describe("isAddedInEditor", () => {
   it("is false everywhere when the clip has no voices (embedding not done)", () => {
     expect(isAddedInEditor([sp("speaker_0", false)], "speaker_0")).toBe(false);
     expect(isAddedInEditor([], "speaker_0")).toBe(false);
+  });
+});
+
+describe("textOnBlur", () => {
+  it("commits text that was changed, so typing is not dropped", () => {
+    expect(textOnBlur("gaem", "game")).toBe("game");
+    expect(textOnBlur("gaem", "")).toBe("");
+  });
+
+  it("does nothing for an unchanged field, which must not confirm an unsure word", () => {
+    expect(textOnBlur("gaem", "gaem")).toBeNull();
   });
 });

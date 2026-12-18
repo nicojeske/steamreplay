@@ -22,7 +22,7 @@ import { SpeakersLane, type Range } from "./SpeakersLane";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
 
-/** J/K play from a little before the unsure word, to hear it in context. */
+/** J/K seek to a little before the unsure word, so Space plays it in context. */
 const JUMP_LEAD_S = 0.4;
 /** How long a short message ("No more unsure words that way") shows. */
 const FLASH_MS = 2200;
@@ -185,7 +185,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
               size="sm"
               variant="ghost"
               icon={<RotateCcw size={14} />}
-              disabled={!editable || (!ed.save.correctionId && !reviewed)}
+              disabled={!editable || !ed.save.correctionId}
               onClick={() => setConfirmRevert(true)}
               title="Delete the correction and start over from Scribe's transcript"
             >
@@ -249,7 +249,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           {flash && <span className="review-flash">{flash}</span>}
           <span className="spacer" />
           <span className="toolbar-text faint hide-narrow">
-            <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> unsure ·{" "}
+            <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> seek to unsure word ·{" "}
             <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
           </span>
         </div>

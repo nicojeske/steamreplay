@@ -85,13 +85,14 @@ export function useClipReview(videoId: string) {
           send: (body) => unwrap(commands.fireshareSaveCorrection(videoId, body)),
           correctionId,
           delay: AUTOSAVE_MS,
+          // An older load's saver may still answer after this one replaced it.
           onChange: (st) => {
-            if (!alive.current) return;
+            if (!alive.current || seq !== loadSeq.current) return;
             setSave(st);
             if (st.status === "saved") reopen();
           },
           onReset: () => {
-            if (!alive.current) return;
+            if (!alive.current || seq !== loadSeq.current) return;
             setNotice(RESET_NOTICE);
             reload.current();
           },
@@ -127,6 +128,9 @@ export function useClipReview(videoId: string) {
   const sendNames = useCallback(
     (changed: Record<string, number | null>) => {
       const n = names.current;
+      // A PUT sent for an older load must not touch the session that replaced it.
+      const seq = loadSeq.current;
+      const current = () => alive.current && seq === loadSeq.current;
       for (const [label, personId] of Object.entries(changed)) {
         n.pending += 1;
         setSave((st) => ({ ...st, status: "saving", error: null }));
@@ -135,20 +139,20 @@ export function useClipReview(videoId: string) {
           .then(
             () => {
               n.pending -= 1;
+              if (!current()) return;
               failedNames.current.delete(label);
-              if (!alive.current) return;
               reopen();
               if (n.pending === 0) setSave((st) => (st.status === "error" ? st : { ...st, status: "saved" }));
             },
             (e: unknown) => {
               n.pending -= 1;
+              if (!current()) return;
               failedNames.current.add(label);
-              if (alive.current)
-                setSave((st) => ({
-                  ...st,
-                  status: "error",
-                  error: messageOf(e) || "Could not name the Speaker.",
-                }));
+              setSave((st) => ({
+                ...st,
+                status: "error",
+                error: messageOf(e) || "Could not name the Speaker.",
+              }));
             },
           );
       }

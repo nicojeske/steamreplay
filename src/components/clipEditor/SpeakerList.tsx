@@ -43,9 +43,9 @@ export function SpeakerList({ doc, labels, persons, suggestions, isAddedInEditor
           icon={<Sparkles size={13} />}
           disabled={!pending}
           onClick={() => apply((d) => acceptAll(d, suggestions))}
-          title="Fireshare's voice model; nothing is named until you accept"
+          title={`${pending ? `${pending} suggestion(s). ` : ""}Fireshare's voice model; nothing is named until you accept`}
         >
-          Accept all{pending ? ` (${pending})` : ""}
+          Accept all suggestions
         </Button>
         <Button
           size="sm"

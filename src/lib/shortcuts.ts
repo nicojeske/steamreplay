@@ -28,7 +28,7 @@ const widgetKeys: Match = () => false;
 
 const DEFS = [
   { id: "clipPlayPause", keys: "Space", action: "Play / pause the clip", group: "Clip editor", match: inClipEditor(plain(" ")) },
-  { id: "nextUnsure", keys: "J", action: "Next unsure word: select it and play from just before it", group: "Clip editor", match: inClipEditor(plain("j")) },
+  { id: "nextUnsure", keys: "J", action: "Next unsure word: select it and seek to just before it", group: "Clip editor", match: inClipEditor(plain("j")) },
   { id: "prevUnsure", keys: "K", action: "Previous unsure word", group: "Clip editor", match: inClipEditor(plain("k")) },
   { id: "moveToSpeaker", keys: "1–9", action: "Move the selected words to Speaker n", group: "Clip editor", match: inClipEditor(digit) },
   { id: "splitSpeaker", keys: "N", action: "Split the selected words into a new Speaker", group: "Clip editor", match: inClipEditor(plain("n")) },

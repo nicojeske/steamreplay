@@ -1,12 +1,7 @@
 import type { Person, TranscriptSpeaker } from "../../bindings";
-import { suggestionFor, type Doc, type Suggestion } from "../../lib/correctionModel";
+import { labelNumber, suggestionFor, type Doc, type Suggestion } from "../../lib/correctionModel";
 
 const COLORS = ["var(--accent)", "var(--kind-hype)", "var(--clip)", "var(--success)", "var(--kind-funny)", "var(--kind-other)", "#e879f9", "#38bdf8", "#facc15"];
-
-const labelNumber = (label: string) => {
-  const m = /(\d+)$/.exec(label);
-  return m ? Number(m[1]) : -1;
-};
 
 /** One colour per Speaker label, the same wherever it shows. */
 export const speakerColor = (label: string) => COLORS[Math.max(0, labelNumber(label)) % COLORS.length];
