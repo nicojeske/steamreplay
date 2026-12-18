@@ -1612,6 +1612,70 @@ mod tests {
 
     /// Uploads a real file to a real Fireshare, twice (the second time must find it):
     /// `FIRESHARE_URL=… FIRESHARE_TOKEN=fsk_… FIRESHARE_CLIP=<mp4> cargo test live_upload -- --ignored --nocapture`.
+    /// Names and fixes Speakers on a real Fireshare as the clip editor does, before and after a
+    /// Correction: `FIRESHARE_URL=… FIRESHARE_TOKEN=fsk_… FIRESHARE_VIDEO=<video id of an uncorrected
+    /// clip whose Speakers are speaker_0 and speaker_1, with a word of speaker_0 after its first>
+    /// cargo test live_speakers -- --ignored --nocapture`. Fireshare needs a Person. Leaves the clip
+    /// uncorrected with its Speakers unnamed.
+    #[tokio::test]
+    #[ignore]
+    async fn live_speakers() {
+        let (Ok(url), Ok(token), Ok(video)) =
+            (std::env::var("FIRESHARE_URL"), std::env::var("FIRESHARE_TOKEN"), std::env::var("FIRESHARE_VIDEO"))
+        else {
+            eprintln!("FIRESHARE_URL, FIRESHARE_TOKEN or FIRESHARE_VIDEO not set, skipping");
+            return;
+        };
+        let client = Client::new(&url, &token).unwrap();
+        let speaker = |t: &ClipTranscript, label: &str| t.speakers.iter().find(|s| s.label == label).cloned().unwrap();
+        let person = client.speakers(&video).await.unwrap().persons.first().cloned().expect("a Person on Fireshare");
+
+        // Names only: through the Speaker route, no Correction.
+        let view = client.set_speaker_person(&video, "speaker_1", Some(person.id)).await.unwrap();
+        assert_eq!((view.status, view.person_id), (SpeakerStatus::Confirmed, Some(person.id)));
+        let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
+        assert_eq!(t.correction, None, "naming alone starts no Correction");
+        assert_eq!(speaker(&t, "speaker_1").name.as_deref(), Some(person.name.as_str()));
+
+        // A word split off into a new Speaker (N) and named, as one Correction save.
+        let mut words: Vec<CorrectionWord> = t
+            .words
+            .iter()
+            .map(|w| CorrectionWord {
+                text: w.text.clone(),
+                start: w.start,
+                end: w.end,
+                speaker: w.speaker.clone(),
+                logprob: w.logprob,
+            })
+            .collect();
+        words[1].speaker = "speaker_2".into();
+        words[1].logprob = None;
+        let persons = [("speaker_1".to_owned(), Some(person.id)), ("speaker_2".to_owned(), Some(person.id))].into();
+        let started = client.save_correction(&video, &CorrectionSave { extends: None, words, persons }).await.unwrap();
+        let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
+        assert_eq!(t.words[1].speaker, "speaker_2");
+        let split = speaker(&t, "speaker_2");
+        assert_eq!(
+            (split.status, split.person_id, split.has_voice),
+            (SpeakerStatus::Confirmed, Some(person.id), false)
+        );
+        assert!(speaker(&t, "speaker_0").has_voice, "Scribe's Speakers have a voice once embedded");
+
+        // Naming on a corrected clip goes into the Correction.
+        let view = client.set_speaker_person(&video, "speaker_2", None).await.unwrap();
+        assert_eq!(view.status, SpeakerStatus::Anonymous);
+        let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
+        assert_eq!(speaker(&t, "speaker_2").person_id, None);
+        assert_eq!(t.correction.map(|c| c.id), Some(started.id));
+
+        client.revert_correction(&video).await.unwrap();
+        client.set_speaker_person(&video, "speaker_1", None).await.unwrap();
+        let e = client.set_speaker_person(&video, "speaker_1", Some(u32::MAX)).await.unwrap_err();
+        assert_eq!(message(e), "Person not found.");
+        println!("live speakers of {video}: ok");
+    }
+
     #[tokio::test]
     #[ignore]
     async fn live_upload() {

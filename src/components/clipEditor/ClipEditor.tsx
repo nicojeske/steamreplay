@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, ExternalLink, Pause, Play, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import { commands, type ClipReview } from "../../bindings";
-import { buildTurns, editWord, speakerLabels, unsureWord, type Turn } from "../../lib/correctionModel";
+import { buildTurns, editWord, moveBoundary, moveWords, speakerLabels, splitWords, unsureWord, type Turn } from "../../lib/correctionModel";
 import { formatTimecode } from "../../lib/format";
 import { errorMessage, unwrap } from "../../lib/ipc";
 import { reviewClipUrl } from "../../lib/replay";
@@ -16,7 +16,8 @@ import { Modal } from "../ui/Modal";
 import { Splitter } from "../ui/Splitter";
 import { Tip } from "../ui/Tooltip";
 import { bindClipVideo, seekClip, toggleClip, useClipPlayback } from "./playback";
-import { speakerName, suggestionText } from "./speakers";
+import { SpeakerList } from "./SpeakerList";
+import { personNames, speakerName, suggestionText } from "./speakers";
 import { SpeakersLane, type Range } from "./SpeakersLane";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
@@ -71,9 +72,9 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const words = useMemo(() => doc?.words ?? [], [doc]);
   const turns = useMemo(() => buildTurns(words), [words]);
   const labels = useMemo(() => (doc ? speakerLabels(doc) : []), [doc]);
-  const speakers = useMemo(() => ed.ctx?.transcript?.speakers ?? [], [ed.ctx]);
-  const nameOf = useCallback((l: string) => (doc ? speakerName(doc, speakers, l) : l), [doc, speakers]);
-  const suggestionOf = useCallback((l: string) => (doc ? suggestionText(doc, speakers, l) : null), [doc, speakers]);
+  const personName = useMemo(() => personNames(ed.persons, ed.speakers), [ed.persons, ed.speakers]);
+  const nameOf = useCallback((l: string) => (doc ? speakerName(doc, personName, l) : l), [doc, personName]);
+  const suggestionOf = useCallback((l: string) => (doc ? suggestionText(doc, ed.suggestions, l) : null), [doc, ed.suggestions]);
   const laughter = useMemo(() => ed.ctx?.laughter ?? [], [ed.ctx]);
   const duration = Math.max(1, videoDuration, ed.ctx?.duration ?? 0, ...words.map((w) => w.end), ...laughter.map((l) => l.end));
   const selected = useMemo(() => {
@@ -87,6 +88,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   }, []);
   const { apply } = ed;
   const onEdit = useCallback((id: string, text: string) => apply((d) => editWord(d, id, text)), [apply]);
+  const onBoundary = useCallback((before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at)), [apply]);
 
   const reviewed = ed.review?.state === "reviewed";
   const editable = doc !== null && !ed.reviewBusy;
@@ -109,6 +111,28 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   useShortcut("clipPlayPause", toggleClip, src !== null);
   useShortcut("nextUnsure", () => jump(1), doc !== null);
   useShortcut("prevUnsure", () => jump(-1), doc !== null);
+  useShortcut(
+    "moveToSpeaker",
+    (e) => {
+      const label = labels[Number(e.key) - 1] as string | undefined;
+      if (!label) return setFlash(`No Speaker ${e.key}`);
+      if (!selected.size) return setFlash("Select words on the Speakers lane first");
+      const moving = words.filter((w) => selected.has(w.id) && w.speaker !== label).length;
+      if (!moving) return setFlash(`Already ${nameOf(label)}`);
+      apply((d) => moveWords(d, [...selected], label));
+      setFlash(`${moving} word(s) → ${nameOf(label)}`);
+    },
+    editable,
+  );
+  useShortcut(
+    "splitSpeaker",
+    () => {
+      if (!selected.size) return setFlash("Select words on the Speakers lane first");
+      apply((d) => splitWords(d, [...selected]));
+      setFlash(`Split ${selected.size} word(s) into a new Speaker`);
+    },
+    editable,
+  );
   useShortcut("undoEdit", () => {
     if (!ed.canUndo) return setFlash("Nothing to undo");
     ed.undo();
@@ -183,6 +207,16 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
             </EmptyState>
           ) : (
             <>
+              <SpeakerList
+                doc={doc}
+                labels={labels}
+                persons={ed.persons}
+                suggestions={ed.suggestions}
+                isAddedInEditor={ed.isAddedInEditor}
+                nameOf={nameOf}
+                personName={personName}
+                apply={apply}
+              />
               <p className="faint transcript-hint">Click a word to edit it. Enter saves, an empty word is deleted, extra words are inserted after it. Esc cancels.</p>
               <TranscriptPanel
                 words={words}
@@ -213,8 +247,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           <span className="toolbar-text faint">{selected.size ? `${selected.size} word(s) selected` : "Drag to select words"}</span>
           <span className="spacer" />
           <span className="toolbar-text faint hide-narrow">
-            Click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> unsure · <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>R</Kbd> reviewed ·{" "}
-            <Kbd>Esc</Kbd> clear / close
+            <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> unsure ·{" "}
+            <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
           </span>
         </div>
         <div className="timeline-body sl-body">
@@ -230,6 +264,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
               onRange={setRange}
               onSelectTurn={selectTurn}
               onSeek={seekClip}
+              onBoundary={onBoundary}
               duration={duration}
               laughter={laughter}
             />
