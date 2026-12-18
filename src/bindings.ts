@@ -249,6 +249,36 @@ export const commands = {
 	 *  log is not updated. `job_id` is for `cancel_job`.
 	 */
 	fireshareUpload: (path: string, meta: UploadMeta, recording: string | null, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, recording, jobId, progress })),
+	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
+	listUploadedClips: () => typedError<UploadedClip[], AppError>(__TAURI_INVOKE("list_uploaded_clips")),
+	/**
+	 *  Where the clips with these video ids stand on Fireshare. A Fireshare without review support
+	 *  answers `supported: false` and no clips, which is no error.
+	 */
+	fireshareReviewStates: (videoIds: string[]) => typedError<ReviewStates, AppError>(__TAURI_INVOKE("fireshare_review_states", { videoIds })),
+	/**  What the clip editor needs of a clip's Clip Context on Fireshare. */
+	fireshareClipContext: (videoId: string) => typedError<ClipContext, AppError>(__TAURI_INVOKE("fireshare_clip_context", { videoId })),
+	/**
+	 *  Saves a clip's whole Correction. A save extending a Correction that is gone fails with the
+	 *  `correctionReset` kind; a refusal for missing edit rights carries Fireshare's message.
+	 */
+	fireshareSaveCorrection: (videoId: string, save: CorrectionSave) => typedError<CorrectionMeta, AppError>(__TAURI_INVOKE("fireshare_save_correction", { videoId, save })),
+	/**  Revert to Scribe: deletes the clip's Correction and its reviewed mark. */
+	fireshareRevertCorrection: (videoId: string) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId })),
+	/**  Marks a clip reviewed (`true`) or removes the mark; the clip's new review section. */
+	fireshareSetReviewed: (videoId: string, reviewed: boolean) => typedError<ClipReview, AppError>(__TAURI_INVOKE("fireshare_set_reviewed", { videoId, reviewed })),
+	/**  A clip's Speakers as Fireshare names them now, and every Person to pick from. */
+	fireshareSpeakers: (videoId: string) => typedError<SpeakerList, AppError>(__TAURI_INVOKE("fireshare_speakers", { videoId })),
+	/**
+	 *  Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now. Used for
+	 *  names-only edits on a clip with no Correction.
+	 */
+	fireshareSetSpeakerPerson: (videoId: string, label: string, personId: number | null) => typedError<TranscriptSpeaker, AppError>(__TAURI_INVOKE("fireshare_set_speaker_person", { videoId, label, personId })),
+	/**
+	 *  Opens an uploaded clip's local file for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
+	 *  Only the clip file of an upload SteamReplay lists can be opened.
+	 */
+	openReviewClip: (path: string) => typedError<number, AppError>(__TAURI_INVOKE("open_review_clip", { path })),
 };
 
 /* Constants */
@@ -260,7 +290,7 @@ export type AppError = {
 	message: string,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "correctionReset" | "cancelled";
 
 /**  How a segment is decoded, scaled and encoded. */
 export type Backend = 
@@ -297,10 +327,86 @@ export type ClearResult = {
 	skipped: number,
 };
 
+/**  What the clip editor reads of a clip's Clip Context. */
+export type ClipContext = {
+	title: string | null,
+	/**  Seconds. */
+	duration: number | null,
+	/**  `None` while the clip has no Transcript (Scribe not done, failed, or no audio). */
+	transcript: ClipTranscript | null,
+	laughter: Laughter[],
+	steps: ClipStep[],
+	review: ClipReview,
+};
+
+/**  A clip's Review state and the Correction's last save. `state: None`: the clip has none. */
+export type ClipReview = {
+	state: ReviewState | null,
+	/**  Who set the state (display name); `None` when it was automatic. */
+	by: string | null,
+	at: string | null,
+	automatic: boolean,
+	savedBy: string | null,
+	savedAt: string | null,
+};
+
+/**
+ *  One clip's answer from the batch review-state route. No `scribe_status` means no scribe row; no
+ *  `review_state` means the clip was never held (or has none yet).
+ */
+export type ClipReviewState = {
+	videoId: string,
+	scribeStatus: StepStatus | null,
+	reviewState: ReviewState | null,
+	hasCorrection: boolean,
+};
+
+/**  An enrichment step of a clip and its status. */
+export type ClipStep = {
+	name: string,
+	status: StepStatus,
+};
+
+/**  The effective Clip transcript: the Correction if there is one, else Scribe's. */
+export type ClipTranscript = {
+	language: string | null,
+	speakers: TranscriptSpeaker[],
+	words: TranscriptWord[],
+	correction: CorrectionMeta | null,
+};
+
 /**  A started connection: the code to show and the page to approve it on. */
 export type ConnectInfo = {
 	userCode: string,
 	verificationUrl: string,
+};
+
+/**  A clip's Correction: a new id each time one is started. */
+export type CorrectionMeta = {
+	id: string,
+	createdAt: string | null,
+	/**  Who saved it last (display name). */
+	savedBy: string | null,
+	savedAt: string | null,
+};
+
+/**
+ *  A whole Correction save: every word and the Speakers' Persons. `extends`: the Correction this
+ *  save builds on, `None` to start one.
+ */
+export type CorrectionSave = {
+	extends: string | null,
+	words: CorrectionWord[],
+	persons: { [key in string]: number | null },
+};
+
+/**  A word of a Correction save. `logprob` goes only with words nobody touched. */
+export type CorrectionWord = {
+	text: string,
+	start: number,
+	end: number,
+	speaker: string,
+	logprob: number | null,
 };
 
 /**  What the player needs to append Steam's original chunks (`replay://…/chunk/…`). */
@@ -501,6 +607,12 @@ export type HighlightRecord_Serialize = {
 
 export type Kind = "funny" | "hype" | "fail" | "story" | "other";
 
+/**  Laughter Scribe heard, in seconds of the clip. Not part of a Correction. */
+export type Laughter = {
+	start: number,
+	end: number,
+};
+
 export type LevelInfo = {
 	bins: number,
 	binMs: number,
@@ -551,6 +663,12 @@ export type MpdInfo = {
 	audio: StreamInfo,
 	mediaTemplate: string,
 	initTemplate: string,
+};
+
+/**  A Person a Speaker can be named as. */
+export type Person = {
+	id: number,
+	name: string,
 };
 
 export type PreciseOpts = {
@@ -639,6 +757,18 @@ export type RecentExport = {
 	recording?: string | null,
 };
 
+/**  A held clip's Review state on Fireshare. */
+export type ReviewState = "awaiting_review" | "reviewed" | "skipped";
+
+/**
+ *  The review states of a batch of clips. `supported: false`: the connected Fireshare has no
+ *  review support, so `clips` is empty and that is no error.
+ */
+export type ReviewStates = {
+	supported: boolean,
+	clips: ClipReviewState[],
+};
+
 /**  A Steam root candidate and what was found there (for the empty state and diagnostics). */
 export type RootCheck = {
 	path: string,
@@ -695,6 +825,18 @@ export type Snap = {
 	estBytes: number,
 };
 
+/**  A clip's Speakers as Fireshare names them now, and every Person to pick from (by name). */
+export type SpeakerList = {
+	speakers: TranscriptSpeaker[],
+	persons: Person[],
+};
+
+/**
+ *  How Fireshare names a Speaker of a Clip transcript: a confirmed Person, a suggested one (not
+ *  part of the Correction until someone accepts it), or none.
+ */
+export type SpeakerStatus = "confirmed" | "suggested" | "anonymous";
+
 export type Spike = {
 	startS: number,
 	endS: number,
@@ -737,6 +879,9 @@ export type SteamAccount = {
 	exportDir: string | null,
 };
 
+/**  Where an enrichment step of a clip (Scribe, Gemini, …) stands on Fireshare. */
+export type StepStatus = "pending" | "running" | "done" | "failed";
+
 export type StreamInfo = {
 	repId: string,
 	codecs: string,
@@ -765,6 +910,36 @@ export type TitledRange = {
 	title: string,
 };
 
+export type TranscriptSpeaker = {
+	/**  `speaker_0`, `speaker_1`, … */
+	label: string,
+	/**  The Person's name, confirmed or suggested. */
+	name: string | null,
+	personId: number | null,
+	status: SpeakerStatus,
+	/**  How sure the suggestion is, 0–1. */
+	score: number | null,
+	/**
+	 *  Fireshare has the Speaker's voice (an embedded Speaker row with this label), so it can
+	 *  suggest a Person. A Speaker split off or added in an editor has none.
+	 */
+	hasVoice: boolean,
+};
+
+/**  A word of a Clip transcript; times in seconds of the clip. */
+export type TranscriptWord = {
+	text: string,
+	start: number,
+	end: number,
+	speaker: string,
+	/**  Scribe's confidence; `None` once someone touched the word. */
+	logprob: number | null,
+	/**  Scribe was unsure and nobody has touched it since. */
+	unsure: boolean,
+};
+
+export type UploadKind = "highlight" | "export";
+
 export type UploadMeta = {
 	title: string | null,
 	gameId: number | null,
@@ -779,6 +954,21 @@ export type UploadResult = {
 	url: string,
 	/**  The server already had this clip; nothing was uploaded. */
 	duplicate: boolean,
+};
+
+/**  One uploaded clip. */
+export type UploadedClip = {
+	kind: UploadKind,
+	/**  The recording id the clip was cut from. */
+	recording: string,
+	/**  The highlight's title, or the export's name (its file name when it has none). */
+	title: string,
+	/**  The local clip file; `None` for a highlight that was un-approved (its clip is deleted). */
+	clipPath: string | null,
+	/**  Whether `clip_path` is a file on disk now. */
+	exists: boolean,
+	/**  The share link as stored: `<server>/w/<video id>`. */
+	url: string,
 };
 
 export type VideoCodec = "h264" | "hevc" | "av1";

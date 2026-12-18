@@ -1,4 +1,5 @@
-//! Calls to Fireshare's upload-token API (`/api/upload/token*`).
+//! Calls to Fireshare's API-token upload routes (`/api/upload/token*`), and the plumbing every
+//! call shares. A clip's review routes (`/api/clips/…`) are in `review.rs`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,9 +25,9 @@ const RETRY_DELAYS: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 pub struct Client {
-    base: String,
-    token: String,
-    http: reqwest::Client,
+    pub(super) base: String,
+    pub(super) token: String,
+    pub(super) http: reqwest::Client,
     chunk_bytes: u64,
     retry_delays: Vec<Duration>,
 }
@@ -59,10 +60,10 @@ pub fn chunk_plan(size: u64, chunk: u64) -> AppResult<Vec<(u64, u64)>> {
 pub fn status_error(status: StatusCode, body: &str) -> AppError {
     let msg = match status.as_u16() {
         401 => {
-            "Fireshare rejected the upload token. It may have been deleted, or the account lost the upload permission."
+            "Fireshare rejected the API token. It may have been deleted, or its account was disabled or lost its permissions."
                 .into()
         }
-        403..=405 => "This server has no upload-token API. Is it Fireshare 1.8 or newer?".into(),
+        403..=405 => "This server has no API token routes. Is it Fireshare 1.8 or newer?".into(),
         415 => "Fireshare says the file has no video stream.".into(),
         400 => serde_json::from_str::<ServerMessage>(body)
             .ok()
@@ -77,9 +78,10 @@ pub fn status_error(status: StatusCode, body: &str) -> AppError {
 }
 
 #[derive(Deserialize)]
-struct ServerMessage {
-    message: Option<String>,
-    error: Option<String>,
+pub(super) struct ServerMessage {
+    pub(super) message: Option<String>,
+    pub(super) error: Option<String>,
+    pub(super) code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -199,15 +201,24 @@ impl Client {
         })
     }
 
-    fn get(&self, path: &str) -> RequestBuilder {
+    /// A client with tiny chunks and no retry delay, for the scripted-server tests.
+    #[cfg(test)]
+    pub(super) fn for_test(base: &str) -> Self {
+        let mut c = Self::new(base, "fsk_test").unwrap();
+        c.chunk_bytes = 4;
+        c.retry_delays = vec![Duration::ZERO; 3];
+        c
+    }
+
+    pub(super) fn get(&self, path: &str) -> RequestBuilder {
         self.http.get(format!("{}{path}", self.base)).bearer_auth(&self.token)
     }
 
-    fn unreachable(&self, e: &reqwest::Error) -> AppError {
+    pub(super) fn unreachable(&self, e: &reqwest::Error) -> AppError {
         AppError::Fireshare(format!("Cannot reach {}: {}", self.base, error_chain(e)))
     }
 
-    async fn send(&self, req: RequestBuilder, cancel: &CancellationToken) -> AppResult<Response> {
+    pub(super) async fn send(&self, req: RequestBuilder, cancel: &CancellationToken) -> AppResult<Response> {
         tokio::select! {
             _ = cancel.cancelled() => Err(AppError::Cancelled),
             r = req.send() => r.map_err(|e| self.unreachable(&e)),
@@ -215,7 +226,7 @@ impl Client {
     }
 
     /// The body of a 2xx answer as JSON, else the matching error.
-    async fn json<T: serde::de::DeserializeOwned>(&self, resp: Response) -> AppResult<T> {
+    pub(super) async fn json<T: serde::de::DeserializeOwned>(&self, resp: Response) -> AppResult<T> {
         let status = resp.status();
         let body = resp.text().await.map_err(|e| self.unreachable(&e))?;
         if !status.is_success() {
@@ -473,7 +484,7 @@ impl Chunk<'_> {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::super::test_server;
+    use super::super::test_server::{message, mock, test_client};
     use super::*;
 
     #[test]
@@ -502,20 +513,12 @@ mod tests {
         assert!(chunk_plan(0, C).is_err());
     }
 
-    fn message(e: AppError) -> String {
-        match e {
-            AppError::Fireshare(m) => m,
-            other => panic!("not a Fireshare error: {other:?}"),
-        }
-    }
-
     #[test]
     fn maps_error_statuses() {
         assert!(
-            message(status_error(StatusCode::UNAUTHORIZED, "Invalid upload token."))
-                .contains("rejected the upload token")
+            message(status_error(StatusCode::UNAUTHORIZED, "Invalid API token.")).contains("rejected the API token")
         );
-        assert!(message(status_error(StatusCode::NOT_FOUND, "<html>")).contains("no upload-token API"));
+        assert!(message(status_error(StatusCode::NOT_FOUND, "<html>")).contains("no API token routes"));
         assert!(message(status_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "")).contains("no video stream"));
         assert_eq!(
             message(status_error(
@@ -531,18 +534,6 @@ mod tests {
         let long = "x".repeat(500);
         let m = message(status_error(StatusCode::BAD_GATEWAY, &long));
         assert!(m.starts_with("HTTP 502: ") && m.len() == "HTTP 502: ".len() + 200);
-    }
-
-    /// The scripted test server, insisting on the test token.
-    async fn mock(script: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<String>>>) {
-        test_server::serve(script, Some("Bearer fsk_test")).await
-    }
-
-    fn test_client(base: &str) -> Client {
-        let mut c = Client::new(base, "fsk_test").unwrap();
-        c.chunk_bytes = 4;
-        c.retry_delays = vec![Duration::ZERO; 3];
-        c
     }
 
     fn clip() -> (tempfile::TempDir, PathBuf) {
@@ -685,14 +676,14 @@ mod tests {
 
     #[tokio::test]
     async fn stops_on_a_bad_token() {
-        let (base, seen) = mock(vec![(200, r#"{"exists":false}"#), (401, "Invalid upload token.")]).await;
+        let (base, seen) = mock(vec![(200, r#"{"exists":false}"#), (401, "Invalid API token.")]).await;
         let (_dir, path) = clip();
         let progress: ProgressFn = Arc::new(|_| {});
         let e = test_client(&base)
             .upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new())
             .await
             .unwrap_err();
-        assert!(message(e).contains("rejected the upload token"));
+        assert!(message(e).contains("rejected the API token"));
         assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
@@ -731,8 +722,6 @@ mod tests {
         assert!(message(e).starts_with(&format!("Cannot reach {base}: ")));
     }
 
-    /// Uploads a real file to a real Fireshare, twice (the second time must find it):
-    /// `FIRESHARE_URL=… FIRESHARE_TOKEN=fsk_… FIRESHARE_CLIP=<mp4> cargo test live_upload -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore]
     async fn live_upload() {

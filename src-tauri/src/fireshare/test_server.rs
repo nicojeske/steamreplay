@@ -2,8 +2,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use steamreplay_core::error::AppError;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+
+use super::Client;
 
 /// A server that answers each request with the next scripted response and records the
 /// requests (request line plus body, as text). Status 0 closes the connection without an
@@ -57,4 +60,22 @@ pub async fn serve(script: Vec<(u16, &'static str)>, auth: Option<&'static str>)
         }
     });
     (base, seen)
+}
+
+/// The scripted server, insisting on the test token.
+pub async fn mock(script: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<String>>>) {
+    serve(script, Some("Bearer fsk_test")).await
+}
+
+/// A client for the scripted server.
+pub fn test_client(base: &str) -> Client {
+    Client::for_test(base)
+}
+
+/// The message of a Fireshare error.
+pub fn message(e: AppError) -> String {
+    match e {
+        AppError::Fireshare(m) => m,
+        other => panic!("not a Fireshare error: {other:?}"),
+    }
 }

@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
+import { useClipEditor } from "../state/clipEditor";
 import { useUi } from "../state/ui";
 
-export type ShortcutGroup = "Playback" | "Navigation" | "Selection" | "Highlights" | "Timeline" | "General";
+export type ShortcutGroup = "Playback" | "Navigation" | "Selection" | "Highlights" | "Timeline" | "Clip editor" | "General";
 
 type Match = (e: KeyboardEvent) => boolean;
 
@@ -16,10 +17,25 @@ const symbol = (...keys: string[]): Match => (e) => !mods(e) && keys.includes(e.
 /** Keys that only count while the Highlights tab is open; listed before the same keys of the Moments tab. */
 const onHighlights = (m: Match): Match => (e) => useUi.getState().inspectorTab === "highlights" && m(e);
 
+/** Keys that only count while the clip editor is open; listed before the same keys of the recording editor. */
+const inClipEditor = (m: Match): Match => (e) => useClipEditor.getState().entry !== null && m(e);
+
+/** A digit 1–9 without Ctrl/Alt/Cmd; Shift allowed, as layouts like AZERTY need it for digits. */
+const digit: Match = (e) => !mods(e) && /^[1-9]$/.test(e.key);
+
 /** Never matches: a shortcut listed for the `?` overlay whose keys a widget handles itself. */
 const widgetKeys: Match = () => false;
 
 const DEFS = [
+  { id: "clipPlayPause", keys: "Space", action: "Play / pause the clip", group: "Clip editor", match: inClipEditor(plain(" ")) },
+  { id: "nextUnsure", keys: "J", action: "Next unsure word: select it and seek to just before it", group: "Clip editor", match: inClipEditor(plain("j")) },
+  { id: "prevUnsure", keys: "K", action: "Previous unsure word", group: "Clip editor", match: inClipEditor(plain("k")) },
+  { id: "moveToSpeaker", keys: "1–9", action: "Move the selected words to Speaker n", group: "Clip editor", match: inClipEditor(digit) },
+  { id: "splitSpeaker", keys: "N", action: "Split the selected words into a new Speaker", group: "Clip editor", match: inClipEditor(plain("n")) },
+  { id: "markReviewed", keys: "R", action: "Mark reviewed", group: "Clip editor", match: inClipEditor(plain("r")) },
+  { id: "undoEdit", keys: "Ctrl+Z", action: "Undo the last edit of this session (saved like any edit)", group: "Clip editor", match: inClipEditor(ctrl("z")) },
+  { id: "clipEscape", keys: "Esc", action: "Clear the selection; with none, close the editor", group: "Clip editor", match: inClipEditor(plain("escape")) },
+  { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it)", group: "Clip editor", match: widgetKeys },
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
   { id: "pause", keys: "K", action: "Pause", group: "Playback", match: plain("k") },
   { id: "playForward", keys: "L", action: "Play; again for faster (1×, 2×, 4×)", group: "Playback", match: plain("l") },
@@ -64,7 +80,7 @@ export type ShortcutId = (typeof DEFS)[number]["id"];
 /** Every shortcut, for the `?` overlay and the tooltips. The handlers register with `useShortcut`. */
 export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS;
 
-export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "General"];
+export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
 
 export function shortcutKeys(id: ShortcutId): string {
   return DEFS.find((d) => d.id === id)?.keys ?? "";

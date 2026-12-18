@@ -13,6 +13,7 @@ import {
 import { IpcError, errorMessage, unwrap, type Result } from "../lib/ipc";
 import { adjacent, nextPending, pendingInTimeOrder } from "../lib/suggestions";
 import { isConfigured, useFireshare } from "./fireshare";
+import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
 import { reveal, useView } from "./view";
 
@@ -542,6 +543,8 @@ function upload(
 async function recordLink(recording: string, id: string, url: string) {
   try {
     await unwrap(commands.recordHighlightUpload(recording, id, url));
+    // The clip is now Transcribing on Fireshare.
+    void refreshReviewStates();
   } catch (e) {
     if (!(e instanceof IpcError && e.kind === "notFound")) throw e;
     console.warn(

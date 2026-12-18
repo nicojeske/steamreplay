@@ -22,3 +22,8 @@ export function thumbnailUrl(id: string): string {
 export function frameUrl(id: string, k: number): string {
   return `${BASE}frame/${encodeURIComponent(id)}/${k}.jpg`;
 }
+
+/** URL of the local clip file the clip editor opened as number `n` (served by `media/review_clip.rs`). */
+export function reviewClipUrl(n: number): string {
+  return `${BASE}clip/${n}.mp4`;
+}

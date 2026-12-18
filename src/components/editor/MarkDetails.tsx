@@ -6,6 +6,7 @@ import { formatBytes, formatRelativeDate } from "../../lib/format";
 import { copyLink, fileName, requestUpload, useExports } from "../../state/exports";
 import { defaultTitle, isConfigured, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
+import { ReviewChip } from "../fireshare/ReviewChip";
 import { Button } from "../ui/Button";
 
 const modeLabel = (mode: ExportModeKind) => (mode === "fast" ? "Fast" : "Precise");
@@ -37,6 +38,11 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
           <div className="muted">
             {modeLabel(clip.mode)} · {formatBytes(clip.sizeBytes)} · {formatRelativeDate(clip.finishedAt)}
           </div>
+          {url && (
+            <div>
+              <ReviewChip url={url} />
+            </div>
+          )}
           <div className="mark-actions">
             <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => void revealItemInDir(clip.path).catch(toast.error)}>
               Show in folder

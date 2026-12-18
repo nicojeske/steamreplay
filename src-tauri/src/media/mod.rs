@@ -1,8 +1,9 @@
-//! The app's media work: export, preview and thumbnails. Analysis lives in `steamreplay-core`.
+//! The app's media work: export, preview, thumbnails and the clip editor's clip file. Analysis lives in `steamreplay-core`.
 
 pub mod encoders;
 pub mod export;
 pub mod preview;
+pub mod review_clip;
 pub mod thumbs;
 
 use std::ops::Deref;

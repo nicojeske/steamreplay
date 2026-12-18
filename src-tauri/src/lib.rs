@@ -69,6 +69,15 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_fireshare_last_people,
             commands::set_fireshare_last_people,
             commands::fireshare_upload,
+            commands::list_uploaded_clips,
+            commands::fireshare_review_states,
+            commands::fireshare_clip_context,
+            commands::fireshare_save_correction,
+            commands::fireshare_revert_correction,
+            commands::fireshare_set_reviewed,
+            commands::fireshare_speakers,
+            commands::fireshare_set_speaker_person,
+            commands::open_review_clip,
         ])
         .constant("ORIGINAL_OPTS", media::export::ORIGINAL_OPTS)
 }

@@ -8,6 +8,7 @@ import { isActive, useExports } from "../../state/exports";
 import { defaultTitle } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { FireshareActions } from "../fireshare/FireshareActions";
+import { ReviewChip } from "../fireshare/ReviewChip";
 import { PathActions } from "../PathActions";
 import { Button, IconButton } from "../ui/Button";
 import { JobRow } from "./JobRow";
@@ -52,7 +53,7 @@ export function ExportsMenu() {
               ))}
             </ul>
           )}
-          {open && <RecentExports />}
+          {open && <RecentExports onOpenEditor={() => setOpen(false)} />}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -60,7 +61,7 @@ export function ExportsMenu() {
 }
 
 /** The last exports of any session, kept across restarts. Missing files are greyed out. */
-function RecentExports() {
+function RecentExports({ onOpenEditor }: { onOpenEditor: () => void }) {
   const seq = useExports((s) => s.recentSeq);
   const [entries, setEntries] = useState<RecentEntry[] | null>(null);
   const [reload, setReload] = useState(0);
@@ -103,6 +104,8 @@ function RecentExports() {
                 {formatBytes(e.sizeBytes)} · {formatRelativeDate(e.finishedAt)}
               </div>
             </div>
+            {/* Also for an export whose file is gone: the transcript lives on Fireshare. */}
+            <ReviewChip url={e.fireshareUrl} onOpen={onOpenEditor} />
             {exists ? (
               <>
                 <FireshareActions
