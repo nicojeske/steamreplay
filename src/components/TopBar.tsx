@@ -1,6 +1,7 @@
 import { Keyboard, PanelLeftClose, PanelLeftOpen, RefreshCw, Settings } from "lucide-react";
 import type { SessionSummary } from "../bindings";
 import { formatDuration, formatRelativeDate } from "../lib/format";
+import { useClipEditor } from "../state/clipEditor";
 import { useUi } from "../state/ui";
 import { ExportsMenu } from "./exports/ExportsMenu";
 import { IconButton } from "./ui/Button";
@@ -15,6 +16,7 @@ type Props = {
 
 export function TopBar({ session, loading, onRefresh, onSettings, onShortcuts }: Props) {
   const collapsed = useUi((s) => s.libraryCollapsed);
+  const clip = useClipEditor((s) => s.entry);
   return (
     <header className="topbar">
       <IconButton
@@ -28,7 +30,14 @@ export function TopBar({ session, loading, onRefresh, onSettings, onShortcuts }:
         <img src="/icon.svg" alt="" width={20} height={20} />
         SteamReplay
       </span>
-      {session && (
+      {clip ? (
+        <span className="breadcrumb truncate">
+          <span className="crumb-sep">/</span>
+          <span className="muted">Fireshare</span>
+          <span className="crumb-sep">/</span>
+          <strong className="truncate">{clip.title}</strong>
+        </span>
+      ) : session && (
         <span className="breadcrumb truncate">
           <span className="crumb-sep">/</span>
           <strong className="truncate">{session.gameName}</strong>

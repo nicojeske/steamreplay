@@ -120,3 +120,135 @@ pub struct ReviewStates {
     pub supported: bool,
     pub clips: Vec<ClipReviewState>,
 }
+
+/// How Fireshare names a Speaker of a Clip transcript: a confirmed Person, a suggested one (not
+/// part of the Correction until someone accepts it), or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeakerStatus {
+    Confirmed,
+    Suggested,
+    Anonymous,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptSpeaker {
+    /// `speaker_0`, `speaker_1`, …
+    pub label: String,
+    /// The Person's name, confirmed or suggested.
+    pub name: Option<String>,
+    pub person_id: Option<u32>,
+    pub status: SpeakerStatus,
+    /// How sure the suggestion is, 0–1.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub score: Option<f64>,
+}
+
+/// A word of a Clip transcript; times in seconds of the clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptWord {
+    pub text: String,
+    #[specta(type = specta_typescript::Number)]
+    pub start: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub end: f64,
+    pub speaker: String,
+    /// Scribe's confidence; `None` once someone touched the word.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub logprob: Option<f64>,
+    /// Scribe was unsure and nobody has touched it since.
+    pub unsure: bool,
+}
+
+/// A clip's Correction: a new id each time one is started.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrectionMeta {
+    pub id: String,
+    pub created_at: Option<String>,
+    /// Who saved it last (display name).
+    pub saved_by: Option<String>,
+    pub saved_at: Option<String>,
+}
+
+/// The effective Clip transcript: the Correction if there is one, else Scribe's.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipTranscript {
+    pub language: Option<String>,
+    pub speakers: Vec<TranscriptSpeaker>,
+    pub words: Vec<TranscriptWord>,
+    pub correction: Option<CorrectionMeta>,
+}
+
+/// Laughter Scribe heard, in seconds of the clip. Not part of a Correction.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Laughter {
+    #[specta(type = specta_typescript::Number)]
+    pub start: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub end: f64,
+}
+
+/// An enrichment step of a clip and its status (`pending`, `running`, `done`, `failed`).
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipStep {
+    pub name: String,
+    pub status: String,
+}
+
+/// A clip's Review state and the Correction's last save. `state: None`: the clip has none.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipReview {
+    pub state: Option<ReviewState>,
+    /// Who set the state (display name); `None` when it was automatic.
+    pub by: Option<String>,
+    pub at: Option<String>,
+    pub automatic: bool,
+    pub saved_by: Option<String>,
+    pub saved_at: Option<String>,
+}
+
+/// What the clip editor reads of a clip's Clip Context.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipContext {
+    pub title: Option<String>,
+    /// Seconds.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub duration: Option<f64>,
+    /// `None` while the clip has no Transcript (Scribe not done, failed, or no audio).
+    pub transcript: Option<ClipTranscript>,
+    pub laughter: Vec<Laughter>,
+    pub steps: Vec<ClipStep>,
+    pub review: ClipReview,
+}
+
+/// A word of a Correction save. `logprob` goes only with words nobody touched.
+#[derive(Debug, Clone, PartialEq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrectionWord {
+    pub text: String,
+    #[specta(type = specta_typescript::Number)]
+    pub start: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub end: f64,
+    pub speaker: String,
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub logprob: Option<f64>,
+}
+
+/// A whole Correction save: every word and the Speakers' Persons. `extends`: the Correction this
+/// save builds on, `None` to start one.
+#[derive(Debug, Clone, PartialEq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrectionSave {
+    pub extends: Option<String>,
+    pub words: Vec<CorrectionWord>,
+    pub persons: std::collections::BTreeMap<String, Option<u32>>,
+}

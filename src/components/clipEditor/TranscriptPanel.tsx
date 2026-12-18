@@ -1,0 +1,138 @@
+import { useEffect, useRef, useState } from "react";
+import { LocateFixed } from "lucide-react";
+import { currentWordId, type Turn, type Word } from "../../lib/correctionModel";
+import { formatDuration } from "../../lib/format";
+import { Button } from "../ui/Button";
+import { useClipPlayback } from "./playback";
+import { speakerColor } from "./speakers";
+
+type Props = {
+  words: readonly Word[];
+  turns: readonly Turn[];
+  nameOf: (label: string) => string;
+  suggestionOf: (label: string) => string | null;
+  selected: ReadonlySet<string>;
+  onSelectTurn: (turn: Turn) => void;
+  onSeek: (t: number) => void;
+  /** Enter in a word's field: an empty text deletes the word, extra words are inserted after it. */
+  onEdit: (id: string, text: string) => void;
+};
+
+/**
+ * The turns as editable words. The only part of the editor that follows playback; scrolling it by
+ * hand pauses that until "Follow playback".
+ */
+export function TranscriptPanel({ words, turns, nameOf, suggestionOf, selected, onSelectTurn, onSeek, onEdit }: Props) {
+  const currentId = useClipPlayback((s) => currentWordId(words, s.t));
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [follow, setFollow] = useState(true);
+  const [editing, setEditing] = useState<string | null>(null);
+
+  const scrollTo = (id: string | null) => {
+    const box = boxRef.current;
+    const el = id && box ? box.querySelector<HTMLElement>(`[data-wid="${id}"]`) : null;
+    if (!box || !el) return;
+    const b = box.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (r.top < b.top + 8 || r.bottom > b.bottom - 40) box.scrollTop += r.top - b.top - box.clientHeight / 3;
+  };
+  useEffect(() => {
+    if (follow) scrollTo(currentId);
+  }, [currentId, follow]);
+  const stop = () => setFollow(false);
+
+  if (words.length === 0) return <p className="muted transcript-empty">No words in this transcript.</p>;
+
+  return (
+    <div className="transcript-wrap">
+      <div
+        ref={boxRef}
+        className="transcript-scroll"
+        onWheel={stop}
+        onTouchMove={stop}
+        onPointerDown={(e) => e.target === e.currentTarget && stop()}
+        onKeyDown={(e) => ["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key) && stop()}
+        tabIndex={-1}
+      >
+        {turns.map((tu, k) => {
+          const suggestion = suggestionOf(tu.speaker);
+          return (
+            <div key={k} className="transcript-turn" style={{ borderColor: speakerColor(tu.speaker) }}>
+              <button type="button" className="link-button transcript-turn-head" onClick={() => onSelectTurn(tu)} title="Select this turn and seek">
+                <strong>{nameOf(tu.speaker)}</strong>
+                {suggestion && <span className="suggestion-chip">{suggestion}</span>}
+                <span className="mono faint">{formatDuration(tu.start, true)}</span>
+              </button>
+              <div className="transcript-words">
+                {tu.words.map((w) =>
+                  editing === w.id ? (
+                    <WordInput
+                      key={w.id}
+                      word={w}
+                      onDone={(text) => {
+                        setEditing(null);
+                        if (text !== null) onEdit(w.id, text);
+                      }}
+                    />
+                  ) : (
+                    <span
+                      key={w.id}
+                      data-wid={w.id}
+                      className={`transcript-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${w.id === currentId ? "current" : ""} ${selected.has(w.id) ? "selected" : ""}`}
+                      title={w.unsure ? "Scribe was unsure about this word" : w.touched ? "Corrected" : undefined}
+                      onClick={() => {
+                        setEditing(w.id);
+                        onSeek(w.start);
+                      }}
+                    >
+                      {w.text}
+                    </span>
+                  ),
+                )}
+              </div>
+            </div>
+          );
+        })}
+        <p className="faint transcript-note">Laughter shows on the lane; it is not editable.</p>
+      </div>
+      {!follow && (
+        <Button
+          size="sm"
+          variant="primary"
+          className="transcript-follow"
+          icon={<LocateFixed size={14} />}
+          onClick={() => {
+            setFollow(true);
+            scrollTo(currentId);
+          }}
+        >
+          Follow playback
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Enter saves, Esc or leaving the field cancels. */
+function WordInput({ word, onDone }: { word: Word; onDone: (text: string | null) => void }) {
+  return (
+    <input
+      autoFocus
+      className="transcript-word-input"
+      defaultValue={word.text}
+      aria-label="Edit word"
+      style={{ width: `${Math.max(4, word.text.length + 2)}ch` }}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={() => onDone(null)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onDone(e.currentTarget.value);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          onDone(null);
+        }
+      }}
+    />
+  );
+}

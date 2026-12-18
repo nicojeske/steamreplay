@@ -10,6 +10,8 @@ import { LIMITS, useUi } from "./state/ui";
 import { useView } from "./state/view";
 import { useFireshare } from "./state/fireshare";
 import { useReviewStatesLoading } from "./state/reviewStates";
+import { closeClipEditor, useClipEditor } from "./state/clipEditor";
+import { ClipEditor } from "./components/clipEditor/ClipEditor";
 import { Editor } from "./components/editor/Editor";
 import { Library } from "./components/library/Library";
 import { SettingsDialog } from "./components/settings/SettingsDialog";
@@ -38,6 +40,7 @@ export default function App() {
   const libraryWidth = useUi((s) => s.libraryWidth);
   const inspectorWidth = useUi((s) => s.inspectorWidth);
   const timelineHeight = useUi((s) => s.timelineHeight);
+  const clipEntry = useClipEditor((s) => s.entry);
 
   const load = useCallback(
     () =>
@@ -77,6 +80,7 @@ export default function App() {
   }, []);
 
   const select = (id: string) => {
+    closeClipEditor();
     setSelectedId(id);
     useUi.getState().set({ lastSessionId: id });
   };
@@ -156,6 +160,8 @@ export default function App() {
           <main className="main">
             {noRecordings ? (
               <Onboarding info={info} onChoose={() => setSettingsOpen(true)} />
+            ) : clipEntry ? (
+              <ClipEditor key={clipEntry.videoId} entry={clipEntry} />
             ) : visibleDetail ? (
               <Editor key={visibleDetail.summary.id} detail={visibleDetail} />
             ) : selectedId ? (

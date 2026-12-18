@@ -256,6 +256,22 @@ export const commands = {
 	 *  answers `supported: false` and no clips, which is no error.
 	 */
 	fireshareReviewStates: (videoIds: string[]) => typedError<ReviewStates, AppError>(__TAURI_INVOKE("fireshare_review_states", { videoIds })),
+	/**  What the clip editor needs of a clip's Clip Context on Fireshare. */
+	fireshareClipContext: (videoId: string) => typedError<ClipContext, AppError>(__TAURI_INVOKE("fireshare_clip_context", { videoId })),
+	/**
+	 *  Saves a clip's whole Correction. A save extending a Correction that is gone fails with the
+	 *  `correctionReset` kind; a refusal for missing edit rights carries Fireshare's message.
+	 */
+	fireshareSaveCorrection: (videoId: string, save: CorrectionSave) => typedError<CorrectionMeta, AppError>(__TAURI_INVOKE("fireshare_save_correction", { videoId, save })),
+	/**  Revert to Scribe: deletes the clip's Correction and its reviewed mark. */
+	fireshareRevertCorrection: (videoId: string) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId })),
+	/**  Marks a clip reviewed (`true`) or removes the mark; the clip's new review section. */
+	fireshareSetReviewed: (videoId: string, reviewed: boolean) => typedError<ClipReview, AppError>(__TAURI_INVOKE("fireshare_set_reviewed", { videoId, reviewed })),
+	/**
+	 *  Opens an uploaded clip's local file for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
+	 *  Only the clip file of an upload SteamReplay lists can be opened.
+	 */
+	openReviewClip: (path: string) => typedError<number, AppError>(__TAURI_INVOKE("open_review_clip", { path })),
 };
 
 /* Constants */
@@ -267,7 +283,7 @@ export type AppError = {
 	message: string,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "correctionReset" | "cancelled";
 
 /**  How a segment is decoded, scaled and encoded. */
 export type Backend = 
@@ -304,6 +320,29 @@ export type ClearResult = {
 	skipped: number,
 };
 
+/**  What the clip editor reads of a clip's Clip Context. */
+export type ClipContext = {
+	title: string | null,
+	/**  Seconds. */
+	duration: number | null,
+	/**  `None` while the clip has no Transcript (Scribe not done, failed, or no audio). */
+	transcript: ClipTranscript | null,
+	laughter: Laughter[],
+	steps: ClipStep[],
+	review: ClipReview,
+};
+
+/**  A clip's Review state and the Correction's last save. `state: None`: the clip has none. */
+export type ClipReview = {
+	state: ReviewState | null,
+	/**  Who set the state (display name); `None` when it was automatic. */
+	by: string | null,
+	at: string | null,
+	automatic: boolean,
+	savedBy: string | null,
+	savedAt: string | null,
+};
+
 /**
  *  One clip's answer from the batch review-state route. No `scribe_status` means no scribe row; no
  *  `review_state` means the clip was never held (or has none yet).
@@ -315,10 +354,52 @@ export type ClipReviewState = {
 	hasCorrection: boolean,
 };
 
+/**  An enrichment step of a clip and its status (`pending`, `running`, `done`, `failed`). */
+export type ClipStep = {
+	name: string,
+	status: string,
+};
+
+/**  The effective Clip transcript: the Correction if there is one, else Scribe's. */
+export type ClipTranscript = {
+	language: string | null,
+	speakers: TranscriptSpeaker[],
+	words: TranscriptWord[],
+	correction: CorrectionMeta | null,
+};
+
 /**  A started connection: the code to show and the page to approve it on. */
 export type ConnectInfo = {
 	userCode: string,
 	verificationUrl: string,
+};
+
+/**  A clip's Correction: a new id each time one is started. */
+export type CorrectionMeta = {
+	id: string,
+	createdAt: string | null,
+	/**  Who saved it last (display name). */
+	savedBy: string | null,
+	savedAt: string | null,
+};
+
+/**
+ *  A whole Correction save: every word and the Speakers' Persons. `extends`: the Correction this
+ *  save builds on, `None` to start one.
+ */
+export type CorrectionSave = {
+	extends: string | null,
+	words: CorrectionWord[],
+	persons: { [key in string]: number | null },
+};
+
+/**  A word of a Correction save. `logprob` goes only with words nobody touched. */
+export type CorrectionWord = {
+	text: string,
+	start: number,
+	end: number,
+	speaker: string,
+	logprob: number | null,
 };
 
 /**  What the player needs to append Steam's original chunks (`replay://…/chunk/…`). */
@@ -518,6 +599,12 @@ export type HighlightRecord_Serialize = {
 };
 
 export type Kind = "funny" | "hype" | "fail" | "story" | "other";
+
+/**  Laughter Scribe heard, in seconds of the clip. Not part of a Correction. */
+export type Laughter = {
+	start: number,
+	end: number,
+};
 
 export type LevelInfo = {
 	bins: number,
@@ -728,6 +815,12 @@ export type Snap = {
 	estBytes: number,
 };
 
+/**
+ *  How Fireshare names a Speaker of a Clip transcript: a confirmed Person, a suggested one (not
+ *  part of the Correction until someone accepts it), or none.
+ */
+export type SpeakerStatus = "confirmed" | "suggested" | "anonymous";
+
 export type Spike = {
 	startS: number,
 	endS: number,
@@ -796,6 +889,29 @@ export type TitledRange = {
 	startS: number,
 	endS: number,
 	title: string,
+};
+
+export type TranscriptSpeaker = {
+	/**  `speaker_0`, `speaker_1`, … */
+	label: string,
+	/**  The Person's name, confirmed or suggested. */
+	name: string | null,
+	personId: number | null,
+	status: SpeakerStatus,
+	/**  How sure the suggestion is, 0–1. */
+	score: number | null,
+};
+
+/**  A word of a Clip transcript; times in seconds of the clip. */
+export type TranscriptWord = {
+	text: string,
+	start: number,
+	end: number,
+	speaker: string,
+	/**  Scribe's confidence; `None` once someone touched the word. */
+	logprob: number | null,
+	/**  Scribe was unsure and nobody has touched it since. */
+	unsure: boolean,
 };
 
 export type UploadKind = "highlight" | "export";

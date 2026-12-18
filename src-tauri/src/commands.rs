@@ -11,13 +11,16 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_store::StoreExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::fireshare::{self, ConnectInfo, FireshareConfig, FireshareOptions, ReviewStates, UploadMeta, UploadResult};
+use crate::fireshare::{
+    self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
+    ReviewStates, UploadMeta, UploadResult,
+};
 use crate::media::encoders::{self, Capabilities, EncoderChoice, VideoCodec};
 use crate::media::export::{
     self, ExportMode, ExportModeKind, ExportPrefs, ExportRequest, ExportResult, RecentEntry, RecentExport, Snap,
 };
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
-use crate::media::{MediaState, thumbs};
+use crate::media::{MediaState, review_clip, thumbs};
 use steamreplay_core::app as app_dirs;
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::exports::{self, ExportedClip};
@@ -1398,6 +1401,52 @@ pub async fn list_uploaded_clips() -> AppResult<Vec<uploads::UploadedClip>> {
 pub async fn fireshare_review_states(app: AppHandle, video_ids: Vec<String>) -> AppResult<ReviewStates> {
     let states = fireshare_client(&app)?.review_states(&video_ids).await?;
     Ok(ReviewStates { supported: states.is_some(), clips: states.unwrap_or_default() })
+}
+
+/// What the clip editor needs of a clip's Clip Context on Fireshare.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_clip_context(app: AppHandle, video_id: String) -> AppResult<ClipContext> {
+    fireshare_client(&app)?.clip_context(&video_id).await
+}
+
+/// Saves a clip's whole Correction. A save extending a Correction that is gone fails with the
+/// `correctionReset` kind; a refusal for missing edit rights carries Fireshare's message.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_save_correction(
+    app: AppHandle,
+    video_id: String,
+    save: CorrectionSave,
+) -> AppResult<CorrectionMeta> {
+    fireshare_client(&app)?.save_correction(&video_id, &save).await
+}
+
+/// Revert to Scribe: deletes the clip's Correction and its reviewed mark.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_revert_correction(app: AppHandle, video_id: String) -> AppResult<()> {
+    fireshare_client(&app)?.revert_correction(&video_id).await
+}
+
+/// Marks a clip reviewed (`true`) or removes the mark; the clip's new review section.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_set_reviewed(app: AppHandle, video_id: String, reviewed: bool) -> AppResult<ClipReview> {
+    fireshare_client(&app)?.set_reviewed(&video_id, reviewed).await
+}
+
+/// Opens an uploaded clip's local file for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
+/// Only the clip file of an upload SteamReplay lists can be opened.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_review_clip(path: PathBuf) -> AppResult<u32> {
+    let dir = app_dirs::data_dir()?;
+    let uploads = blocking(move || uploads::list(&dir)).await?;
+    if !uploads.iter().any(|u| u.exists && u.clip_path.as_ref() == Some(&path)) {
+        return Err(AppError::NotFound(format!("{} is no uploaded clip on disk", path.display())));
+    }
+    Ok(review_clip::open(path))
 }
 
 // --- caches (M6) ----------------------------------------------------------------------------------
