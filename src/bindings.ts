@@ -279,6 +279,12 @@ export const commands = {
 	 *  Only the clip file of an upload SteamReplay lists can be opened.
 	 */
 	openReviewClip: (path: string) => typedError<number, AppError>(__TAURI_INVOKE("open_review_clip", { path })),
+	/**
+	 *  Opens the proxy of an uploaded clip for the clip editor, when the webview cannot decode the clip
+	 *  itself: a 720p H.264 copy in the preview cache, made on the first call (seconds with a GPU
+	 *  encoder, longer in software). Same number scheme as `open_review_clip`.
+	 */
+	openReviewClipProxy: (path: string) => typedError<number, AppError>(__TAURI_INVOKE("open_review_clip_proxy", { path })),
 };
 
 /* Constants */

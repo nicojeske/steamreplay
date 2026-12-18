@@ -78,6 +78,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::fireshare_speakers,
             commands::fireshare_set_speaker_person,
             commands::open_review_clip,
+            commands::open_review_clip_proxy,
         ])
         .constant("ORIGINAL_OPTS", media::export::ORIGINAL_OPTS)
 }

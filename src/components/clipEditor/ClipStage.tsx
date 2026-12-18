@@ -4,8 +4,25 @@ import { formatTimecode } from "../../lib/format";
 import { IconButton } from "../ui/Button";
 import { bindClipVideo, toggleClip, useClipPlayback } from "./playback";
 
+/** Playing this long without a single decoded frame means the webview shows no picture. */
+const NO_FRAMES_S = 1.5;
+
+type Props = {
+  src: string;
+  /** Where to start, and whether to play right away (when the proxy takes over from the clip's own file). */
+  startAt?: number;
+  autoPlay?: boolean;
+  /**
+   * The video plays without a picture or not at all: a decode error, no video track the webview
+   * can decode (Windows without HEVC support plays only the sound), or no frames while playing.
+   */
+  onUnplayable: (reason: string) => void;
+};
+
+const decodedFrames = (el: HTMLVideoElement): number | null => el.getVideoPlaybackQuality?.().totalVideoFrames ?? null;
+
 /** The clip's video with a small transport; feeds `useClipPlayback`. */
-export function ClipStage({ src }: { src: string }) {
+export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: Props) {
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
   const t = useClipPlayback((s) => s.t);
   const playing = useClipPlayback((s) => s.playing);
@@ -15,33 +32,62 @@ export function ClipStage({ src }: { src: string }) {
     if (!el) return;
     bindClipVideo(el);
     let frame = 0;
+    let reported = false;
+    const unplayable = (reason: string) => {
+      if (reported) return;
+      reported = true;
+      onUnplayable(reason);
+    };
+    // Time and decoded frames when playback last started or jumped.
+    let since: { t: number; frames: number } | null = null;
+    const mark = () => {
+      const frames = decodedFrames(el);
+      since = frames === null ? null : { t: el.currentTime, frames };
+    };
     const tick = () => {
       useClipPlayback.setState({ t: el.currentTime });
+      if (since && el.currentTime - since.t > NO_FRAMES_S && decodedFrames(el) === since.frames) unplayable("no video frames decoded");
       if (!el.paused) frame = requestAnimationFrame(tick);
     };
     const onPlay = () => {
       useClipPlayback.setState({ playing: true });
+      mark();
       tick();
     };
     const onPause = () => {
       cancelAnimationFrame(frame);
       useClipPlayback.setState({ playing: false, t: el.currentTime });
     };
-    const onSeeked = () => useClipPlayback.setState({ t: el.currentTime });
-    const onMeta = () => useClipPlayback.setState({ duration: Number.isFinite(el.duration) ? el.duration : 0 });
+    const onSeeked = () => {
+      useClipPlayback.setState({ t: el.currentTime });
+      if (!el.paused) mark();
+    };
+    const onMeta = () => {
+      useClipPlayback.setState({ duration: Number.isFinite(el.duration) ? el.duration : 0 });
+      if (startAt > 0) el.currentTime = startAt;
+      if (autoPlay) void el.play().catch(() => {});
+    };
+    const onData = () => {
+      if (el.videoWidth === 0) unplayable("no video track decoded");
+    };
+    const onError = () => unplayable(el.error?.message || `media error ${el.error?.code ?? "?"}`);
     el.addEventListener("play", onPlay);
     el.addEventListener("pause", onPause);
     el.addEventListener("seeked", onSeeked);
     el.addEventListener("loadedmetadata", onMeta);
+    el.addEventListener("loadeddata", onData);
+    el.addEventListener("error", onError);
     return () => {
       cancelAnimationFrame(frame);
       el.removeEventListener("play", onPlay);
       el.removeEventListener("pause", onPause);
       el.removeEventListener("seeked", onSeeked);
       el.removeEventListener("loadedmetadata", onMeta);
+      el.removeEventListener("loadeddata", onData);
+      el.removeEventListener("error", onError);
       bindClipVideo(null);
     };
-  }, [el]);
+  }, [el, startAt, autoPlay, onUnplayable]);
 
   return (
     <div className="player">

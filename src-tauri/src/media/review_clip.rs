@@ -1,16 +1,32 @@
 //! The local clip file the clip editor plays: `replay://localhost/clip/<n>.mp4` serves the file the
 //! editor opened last as number `n`, in ranges, so a plain `<video src>` can seek in it. Only a file
 //! SteamReplay uploaded can be opened.
+//!
+//! Clips keep Steam's video codec (usually HEVC), which not every webview decodes. For those the
+//! editor opens the clip's proxy instead: a 720p H.264 copy made with the preview's encoder and kept
+//! in the preview cache.
 
 use std::borrow::Cow;
+use std::ffi::OsString;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::http::{Request, Response, StatusCode, header};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio_util::sync::CancellationToken;
 
+use super::preview::Backend;
 use super::preview::protocol::parse_range;
+use super::preview::transcode::temp_name;
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
+use steamreplay_core::media::pyramid::cache_stem;
+
+/// The proxies' folder in the preview cache. One folder below the cache root, so the cache's size
+/// limit and "Clear" count them like preview segments.
+const PROXY_DIR: &str = "clips";
 
 /// The most bytes one answer carries; the player asks for the rest.
 const MAX_RANGE: u64 = 4 * 1024 * 1024;
@@ -95,6 +111,62 @@ async fn read(path: &Path, range: Option<&str>) -> std::io::Result<Response<Cow<
         .expect("valid response"))
 }
 
+/// Where the proxy of the clip at `clip` goes in the preview cache at `cache_root`. Named after the
+/// clip's path, size and mtime, so a replaced clip file gets a new proxy.
+pub fn proxy_path(cache_root: &Path, clip: &Path, len: u64, modified: SystemTime) -> PathBuf {
+    let secs = modified.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let key = format!("{}|{len}|{secs}", clip.display());
+    cache_root.join(PROXY_DIR).join(format!("{}-720.mp4", cache_stem(&key)))
+}
+
+/// ffmpeg arguments for the proxy of `clip`: the preview's 720p H.264 encode of the whole file, the
+/// audio copied (if any) and the index at the front, so playback starts before the file is read.
+pub fn proxy_args(backend: Backend, clip: &Path, out: &Path) -> Vec<OsString> {
+    let mut a: Vec<OsString> = backend.input_args().iter().map(OsString::from).collect();
+    a.extend(["-i".into(), clip.as_os_str().to_owned()]);
+    a.extend(["-map", "0:v:0", "-map", "0:a:0?"].map(OsString::from));
+    a.extend(backend.encode_args().iter().map(OsString::from));
+    a.extend(["-g", "60", "-bf", "0", "-profile:v", "high", "-level", "5.1"].map(OsString::from));
+    a.extend(["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", "-y"].map(OsString::from));
+    a.push(out.as_os_str().to_owned());
+    a
+}
+
+/// Makes the proxy of `clip` at `out` with the first of `backends` that works, and returns it.
+/// Writes a temp file next to `out` first and renames it when ffmpeg succeeded.
+pub async fn make_proxy(
+    paths: &FfmpegPaths,
+    backends: &[Backend],
+    clip: &Path,
+    out: &Path,
+    cancel: &CancellationToken,
+) -> AppResult<Backend> {
+    let dir = out.parent().expect("the proxy path has a folder");
+    tokio::fs::create_dir_all(dir).await.map_err(|e| AppError::io(dir.display(), e))?;
+    let mut last = AppError::Ffmpeg("no encoder to make an H.264 copy with".into());
+    for &backend in backends {
+        // Not `.mp4`: the cache only counts finished files.
+        let part = dir.join(temp_name("proxy.part"));
+        let mut cmd = ffmpeg::ffmpeg_command(paths, false);
+        cmd.args(proxy_args(backend, clip, &part));
+        let result = ffmpeg::run(cmd, None, None, cancel).await;
+        if result.is_ok() {
+            tokio::fs::rename(&part, out).await.map_err(|e| AppError::io(out.display(), e))?;
+            return Ok(backend);
+        }
+        let _ = tokio::fs::remove_file(&part).await;
+        match result {
+            Err(AppError::Cancelled) => return Err(AppError::Cancelled),
+            Err(e) => {
+                log::info!("clip proxy with {backend:?} failed: {e}");
+                last = e;
+            }
+            Ok(_) => unreachable!(),
+        }
+    }
+    Err(last)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +177,62 @@ mod tests {
         assert_eq!(parse_path("/clip/x.mp4"), None);
         assert_eq!(parse_path("/clip/3.webm"), None);
         assert_eq!(parse_path("/preview/3.mp4"), None);
+    }
+
+    #[test]
+    fn a_changed_clip_gets_a_new_proxy() {
+        let root = Path::new("/cache");
+        let clip = Path::new("/clips/a.mp4");
+        let t = UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        let p = proxy_path(root, clip, 10, t);
+        assert!(p.starts_with("/cache/clips") && p.extension().is_some_and(|e| e == "mp4"), "{}", p.display());
+        assert_eq!(p, proxy_path(root, clip, 10, t));
+        assert_ne!(p, proxy_path(root, clip, 11, t));
+        assert_ne!(p, proxy_path(root, clip, 10, t + std::time::Duration::from_secs(1)));
+        assert_ne!(p, proxy_path(root, Path::new("/clips/b.mp4"), 10, t));
+    }
+
+    #[test]
+    fn proxy_args_per_backend() {
+        let joined =
+            |a: Vec<OsString>| a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
+        let (clip, out) = (Path::new("c.mp4"), Path::new("p.part"));
+        let cuda = joined(proxy_args(Backend::Cuda, clip, out));
+        assert!(
+            cuda.starts_with(
+                "-hwaccel cuda -hwaccel_output_format cuda -i c.mp4 -map 0:v:0 -map 0:a:0? -vf scale_cuda"
+            ),
+            "{cuda}"
+        );
+        assert!(cuda.ends_with("-c:a copy -movflags +faststart -f mp4 -y p.part"), "{cuda}");
+        let sw = joined(proxy_args(Backend::Software, clip, out));
+        assert!(sw.starts_with("-i c.mp4 -map 0:v:0 -map 0:a:0? -vf scale=-2:720,format=yuv420p -c:v libx264"), "{sw}");
+    }
+
+    /// Makes a real proxy when ffmpeg is installed; skips otherwise.
+    #[tokio::test]
+    async fn makes_an_h264_proxy() {
+        let Ok(paths) = ffmpeg::locate(None) else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("clip.mp4");
+        let mut cmd = ffmpeg::ffmpeg_command(&paths, false);
+        cmd.args(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=1", "-f", "lavfi", "-i"])
+            .args(["sine=duration=1", "-c:v", "libx264", "-c:a", "aac", "-shortest", "-y"])
+            .arg(&clip);
+        if ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.is_err() {
+            eprintln!("skipped: this ffmpeg cannot make the test clip");
+            return;
+        }
+        let out = dir.path().join("cache/clips/p.mp4");
+        let used = make_proxy(&paths, &[Backend::Software], &clip, &out, &CancellationToken::new()).await.unwrap();
+        assert_eq!(used, Backend::Software);
+        assert!(std::fs::metadata(&out).unwrap().len() > 0);
+        let leftovers: Vec<_> =
+            std::fs::read_dir(out.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(leftovers, [std::ffi::OsString::from("p.mp4")]);
     }
 
     #[test]
