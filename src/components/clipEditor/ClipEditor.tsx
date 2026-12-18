@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ExternalLink, Pause, Play, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
+import { Check, ExternalLink, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import { commands, type ClipReview } from "../../bindings";
-import { buildTurns, editWord, moveBoundary, moveWords, speakerLabels, splitWords, unsureWord, type Turn } from "../../lib/correctionModel";
-import { formatTimecode } from "../../lib/format";
+import { buildTurns, editWord, moveBoundary, speakerLabels, type Turn } from "../../lib/correctionModel";
 import { errorMessage, unwrap } from "../../lib/ipc";
 import { reviewClipUrl } from "../../lib/replay";
 import type { QueueEntry } from "../../lib/reviewState";
-import { useShortcut } from "../../lib/shortcuts";
 import { closeClipEditor } from "../../state/clipEditor";
 import { openInFireshare } from "../../state/reviewQueue";
 import { LIMITS, useUi } from "../../state/ui";
@@ -15,15 +13,15 @@ import { Badge, Callout, EmptyState, Kbd, Spinner } from "../ui/misc";
 import { Modal } from "../ui/Modal";
 import { Splitter } from "../ui/Splitter";
 import { Tip } from "../ui/Tooltip";
-import { bindClipVideo, seekClip, toggleClip, useClipPlayback } from "./playback";
+import { ClipStage } from "./ClipStage";
+import { seekClip, useClipPlayback } from "./playback";
 import { SpeakerList } from "./SpeakerList";
 import { personNames, speakerName, suggestionText } from "./speakers";
 import { SpeakersLane, type Range } from "./SpeakersLane";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
+import { useClipShortcuts } from "./useClipShortcuts";
 
-/** J/K seek to a little before the unsure word, so Space plays it in context. */
-const JUMP_LEAD_S = 0.4;
 /** How long a short message ("No more unsure words that way") shows. */
 const FLASH_MS = 2200;
 
@@ -98,53 +96,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     void ed.flushed().finally(() => closeClipEditor(entry.videoId));
   }, [ed, entry.videoId]);
 
-  const jump = (dir: 1 | -1) => {
-    // Step from the selected word, not only the playhead.
-    const now = useClipPlayback.getState().t;
-    const from = range ? (dir === 1 ? Math.max(now, range.a) : Math.min(now, range.a)) : now;
-    const w = unsureWord(words, from, dir);
-    if (!w) return setFlash("No more unsure words that way");
-    seekClip(Math.max(0, w.start - JUMP_LEAD_S));
-    setRange({ a: w.start, b: w.end });
-  };
-
-  useShortcut("clipPlayPause", toggleClip, src !== null);
-  useShortcut("nextUnsure", () => jump(1), doc !== null);
-  useShortcut("prevUnsure", () => jump(-1), doc !== null);
-  useShortcut(
-    "moveToSpeaker",
-    (e) => {
-      const label = labels[Number(e.key) - 1] as string | undefined;
-      if (!label) return setFlash(`No Speaker ${e.key}`);
-      if (!selected.size) return setFlash("Select words on the Speakers lane first");
-      const moving = words.filter((w) => selected.has(w.id) && w.speaker !== label).length;
-      if (!moving) return setFlash(`Already ${nameOf(label)}`);
-      apply((d) => moveWords(d, [...selected], label));
-      setFlash(`${moving} word(s) → ${nameOf(label)}`);
-    },
-    editable,
-  );
-  useShortcut(
-    "splitSpeaker",
-    () => {
-      if (!selected.size) return setFlash("Select words on the Speakers lane first");
-      apply((d) => splitWords(d, [...selected]));
-      setFlash(`Split ${selected.size} word(s) into a new Speaker`);
-    },
-    editable,
-  );
-  useShortcut("undoEdit", () => {
-    if (!ed.canUndo) return setFlash("Nothing to undo");
-    ed.undo();
-  });
-  useShortcut("markReviewed", () => {
-    if (reviewed) return setFlash("Already reviewed");
-    if (editable) void ed.setReviewed(true);
-  });
-  useShortcut("clipEscape", () => {
-    if (range) setRange(null);
-    else close();
-  });
+  useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, reviewed, editable, close });
 
   return (
     <div className="editor clip-editor">
@@ -348,69 +300,6 @@ function Notices({ ed }: { ed: ClipReviewEditor }) {
       {ed.save.status === "error" && <Callout tone="danger">Not saved: {ed.save.error}</Callout>}
       {ed.reviewError && <Callout tone="danger">{ed.reviewError}</Callout>}
       {ed.loadError && <Callout tone="danger">Could not load the transcript: {ed.loadError}</Callout>}
-    </div>
-  );
-}
-
-/** The clip's video with a small transport; feeds `useClipPlayback`. */
-function ClipStage({ src }: { src: string }) {
-  const [el, setEl] = useState<HTMLVideoElement | null>(null);
-  const t = useClipPlayback((s) => s.t);
-  const playing = useClipPlayback((s) => s.playing);
-  const duration = useClipPlayback((s) => s.duration);
-
-  useEffect(() => {
-    if (!el) return;
-    bindClipVideo(el);
-    let frame = 0;
-    const tick = () => {
-      useClipPlayback.setState({ t: el.currentTime });
-      if (!el.paused) frame = requestAnimationFrame(tick);
-    };
-    const onPlay = () => {
-      useClipPlayback.setState({ playing: true });
-      tick();
-    };
-    const onPause = () => {
-      cancelAnimationFrame(frame);
-      useClipPlayback.setState({ playing: false, t: el.currentTime });
-    };
-    const onSeeked = () => useClipPlayback.setState({ t: el.currentTime });
-    const onMeta = () => useClipPlayback.setState({ duration: Number.isFinite(el.duration) ? el.duration : 0 });
-    el.addEventListener("play", onPlay);
-    el.addEventListener("pause", onPause);
-    el.addEventListener("seeked", onSeeked);
-    el.addEventListener("loadedmetadata", onMeta);
-    return () => {
-      cancelAnimationFrame(frame);
-      el.removeEventListener("play", onPlay);
-      el.removeEventListener("pause", onPause);
-      el.removeEventListener("seeked", onSeeked);
-      el.removeEventListener("loadedmetadata", onMeta);
-      bindClipVideo(null);
-    };
-  }, [el]);
-
-  return (
-    <div className="player">
-      <div className="video-frame">
-        <video ref={setEl} src={src} preload="auto" playsInline onClick={toggleClip} />
-      </div>
-      <div className="transport">
-        <div className="transport-group">
-          <IconButton
-            label={playing ? "Pause" : "Play"}
-            shortcut="clipPlayPause"
-            variant="primary"
-            className="play-button"
-            icon={playing ? <Pause size={16} /> : <Play size={16} />}
-            onClick={toggleClip}
-          />
-          <span className="timecode mono">
-            {formatTimecode(t, 2)} <span className="faint">/ {formatTimecode(duration)}</span>
-          </span>
-        </div>
-      </div>
     </div>
   );
 }
