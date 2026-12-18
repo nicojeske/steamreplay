@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_store::StoreExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::fireshare::{self, ConnectInfo, FireshareConfig, FireshareOptions, UploadMeta, UploadResult};
+use crate::fireshare::{self, ConnectInfo, FireshareConfig, FireshareOptions, ReviewStates, UploadMeta, UploadResult};
 use crate::media::encoders::{self, Capabilities, EncoderChoice, VideoCodec};
 use crate::media::export::{
     self, ExportMode, ExportModeKind, ExportPrefs, ExportRequest, ExportResult, RecentEntry, RecentExport, Snap,
@@ -30,6 +30,7 @@ use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, chunks};
 use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
+use steamreplay_core::uploads;
 
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -1380,6 +1381,23 @@ pub async fn fireshare_upload(
         });
     }
     Ok(result)
+}
+
+/// Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_uploaded_clips() -> AppResult<Vec<uploads::UploadedClip>> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || uploads::list(&dir)).await
+}
+
+/// Where the clips with these video ids stand on Fireshare. A Fireshare without review support
+/// answers `supported: false` and no clips, which is no error.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_review_states(app: AppHandle, video_ids: Vec<String>) -> AppResult<ReviewStates> {
+    let states = fireshare_client(&app)?.review_states(&video_ids).await?;
+    Ok(ReviewStates { supported: states.is_some(), clips: states.unwrap_or_default() })
 }
 
 // --- caches (M6) ----------------------------------------------------------------------------------

@@ -11,3 +11,4 @@ pub mod media;
 pub mod signals;
 pub mod steam;
 pub mod transcript;
+pub mod uploads;

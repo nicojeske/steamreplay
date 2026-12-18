@@ -1,4 +1,4 @@
-//! Uploads to a Fireshare server with an upload token (M10), which the app can get itself by
+//! Uploads to a Fireshare server with an API token (M10), which the app can get itself by
 //! connecting (M12).
 
 pub mod client;
@@ -80,4 +80,43 @@ pub struct FireshareConfig {
 pub struct ConnectInfo {
     pub user_code: String,
     pub verification_url: String,
+}
+
+/// Where a clip's Scribe step stands on Fireshare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ScribeStatus {
+    Pending,
+    Running,
+    Done,
+    Failed,
+}
+
+/// A held clip's Review state on Fireshare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewState {
+    AwaitingReview,
+    Reviewed,
+    Skipped,
+}
+
+/// One clip's answer from the batch review-state route. No `scribe_status` means no scribe row; no
+/// `review_state` means the clip was never held (or has none yet).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipReviewState {
+    pub video_id: String,
+    pub scribe_status: Option<ScribeStatus>,
+    pub review_state: Option<ReviewState>,
+    pub has_correction: bool,
+}
+
+/// The review states of a batch of clips. `supported: false`: the connected Fireshare has no
+/// review support, so `clips` is empty and that is no error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewStates {
+    pub supported: bool,
+    pub clips: Vec<ClipReviewState>,
 }
