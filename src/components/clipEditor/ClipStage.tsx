@@ -6,17 +6,25 @@ import { bindClipVideo, toggleClip, useClipPlayback } from "./playback";
 
 /** Playing this long without a single decoded frame means the webview shows no picture. */
 const NO_FRAMES_S = 1.5;
+/** Over this much playback, fewer decoded frames per second than `MIN_FPS` means a stutter. */
+const SLOW_WINDOW_S = 3;
+const MIN_FPS = 20;
+
+/**
+ * Why the video cannot be watched:
+ * - `load`: the element could not load or decode the file at all (a media error). The AppImage's
+ *   WebKit cannot load `replay://` URLs into a video element; WebView2 refuses some codecs.
+ * - `decode`: it plays without a picture (Windows without HEVC support plays only the sound).
+ * - `slow`: frames decode too slowly to watch (software HEVC in the AppImage).
+ */
+export type Unplayable = { kind: "load" | "decode" | "slow"; reason: string };
 
 type Props = {
   src: string;
-  /** Where to start, and whether to play right away (when the proxy takes over from the clip's own file). */
+  /** Where to start, and whether to play right away (when another source takes over). */
   startAt?: number;
   autoPlay?: boolean;
-  /**
-   * The video plays without a picture or not at all: a decode error, no video track the webview
-   * can decode (Windows without HEVC support plays only the sound), or no frames while playing.
-   */
-  onUnplayable: (reason: string) => void;
+  onUnplayable: (why: Unplayable) => void;
 };
 
 const decodedFrames = (el: HTMLVideoElement): number | null => el.getVideoPlaybackQuality?.().totalVideoFrames ?? null;
@@ -33,10 +41,10 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
     bindClipVideo(el);
     let frame = 0;
     let reported = false;
-    const unplayable = (reason: string) => {
+    const unplayable = (kind: Unplayable["kind"], reason: string) => {
       if (reported) return;
       reported = true;
-      onUnplayable(reason);
+      onUnplayable({ kind, reason });
     };
     // Time and decoded frames when playback last started or jumped.
     let since: { t: number; frames: number } | null = null;
@@ -46,7 +54,13 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
     };
     const tick = () => {
       useClipPlayback.setState({ t: el.currentTime });
-      if (since && el.currentTime - since.t > NO_FRAMES_S && decodedFrames(el) === since.frames) unplayable("no video frames decoded");
+      const frames = decodedFrames(el);
+      if (since && frames !== null) {
+        const played = el.currentTime - since.t;
+        const fps = (frames - since.frames) / played;
+        if (played > NO_FRAMES_S && frames === since.frames) unplayable("decode", "no video frames decoded");
+        else if (played > SLOW_WINDOW_S && fps < MIN_FPS) unplayable("slow", `${fps.toFixed(0)} frames per second`);
+      }
       if (!el.paused) frame = requestAnimationFrame(tick);
     };
     const onPlay = () => {
@@ -68,9 +82,9 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
       if (autoPlay) void el.play().catch(() => {});
     };
     const onData = () => {
-      if (el.videoWidth === 0) unplayable("no video track decoded");
+      if (el.videoWidth === 0) unplayable("decode", "no video track decoded");
     };
-    const onError = () => unplayable(el.error?.message || `media error ${el.error?.code ?? "?"}`);
+    const onError = () => unplayable("load", el.error?.message || `media error ${el.error?.code ?? "?"}`);
     el.addEventListener("play", onPlay);
     el.addEventListener("pause", onPause);
     el.addEventListener("seeked", onSeeked);
