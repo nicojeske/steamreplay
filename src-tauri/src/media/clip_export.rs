@@ -248,12 +248,8 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
 /// to the next in order with a crossfade of [`export::CROSSFADE_S`] in picture and sound (a cut
 /// where a part is shorter than that), re-encoded with the Original preset, the hardware encoder
 /// falling back to software. Progress through `job` covers the joined length; a failed or
-/// cancelled join leaves no output file.
-pub async fn join(deps: &Deps, parts: &[JoinPart], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
-    join_at(deps, parts, None, title, out, job).await
-}
-
-async fn join_at(
+/// cancelled join leaves no output file. `part_fps`: see [`Encoding::part_fps`].
+async fn join(
     deps: &Deps,
     parts: &[JoinPart],
     part_fps: Option<u32>,
@@ -267,7 +263,7 @@ async fn join_at(
     export::join(&deps.paths, parts, &enc, title, out, job.progress.clone(), &job.cancel).await
 }
 
-/// The gag video (ADR 0005): the whole of each of `clips`, in the order given, joined as [`join`] says.
+/// The gag video (ADR 0005): the whole of each of `clips`, in the order given, joined as [`join`] says, at the first clip's frame rate.
 pub async fn join_clips(deps: &Deps, clips: &[PathBuf], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
     let mut parts = Vec::with_capacity(clips.len());
     for clip in clips {
@@ -279,7 +275,7 @@ pub async fn join_clips(deps: &Deps, clips: &[PathBuf], title: &str, out: &Path,
         Some(first) => Some(export::file_fps(&deps.paths, first, &job.cancel).await?),
         None => None,
     };
-    join_at(deps, &parts, fps, title, out, job).await
+    join(deps, &parts, fps, title, out, job).await
 }
 
 /// The export of a Highlight's clip (ADR 0002): the segments [`steamreplay_core::highlights::approve`]
@@ -966,7 +962,7 @@ mod tests {
             // 1–4 s of the first clip, then 17–21 s of the second.
             let parts = [JoinPart::of_file(&clips[0], 1.0, 3.0), JoinPart::of_file(&clips[1], 17.0, 4.0)];
             let out = root.path().join("gag/video.mp4");
-            let done = join(&deps, &parts, "Gag", &out, &job(root.path())).await.unwrap();
+            let done = join(&deps, &parts, None, "Gag", &out, &job(root.path())).await.unwrap();
             assert_eq!((done.encoder.as_str(), done.fell_back), ("libx265", false));
             let got = duration(&paths, &out).await;
             assert!((got - 6.7).abs() <= 1.0 / FPS, "{got} s long, want 6.7 s");
