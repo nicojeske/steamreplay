@@ -186,17 +186,15 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
     Ok(Clip { result, name, mode })
 }
 
-/// A Highlight's clip (ADR 0002): the requested range re-encoded exactly with the Original preset
-/// into `clip.out`. Blocks, for [`steamreplay_core::highlights::approve`], which calls its exporter
-/// on a blocking thread.
-pub fn export_highlight_clip(deps: &Deps, detail: &SessionDetail, clip: &ClipRequest, job: &Job) -> AppResult<()> {
-    let req = Request {
+/// The export of a Highlight's clip (ADR 0002): the range [`steamreplay_core::highlights::approve`]
+/// asks for, re-encoded exactly with the Original preset into `clip.out`.
+pub fn highlight_request<'a>(clip: &ClipRequest<'a>) -> Request<'a> {
+    Request {
         in_s: clip.start_s,
         out_s: clip.end_s,
         mode: ExportMode::Precise(export::ORIGINAL_OPTS),
         target: Target::File { path: clip.out, title: clip.title },
-    };
-    tauri::async_runtime::block_on(export(deps, detail, &req, job)).map(|_| ())
+    }
 }
 
 #[cfg(test)]
@@ -488,7 +486,7 @@ mod tests {
         ) -> AppResult<highlights::HighlightRecord> {
             let saved = TitledRange { start_s: 2.0, end_s: 7.0, title: "Ace!".into() };
             highlights::approve(data, RECORDING, "h1", Status::Suggested, &saved, &[], |clip| {
-                export_highlight_clip(deps, detail, clip, job)
+                tauri::async_runtime::block_on(export(deps, detail, &highlight_request(clip), job)).map(|_| ())
             })
         }
 

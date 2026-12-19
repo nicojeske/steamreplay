@@ -10,13 +10,15 @@ use super::Client;
 
 /// A server that answers each request with the next scripted response and records the
 /// requests (request line plus body, as text). Status 0 closes the connection without an
-/// answer. With `auth`, every request must carry that `Authorization` value.
+/// answer; [`HOLD`] keeps it open and never answers. With `auth`, every request must carry that
+/// `Authorization` value.
 pub async fn serve(script: Vec<(u16, &'static str)>, auth: Option<&'static str>) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
     tokio::spawn(async move {
+        let mut held = Vec::new();
         for (status, body) in script {
             let (mut sock, _) = listener.accept().await.unwrap();
             let mut buf = Vec::new();
@@ -51,6 +53,10 @@ pub async fn serve(script: Vec<(u16, &'static str)>, auth: Option<&'static str>)
                 drop(sock);
                 continue;
             }
+            if status == HOLD {
+                held.push(sock);
+                continue;
+            }
             let reply = format!(
                 "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -58,9 +64,15 @@ pub async fn serve(script: Vec<(u16, &'static str)>, auth: Option<&'static str>)
             sock.write_all(reply.as_bytes()).await.unwrap();
             sock.shutdown().await.unwrap();
         }
+        if !held.is_empty() {
+            std::future::pending::<()>().await;
+        }
     });
     (base, seen)
 }
+
+/// The status that holds the request open without an answer, until the client gives up.
+pub const HOLD: u16 = 1;
 
 /// The scripted server, insisting on the test token.
 pub async fn mock(script: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<String>>>) {
