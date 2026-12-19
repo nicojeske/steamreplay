@@ -201,8 +201,9 @@ export const commands = {
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
-	/**  Newest first, with whether each file still exists. */
-	getRecentExports: () => typedError<RecentEntry[], AppError>(__TAURI_INVOKE("get_recent_exports")),
+	/**  The newest 20 exported clips of all recordings, newest first, with whether each file still exists. */
+	getRecentExports: () => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports")),
+	/**  Hides an exported clip from Recent exports; it stays in its recording's export log. */
 	removeRecentExport: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("remove_recent_export", { path })),
 	getCacheSizes: () => typedError<CacheSizes, AppError>(__TAURI_INVOKE("get_cache_sizes")),
 	/**
@@ -243,10 +244,9 @@ export const commands = {
 	getFireshareLastPeople: () => typedError<string[], AppError>(__TAURI_INVOKE("get_fireshare_last_people")),
 	setFireshareLastPeople: (people: string[]) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_last_people", { people })),
 	/**
-	 *  Uploads a file, unless the server already has it, and stores the share link on its Recent
-	 *  exports entry and in the export log of its recording. `recording` is the recording the file was
-	 *  exported from, when the caller knows it; else the Recent exports entry tells. With neither, the
-	 *  log is not updated. `job_id` is for `cancel_job`.
+	 *  Uploads a file, unless the server already has it, and attaches the share link to it in the Clip
+	 *  ledger. `recording` is the recording the file was exported from, when the caller knows it; else the
+	 *  ledger finds the clip itself. `job_id` is for `cancel_job`.
 	 */
 	fireshareUpload: (path: string, meta: UploadMeta, recording: string | null, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, recording, jobId, progress })),
 	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
@@ -485,14 +485,16 @@ export type ExportResult = {
 	fellBack: boolean,
 };
 
-/**  One clip exported from a recording. */
+/**  One Clip exported from a Recording. */
 export type ExportedClip = ExportedClip_Serialize | ExportedClip_Deserialize;
 
-/**  One clip exported from a recording. */
+/**  One Clip exported from a Recording. */
 export type ExportedClip_Deserialize = {
 	path: string,
 	/**  The name the user gave the clip. */
 	name?: string | null,
+	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
+	gameName?: string,
 	/**  The actual (snapped) range, in seconds from the recording's start. */
 	inS: number,
 	outS: number,
@@ -502,13 +504,17 @@ export type ExportedClip_Deserialize = {
 	finishedAt: string,
 	/**  The share link once the clip was uploaded to Fireshare. */
 	fireshareUrl?: string | null,
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	removedFromRecent?: boolean,
 };
 
-/**  One clip exported from a recording. */
+/**  One Clip exported from a Recording. */
 export type ExportedClip_Serialize = {
 	path: string,
 	/**  The name the user gave the clip. */
 	name?: string | null,
+	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
+	gameName: string,
 	/**  The actual (snapped) range, in seconds from the recording's start. */
 	inS: number,
 	outS: number,
@@ -518,6 +524,8 @@ export type ExportedClip_Serialize = {
 	finishedAt: string,
 	/**  The share link once the clip was uploaded to Fireshare. */
 	fireshareUrl?: string | null,
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	removedFromRecent: boolean,
 };
 
 export type FfmpegPaths = {
@@ -736,31 +744,21 @@ export type Quality =
 /**  Average bitrate chosen so the file stays below `mb` megabytes. */
 { kind: "maxSizeMb"; mb: number };
 
-export type RecentEntry = {
-	entry: RecentExport,
+/**  An entry of Recent exports. */
+export type RecentEntry = RecentEntry_Serialize | RecentEntry_Deserialize;
+
+/**  An entry of Recent exports. */
+export type RecentEntry_Deserialize = {
+	entry: ExportedClip_Deserialize,
 	/**  The file is still there (false also when its drive is not connected). */
 	exists: boolean,
 };
 
-/**  A finished export, for the "Recent exports" list. */
-export type RecentExport = {
-	path: string,
-	gameName: string,
-	inS: number,
-	outS: number,
-	mode: ExportModeKind,
-	sizeBytes: number,
-	/**  RFC 3339 local time. */
-	finishedAt: string,
-	/**  The share link once the file was uploaded to Fireshare (M10). */
-	fireshareUrl?: string | null,
-	/**  The name the user gave the clip (M16), the suggested Fireshare title. */
-	name?: string | null,
-	/**
-	 *  The recording it was exported from, to find its export log when the file is uploaded later.
-	 *  Entries from before the export log have none.
-	 */
-	recording?: string | null,
+/**  An entry of Recent exports. */
+export type RecentEntry_Serialize = {
+	entry: ExportedClip_Serialize,
+	/**  The file is still there (false also when its drive is not connected). */
+	exists: boolean,
 };
 
 /**  A held clip's Review state on Fireshare. */

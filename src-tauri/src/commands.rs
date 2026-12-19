@@ -16,13 +16,13 @@ use crate::fireshare::{
     ReviewStates, SpeakerList, TranscriptSpeaker, UploadMeta, UploadResult,
 };
 use crate::media::encoders::{self, Capabilities, VideoCodec};
-use crate::media::export::{self, ExportPrefs, ExportRequest, ExportResult, RecentEntry, RecentExport, Snap};
+use crate::media::export::{ExportPrefs, ExportRequest, ExportResult, Snap};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::{MediaState, clip_export, review_clip, thumbs};
 use steamreplay_core::app as app_dirs;
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::exports::{self, ExportedClip};
 use steamreplay_core::highlights;
+use steamreplay_core::ledger::{self, ExportedClip, RecentEntry, UploadedClip};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use steamreplay_core::media::laughter::{self, LaughState};
 use steamreplay_core::media::pyramid::Samples;
@@ -31,7 +31,6 @@ use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, chunks};
 use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
-use steamreplay_core::uploads;
 
 use crate::settings::{read as read_setting, write as write_setting};
 
@@ -496,7 +495,7 @@ pub async fn get_highlights(id: String) -> AppResult<highlights::Listing> {
 #[specta::specta]
 pub async fn get_exported_clips(id: String) -> AppResult<Vec<ExportedClip>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || exports::list(&dir, &id)).await
+    blocking(move || ledger::clips_of(&dir, &id)).await
 }
 
 /// Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
@@ -973,34 +972,19 @@ pub async fn export_clip(
     };
     let clip = clip_export::export(&deps, &detail, &request, &job).await?;
     let ExportResult { path, actual_in_s, actual_out_s, size_bytes, .. } = &clip.result;
-    let finished_at = chrono::Local::now().to_rfc3339();
     let logged = ExportedClip {
         path: path.clone(),
         name: clip.name.clone(),
-        in_s: *actual_in_s,
-        out_s: *actual_out_s,
-        mode: clip.mode,
-        size_bytes: *size_bytes,
-        finished_at: finished_at.clone(),
-        fireshare_url: None,
-    };
-    update_export_log("could not log the exported clip", |dir| exports::record(dir, &req.id, &logged));
-    let recent = RecentExport {
-        path: path.clone(),
         game_name: detail.summary.game_name.clone(),
         in_s: *actual_in_s,
         out_s: *actual_out_s,
         mode: clip.mode,
         size_bytes: *size_bytes,
-        finished_at,
+        finished_at: chrono::Local::now().to_rfc3339(),
         fireshare_url: None,
-        name: clip.name.clone(),
-        recording: Some(req.id.clone()),
+        removed_from_recent: false,
     };
-    let list = read_setting::<Vec<RecentExport>>(&app, RECENT_EXPORTS_KEY).unwrap_or_default();
-    if let Err(e) = write_setting(&app, RECENT_EXPORTS_KEY, Some(export::push_recent(list, recent))) {
-        log::warn!("could not store the recent exports: {e}");
-    }
+    update_ledger("could not record the exported clip", |dir| ledger::record(dir, &req.id, &logged));
     Ok(clip.result)
 }
 
@@ -1058,23 +1042,37 @@ pub async fn set_export_dir_override(app: AppHandle, path: Option<PathBuf>) -> A
     write_setting(&app, EXPORT_DIR_KEY, path.map(|p| p.to_string_lossy().into_owned()))
 }
 
-const RECENT_EXPORTS_KEY: &str = "recentExports";
+const LEGACY_RECENT_EXPORTS_KEY: &str = "recentExports";
 
-/// Newest first, with whether each file still exists.
-#[tauri::command]
-#[specta::specta]
-pub async fn get_recent_exports(app: AppHandle) -> AppResult<Vec<RecentEntry>> {
-    let list = read_setting::<Vec<RecentExport>>(&app, RECENT_EXPORTS_KEY).unwrap_or_default();
-    blocking(move || Ok(list.into_iter().map(|entry| RecentEntry { exists: entry.path.is_file(), entry }).collect()))
-        .await
+/// Imports the settings list `recentExports` of earlier versions into the Clip ledger on the first start
+/// with it, then removes the key. A failed import leaves the key for the next start; it is only logged.
+pub fn import_legacy_recent_exports(app: &AppHandle) {
+    let Some(legacy) = read_setting::<serde_json::Value>(app, LEGACY_RECENT_EXPORTS_KEY) else { return };
+    let imported = app_dirs::data_dir().and_then(|dir| ledger::import_recent_exports(&dir, &legacy));
+    match imported {
+        Ok(()) => {
+            if let Err(e) = write_setting::<serde_json::Value>(app, LEGACY_RECENT_EXPORTS_KEY, None) {
+                log::warn!("could not remove the imported recent exports from the settings: {e}");
+            }
+        }
+        Err(e) => log::warn!("could not import the recent exports into the Clip ledger: {e}"),
+    }
 }
 
+/// The newest 20 exported clips of all recordings, newest first, with whether each file still exists.
 #[tauri::command]
 #[specta::specta]
-pub async fn remove_recent_export(app: AppHandle, path: PathBuf) -> AppResult<()> {
-    let mut list = read_setting::<Vec<RecentExport>>(&app, RECENT_EXPORTS_KEY).unwrap_or_default();
-    list.retain(|e| e.path != path);
-    write_setting(&app, RECENT_EXPORTS_KEY, Some(list))
+pub async fn get_recent_exports() -> AppResult<Vec<RecentEntry>> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || ledger::recent(&dir)).await
+}
+
+/// Hides an exported clip from Recent exports; it stays in its recording's export log.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_recent_export(path: PathBuf) -> AppResult<()> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || ledger::remove_from_recent(&dir, &path)).await
 }
 
 // --- Fireshare (M10) ------------------------------------------------------------------------------
@@ -1165,16 +1163,15 @@ pub async fn set_fireshare_last_people(app: AppHandle, people: Vec<String>) -> A
 }
 
 /// Runs `update` on the app's data dir; a failure, also of finding the dir, is only logged as `what`.
-fn update_export_log(what: &str, update: impl FnOnce(&Path) -> AppResult<()>) {
+fn update_ledger(what: &str, update: impl FnOnce(&Path) -> AppResult<()>) {
     if let Err(e) = app_dirs::data_dir().and_then(|dir| update(&dir)) {
         log::warn!("{what}: {e}");
     }
 }
 
-/// Uploads a file, unless the server already has it, and stores the share link on its Recent
-/// exports entry and in the export log of its recording. `recording` is the recording the file was
-/// exported from, when the caller knows it; else the Recent exports entry tells. With neither, the
-/// log is not updated. `job_id` is for `cancel_job`.
+/// Uploads a file, unless the server already has it, and attaches the share link to it in the Clip
+/// ledger. `recording` is the recording the file was exported from, when the caller knows it; else the
+/// ledger finds the clip itself. `job_id` is for `cancel_job`.
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_upload(
@@ -1198,29 +1195,18 @@ pub async fn fireshare_upload(
         result.url,
         started.elapsed()
     );
-    let mut list = read_setting::<Vec<RecentExport>>(&app, RECENT_EXPORTS_KEY).unwrap_or_default();
-    let entry = list.iter_mut().find(|e| e.path == path);
-    let recording = recording.or_else(|| entry.as_ref().and_then(|e| e.recording.clone()));
-    if let Some(entry) = entry {
-        entry.fireshare_url = Some(result.url.clone());
-        if let Err(e) = write_setting(&app, RECENT_EXPORTS_KEY, Some(list)) {
-            log::warn!("could not store the share link: {e}");
-        }
-    }
-    if let Some(id) = recording {
-        update_export_log("could not store the share link in the export log", |dir| {
-            exports::set_link(dir, &id, &path, &result.url)
-        });
-    }
+    update_ledger("could not store the share link in the Clip ledger", |dir| {
+        ledger::attach_link(dir, &path, recording.as_deref(), &result.url)
+    });
     Ok(result)
 }
 
 /// Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link.
 #[tauri::command]
 #[specta::specta]
-pub async fn list_uploaded_clips() -> AppResult<Vec<uploads::UploadedClip>> {
+pub async fn list_uploaded_clips() -> AppResult<Vec<UploadedClip>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || uploads::list(&dir)).await
+    blocking(move || ledger::uploaded(&dir)).await
 }
 
 /// Where the clips with these video ids stand on Fireshare. A Fireshare without review support
@@ -1339,8 +1325,8 @@ pub async fn open_review_clip_proxy(
 /// Only the clip file of an upload SteamReplay lists may be played or copied.
 async fn check_uploaded_clip(path: &Path) -> AppResult<()> {
     let dir = app_dirs::data_dir()?;
-    let uploads = blocking(move || uploads::list(&dir)).await?;
-    if !uploads.iter().any(|u| u.exists && u.clip_path.as_deref() == Some(path)) {
+    let file = path.to_owned();
+    if !blocking(move || ledger::is_uploaded_on_disk(&dir, &file)).await? {
         return Err(AppError::NotFound(format!("{} is no uploaded clip on disk", path.display())));
     }
     Ok(())

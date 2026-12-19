@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Popover } from "radix-ui";
 import { Download, Trash2 } from "lucide-react";
-import { commands, type RecentEntry } from "../../bindings";
+import { commands, type RecentEntry_Serialize as RecentEntry } from "../../bindings";
 import { formatBytes, formatRelativeDate, formatTimecode } from "../../lib/format";
 import { unwrap } from "../../lib/ipc";
 import { isActive, useExports } from "../../state/exports";
