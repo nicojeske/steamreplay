@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { commands, type ExportMode, type ExportResult, type UploadMeta, type UploadResult } from "../bindings";
+import { commands, type ExportJobRequest, type ExportMode, type ExportResult, type UploadMeta, type UploadResult } from "../bindings";
 import { errorMessage } from "../lib/ipc";
 import { jobError, runJob } from "../lib/jobs";
 import { isConfigured, useFireshare } from "./fireshare";
@@ -93,6 +93,21 @@ export function requestUpload(path: string, gameName: string, defaultTitle: stri
   });
 }
 
+/** What the Rust job is asked to do for `job`. */
+const toRequest = (job: Job): ExportJobRequest => ({
+  export: job.export && {
+    id: job.export.sessionId,
+    inS: job.export.inS,
+    outS: job.export.outS,
+    name: job.export.name,
+    dir: job.export.dir,
+    mode: job.export.mode,
+  },
+  path: job.path,
+  recording: job.recording ?? null,
+  upload: job.upload,
+});
+
 /**
  * The queue of the whole app. Jobs run one after another and keep running when another
  * recording is opened. A job exports, uploads, or exports and then uploads, each as one Rust job
@@ -106,20 +121,15 @@ export const useExports = create<ExportsState>((set, get) => {
 
   /** Runs `job` as one Rust job (export, upload, or export then upload) and shows its events. */
   const run = async (job: Job) => {
-    const spec = job.export;
-    const req = {
-      export: spec && { id: spec.sessionId, inS: spec.inS, outS: spec.outS, name: spec.name, dir: spec.dir, mode: spec.mode },
-      path: job.path,
-      recording: job.recording ?? null,
-      upload: job.upload,
-    };
-    const end = await runJob((events) => commands.runExportJob(req, job.jobId, events), spec ? "export" : "upload", (e) => {
+    const exportSpec = job.export;
+    const end = await runJob((events) => commands.runExportJob(toRequest(job), job.jobId, events), exportSpec ? "export" : "upload", (e) => {
       const now = get().jobs.find((j) => j.jobId === job.jobId)?.status;
       // The export is done and in the Clip ledger: the recent list and the timeline read it again.
       if (e.phase === "upload" && now?.kind === "running" && now.phase === "export") bumpRecent();
       update(job.jobId, { kind: "running", phase: e.phase, fraction: e.fraction });
     });
-    bumpRecent();
+    // A Clip was written, or a link attached; a job that did neither (cancelled, a failed export) changes nothing.
+    if (end.kind === "done" || (end.kind === "failed" && end.path !== null)) bumpRecent();
     if (end.kind === "cancelled") {
       update(job.jobId, { kind: "cancelled" });
     } else if (end.kind === "failed") {
@@ -133,7 +143,7 @@ export const useExports = create<ExportsState>((set, get) => {
       if (!upload) {
         const actions: ToastAction[] = [{ label: "Show in folder", run: () => void revealItemInDir(path).catch(toast.error) }];
         if (isConfigured(useFireshare.getState().config)) {
-          actions.push({ label: "Upload to Fireshare", run: () => requestUpload(path, job.gameName, job.defaultTitle, spec?.sessionId) });
+          actions.push({ label: "Upload to Fireshare", run: () => requestUpload(path, job.gameName, job.defaultTitle, exportSpec?.sessionId) });
         }
         toast.success(`Exported ${fileName(path)}`, actions);
       } else {
