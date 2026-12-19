@@ -90,7 +90,7 @@ async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &U
 async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
     let QueueExport { exporter, recording, game_name, in_s, out_s, name, dir, mode } = spec;
-    let req = Request { in_s, out_s, mode, target: Target::Folder { dir: &dir, name: name.as_deref() } };
+    let req = Request { in_s, out_s, segments: &[], mode, target: Target::Folder { dir: &dir, name: name.as_deref() } };
     let clip = exporter.export(&req, &ctx.export_job()).await?;
     let ExportResult { path, actual_in_s, actual_out_s, size_bytes, .. } = &clip.result;
     let logged = ExportedClip {

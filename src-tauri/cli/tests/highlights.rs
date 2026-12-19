@@ -13,7 +13,7 @@ fn write_highlights(t: &TestEnv, id: &str, content: &str) -> std::path::PathBuf 
 
 fn record(id: &str, start_s: f64, status: &str) -> Value {
     json!({
-        "id": id, "recording": MAIN_ID, "startS": start_s, "endS": start_s + 20.0, "kind": "funny",
+        "id": id, "recording": MAIN_ID, "segments": [{"startS": start_s, "endS": start_s + 20.0}], "kind": "funny",
         "title": "Titel", "reason": "Grund", "rank": 3, "status": status, "model": "opus",
         "createdAt": "2026-10-16T10:00:00+02:00"
     })
@@ -23,7 +23,7 @@ fn record(id: &str, start_s: f64, status: &str) -> Value {
 fn list_without_a_highlights_file_is_empty() {
     let t = TestEnv::with_recordings();
     let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
-    assert_eq!(out, json!({"records": [], "runs": []}));
+    assert_eq!(out, json!({"records": [], "runs": [], "gags": []}));
 }
 
 #[test]
@@ -35,7 +35,7 @@ fn list_returns_every_record_and_run_sorted_by_start_time() {
     full["people"] = json!(["Anna"]);
     full["fireshareUrl"] = json!("https://fs.example/v/1");
     let file = json!({
-        "version": 1,
+        "version": 2,
         "records": [full, record("h1", 10.0, "suggested"), record("h2", 100.5, "ignored")],
         "runs": [{"finishedAt": "2026-10-16T10:05:00+02:00", "model": "opus", "suggestions": 3}]
     });
@@ -52,7 +52,7 @@ fn list_returns_every_record_and_run_sorted_by_start_time() {
 #[test]
 fn list_fails_with_parse_on_a_corrupt_or_newer_file_and_leaves_it_alone() {
     let t = TestEnv::with_recordings();
-    for content in ["{ not json", r#"{"version": 2, "records": [], "runs": []}"#] {
+    for content in ["{ not json", r#"{"version": 3, "records": [], "runs": []}"#] {
         let path = write_highlights(&t, MAIN_ID, content);
         let err = t.run(&["highlights", "list", "--recording", MAIN_ID]).err(1);
         assert_eq!(err["kind"], "parse", "{err}");
@@ -73,7 +73,7 @@ fn list_finds_every_recording_of_the_fake_tree() {
     let t = TestEnv::with_recordings();
     for id in [common::MAIN_ID, common::PRUNED_ID, common::EMPTY_ID, common::CLIP_ID] {
         let out = t.run(&["highlights", "list", "--recording", id]).ok();
-        assert_eq!(out, json!({"records": [], "runs": []}), "{id}");
+        assert_eq!(out, json!({"records": [], "runs": [], "gags": []}), "{id}");
     }
 }
 
@@ -108,7 +108,10 @@ fn list_shows_a_suggestion_the_app_approved_and_uploaded_with_its_clip_path_peop
     let before = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
 
     // The app approves through the core; its exporter writes the clip.
-    let saved = steamreplay_core::highlights::TitledRange { start_s: 8.0, end_s: 42.0, title: "Mein Titel".into() };
+    let saved = steamreplay_core::highlights::TitledSegments {
+        segments: vec![steamreplay_core::highlights::Segment { start_s: 8.0, end_s: 42.0 }],
+        title: "Mein Titel".into(),
+    };
     let expected_status = steamreplay_core::highlights::Status::Suggested;
     let people = ["Nico".to_owned(), "Jonas".to_owned()];
     steamreplay_core::highlights::approve(&t.env.data_dir, MAIN_ID, id, expected_status, &saved, &people, |req| {
@@ -124,8 +127,7 @@ fn list_shows_a_suggestion_the_app_approved_and_uploaded_with_its_clip_path_peop
     let clip = steamreplay_core::highlights::clip_path(&t.env.data_dir, MAIN_ID, id);
     let mut expected = before["records"][0].clone();
     expected["status"] = json!("kept");
-    expected["startS"] = json!(8.0);
-    expected["endS"] = json!(42.0);
+    expected["segments"] = json!([{"startS": 8.0, "endS": 42.0}]);
     expected["title"] = json!("Mein Titel");
     expected["clip"] = json!(clip.to_str().unwrap());
     expected["people"] = json!(["Nico", "Jonas"]);
@@ -154,7 +156,7 @@ fn record_ids(out: &Value) -> Vec<&str> {
 fn list_since_keeps_records_created_at_or_after_the_instant_in_any_offset() {
     let t = TestEnv::with_recordings();
     let file = json!({
-        "version": 1,
+        "version": 2,
         "records": [
             record_at("before", "2026-10-16T10:59:59.999+02:00"),
             record_at("at", "2026-10-16T11:00:00+02:00"),
@@ -183,8 +185,7 @@ fn list_since_a_malformed_time_is_a_usage_error_naming_the_flag() {
 
 fn placed(id: &str, start_s: f64, end_s: f64, kind: &str, rank: u8, title: &str, created_at: &str) -> Value {
     let mut r = record_at(id, created_at);
-    r["startS"] = json!(start_s);
-    r["endS"] = json!(end_s);
+    r["segments"] = json!([{"startS": start_s, "endS": end_s}]);
     r["kind"] = json!(kind);
     r["rank"] = json!(rank);
     r["title"] = json!(title);
@@ -195,7 +196,7 @@ fn placed(id: &str, start_s: f64, end_s: f64, kind: &str, rank: u8, title: &str,
 fn list_lines_prints_one_line_per_record_in_time_order_with_hours_from_an_hour_on() {
     let t = TestEnv::with_recordings();
     let file = json!({
-        "version": 1,
+        "version": 2,
         "records": [
             placed("c", 3599.9, 3605.0, "story", 2, "Über die Brücke", "2026-10-16T10:00:00+02:00"),
             placed("a", 5.0, 65.5, "funny", 5, "Erster", "2026-10-16T10:00:00+02:00"),
@@ -217,7 +218,7 @@ fn list_lines_prints_one_line_per_record_in_time_order_with_hours_from_an_hour_o
 fn list_lines_with_since_filters_like_the_json_form() {
     let t = TestEnv::with_recordings();
     let file = json!({
-        "version": 1,
+        "version": 2,
         "records": [
             placed("old", 10.0, 20.0, "funny", 3, "Alt", "2026-10-16T09:00:00+02:00"),
             placed("new", 30.0, 40.0, "hype", 4, "Neu", "2026-10-16T11:00:00+02:00"),
@@ -235,7 +236,7 @@ fn list_lines_without_matching_records_prints_nothing_and_succeeds() {
     let t = TestEnv::with_recordings();
     let none = t.run(&["highlights", "list", "--recording", MAIN_ID, "--lines"]);
     assert_eq!((none.code, none.stdout.as_str(), none.stderr.as_str()), (0, "", ""));
-    let file = json!({"version": 1, "records": [record_at("a", "2026-10-16T09:00:00+02:00")], "runs": []});
+    let file = json!({"version": 2, "records": [record_at("a", "2026-10-16T09:00:00+02:00")], "runs": []});
     write_highlights(&t, MAIN_ID, &file.to_string());
     let since =
         t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-17T00:00:00+02:00", "--lines"]);
@@ -255,4 +256,134 @@ fn list_help_describes_lines() {
     let ran = t.run(&["highlights", "list", "--help"]);
     assert_eq!(ran.code, 0);
     assert!(ran.stdout.contains("--lines"), "{}", ran.stdout);
+}
+
+#[test]
+fn list_shows_each_record_of_a_version_1_file_with_its_range_as_one_segment() {
+    let t = TestEnv::with_recordings();
+    let old = json!({
+        "id": "h1", "recording": MAIN_ID, "startS": 10.0, "endS": 40.5, "kind": "funny",
+        "title": "Alt", "reason": "Grund", "rank": 3, "status": "suggested", "model": "opus",
+        "createdAt": "2026-10-16T10:00:00+02:00"
+    });
+    write_highlights(&t, MAIN_ID, &json!({"version": 1, "records": [old], "runs": []}).to_string());
+    let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(out["records"][0]["segments"], json!([{"startS": 10.0, "endS": 40.5}]));
+    assert!(out["records"][0].get("startS").is_none());
+}
+
+#[test]
+fn list_lines_joins_the_segments_of_a_record_with_a_plus() {
+    let t = TestEnv::with_recordings();
+    let mut feed = placed("a", 0.0, 1.0, "funny", 3, "Feed", "2026-10-16T10:00:00+02:00");
+    feed["segments"] = json!([{"startS": 4288.0, "endS": 4318.0}, {"startS": 4337.0, "endS": 4368.0}]);
+    let single = placed("b", 5.0, 65.5, "funny", 5, "Erster", "2026-10-16T10:00:00+02:00");
+    write_highlights(&t, MAIN_ID, &json!({"version": 2, "records": [feed, single], "runs": []}).to_string());
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--lines"]);
+    assert_eq!(ran.stdout, "0:05–1:05 | funny | 5 | Erster\n1:11:28–1:11:58 + 1:12:17–1:12:48 | funny | 3 | Feed\n");
+}
+
+#[test]
+fn list_carries_gags_and_lines_print_one_per_gag_after_the_records() {
+    let t = TestEnv::with_recordings();
+    let stamp = "2026-10-16T10:00:00+02:00";
+    let gag = json!({
+        "id": "g1", "title": "Nico vs. Claw", "reason": "Kehrt wieder", "members": ["c", "a"],
+        "model": "opus", "createdAt": stamp
+    });
+    let mut setup = placed("b", 100.0, 130.0, "fail", 4, "Zwei Teile", stamp);
+    setup["segments"] = json!([{"startS": 100.0, "endS": 130.0}, {"startS": 150.0, "endS": 160.0}]);
+    let file = json!({
+        "version": 2,
+        "records": [
+            placed("c", 3599.9, 3605.0, "story", 2, "Spät", stamp),
+            placed("a", 5.0, 65.5, "funny", 5, "Erster", stamp),
+            setup,
+        ],
+        "runs": [],
+        "gags": [gag]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+
+    let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(listed["gags"], file["gags"]);
+
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--lines"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        ran.stdout,
+        "0:05–1:05 | funny | 5 | Erster\n1:40–2:10 + 2:30–2:40 | fail | 4 | Zwei Teile\n59:59–1:00:05 | story | 2 | Spät\n\
+         gag | Nico vs. Claw | 0:05–1:05, 59:59–1:00:05\n"
+    );
+}
+
+#[test]
+fn list_lines_skips_a_gag_created_before_since_none_of_whose_members_are_listed() {
+    let t = TestEnv::with_recordings();
+    let old = "2026-10-16T10:00:00+02:00";
+    let gag = json!({
+        "id": "g1", "title": "Nico vs. Claw", "reason": "Kehrt wieder", "members": ["a"],
+        "model": "opus", "createdAt": old
+    });
+    let file = json!({
+        "version": 2,
+        "records": [placed("a", 5.0, 65.5, "funny", 5, "Erster", old)],
+        "runs": [],
+        "gags": [gag]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-17T00:00:00+02:00", "--lines"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(ran.stdout, "");
+}
+
+#[test]
+fn list_lines_prints_a_gag_created_in_the_window_with_all_its_members_including_earlier_ones() {
+    let t = TestEnv::with_recordings();
+    let old = "2026-10-16T10:00:00+02:00";
+    let new = "2026-10-18T10:00:00+02:00";
+    let gag = json!({
+        "id": "g1", "title": "Nico vs. Claw", "reason": "Kehrt wieder", "members": ["c", "a", "b"],
+        "model": "opus", "createdAt": new
+    });
+    let file = json!({
+        "version": 2,
+        "records": [
+            placed("c", 3599.9, 3605.0, "story", 2, "Spät", new),
+            placed("a", 5.0, 65.5, "funny", 5, "Erster", old),
+            placed("b", 100.0, 130.0, "fail", 4, "Zweiter", old),
+        ],
+        "runs": [],
+        "gags": [gag]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-17T00:00:00+02:00", "--lines"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        ran.stdout,
+        "59:59–1:00:05 | story | 2 | Spät\ngag | Nico vs. Claw | 0:05–1:05, 1:40–2:10, 59:59–1:00:05\n"
+    );
+}
+
+#[test]
+fn list_lines_prints_an_older_gag_with_all_its_members_when_one_member_is_listed() {
+    let t = TestEnv::with_recordings();
+    let old = "2026-10-16T10:00:00+02:00";
+    let new = "2026-10-18T10:00:00+02:00";
+    let gag = json!({
+        "id": "g1", "title": "Nico vs. Claw", "reason": "Kehrt wieder", "members": ["a", "c"],
+        "model": "opus", "createdAt": old
+    });
+    let file = json!({
+        "version": 2,
+        "records": [
+            placed("a", 5.0, 65.5, "funny", 5, "Erster", old),
+            placed("c", 3599.9, 3605.0, "story", 2, "Spät", new),
+        ],
+        "runs": [],
+        "gags": [gag]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-17T00:00:00+02:00", "--lines"]);
+    assert_eq!(ran.stdout, "59:59–1:00:05 | story | 2 | Spät\ngag | Nico vs. Claw | 0:05–1:05, 59:59–1:00:05\n");
 }

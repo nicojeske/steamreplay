@@ -18,7 +18,12 @@ use crate::error::{AppError, AppResult};
 use crate::steam::recordings::file_stem;
 
 /// The file format version this build reads and writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+
+/// Most segments a record can have.
+pub const MAX_SEGMENTS: usize = 3;
+/// Most seconds from the first segment's start to the last segment's end.
+pub const MAX_SPAN_S: f64 = 180.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +43,16 @@ pub enum Status {
     Ignored,
 }
 
+/// One continuous range of a recording, in seconds from its start.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Segment {
+    #[specta(type = specta_typescript::Number)]
+    pub start_s: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub end_s: f64,
+}
+
 /// One suggested moment and what became of it. `id` is unique in its file and never reused or changed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -45,11 +60,8 @@ pub struct HighlightRecord {
     pub id: String,
     /// The recording id this record belongs to.
     pub recording: String,
-    /// Seconds from the recording's start.
-    #[specta(type = specta_typescript::Number)]
-    pub start_s: f64,
-    #[specta(type = specta_typescript::Number)]
-    pub end_s: f64,
+    /// 1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other.
+    pub segments: Vec<Segment>,
     pub kind: Kind,
     pub title: String,
     pub reason: String,
@@ -70,6 +82,43 @@ pub struct HighlightRecord {
     pub fireshare_url: Option<String>,
 }
 
+impl HighlightRecord {
+    /// Where the first segment starts.
+    pub fn start_s(&self) -> f64 {
+        self.segments.first().map_or(0.0, |s| s.start_s)
+    }
+
+    /// Where the last segment ends.
+    pub fn end_s(&self) -> f64 {
+        self.segments.last().map_or(0.0, |s| s.end_s)
+    }
+}
+
+/// A running gag: at least two records of one recording about one recurring joke. It has no
+/// status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
+/// reused.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Gag {
+    pub id: String,
+    pub title: String,
+    pub reason: String,
+    /// Ids of records of the same recording; a record is in at most one gag.
+    pub members: Vec<String>,
+    /// The model that found it.
+    pub model: String,
+    pub created_at: String,
+    /// The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<String>,
+    /// The kept members the video was made from, in time order. Compared with the kept members of
+    /// now to tell a video that is out of date.
+    #[serde(default, rename = "videoMembers", skip_serializing_if = "Vec::is_empty")]
+    pub video_members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fireshare_url: Option<String>,
+}
+
 /// A finished gather run. A recording is gathered when it has at least one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,11 +134,22 @@ pub struct HighlightsFile {
     pub version: u32,
     pub records: Vec<HighlightRecord>,
     pub runs: Vec<Run>,
+    /// Absent from a file that never had one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gags: Vec<Gag>,
+    /// How many gags were ever made, so that ids are not reused after a delete. Written once a
+    /// gag has been made.
+    #[serde(default, rename = "gagsMade", skip_serializing_if = "is_zero")]
+    pub gags_made: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Default for HighlightsFile {
     fn default() -> Self {
-        Self { version: VERSION, records: Vec::new(), runs: Vec::new() }
+        Self { version: VERSION, records: Vec::new(), runs: Vec::new(), gags: Vec::new(), gags_made: 0 }
     }
 }
 
@@ -127,7 +187,7 @@ impl HighlightsFile {
     /// The records in time order (stable for equal start times).
     pub fn records_by_time(&self) -> Vec<HighlightRecord> {
         let mut records = self.records.clone();
-        records.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
+        records.sort_by(|a, b| a.start_s().total_cmp(&b.start_s()));
         records
     }
 }
@@ -139,6 +199,10 @@ pub struct Listing {
     /// In time order.
     pub records: Vec<HighlightRecord>,
     pub counts: StatusCounts,
+    pub gags: Vec<Gag>,
+    /// The ids of the gags whose video is out of date: members or their clips changed since it was
+    /// made, or the file is gone. See [`crate::gag_video`].
+    pub stale_gag_videos: Vec<String>,
     /// Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions".
     pub gathered: bool,
 }
@@ -147,7 +211,13 @@ pub struct Listing {
 /// or is from a newer version is an error, never an empty listing.
 pub fn list(data_dir: &Path, id: &str) -> AppResult<Listing> {
     let file = load(data_dir, id)?;
-    Ok(Listing { records: file.records_by_time(), counts: file.counts(), gathered: file.is_gathered() })
+    Ok(Listing {
+        records: file.records_by_time(),
+        counts: file.counts(),
+        gags: file.gags.clone(),
+        stale_gag_videos: crate::gag_video::stale_videos(data_dir, id, &file),
+        gathered: file.is_gathered(),
+    })
 }
 
 /// Where the highlights of recording `id` live.
@@ -178,7 +248,7 @@ fn parse_error(path: &Path, e: serde_json::Error) -> AppError {
 }
 
 fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
-    let value: serde_json::Value = serde_json::from_slice(data).map_err(|e| parse_error(path, e))?;
+    let mut value: serde_json::Value = serde_json::from_slice(data).map_err(|e| parse_error(path, e))?;
     if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
         && version > u64::from(VERSION)
     {
@@ -187,17 +257,26 @@ fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
             path.display()
         )));
     }
+    // Version 1 records have one range, `startS` and `endS`; it becomes their one segment.
+    if let Some(records) = value.get_mut("records").and_then(serde_json::Value::as_array_mut) {
+        for record in records.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+            if !record.contains_key("segments")
+                && let (Some(start_s), Some(end_s)) = (record.remove("startS"), record.remove("endS"))
+            {
+                record.insert("segments".to_owned(), serde_json::json!([{"startS": start_s, "endS": end_s}]));
+            }
+        }
+    }
     serde_json::from_value(value).map_err(|e| parse_error(path, e))
 }
 
 // ---- Writing ----
 
-/// One suggestion as Claude sends it: a cut range in seconds from the recording's start.
+/// One suggestion as Claude sends it: one to three ranges in seconds from the recording's start.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
-    pub start_s: f64,
-    pub end_s: f64,
+    pub segments: Vec<Segment>,
     pub kind: Kind,
     pub title: String,
     pub reason: String,
@@ -207,22 +286,79 @@ pub struct Suggestion {
     pub rank: u8,
 }
 
+/// A time is seconds as a number, or a string `parse_time` reads (`"754"`, `"12:34"`, `"1:02:03"`).
+/// `label` prefixes the field in messages.
+fn time_field(object: &serde_json::Map<String, serde_json::Value>, field: &str, label: &str) -> Result<f64, String> {
+    let not_a_time = || format!("{label}{field} must be a number or a time like 12:34");
+    match object.get(field) {
+        Some(serde_json::Value::String(text)) => {
+            crate::context::parse_time(text).map_err(|e| format!("{label}{field}: {e}"))
+        }
+        Some(v) => v.as_f64().ok_or_else(not_a_time),
+        None => Err(not_a_time()),
+    }
+}
+
+/// One range of `object` (`startS`, `endS`) within a recording of `duration_s`; `label` prefixes
+/// the field names in messages.
+fn range_of(
+    object: &serde_json::Map<String, serde_json::Value>,
+    label: &str,
+    duration_s: f64,
+) -> Result<Segment, String> {
+    let start_s = time_field(object, "startS", label)?;
+    let end_s = time_field(object, "endS", label)?;
+    if start_s < 0.0 {
+        return Err(format!("{label}startS must not be negative (got {start_s})"));
+    }
+    if end_s <= start_s {
+        return Err(format!("{label}endS must be after startS (got {start_s} to {end_s})"));
+    }
+    if end_s > duration_s {
+        return Err(format!("{label}endS is past the end of the recording ({end_s} > {duration_s})"));
+    }
+    Ok(Segment { start_s, end_s })
+}
+
+/// Segments whose gap is no wider than this (1 ms) touch: a time is not known more exactly.
+const TOUCH_TOLERANCE_S: f64 = 0.001;
+
+/// Checks the limits of a record's segments: 1 to [`MAX_SEGMENTS`], in time order, neither
+/// overlapping nor touching (touching ranges are one segment), the last ending at most
+/// [`MAX_SPAN_S`] after the first starts. The error names the broken limit.
+fn check_segments(segments: &[Segment]) -> Result<(), String> {
+    if segments.is_empty() {
+        return Err("segments needs at least one segment".to_owned());
+    }
+    if segments.len() > MAX_SEGMENTS {
+        return Err(format!("segments: at most {MAX_SEGMENTS} segments are allowed (got {})", segments.len()));
+    }
+    for (i, pair) in segments.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        let n = i + 1;
+        if b.start_s < a.start_s {
+            return Err(format!("segments[{n}] is not in time order: it starts before segments[{i}]"));
+        }
+        if b.start_s < a.end_s - TOUCH_TOLERANCE_S {
+            return Err(format!("segments[{i}] and segments[{n}] overlap"));
+        }
+        if b.start_s <= a.end_s + TOUCH_TOLERANCE_S {
+            return Err(format!("segments[{i}] and segments[{n}] touch: touching ranges are one segment"));
+        }
+    }
+    let span = segments[segments.len() - 1].end_s - segments[0].start_s;
+    if span > MAX_SPAN_S {
+        return Err(format!("segments span {span} s from the first start to the last end, at most {MAX_SPAN_S} s"));
+    }
+    Ok(())
+}
+
 impl Suggestion {
-    /// Reads and checks one suggestion for a recording of `duration_s` seconds. The error names
-    /// the offending field.
+    /// Reads and checks one suggestion for a recording of `duration_s` seconds: its range as
+    /// `startS` and `endS`, or as `segments` (a list of such ranges). The error names the
+    /// offending field or limit.
     pub fn from_json(value: &serde_json::Value, duration_s: f64) -> Result<Self, String> {
         let object = value.as_object().ok_or("must be an object")?;
-        // A time is seconds as a number, or a string `parse_time` reads (`"754"`, `"12:34"`, `"1:02:03"`).
-        let time = |field: &str| -> Result<f64, String> {
-            let not_a_time = || format!("{field} must be a number or a time like 12:34");
-            match object.get(field) {
-                Some(serde_json::Value::String(text)) => {
-                    crate::context::parse_time(text).map_err(|e| format!("{field}: {e}"))
-                }
-                Some(v) => v.as_f64().ok_or_else(not_a_time),
-                None => Err(not_a_time()),
-            }
-        };
         let text = |field: &str| -> Result<String, String> {
             let text =
                 object.get(field).and_then(serde_json::Value::as_str).ok_or_else(|| format!("{field} must be text"))?;
@@ -231,17 +367,29 @@ impl Suggestion {
             }
             Ok(text.to_owned())
         };
-        let start_s = time("startS")?;
-        let end_s = time("endS")?;
-        if start_s < 0.0 {
-            return Err(format!("startS must not be negative (got {start_s})"));
-        }
-        if end_s <= start_s {
-            return Err(format!("endS must be after startS (got {start_s} to {end_s})"));
-        }
-        if end_s > duration_s {
-            return Err(format!("endS is past the end of the recording ({end_s} > {duration_s})"));
-        }
+        let segments = match object.get("segments") {
+            Some(_) if object.contains_key("startS") || object.contains_key("endS") => {
+                return Err("give either startS and endS or segments, not both".to_owned());
+            }
+            Some(list) => {
+                let list = list.as_array().ok_or("segments must be a list of {startS, endS}")?;
+                let segments = list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let item = item.as_object().ok_or_else(|| format!("segments[{i}] must be an object"))?;
+                        range_of(item, &format!("segments[{i}]."), duration_s)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                check_segments(&segments)?;
+                segments
+            }
+            None => {
+                let segment = range_of(object, "", duration_s)?;
+                check_segments(&[segment])?;
+                vec![segment]
+            }
+        };
         let kind = object
             .get("kind")
             .and_then(|v| serde_json::from_value::<Kind>(v.clone()).ok())
@@ -254,7 +402,7 @@ impl Suggestion {
             None | Some(serde_json::Value::Null) => None,
             Some(v) => Some(v.as_str().ok_or("quote must be text")?.to_owned()),
         };
-        Ok(Self { start_s, end_s, kind, title: text("title")?, reason: text("reason")?, quote, rank })
+        Ok(Self { segments, kind, title: text("title")?, reason: text("reason")?, quote, rank })
     }
 }
 
@@ -268,6 +416,111 @@ pub fn parse_batch(input: &str, duration_s: f64) -> Result<Vec<Suggestion>, Stri
         .enumerate()
         .map(|(i, item)| Suggestion::from_json(item, duration_s).map_err(|e| format!("suggestions[{i}]: {e}")))
         .collect()
+}
+
+/// A running gag as Claude sends it with the closing call: no id yet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GagDraft {
+    pub title: String,
+    pub reason: String,
+    /// Record ids.
+    pub members: Vec<String>,
+}
+
+impl GagDraft {
+    fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+        let object = value.as_object().ok_or("must be an object")?;
+        let text = |field: &str| -> Result<String, String> {
+            let text =
+                object.get(field).and_then(serde_json::Value::as_str).ok_or_else(|| format!("{field} must be text"))?;
+            if text.trim().is_empty() {
+                return Err(format!("{field} must not be empty"));
+            }
+            Ok(text.to_owned())
+        };
+        let members = object
+            .get("members")
+            .and_then(serde_json::Value::as_array)
+            .ok_or("members must be a list of record ids")?
+            .iter()
+            .map(|m| m.as_str().map(str::to_owned).ok_or("members must be a list of record ids"))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { title: text("title")?, reason: text("reason")?, members })
+    }
+}
+
+/// What stdin of `suggest` holds: suggestions and, in the object form, running gags.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Input {
+    pub suggestions: Vec<Suggestion>,
+    pub gags: Vec<GagDraft>,
+}
+
+/// Reads the input of `suggest` for a recording of `duration_s` seconds: a JSON list of
+/// suggestions, or `{"suggestions": [...], "gags": [{title, reason, members}]}` (either key may
+/// be left out). The error names the offending item as `suggestions[<index>]` or `gags[<index>]`.
+pub fn parse_input(input: &str, duration_s: f64) -> Result<Input, String> {
+    let value: serde_json::Value = serde_json::from_str(input).map_err(|e| format!("not JSON: {e}"))?;
+    let Some(object) = value.as_object() else {
+        return Ok(Input { suggestions: parse_batch(input, duration_s)?, gags: Vec::new() });
+    };
+    if let Some(unknown) = object.keys().find(|k| !matches!(k.as_str(), "suggestions" | "gags")) {
+        return Err(format!(
+            "unexpected field {unknown}: expected a JSON list of suggestions or {{suggestions, gags}}"
+        ));
+    }
+    let suggestions = match object.get("suggestions") {
+        None => Vec::new(),
+        Some(list) => list
+            .as_array()
+            .ok_or("suggestions must be a list")?
+            .iter()
+            .enumerate()
+            .map(|(i, item)| Suggestion::from_json(item, duration_s).map_err(|e| format!("suggestions[{i}]: {e}")))
+            .collect::<Result<_, _>>()?,
+    };
+    let gags = match object.get("gags") {
+        None => Vec::new(),
+        Some(list) => list
+            .as_array()
+            .ok_or("gags must be a list")?
+            .iter()
+            .enumerate()
+            .map(|(i, item)| GagDraft::from_json(item).map_err(|e| format!("gags[{i}]: {e}")))
+            .collect::<Result<_, _>>()?,
+    };
+    Ok(Input { suggestions, gags })
+}
+
+/// Checks running gags about to be created against `file`: each has at least 2 different
+/// members, all records of the file, none in a gag already or in another of `drafts`.
+pub fn check_gag_drafts(file: &HighlightsFile, drafts: &[GagDraft]) -> Result<(), String> {
+    for (i, draft) in drafts.iter().enumerate() {
+        let mut distinct: Vec<&String> = Vec::new();
+        for m in &draft.members {
+            if !distinct.contains(&m) {
+                distinct.push(m);
+            }
+        }
+        if distinct.len() < 2 {
+            return Err(format!(
+                "gags[{i}]: a running gag needs at least 2 different members (got {})",
+                distinct.len()
+            ));
+        }
+        for m in distinct {
+            if !file.records.iter().any(|r| &r.id == m) {
+                return Err(format!("gags[{i}]: {m} is not a record of this recording"));
+            }
+            if let Some(gag) = file.gags.iter().find(|g| g.members.contains(m)) {
+                return Err(format!("gags[{i}]: {m} is already in running gag {}", gag.id));
+            }
+            if let Some(j) = drafts[..i].iter().position(|d| d.members.contains(m)) {
+                return Err(format!("gags[{i}]: {m} is already in a running gag of this call (gags[{j}])"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What a dropped suggestion overlapped by more than half of the shorter range.
@@ -325,6 +578,8 @@ pub struct Suggested {
     /// With `done`: the records the closed run counts (`run.suggestions`), by kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_added: Option<KindCounts>,
+    /// The running gags this call created.
+    pub gags: Vec<Gag>,
 }
 
 /// The file as it is on disk, with records, runs and fields this build doesn't know kept as
@@ -334,6 +589,7 @@ pub struct Suggested {
 struct Stored {
     records: Vec<Box<RawValue>>,
     runs: Vec<Box<RawValue>>,
+    gags: Vec<Box<RawValue>>,
     /// Every other top-level field except `version`, in key order.
     extra: BTreeMap<String, Box<RawValue>>,
 }
@@ -345,9 +601,13 @@ impl Stored {
         let mut list = |key: &str| -> Result<Vec<Box<RawValue>>, serde_json::Error> {
             top.remove(key).map_or_else(|| Ok(Vec::new()), |raw| serde_json::from_str(raw.get()))
         };
-        let records = list("records")?;
+        let mut records = list("records")?;
+        for record in &mut records {
+            migrate_record(record)?;
+        }
         let runs = list("runs")?;
-        Ok(Self { records, runs, extra: top })
+        let gags = list("gags")?;
+        Ok(Self { records, runs, gags, extra: top })
     }
 
     fn render(&self) -> String {
@@ -368,6 +628,10 @@ impl Stored {
         array(&mut out, &self.records);
         out.push_str(",\n  \"runs\": ");
         array(&mut out, &self.runs);
+        if !self.gags.is_empty() {
+            out.push_str(",\n  \"gags\": ");
+            array(&mut out, &self.gags);
+        }
         for (key, value) in &self.extra {
             let key = serde_json::to_string(key).expect("a string is JSON");
             out.push_str(&format!(",\n  {key}: {}", value.get()));
@@ -377,9 +641,31 @@ impl Stored {
     }
 }
 
+/// Gives a version 1 record (`startS`, `endS`) its range as its one segment, where `startS` stood
+/// and with the times as written; every other record, and every other field, stays as it is.
+fn migrate_record(raw: &mut Box<RawValue>) -> Result<(), serde_json::Error> {
+    let mut fields: Fields = serde_json::from_str(raw.get())?;
+    let find = |fields: &Fields, key: &str| fields.0.iter().position(|(k, _)| k == key);
+    if find(&fields, "segments").is_some() {
+        return Ok(());
+    }
+    let (Some(start), Some(end)) = (find(&fields, "startS"), find(&fields, "endS")) else {
+        return Ok(());
+    };
+    let segments = format!(r#"[{{"startS":{},"endS":{}}}]"#, fields.0[start].1.get(), fields.0[end].1.get());
+    fields.0[start] = ("segments".to_owned(), RawValue::from_string(segments)?);
+    fields.0.remove(end);
+    *raw = fields.render().map_err(|e| serde::de::Error::custom(e.to_string()))?;
+    Ok(())
+}
+
 /// The id number of `h<number>` ids; other ids (hand-written files) don't take part in counting.
 fn id_number(id: &str) -> Option<u32> {
     id.strip_prefix('h')?.parse().ok()
+}
+
+fn gag_number(id: &str) -> Option<u32> {
+    id.strip_prefix('g')?.parse().ok()
 }
 
 fn to_raw(value: &impl Serialize) -> AppResult<Box<RawValue>> {
@@ -421,6 +707,25 @@ pub fn add_suggestions(
     batch: &[Suggestion],
     done: bool,
 ) -> AppResult<Suggested> {
+    add_suggestions_and_gags(data_dir, recording, model, created_at, batch, &[], done)
+}
+
+/// [`add_suggestions`], and with `done` also creates the running gags `drafts` in the same
+/// write, with new `g<number>` ids that are never reused. Gags are only accepted with `done`; a
+/// draft [`check_gag_drafts`] refuses (also when the file changed since the caller read it) is an
+/// [`AppError::Conflict`] and nothing is written.
+pub fn add_suggestions_and_gags(
+    data_dir: &Path,
+    recording: &str,
+    model: &str,
+    created_at: &str,
+    batch: &[Suggestion],
+    drafts: &[GagDraft],
+    done: bool,
+) -> AppResult<Suggested> {
+    if !drafts.is_empty() && !done {
+        return Err(AppError::Conflict("running gags are only accepted with done".to_owned()));
+    }
     let path = path(data_dir, recording);
     let data = read(&path)?;
     let (file, mut stored) = match &data {
@@ -430,6 +735,8 @@ pub fn add_suggestions(
             (file, Stored::from_slice(data).map_err(|e| parse_error(&path, e))?)
         }
     };
+
+    check_gag_drafts(&file, drafts).map_err(AppError::Conflict)?;
 
     // Records are never deleted, so the highest number in use is the most that was ever handed out.
     let mut next = file.records.iter().filter_map(|r| id_number(&r.id)).max().map_or(1, |n| n + 1);
@@ -441,13 +748,13 @@ pub fn add_suggestions(
         let hit = file
             .records
             .iter()
-            .find(|r| overlaps_too_much(s.start_s, s.end_s, r.start_s, r.end_s))
+            .find(|r| segments_overlap(&s.segments, &r.segments))
             .map(|r| Overlap::Record(r.id.clone()))
             .or_else(|| {
                 added
                     .iter()
                     .zip(&added_at)
-                    .find(|(r, _)| overlaps_too_much(s.start_s, s.end_s, r.start_s, r.end_s))
+                    .find(|(r, _)| segments_overlap(&s.segments, &r.segments))
                     .map(|(_, &at)| Overlap::BatchIndex(at))
             });
         if let Some(overlaps) = hit {
@@ -459,8 +766,7 @@ pub fn add_suggestions(
         added.push(HighlightRecord {
             id,
             recording: recording.to_owned(),
-            start_s: s.start_s,
-            end_s: s.end_s,
+            segments: s.segments.clone(),
             kind: s.kind,
             title: s.title.clone(),
             reason: s.reason.clone(),
@@ -491,7 +797,30 @@ pub fn add_suggestions(
     });
     let (run, run_added) = closed.unzip();
 
+    let mut made_gags: Vec<Gag> = Vec::new();
+    let mut gags_made = file.gags_made.max(file.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0));
+    for draft in drafts {
+        gags_made += 1;
+        made_gags.push(Gag {
+            id: format!("g{gags_made}"),
+            title: draft.title.clone(),
+            reason: draft.reason.clone(),
+            members: draft.members.clone(),
+            model: model.to_owned(),
+            created_at: created_at.to_owned(),
+            video: None,
+            video_members: Vec::new(),
+            fireshare_url: None,
+        });
+    }
+
     if !added.is_empty() || run.is_some() {
+        for gag in &made_gags {
+            stored.gags.push(to_raw(gag)?);
+        }
+        if !made_gags.is_empty() {
+            stored.extra.insert("gagsMade".to_owned(), to_raw(&gags_made)?);
+        }
         for record in &added {
             stored.records.push(to_raw(record)?);
         }
@@ -500,7 +829,7 @@ pub fn add_suggestions(
         }
         write_atomic(&path, &stored.render())?;
     }
-    Ok(Suggested { added, dropped, run, run_added })
+    Ok(Suggested { added, dropped, run, run_added, gags: made_gags })
 }
 
 // ---- Decisions ----
@@ -559,26 +888,23 @@ impl Fields {
     }
 }
 
-/// A range and title a person saves on a record: the selection and title confirmed on approve,
-/// or the ones a record had before, put back by Undo.
+/// The segments and title a person saves on a record: the selection and title confirmed on
+/// approve, or the ones a record had before, put back by Undo.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct TitledRange {
-    /// Seconds from the recording's start.
-    #[specta(type = specta_typescript::Number)]
-    pub start_s: f64,
-    #[specta(type = specta_typescript::Number)]
-    pub end_s: f64,
+pub struct TitledSegments {
+    /// Seconds from the recording's start, in time order.
+    pub segments: Vec<Segment>,
     pub title: String,
 }
 
-/// What [`approve`] asks its exporter for: the clip of `start_s..end_s` written to `out`.
+/// What [`approve`] asks its exporter for: the clip of `segments` written to `out`.
 #[derive(Debug)]
 pub struct ClipRequest<'a> {
     /// The clip file. Its folder exists; a file already there is to be replaced.
     pub out: &'a Path,
-    pub start_s: f64,
-    pub end_s: f64,
+    /// The ranges the clip is made of, in time order; at least one.
+    pub segments: &'a [Segment],
     /// The highlight's title, for the clip's metadata.
     pub title: &'a str,
 }
@@ -587,6 +913,13 @@ pub struct ClipRequest<'a> {
 /// highlights files, named after both, so approving again replaces it.
 pub fn clip_path(data_dir: &Path, recording: &str, id: &str) -> PathBuf {
     data_dir.join("highlights").join("clips").join(format!("{}.{}.mp4", file_stem(recording), file_stem(id)))
+}
+
+/// Where the video of `gag` is: its file name in the `clips` folder. Only the file name of
+/// `video` counts, so a full path stored by an earlier version still finds the file.
+pub fn gag_video_path(data_dir: &Path, recording: &str, gag: &Gag) -> Option<PathBuf> {
+    let name = Path::new(gag.video.as_deref()?).file_name()?;
+    Some(clip_path(data_dir, recording, "").with_file_name(name))
 }
 
 /// What a decision does to the record's `clip`.
@@ -599,7 +932,7 @@ enum ClipChange {
 
 /// The fields a decision writes besides `status`.
 struct RecordEdit<'a> {
-    saved: Option<&'a TitledRange>,
+    saved: Option<&'a TitledSegments>,
     clip: ClipChange,
     /// The people to save (replacing the earlier ones); `None` keeps them.
     people: Option<&'a [String]>,
@@ -671,10 +1004,9 @@ fn decide(
         after.fireshare_url = Some(url.to_owned());
     }
     if let Some(saved) = change.saved {
-        fields.set("startS", &saved.start_s)?;
-        fields.set("endS", &saved.end_s)?;
+        fields.set("segments", &saved.segments)?;
         fields.set("title", &saved.title)?;
-        (after.start_s, after.end_s, after.title) = (saved.start_s, saved.end_s, saved.title.clone());
+        (after.segments, after.title) = (saved.segments.clone(), saved.title.clone());
     }
     if let Some(people) = change.people {
         fields.set("people", &people)?;
@@ -719,7 +1051,7 @@ fn status_name(status: Status) -> String {
 }
 
 /// Approves record `id`, a suggestion or an ignored one, into a kept highlight with `saved` as
-/// its range and title and `people` (Fireshare tag names, possibly none) as the people in it,
+/// its segments and title and `people` (Fireshare tag names, possibly none) as the people in it,
 /// replacing the earlier ones. `export` writes the clip (see [`ClipRequest`]); only when it
 /// succeeds does the record become `kept`, with `clip` naming the file. Kind, rank, reason,
 /// quote, model and creation time stay as they are. `expected` is the status the caller read: a
@@ -731,7 +1063,7 @@ pub fn approve(
     recording: &str,
     id: &str,
     expected: Status,
-    saved: &TitledRange,
+    saved: &TitledSegments,
     people: &[String],
     export: impl FnOnce(&ClipRequest) -> AppResult<()>,
 ) -> AppResult<HighlightRecord> {
@@ -750,18 +1082,17 @@ pub fn approve(
     let out = clip_path(data_dir, recording, id);
     let dir = out.parent().expect("a clip path has a folder");
     std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
-    let decided = export(&ClipRequest { out: &out, start_s: saved.start_s, end_s: saved.end_s, title: &saved.title })
-        .and_then(|()| {
-            let clip = ClipChange::Set(out.to_string_lossy().into_owned());
-            decide(
-                data_dir,
-                recording,
-                id,
-                check,
-                Some(Status::Kept),
-                &RecordEdit { saved: Some(saved), clip, people: Some(people), fireshare_url: None },
-            )
-        });
+    let decided = export(&ClipRequest { out: &out, segments: &saved.segments, title: &saved.title }).and_then(|()| {
+        let clip = ClipChange::Set(out.to_string_lossy().into_owned());
+        decide(
+            data_dir,
+            recording,
+            id,
+            check,
+            Some(Status::Kept),
+            &RecordEdit { saved: Some(saved), clip, people: Some(people), fireshare_url: None },
+        )
+    });
     if decided.is_err() {
         let _ = std::fs::remove_file(&out);
     }
@@ -790,7 +1121,7 @@ pub fn restore(
     data_dir: &Path,
     recording: &str,
     id: &str,
-    put_back: Option<&TitledRange>,
+    put_back: Option<&TitledSegments>,
 ) -> AppResult<HighlightRecord> {
     let check = |r: &HighlightRecord| allow(r, "restored", &[Status::Ignored, Status::Kept]);
     decide(
@@ -809,6 +1140,189 @@ pub fn restore(
 pub fn record_upload(data_dir: &Path, recording: &str, id: &str, url: &str) -> AppResult<HighlightRecord> {
     let edit = RecordEdit { fireshare_url: Some(url), ..NO_EDIT };
     decide(data_dir, recording, id, |_| Ok(()), None, &edit)
+}
+
+// ---- Running gags ----
+
+/// A recording's file opened for a change to one of its gags.
+struct FoundGag {
+    path: PathBuf,
+    file: HighlightsFile,
+    stored: Stored,
+    index: usize,
+}
+
+/// A missing file or gag is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
+fn find_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundGag> {
+    let path = path(data_dir, recording);
+    let not_found = || AppError::NotFound(format!("running gag {id} of {recording} is not on record (any more)"));
+    let data = read(&path)?.ok_or_else(not_found)?;
+    let file = parse(&path, &data)?;
+    let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    let index = file.gags.iter().position(|g| g.id == id).ok_or_else(not_found)?;
+    Ok(FoundGag { path, file, stored, index })
+}
+
+/// Changes gag `id` of `recording` with `edit` and returns it as written. Read-modify-write like
+/// the record decisions: everything but the gag's `title` and `members` stays as its exact text.
+fn edit_gag(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    edit: impl FnOnce(&mut Gag, &HighlightsFile) -> AppResult<()>,
+) -> AppResult<Gag> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    let before = &file.gags[index];
+    let mut after = before.clone();
+    edit(&mut after, &file)?;
+    let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
+    if after.title != before.title {
+        fields.set("title", &after.title)?;
+    }
+    if after.members != before.members {
+        fields.set("members", &after.members)?;
+    }
+    stored.gags[index] = fields.render()?;
+    write_atomic(&path, &stored.render())?;
+    Ok(after)
+}
+
+/// Records that gag `id`'s video is the file `video` (its file name is stored), made from the kept `members`, replacing an
+/// earlier one. The link of the earlier video's upload goes, since it is another video. Changes
+/// nothing else; see [`find_gag`] for errors.
+pub fn record_gag_video(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    video: &Path,
+    members: &[String],
+) -> AppResult<Gag> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
+    let video = video
+        .file_name()
+        .ok_or_else(|| AppError::Conflict(format!("{} is not a file", video.display())))?
+        .to_string_lossy()
+        .into_owned();
+    fields.set("video", &video)?;
+    fields.set("videoMembers", &members)?;
+    fields.remove("fireshareUrl");
+    stored.gags[index] = fields.render()?;
+    write_atomic(&path, &stored.render())?;
+    let gag = &file.gags[index];
+    Ok(Gag { video: Some(video), video_members: members.to_vec(), fireshare_url: None, ..gag.clone() })
+}
+
+/// Records that gag `id`'s video is on Fireshare at `url`, replacing an earlier link. Changes
+/// nothing else; see [`find_gag`] for errors.
+pub fn record_gag_upload(data_dir: &Path, recording: &str, id: &str, url: &str) -> AppResult<Gag> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
+    fields.set("fireshareUrl", &url)?;
+    stored.gags[index] = fields.render()?;
+    write_atomic(&path, &stored.render())?;
+    Ok(Gag { fireshare_url: Some(url.to_owned()), ..file.gags[index].clone() })
+}
+
+/// Renames running gag `id`. An empty title is an [`AppError::Conflict`]. See [`edit_gag`].
+pub fn rename_gag(data_dir: &Path, recording: &str, id: &str, title: &str) -> AppResult<Gag> {
+    if title.trim().is_empty() {
+        return Err(AppError::Conflict("a running gag's title must not be empty".to_owned()));
+    }
+    edit_gag(data_dir, recording, id, |gag, _| {
+        gag.title = title.to_owned();
+        Ok(())
+    })
+}
+
+/// Adds record `record` as the last member of running gag `id`. A record that is not in the file
+/// is [`AppError::NotFound`]; one already in a gag (this one too) is [`AppError::Conflict`].
+pub fn add_gag_member(data_dir: &Path, recording: &str, id: &str, record: &str) -> AppResult<Gag> {
+    edit_gag(data_dir, recording, id, |gag, file| {
+        if !file.records.iter().any(|r| r.id == record) {
+            return Err(AppError::NotFound(format!("highlight {record} of {recording} is not on record (any more)")));
+        }
+        if let Some(holder) = file.gags.iter().find(|g| g.members.iter().any(|m| m == record)) {
+            return Err(AppError::Conflict(format!("highlight {record} is already in running gag {}", holder.id)));
+        }
+        gag.members.push(record.to_owned());
+        Ok(())
+    })
+}
+
+/// Takes `record` out of running gag `id`; the gag stays even with fewer than 2 members left.
+/// A record that is not a member is [`AppError::NotFound`].
+pub fn remove_gag_member(data_dir: &Path, recording: &str, id: &str, record: &str) -> AppResult<Gag> {
+    edit_gag(data_dir, recording, id, |gag, _| {
+        let at = gag
+            .members
+            .iter()
+            .position(|m| m == record)
+            .ok_or_else(|| AppError::NotFound(format!("highlight {record} is not in running gag {id}")))?;
+        gag.members.remove(at);
+        Ok(())
+    })
+}
+
+/// Deletes running gag `id`: only the grouping goes, its members stay as they are. The count of
+/// gags ever made stays, so the id is not handed out again.
+pub fn delete_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<()> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    stored.gags.remove(index);
+    let made = file.gags_made.max(file.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0));
+    stored.extra.insert("gagsMade".to_owned(), to_raw(&made)?);
+    write_atomic(&path, &stored.render())
+}
+
+/// Puts `gag`, as it was, back among the file's gags: Undo of [`delete_gag`], in id order. The id
+/// being in use or a member being in another gag meanwhile is an [`AppError::Conflict`], and so is
+/// a member that is not a record; nothing is written then.
+pub fn restore_gag(data_dir: &Path, recording: &str, gag: &Gag) -> AppResult<Gag> {
+    let path = path(data_dir, recording);
+    let data = read(&path)?.ok_or_else(|| AppError::NotFound(format!("{recording} has no highlights")))?;
+    let file = parse(&path, &data)?;
+    let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    if file.gags.iter().any(|g| g.id == gag.id) {
+        return Err(AppError::Conflict(format!("running gag {} exists already", gag.id)));
+    }
+    for member in &gag.members {
+        if !file.records.iter().any(|r| &r.id == member) {
+            return Err(AppError::Conflict(format!("highlight {member} is not on record")));
+        }
+        if let Some(holder) = file.gags.iter().find(|g| g.members.contains(member)) {
+            return Err(AppError::Conflict(format!("highlight {member} is already in running gag {}", holder.id)));
+        }
+    }
+    let number = gag_number(&gag.id);
+    let at = file.gags.iter().position(|g| gag_number(&g.id) > number).unwrap_or(file.gags.len());
+    stored.gags.insert(at, to_raw(gag)?);
+    write_atomic(&path, &stored.render())?;
+    Ok(gag.clone())
+}
+
+/// Ignores the members of running gag `id` that are still suggested, in one write, and returns
+/// them as written (in member order). Kept and ignored members are left as they are.
+pub fn ignore_rest_of_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<Vec<HighlightRecord>> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    let mut changed = Vec::new();
+    for member in &file.gags[index].members {
+        let Some(at) = file.records.iter().position(|r| &r.id == member && r.status == Status::Suggested) else {
+            continue;
+        };
+        let mut fields: Fields = serde_json::from_str(stored.records[at].get()).map_err(|e| parse_error(&path, e))?;
+        fields.set("status", &Status::Ignored)?;
+        stored.records[at] = fields.render()?;
+        changed.push(HighlightRecord { status: Status::Ignored, ..file.records[at].clone() });
+    }
+    if !changed.is_empty() {
+        write_atomic(&path, &stored.render())?;
+    }
+    Ok(changed)
+}
+
+/// Whether any segment of `a` overlaps any segment of `b` by the rule below.
+fn segments_overlap(a: &[Segment], b: &[Segment]) -> bool {
+    a.iter().any(|x| b.iter().any(|y| overlaps_too_much(x.start_s, x.end_s, y.start_s, y.end_s)))
 }
 
 /// The overlap rule: the ranges' intersection is more than half of the shorter range.

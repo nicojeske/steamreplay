@@ -4,7 +4,7 @@ use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use steamreplay_core::app::Settings;
 use steamreplay_core::context::format_time;
-use steamreplay_core::highlights::{self, HighlightRecord, Kind, KindCounts, Overlap, Run, Suggested};
+use steamreplay_core::highlights::{self, Gag, HighlightRecord, Kind, KindCounts, Overlap, Run, Segment, Suggested};
 
 use super::find_recording;
 use crate::{CliError, CliResult, Env};
@@ -13,6 +13,13 @@ use crate::{CliError, CliResult, Env};
 pub struct Listed {
     records: Vec<HighlightRecord>,
     runs: Vec<Run>,
+    gags: Vec<Gag>,
+    /// Every record of the recording, whatever `--since` left out: a gag line shows all its members.
+    #[serde(skip)]
+    all_records: Vec<HighlightRecord>,
+    /// The `--since` instant, if given.
+    #[serde(skip)]
+    since: Option<DateTime<FixedOffset>>,
 }
 
 /// Every record (in time order) and run of a recording. No file means empty lists. With `since`
@@ -23,25 +30,50 @@ pub fn list(env: &Env, recording: &str, since: Option<&str>) -> CliResult<Listed
     let rec = find_recording(env, &settings, recording)?;
     let file = highlights::load(&env.data_dir, &rec.id)?;
     let mut records = file.records_by_time();
+    let all_records = records.clone();
     if let Some(since) = since {
         // A stored time that does not parse cannot be shown to be recent, so it is left out.
         records.retain(|r| DateTime::parse_from_rfc3339(&r.created_at).is_ok_and(|t| t >= since));
     }
-    Ok(Listed { records, runs: file.runs })
+    Ok(Listed { records, runs: file.runs, gags: file.gags, all_records, since })
 }
 
 impl Listed {
-    /// The records as plain text, one `mm:ss–mm:ss | kind | rank | title` line each, in the order held.
+    /// The records as plain text, one `mm:ss–mm:ss | kind | rank | title` line each, in the order
+    /// held; the segments of a record are joined with ` + `. After them, one
+    /// `gag | title | member ranges` line per running gag, its members in time order and
+    /// comma-separated. Under `--since`, a gag is printed when it was created at or after that
+    /// instant or has a member listed, and then with all its members, listed or not.
     pub fn lines(&self) -> String {
-        self.records
+        let times = |r: &HighlightRecord| -> String {
+            let times: Vec<String> =
+                r.segments.iter().map(|s| format!("{}–{}", format_time(s.start_s), format_time(s.end_s))).collect();
+            times.join(" + ")
+        };
+        let mut out: String = self
+            .records
             .iter()
             .map(|r| {
                 let kind =
                     serde_json::to_value(r.kind).ok().and_then(|k| k.as_str().map(str::to_owned)).unwrap_or_default();
-                let (start, end) = (format_time(r.start_s), format_time(r.end_s));
-                format!("{start}–{end} | {kind} | {} | {}\n", r.rank, r.title)
+                format!("{} | {kind} | {} | {}\n", times(r), r.rank, r.title)
             })
-            .collect()
+            .collect();
+        for gag in &self.gags {
+            let mut members: Vec<&HighlightRecord> =
+                gag.members.iter().filter_map(|id| self.all_records.iter().find(|r| &r.id == id)).collect();
+            let shown = self.since.is_none_or(|since| {
+                DateTime::parse_from_rfc3339(&gag.created_at).is_ok_and(|t| t >= since)
+                    || members.iter().any(|m| self.records.iter().any(|r| r.id == m.id))
+            });
+            if members.is_empty() || !shown {
+                continue;
+            }
+            members.sort_by(|a, b| a.start_s().total_cmp(&b.start_s()));
+            let ranges: Vec<String> = members.into_iter().map(times).collect();
+            out.push_str(&format!("gag | {} | {}\n", gag.title, ranges.join(", ")));
+        }
+        out
     }
 }
 
@@ -58,8 +90,7 @@ fn parse_since(since: &str) -> CliResult<DateTime<FixedOffset>> {
 #[serde(rename_all = "camelCase")]
 pub struct AddedRecord {
     id: String,
-    start_s: f64,
-    end_s: f64,
+    segments: Vec<Segment>,
     kind: Kind,
     rank: u8,
 }
@@ -69,8 +100,7 @@ pub struct AddedRecord {
 #[serde(rename_all = "camelCase")]
 pub struct DroppedSuggestion {
     index: usize,
-    start_s: f64,
-    end_s: f64,
+    segments: Vec<Segment>,
     overlaps: Overlap,
 }
 
@@ -85,6 +115,18 @@ pub struct SuggestReply {
     /// With `--done`: the records the closed run counts, by kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     run_added: Option<KindCounts>,
+    /// The running gags this call created.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    gags: Vec<CreatedGag>,
+}
+
+/// A running gag as `suggest` reports it: the id the caller needs; title and members it sent.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedGag {
+    id: String,
+    title: String,
+    members: Vec<String>,
 }
 
 impl From<Suggested> for SuggestReply {
@@ -92,24 +134,21 @@ impl From<Suggested> for SuggestReply {
         let added = s
             .added
             .into_iter()
-            .map(|r| AddedRecord { id: r.id, start_s: r.start_s, end_s: r.end_s, kind: r.kind, rank: r.rank })
+            .map(|r| AddedRecord { id: r.id, segments: r.segments, kind: r.kind, rank: r.rank })
             .collect();
         let dropped = s
             .dropped
             .into_iter()
-            .map(|d| DroppedSuggestion {
-                index: d.index,
-                start_s: d.suggestion.start_s,
-                end_s: d.suggestion.end_s,
-                overlaps: d.overlaps,
-            })
+            .map(|d| DroppedSuggestion { index: d.index, segments: d.suggestion.segments, overlaps: d.overlaps })
             .collect();
-        Self { added, dropped, run: s.run, run_added: s.run_added }
+        let gags = s.gags.into_iter().map(|g| CreatedGag { id: g.id, title: g.title, members: g.members }).collect();
+        Self { added, dropped, run: s.run, run_added: s.run_added, gags }
     }
 }
 
-/// Adds the suggestions on `stdin` to a recording as `suggested` records. With `done`, closes the
-/// gather run afterwards, and the suggestions may be empty.
+/// Adds the suggestions on `stdin` (a list, or `{suggestions, gags}`) to a recording as
+/// `suggested` records. With `done`, closes the gather run afterwards, creates the running gags,
+/// and the suggestions may be empty.
 pub fn suggest(env: &Env, recording: &str, model: &str, done: bool, stdin: &mut dyn Read) -> CliResult<SuggestReply> {
     let settings = Settings::read(&env.data_dir)?;
     let rec = find_recording(env, &settings, recording)?;
@@ -119,14 +158,20 @@ pub fn suggest(env: &Env, recording: &str, model: &str, done: bool, stdin: &mut 
     let mut input = String::new();
     stdin.read_to_string(&mut input).map_err(|e| CliError::Usage(format!("could not read stdin: {e}")))?;
     // Empty input and `[]` both mean "no suggestions", which is only an answer to give with `--done`.
-    let batch = if input.trim().is_empty() {
-        Vec::new()
+    let highlights::Input { suggestions: batch, gags } = if input.trim().is_empty() {
+        highlights::Input { suggestions: Vec::new(), gags: Vec::new() }
     } else {
-        highlights::parse_batch(&input, rec.duration_s).map_err(CliError::Invalid)?
+        highlights::parse_input(&input, rec.duration_s).map_err(CliError::Invalid)?
     };
+    if !gags.is_empty() && !done {
+        return Err(CliError::Invalid("running gags are only accepted with --done, in the closing call".into()));
+    }
     if batch.is_empty() && !done {
         return Err(CliError::Invalid("no suggestions on stdin (an empty list is only allowed with --done)".into()));
     }
+    if !gags.is_empty() {
+        highlights::check_gag_drafts(&highlights::load(&env.data_dir, &rec.id)?, &gags).map_err(CliError::Invalid)?;
+    }
     let created_at = env.now.to_rfc3339_opts(SecondsFormat::AutoSi, false);
-    Ok(highlights::add_suggestions(&env.data_dir, &rec.id, model, &created_at, &batch, done)?.into())
+    Ok(highlights::add_suggestions_and_gags(&env.data_dir, &rec.id, model, &created_at, &batch, &gags, done)?.into())
 }

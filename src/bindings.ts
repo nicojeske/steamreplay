@@ -175,14 +175,25 @@ export const commands = {
 	 *  status no longer allows it is `conflict`.
 	 */
 	ignoreHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
+	/**  Renames running gag `gag` of `recording`. A gag that is gone is `notFound`; an empty title is `conflict`. */
+	renameGag: (recording: string, gag: string, title: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("rename_gag", { recording, gag, title })),
+	/**  Adds record `highlight` to running gag `gag`. A record already in a gag is `conflict`. */
+	addGagMember: (recording: string, gag: string, highlight: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("add_gag_member", { recording, gag, highlight })),
+	/**  Takes record `highlight` out of running gag `gag`; the record itself is unchanged. */
+	removeGagMember: (recording: string, gag: string, highlight: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("remove_gag_member", { recording, gag, highlight })),
+	/**  Deletes running gag `gag`: only the grouping, its members stay as they are. */
+	deleteGag: (recording: string, gag: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_gag", { recording, gag })),
+	/**  Puts a deleted running gag back as it was: Undo of a delete. An id or a member taken meanwhile is `conflict`. */
+	restoreGag: (recording: string, gag: Gag_Deserialize) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("restore_gag", { recording, gag })),
+	/**  Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written. */
+	ignoreRestOfGag: (recording: string, gag: string) => typedError<HighlightRecord_Serialize[], AppError>(__TAURI_INVOKE("ignore_rest_of_gag", { recording, gag })),
 	/**
 	 *  Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
 	 *  approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
 	 */
 	restoreHighlight: (recording: string, highlight: string, putBack: {
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+	/**  Seconds from the recording's start, in time order. */
+	segments: Segment[],
 	title: string,
 } | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
 	/**
@@ -194,7 +205,7 @@ export const commands = {
 	 */
 	publishHighlight: (recording: string, highlight: string, approve: {
 	expected: Status,
-	saved: TitledRange,
+	saved: TitledSegments,
 	people: string[],
 } | null, upload: {
 	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
@@ -203,18 +214,32 @@ export const commands = {
 	game: number | null,
 } | null, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("publish_highlight", { recording, highlight, approve, upload, jobId, events })),
 	/**
+	 *  Makes the video of running gag `gag` of `recording` and/or uploads it, as one job run as
+	 *  `job_id`. With `make`, joins the clips of its kept members (crossfade, Original preset) into
+	 *  `<data dir>/highlights/clips/<recording>.<gag>.mp4`, replacing an earlier video, and stores it on
+	 *  the gag; a missing clip fails the job naming it, with no partial video. With `upload` and Fireshare
+	 *  connected, uploads the video the gag has then, titled like the gag and tagged with everyone on
+	 *  its kept members, and stores the link on the gag. Without `make` it starts at the upload. Progress
+	 *  comes down `events`; returns the end event (never an error).
+	 */
+	publishGagVideo: (recording: string, gag: string, make: boolean, upload: {
+	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
+	steamGame: string,
+	/**  The Fireshare game picked in the approve picker, `0` for "no game"; null when the picker didn't ask. */
+	game: number | null,
+} | null, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("publish_gag_video", { recording, gag, make, upload, jobId, events })),
+	/**
 	 *  Undo of an approve: cancels the record's running publish job and waits for it to end, then, if the
 	 *  record is kept, puts it back among the suggestions with `before` (its range and title before the
 	 *  approve) and deletes its clip. The restored record, or null when nothing changed. A restored record
 	 *  with a link is still on Fireshare.
 	 */
-	undoHighlightApprove: (recording: string, highlight: string, before: TitledRange) => typedError<{
+	undoHighlightApprove: (recording: string, highlight: string, before: TitledSegments) => typedError<{
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	segments: Segment[],
 	kind: Kind,
 	title: string,
 	reason: string,
@@ -332,7 +357,7 @@ export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "f
  */
 export type ApproveRequest = {
 	expected: Status,
-	saved: TitledRange,
+	saved: TitledSegments,
 	people: string[],
 };
 
@@ -608,6 +633,61 @@ export type FolderRule = {
 	gameId: number,
 };
 
+/**
+ *  A running gag: at least two records of one recording about one recurring joke. It has no
+ *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
+ *  reused.
+ */
+export type Gag = Gag_Serialize | Gag_Deserialize;
+
+/**
+ *  A running gag: at least two records of one recording about one recurring joke. It has no
+ *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
+ *  reused.
+ */
+export type Gag_Deserialize = {
+	id: string,
+	title: string,
+	reason: string,
+	/**  Ids of records of the same recording; a record is in at most one gag. */
+	members: string[],
+	/**  The model that found it. */
+	model: string,
+	createdAt: string,
+	/**  The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]). */
+	video?: string | null,
+	/**
+	 *  The kept members the video was made from, in time order. Compared with the kept members of
+	 *  now to tell a video that is out of date.
+	 */
+	videoMembers?: string[],
+	fireshareUrl?: string | null,
+};
+
+/**
+ *  A running gag: at least two records of one recording about one recurring joke. It has no
+ *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
+ *  reused.
+ */
+export type Gag_Serialize = {
+	id: string,
+	title: string,
+	reason: string,
+	/**  Ids of records of the same recording; a record is in at most one gag. */
+	members: string[],
+	/**  The model that found it. */
+	model: string,
+	createdAt: string,
+	/**  The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]). */
+	video?: string | null,
+	/**
+	 *  The kept members the video was made from, in time order. Compared with the kept members of
+	 *  now to tell a video that is out of date.
+	 */
+	videoMembers?: string[],
+	fireshareUrl?: string | null,
+};
+
 export type Game = {
 	id: number,
 	name: string,
@@ -626,9 +706,8 @@ export type HighlightRecord_Deserialize = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	segments: Segment[],
 	kind: Kind,
 	title: string,
 	reason: string,
@@ -650,9 +729,8 @@ export type HighlightRecord_Serialize = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	segments: Segment[],
 	kind: Kind,
 	title: string,
 	reason: string,
@@ -755,6 +833,12 @@ export type Listing_Deserialize = {
 	/**  In time order. */
 	records: HighlightRecord_Deserialize[],
 	counts: StatusCounts,
+	gags: Gag_Deserialize[],
+	/**
+	 *  The ids of the gags whose video is out of date: members or their clips changed since it was
+	 *  made, or the file is gone. See [`crate::gag_video`].
+	 */
+	staleGagVideos: string[],
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
 };
@@ -764,6 +848,12 @@ export type Listing_Serialize = {
 	/**  In time order. */
 	records: HighlightRecord_Serialize[],
 	counts: StatusCounts,
+	gags: Gag_Serialize[],
+	/**
+	 *  The ids of the gags whose video is out of date: members or their clips changed since it was
+	 *  made, or the file is gone. See [`crate::gag_video`].
+	 */
+	staleGagVideos: string[],
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
 };
@@ -898,6 +988,12 @@ export type RootCheck = {
 /**  Flat `[min, max, rms]*` as sent to the frontend. */
 export type Samples = number[];
 
+/**  One continuous range of a recording, in seconds from its start. */
+export type Segment = {
+	startS: number,
+	endS: number,
+};
+
 export type SessionDetail = {
 	summary: SessionSummary,
 	mpd: MpdInfo | null,
@@ -1019,13 +1115,12 @@ export type Tag = {
 };
 
 /**
- *  A range and title a person saves on a record: the selection and title confirmed on approve,
- *  or the ones a record had before, put back by Undo.
+ *  The segments and title a person saves on a record: the selection and title confirmed on
+ *  approve, or the ones a record had before, put back by Undo.
  */
-export type TitledRange = {
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+export type TitledSegments = {
+	/**  Seconds from the recording's start, in time order. */
+	segments: Segment[],
 	title: string,
 };
 

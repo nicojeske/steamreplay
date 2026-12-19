@@ -14,14 +14,14 @@ use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
 use crate::fireshare::{Client, FireshareOptions, UploadMeta, UploadResult};
 use crate::media::clip_export::highlight_request;
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::highlights::{self, HighlightRecord, Status, TitledRange};
+use steamreplay_core::highlights::{self, HighlightRecord, Status, TitledSegments};
 
 /// The approve step: what the person confirmed in the picker.
 pub struct Approval {
     pub exporter: Arc<dyn Exporter>,
     /// The status the app read the record with.
     pub expected: Status,
-    pub saved: TitledRange,
+    pub saved: TitledSegments,
     /// Fireshare tag names.
     pub people: Vec<String>,
 }
@@ -125,7 +125,7 @@ impl Publishing {
         data_dir: &Path,
         recording: &str,
         id: &str,
-        before: &TitledRange,
+        before: &TitledSegments,
     ) -> AppResult<Option<HighlightRecord>> {
         let key = key(recording, id);
         let turn = self.slot(&key, |slot| {
@@ -244,10 +244,14 @@ fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<Option<Highligh
 /// Steam game, if the server still has it, with that game's folder rule; the people as the server's
 /// current tag ids. A person the server has no tag for any more is skipped.
 pub fn upload_meta(options: &FireshareOptions, record: &HighlightRecord, game: GameChoice) -> UploadMeta {
+    upload_meta_of(options, &record.title, &record.people, game)
+}
+
+/// [`upload_meta`] of something that isn't a record, such as a running gag's video.
+pub fn upload_meta_of(options: &FireshareOptions, title: &str, people: &[String], game: GameChoice) -> UploadMeta {
     let game_id = game.picked.or(game.remembered).filter(|g| options.games.iter().any(|known| known.id == *g));
     let folder = game_id.and_then(|g| options.folder_rules.iter().find(|r| r.game_id == g)).map(|r| r.folder.clone());
-    let tag_ids = record
-        .people
+    let tag_ids = people
         .iter()
         .filter_map(|name| {
             let tag = options.tags.iter().find(|t| t.name == *name);
@@ -257,11 +261,11 @@ pub fn upload_meta(options: &FireshareOptions, record: &HighlightRecord, game: G
             tag.map(|t| t.id)
         })
         .collect();
-    UploadMeta { title: Some(record.title.clone()), game_id, tag_ids, folder }
+    UploadMeta { title: Some(title.to_owned()), game_id, tag_ids, folder }
 }
 
 /// Runs filesystem work off the async runtime.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}")))?
 }
 
@@ -286,7 +290,7 @@ mod tests {
     use super::super::stub::{self, Stub};
     use super::*;
     use crate::fireshare::test_server::{HOLD, mock, test_client};
-    use steamreplay_core::highlights::{Kind, Suggestion};
+    use steamreplay_core::highlights::{Kind, Segment, Suggestion};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
     const CLIP: &[u8] = b"0123456789";
@@ -295,8 +299,7 @@ mod tests {
     fn with_suggestion() -> tempfile::TempDir {
         let data = tempfile::tempdir().unwrap();
         let batch = [Suggestion {
-            start_s: 1.0,
-            end_s: 8.0,
+            segments: vec![Segment { start_s: 1.0, end_s: 8.0 }],
             kind: Kind::Funny,
             title: "Ace".into(),
             reason: "laughter".into(),
@@ -307,8 +310,8 @@ mod tests {
         data
     }
 
-    fn saved() -> TitledRange {
-        TitledRange { start_s: 2.0, end_s: 7.0, title: "Ace!".into() }
+    fn saved() -> TitledSegments {
+        TitledSegments { segments: vec![Segment { start_s: 2.0, end_s: 7.0 }], title: "Ace!".into() }
     }
 
     fn approval(stub: Stub, people: &[&str]) -> Approval {
@@ -483,7 +486,7 @@ mod tests {
         highlights::unapprove(data.path(), RECORDING, "h1").unwrap();
         let again = Approval {
             expected: Status::Ignored,
-            saved: TitledRange { title: "Ace again".into(), ..saved() },
+            saved: TitledSegments { title: "Ace again".into(), ..saved() },
             ..approval(Stub::Writes(b"0123456789ab"), &["ben"])
         };
         Publishing::default().publish(&ctx, Publish { approve: Some(again), ..approve(Stub::Fails, None) }).await;
@@ -602,8 +605,8 @@ mod tests {
         panic!("the job ended before its {phase:?} phase");
     }
 
-    fn before() -> TitledRange {
-        TitledRange { start_s: 1.0, end_s: 8.0, title: "Ace".into() }
+    fn before() -> TitledSegments {
+        TitledSegments { segments: vec![Segment { start_s: 1.0, end_s: 8.0 }], title: "Ace".into() }
     }
 
     #[tokio::test]
@@ -666,7 +669,7 @@ mod tests {
         assert!(matches!(job.await.unwrap(), JobEvent::Cancelled));
         assert_eq!(restored, record(data.path()));
         assert_eq!(restored.status, Status::Suggested);
-        assert_eq!((restored.start_s, restored.end_s, restored.title.as_str()), (1.0, 8.0, "Ace"));
+        assert_eq!((restored.start_s(), restored.end_s(), restored.title.as_str()), (1.0, 8.0, "Ace"));
         assert_eq!((restored.clip, restored.fireshare_url), (None, None));
         assert!(!highlights::clip_path(data.path(), RECORDING, "h1").exists());
     }

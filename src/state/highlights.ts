@@ -3,18 +3,20 @@ import { create } from "zustand";
 import {
   commands,
   type Game,
+  type Gag,
   type HighlightRecord,
   type HighlightUpload,
   type Listing,
-  type TitledRange,
+  type Segment,
+  type TitledSegments,
 } from "../bindings";
 import { errorMessage, unwrap, type Result } from "../lib/ipc";
 import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
-import { adjacent, nextPending, pendingInTimeOrder } from "../lib/suggestions";
+import { adjacent, nextPending, outerBounds, pendingInTimeOrder, trimSegments } from "../lib/suggestions";
 import { isConfigured, useFireshare } from "./fireshare";
 import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
-import { reveal, useView } from "./view";
+import { reveal, useView, type Gap } from "./view";
 
 /** What the Highlights tab shows of the open recording. `loading` is only the first read of a recording. */
 export type HighlightsState =
@@ -36,16 +38,40 @@ export type InFlight = {
   undone?: boolean;
 };
 
+/**
+ * The selected record's segments as the dev reviews them (with the segments trimmed so far), and
+ * the one that owns the in/out selection; `null`: the whole record, its outer range.
+ */
+export type SegmentDraft = { id: string; segments: readonly Segment[]; active: number | null };
+
+/**
+ * A gag video job still under way for running gag `gagId`: its clips being joined (`making`) or
+ * its video uploading to Fireshare (`uploading`), with progress (0..1).
+ */
+export type GagJob = {
+  recording: string;
+  gagId: string;
+  jobId: string;
+  phase: "making" | "uploading";
+  fraction: number;
+};
+
 type Store = {
   /** The recording the state belongs to. */
   id: string | null;
   state: HighlightsState;
   /** The suggestion the dev last selected. Cleared when a recording is opened. */
   selectedId: string | null;
+  /** The selected record's segments under review; null with nothing selected. */
+  draft: SegmentDraft | null;
+  /** The running gag the dev last clicked on its header; null when they selected a record instead. */
+  selectedGagId: string | null;
   /** The record whose title row is open for approving. */
   approvingId: string | null;
   /** Approvals whose clip is still exporting or uploading. They outlive the open recording. */
   inFlight: readonly InFlight[];
+  /** Gag video jobs still running. They outlive the open recording. */
+  gagJobs: readonly GagJob[];
   /** Reads the recording's highlights file again. Keeps showing the old list while it reads. */
   load: (id: string) => Promise<void>;
 };
@@ -54,14 +80,19 @@ export const useHighlights = create<Store>((set, get) => ({
   id: null,
   state: { kind: "loading" },
   selectedId: null,
+  draft: null,
+  selectedGagId: null,
   approvingId: null,
   inFlight: [],
+  gagJobs: [],
   load: async (id) => {
     if (get().id !== id)
       set({
         id,
         state: { kind: "loading" },
         selectedId: null,
+        draft: null,
+        selectedGagId: null,
         approvingId: null,
       });
     let state: HighlightsState;
@@ -136,7 +167,7 @@ const isInFlight = (recording: string, id: string) =>
  */
 export function useLoadHighlights(id: string) {
   useEffect(() => {
-    useHighlights.setState({ selectedId: null, approvingId: null });
+    useHighlights.setState({ selectedId: null, selectedGagId: null, draft: null, approvingId: null });
     const load = () => void useHighlights.getState().load(id);
     load();
     window.addEventListener("focus", load);
@@ -157,10 +188,34 @@ export function selectedRecord(): HighlightRecord | undefined {
   );
 }
 
-/** Whether the in/out selection overlaps `r` at all; approving `r` needs it to. */
-function selectionOverlaps(r: HighlightRecord): boolean {
+/** The draft of `r` while it is selected. */
+function selectedDraft(r: HighlightRecord): SegmentDraft | null {
+  const { selectedId, draft } = useHighlights.getState();
+  return selectedId === r.id && draft?.id === r.id ? draft : null;
+}
+
+/** `r`'s segments under review: the draft while `r` is selected, else its own, as a whole. */
+const draftOf = (r: HighlightRecord): SegmentDraft =>
+  selectedDraft(r) ?? { id: r.id, segments: r.segments, active: null };
+
+/**
+ * The segments approving `r` would save now: its segments under review with the in/out selection
+ * applied to the segment it owns (see `trimSegments`). Null when the selection is outside that
+ * segment, so approving is refused.
+ */
+export function savedSegments(r: HighlightRecord): Segment[] | null {
+  const { segments, active } = draftOf(r);
   const { inS, outS } = useView.getState();
-  return inS !== null && outS !== null && inS < r.endS && outS > r.startS;
+  return trimSegments(segments, active, inS, outS);
+}
+
+/**
+ * The segments to show of `r`: while it is selected, those approving would save (or, with the
+ * selection outside, the ones under review); else its own.
+ */
+export function shownSegments(r: HighlightRecord): readonly Segment[] {
+  const draft = selectedDraft(r);
+  return draft ? (savedSegments(r) ?? draft.segments) : r.segments;
 }
 
 /**
@@ -170,17 +225,68 @@ function selectionOverlaps(r: HighlightRecord): boolean {
  */
 export function suggestionOwnsSelection(): boolean {
   const r = selectedRecord();
-  return r !== undefined && r.status !== "kept" && selectionOverlaps(r);
+  return r !== undefined && r.status !== "kept" && savedSegments(r) !== null;
 }
+
+/** The gaps between `segments`, which playback of them skips. */
+const gapsBetween = (segments: readonly Segment[]): Gap[] =>
+  segments.slice(1).map((s, i) => ({ fromS: segments[i].endS, toS: s.startS }));
 
 /** Makes the suggestion the in/out selection, seeks to its start and plays. */
 export function selectHighlight(r: HighlightRecord) {
   const view = useView.getState();
-  useHighlights.setState({ selectedId: r.id, approvingId: null });
-  view.setSelection(r.startS, r.endS);
-  view.seek(r.startS);
-  reveal(r.startS);
+  useHighlights.setState({
+    selectedId: r.id,
+    selectedGagId: null,
+    draft: { id: r.id, segments: r.segments, active: null },
+    approvingId: null,
+  });
+  const { startS, endS } = outerBounds(r);
+  view.setSelection(startS, endS);
+  view.seek(startS);
+  view.setSkips(gapsBetween(r.segments));
+  reveal(startS);
   view.requestPlay();
+}
+
+/**
+ * Makes segment `i` of `r` (as shown) the in/out selection, keeping the segments trimmed so far,
+ * so changing in/out changes that segment; seeks to its start and plays. Selects `r` if it isn't.
+ */
+export function selectSegment(r: HighlightRecord, i: number) {
+  const segments = shownSegments(r);
+  const segment = segments[i];
+  if (!segment) return;
+  useHighlights.setState({ selectedId: r.id, selectedGagId: null, draft: { id: r.id, segments, active: i }, approvingId: null });
+  const view = useView.getState();
+  view.setSelection(segment.startS, segment.endS);
+  view.seek(segment.startS);
+  reveal(segment.startS);
+  view.requestPlay();
+}
+
+/**
+ * Makes `segments` the ones under review of `r` (selecting it), as a whole: in/out is their outer
+ * range. Playback that was skipping gaps skips the new ones.
+ */
+function reviewWhole(r: HighlightRecord, segments: readonly Segment[]) {
+  useHighlights.setState({ selectedId: r.id, selectedGagId: null, draft: { id: r.id, segments, active: null }, approvingId: null });
+  const view = useView.getState();
+  view.setSelection(segments[0].startS, segments[segments.length - 1].endS);
+  if (view.skips.length > 0) view.setSkips(gapsBetween(segments));
+}
+
+/** Drops segment `i` of `r` (as shown), keeping the others as trimmed so far; the last one left stays. */
+export function dropSegment(r: HighlightRecord, i: number) {
+  const segments = shownSegments(r);
+  if (segments.length < 2 || !segments[i]) return;
+  reviewWhole(r, segments.filter((_, j) => j !== i));
+}
+
+/** Merges the segments of `r` (as shown) into one continuous range, from the first start to the last end. */
+export function mergeSegments(r: HighlightRecord) {
+  const segments = shownSegments(r);
+  reviewWhole(r, [{ startS: segments[0].startS, endS: segments[segments.length - 1].endS }]);
 }
 
 /** Selects the next (`1`) or previous (`-1`) pending suggestion in time order. */
@@ -264,7 +370,7 @@ export function ignoreSelected(): boolean {
 async function restore(
   recording: string,
   r: HighlightRecord,
-  putBack: TitledRange | null,
+  putBack: TitledSegments | null,
 ): Promise<HighlightRecord | null> {
   const restored = await decide(
     recording,
@@ -284,7 +390,7 @@ async function restore(
 async function undoApprove(
   recording: string,
   r: HighlightRecord,
-  before: TitledRange,
+  before: TitledSegments,
   title: string,
 ) {
   useHighlights.setState((s) => ({
@@ -304,9 +410,9 @@ async function undoApprove(
 
 /**
  * Opens the title row for approving `r` (a suggestion or an ignored record); the current in/out
- * selection is the range it will save. False when `r` is missing or kept, its clip is already
- * still saving or uploading, or there is no selection to save. A selection that doesn't overlap
- * `r` at all is refused with a hint and left as it is (true: the key was handled).
+ * selection sets the segment it owns (see `savedSegments`). False when `r` is missing or kept,
+ * its clip is already still saving or uploading, or there is no selection to save. A selection
+ * outside that segment is refused with a hint and left as it is (true: the key was handled).
  */
 export function openApproveFor(r: HighlightRecord | undefined): boolean {
   const { id: recording } = useHighlights.getState();
@@ -320,7 +426,7 @@ export function openApproveFor(r: HighlightRecord | undefined): boolean {
     outS === null
   )
     return false;
-  if (!selectionOverlaps(r)) {
+  if (!savedSegments(r)) {
     toast.info("Selection is outside this suggestion");
     return true;
   }
@@ -358,7 +464,8 @@ export function needsGame(
 }
 
 /**
- * Approves `r` with the current selection and `title` (blank: Claude's), then moves on at once
+ * Approves `r` with the segments the current selection makes of it (see `savedSegments`) and
+ * `title` (blank: Claude's), then moves on at once
  * while the clip exports and, with Fireshare connected (`fireshare` not null), uploads in the
  * background. The picked people and game are remembered for the next approval.
  */
@@ -368,15 +475,15 @@ export function confirmApprove(
   fireshare: FireshareChoice | null,
 ) {
   const { id: recording } = useHighlights.getState();
-  const { inS, outS } = useView.getState();
+  const segments = savedSegments(r);
   useHighlights.setState({ approvingId: null });
-  if (!recording || inS === null || outS === null) return;
+  if (!recording || !segments) return;
   const people = fireshare?.people ?? null;
   // People `null` (the tags did not load): the record keeps the people it has.
   approve(
     recording,
     r,
-    { startS: inS, endS: outS, title: title.trim() || r.title },
+    { segments, title: title.trim() || r.title },
     people ?? r.people ?? [],
     fireshare && {
       steamGame: fireshare.gameName,
@@ -406,16 +513,12 @@ export function confirmApprove(
 function approve(
   recording: string,
   r: HighlightRecord,
-  saved: TitledRange,
+  saved: TitledSegments,
   people: string[],
   upload: HighlightUpload | null,
 ) {
   const jobId = crypto.randomUUID();
-  const before: TitledRange = {
-    startS: r.startS,
-    endS: r.endS,
-    title: r.title,
-  };
+  const before: TitledSegments = { segments: r.segments, title: r.title };
   const undo: ToastAction[] = [
     {
       label: "Undo",
@@ -482,7 +585,7 @@ function approve(
 function retryApprove(
   recording: string,
   id: string,
-  saved: TitledRange,
+  saved: TitledSegments,
   people: string[],
   upload: HighlightUpload | null,
 ) {
@@ -602,4 +705,147 @@ export function fireshareRowState(
 /** True while `r` is the suggestion the dev selected. */
 export function useIsSelected(r: HighlightRecord): boolean {
   return useHighlights((s) => s.selectedId === r.id);
+}
+
+/** The segments to show of `r` (see `shownSegments`), kept current while it is selected and trimmed. */
+export function useShownSegments(r: HighlightRecord): readonly Segment[] {
+  const selected = useHighlights((s) => s.selectedId === r.id);
+  useHighlights((s) => (selected ? s.draft : null));
+  useView((s) => (selected ? s.inS : null));
+  useView((s) => (selected ? s.outS : null));
+  return shownSegments(r);
+}
+
+/** The index of `r`'s segment that owns the in/out selection; null while none does (or `r` isn't selected). */
+export function useActiveSegment(r: HighlightRecord): number | null {
+  return useHighlights((s) => (s.selectedId === r.id && s.draft?.id === r.id ? s.draft.active : null));
+}
+
+// ---- Running gags ----
+
+/** Selects running gag `gag`: its members are marked on the timeline lane. The selected record stays. */
+export function selectGag(gag: Gag) {
+  useHighlights.setState({ selectedGagId: gag.id });
+}
+
+/**
+ * Renames `gag` of the open recording to `title` (trimmed; a blank one changes nothing), then
+ * reads the file again.
+ */
+export async function renameGag(gag: Gag, title: string) {
+  const { id: recording } = useHighlights.getState();
+  const trimmed = title.trim();
+  if (!recording || !trimmed || trimmed === gag.title) return;
+  await decide(recording, commands.renameGag(recording, gag.id, trimmed));
+}
+
+/** Takes `record` out of `gag`; the record itself stays as it is. */
+export async function takeOutOfGag(gag: Gag, record: HighlightRecord) {
+  const { id: recording } = useHighlights.getState();
+  if (recording) await decide(recording, commands.removeGagMember(recording, gag.id, record.id));
+}
+
+/** Adds `record`, which is in no running gag, to `gag`. */
+export async function addToGag(gag: Gag, record: HighlightRecord) {
+  const { id: recording } = useHighlights.getState();
+  if (recording) await decide(recording, commands.addGagMember(recording, gag.id, record.id));
+}
+
+/**
+ * Ignores the members of `gag` that are still pending, and offers Undo, which makes them pending
+ * again. If the selected suggestion was one of them, goes on to the next pending one.
+ */
+export async function ignoreRestOfGag(gag: Gag) {
+  const { id: recording } = useHighlights.getState();
+  if (!recording) return;
+  const ignored = await decide(recording, commands.ignoreRestOfGag(recording, gag.id));
+  if (!ignored) return;
+  if (ignored.length === 0) {
+    toast.info(`Nothing pending left in “${gag.title}”`);
+    return;
+  }
+  toast.success(`Ignored ${ignored.length} of “${gag.title}”`, [
+    {
+      label: "Undo",
+      run: () =>
+        void (async () => {
+          for (const r of ignored) await decide(recording, commands.restoreHighlight(recording, r.id, null));
+        })(),
+    },
+  ]);
+  const selected = selectedRecord();
+  if (selected && ignored.some((r) => r.id === selected.id)) moveOn(recording, selected);
+}
+
+/** Deletes `gag`, only the grouping: its members stay as they are. Undo puts it back as it was. */
+export async function deleteGag(gag: Gag) {
+  const { id: recording } = useHighlights.getState();
+  if (!recording) return;
+  let failed = false;
+  await decide(recording, commands.deleteGag(recording, gag.id), (e) => {
+    failed = true;
+    toast.error(e);
+  });
+  if (failed) return;
+  if (useHighlights.getState().selectedGagId === gag.id) useHighlights.setState({ selectedGagId: null });
+  toast.success(`Deleted running gag “${gag.title}”`, [
+    { label: "Undo", run: () => void decide(recording, commands.restoreGag(recording, gag)) },
+  ]);
+}
+
+// ---- Gag videos ----
+
+/** The gag video job of gag `gagId` of `recording` that is running; undefined when none is. */
+export const gagJobOf = (jobs: readonly GagJob[], recording: string, gagId: string) =>
+  jobs.find((j) => j.recording === recording && j.gagId === gagId);
+
+/**
+ * Runs the gag video job of `gag` of `recording`: with `make`, joins its kept members' clips
+ * into the video; with `upload`, sends the video it has to Fireshare. Nothing happens while the
+ * gag already has a job running. The listing is read again when it ends, so the header shows the
+ * new video or link; a failure is shown with Retry.
+ */
+function runGagJob(recording: string, gag: Gag, make: boolean, upload: HighlightUpload | null) {
+  if (gagJobOf(useHighlights.getState().gagJobs, recording, gag.id)) return;
+  const jobId = crypto.randomUUID();
+  const phase = make ? "making" : "uploading";
+  useHighlights.setState((s) => ({ gagJobs: [...s.gagJobs, { recording, gagId: gag.id, jobId, phase, fraction: 0 }] }));
+  const change = (patch: Partial<GagJob>) =>
+    useHighlights.setState((s) => ({ gagJobs: s.gagJobs.map((j) => (j.jobId === jobId ? { ...j, ...patch } : j)) }));
+  void runJob(
+    (events) => commands.publishGagVideo(recording, gag.id, make, upload, jobId, events),
+    make ? "export" : "upload",
+    (e) => change({ phase: e.phase === "export" ? "making" : "uploading", fraction: e.fraction }),
+  ).then(async (end) => {
+    // Removes only the entry this job added.
+    useHighlights.setState((s) => ({ gagJobs: s.gagJobs.filter((j) => j.jobId !== jobId) }));
+    await refresh(recording);
+    if (end.kind === "cancelled") return;
+    if (end.kind === "failed") {
+      const what = end.phase === "export" ? "make the video of" : "upload the video of";
+      toast.error(new Error(`Could not ${what} “${gag.title}”: ${errorMessage(jobError(end))}`), [
+        { label: "Retry", run: () => runGagJob(recording, gag, make, upload) },
+      ]);
+      return;
+    }
+    if (end.upload) {
+      void refreshReviewStates();
+      toast.success(`Uploaded “${gag.title}” to Fireshare`);
+    } else if (make) toast.success(`Made the video of “${gag.title}”`);
+  });
+}
+
+/** "Make video": joins the clips of `gag`'s kept members, in time order, into its video, replacing an earlier one. */
+export function makeGagVideo(gag: Gag) {
+  const { id: recording } = useHighlights.getState();
+  if (recording) runGagJob(recording, gag, true, null);
+}
+
+/**
+ * "Upload" on a gag header: sends the video `gag` has to Fireshare with the Fireshare game
+ * remembered for `gameName` (the recording's game). Does nothing when Fireshare isn't connected.
+ */
+export function uploadGagVideo(gag: Gag, gameName: string) {
+  const { id: recording } = useHighlights.getState();
+  if (recording && isConfigured(useFireshare.getState().config)) runGagJob(recording, gag, false, { steamGame: gameName, game: null });
 }

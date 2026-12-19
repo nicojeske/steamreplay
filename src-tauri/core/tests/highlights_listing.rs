@@ -35,7 +35,7 @@ fn records_come_in_time_order_with_counts() {
     let dir = tempfile::tempdir().unwrap();
     highlights::add_suggestions(dir.path(), ID, "opus", AT, &[suggestion(300.0), suggestion(10.0)], true).unwrap();
     let listing = highlights::list(dir.path(), ID).unwrap();
-    let starts: Vec<f64> = listing.records.iter().map(|r| r.start_s).collect();
+    let starts: Vec<f64> = listing.records.iter().map(|r| r.start_s()).collect();
     assert_eq!(starts, [10.0, 300.0]);
     assert!(listing.records.iter().all(|r| r.status == Status::Suggested));
     assert_eq!((listing.counts.suggested, listing.counts.kept, listing.counts.ignored), (2, 0, 0));
@@ -43,7 +43,7 @@ fn records_come_in_time_order_with_counts() {
 
 #[test]
 fn a_corrupt_or_newer_file_is_an_error_and_stays_as_it_is() {
-    for content in ["{ not json", r#"{"version": 2, "records": [], "runs": []}"#] {
+    for content in ["{ not json", r#"{"version": 3, "records": [], "runs": []}"#] {
         let dir = tempfile::tempdir().unwrap();
         let path = highlights::path(dir.path(), ID);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

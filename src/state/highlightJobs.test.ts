@@ -18,7 +18,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 const reviewStates = vi.hoisted(() => ({ refreshReviewStates: vi.fn() }));
 vi.mock("./reviewStates", () => reviewStates);
 
-import { confirmApprove, uploadKept, useHighlights } from "./highlights";
+import { confirmApprove, selectHighlight, selectSegment, uploadKept, useHighlights } from "./highlights";
 import { useFireshare } from "./fireshare";
 import { useToasts } from "./toasts";
 import { useView } from "./view";
@@ -29,8 +29,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const record = (over: Partial<HighlightRecord> = {}): HighlightRecord => ({
   id: "h1",
   recording: "rec",
-  startS: 10,
-  endS: 20,
+  segments: [{ startS: 10, endS: 20 }],
   kind: "funny",
   title: "Titel",
   reason: "why",
@@ -41,7 +40,7 @@ const record = (over: Partial<HighlightRecord> = {}): HighlightRecord => ({
   ...over,
 });
 const suggestion = record();
-const kept = record({ status: "kept", startS: 12, endS: 18, title: "Ace!", clip: "/data/h1.mp4", people: ["anna"] });
+const kept = record({ status: "kept", segments: [{ startS: 12, endS: 18 }], title: "Ace!", clip: "/data/h1.mp4", people: ["anna"] });
 const URL = "https://clips.example.com/w/abc";
 
 /** A publish job the store started: its arguments, its events channel, and how to end it. */
@@ -93,7 +92,7 @@ describe("approving a suggestion runs one publish job", () => {
     expect(mocks.publishHighlight).toHaveBeenCalledWith(
       "rec",
       "h1",
-      { expected: "suggested", saved: { startS: 12, endS: 18, title: "Ace!" }, people: ["anna"] },
+      { expected: "suggested", saved: { segments: [{ startS: 12, endS: 18 }], title: "Ace!" }, people: ["anna"] },
       { steamGame: "Deadlock", game: 2 },
       expect.any(String),
       expect.anything(),
@@ -189,7 +188,7 @@ describe("Undo of an approve", () => {
     approveWithUpload(2);
     const [job] = jobs;
     action("Saving", "Undo");
-    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { startS: 10, endS: 20, title: "Titel" });
+    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { segments: [{ startS: 10, endS: 20 }], title: "Titel" });
     // The job got as far as the upload before Undo cancelled it.
     job.send({ kind: "running", phase: "upload", fraction: 0 });
     job.end({ kind: "cancelled" });
@@ -236,5 +235,50 @@ describe("Upload from a kept row", () => {
     await flush();
     expect(toastTexts()).toEqual(["Not uploading: the highlight is no longer kept"]);
     expect(inFlight()).toEqual([]);
+  });
+});
+
+describe("approving a suggestion with segments", () => {
+  const gag = record({
+    segments: [
+      { startS: 100, endS: 130 },
+      { startS: 150, endS: 170 },
+    ],
+  });
+
+  beforeEach(() => {
+    mocks.getHighlights.mockImplementation(() => ok({ records: [gag] }));
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [gag] } as never } });
+    useView.setState({ durationS: 1000 });
+  });
+
+  it("saves every segment, with the payoff as trimmed", () => {
+    selectHighlight(gag);
+    selectSegment(gag, 1);
+    useView.getState().setSelection(152, 165);
+    confirmApprove(gag, "Feed", null);
+    expect(mocks.publishHighlight.mock.calls[0][2]).toEqual({
+      expected: "suggested",
+      saved: {
+        segments: [
+          { startS: 100, endS: 130 },
+          { startS: 152, endS: 165 },
+        ],
+        title: "Feed",
+      },
+      people: [],
+    });
+  });
+
+  it("puts the earlier segments and title back on Undo", async () => {
+    mocks.undoHighlightApprove.mockReturnValue(ok({ ...gag }));
+    selectSegment(gag, 1);
+    useView.getState().setSelection(152, 165);
+    confirmApprove(gag, "Feed", null);
+    action("Saving", "Undo");
+    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { segments: gag.segments, title: "Titel" });
+    await flush();
+    expect(useHighlights.getState()).toMatchObject({ selectedId: "h1", draft: { segments: gag.segments, active: null } });
+    expect(useView.getState()).toMatchObject({ inS: 100, outS: 170, skips: [{ fromS: 130, toS: 150 }] });
   });
 });

@@ -634,6 +634,10 @@
 .highlight-rank { color: var(--accent); letter-spacing: 1px; }
 .highlight-title { margin-top: 2px; font-weight: 600; }
 .highlight-reason { margin-top: 2px; }
+.highlight-segments { text-align: right; }
+.highlight-segment { padding: 0 2px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
+.highlight-segment:hover { background: var(--surface-3); }
+.highlight-segment[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .highlight-quote { margin: 4px 0 0; padding-left: 8px; border-left: 2px solid var(--border); font-style: italic; }
 .highlight.status-suggested { box-shadow: inset 2px 0 var(--accent); }
 .highlight.status-kept { box-shadow: inset 2px 0 var(--spike); }
@@ -646,6 +650,11 @@
 .highlight-approve-people:focus { outline: none; }
 .highlight-approve-game { display: flex; flex-direction: column; gap: 2px; }
 .tag-chip .tag-num { margin-right: 6px; opacity: 0.7; }
+.gag-header { margin-top: 4px; background: var(--surface-2); box-shadow: inset 2px 0 var(--muted); }
+.gag-header .highlight-kind { text-transform: none; }
+.gag-title-input { width: 100%; margin-top: 2px; font-weight: 600; }
+.highlight.gag-member { margin-left: 14px; }
+.gag-picker { height: 26px; max-width: 170px; font-size: var(--text-sm); }
 .highlight-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 4px; }
 .highlight-fireshare { margin-right: auto; font-size: var(--text-xs); }
 

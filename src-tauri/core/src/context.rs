@@ -14,7 +14,8 @@
 //!     at a pause over [`LINE_PAUSE_S`] or once the line spans [`LINE_SPAN_S`];
 //!   - marked lines `[12:34] ~…`: anything that is not speech. The mark is [`MARK`], which no
 //!     transcript line starts with. Records read `[12:30–12:55] ~record h3 kept fail "title"`,
-//!     with the record's range as the time stamp. Event lines (see [`crate::signals`]):
+//!     with the record's range as the time stamp; a record of several segments lists each, as
+//!     `[12:30–12:55 + 13:10–13:30]`, and sits where its first segment starts. Event lines (see [`crate::signals`]):
 //!     - `[12:35] ~laugh p99.7 (0.290) 20s`, also `~shout` and `~crash`: a stretch of the
 //!       recording's top 1 % of 10-s bins (and the recording's highest bin, which is all a
 //!       recording under 100 bins can have) at its peak second, with the percentile (cut to one
@@ -53,7 +54,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
-use crate::highlights::{HighlightRecord, Kind, Status};
+use crate::highlights::{Gag, HighlightRecord, Kind, Status};
 use crate::signals::{BIN_S, Event, Signal, Signals};
 use crate::steam::recordings::file_stem;
 use crate::transcript::Word;
@@ -77,7 +78,8 @@ pub const LEGEND: &[&str] = &[
     "- [m:ss] or [h:mm:ss]: seconds from the recording's start, on every line.",
     "- [time] text: what was said (machine transcript); a line starts after a pause over 2 s and spans at most 10 s.",
     "- [time] ~...: not speech; something that happens at that time.",
-    "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again.",
+    "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again. A record of several segments reads [start–end + start–end].",
+    "- [first start–last end] ~gag <id> \"title\" members <record ids>: a running gag of this recording, a recurring joke its member records belong to, on the page where its first member starts. Members of earlier runs are on record lines.",
     "- [time] ~laugh|~shout|~crash p99.7 (0.290) 20s: that sound is in this recording's top 1 % of 10-s stretches, or is its highest one in a short recording (the percentile is relative to this recording only); in brackets the audio model's raw probability at the peak (0 to 1, small on game audio); then how long the top stretch lasts. The time is its peak.",
     "- [time] ~loud p99.4 +14 dB 10s: loudness by the same rule as ~laugh: in this recording's top 1 % of 10-s stretches (or its highest one in a short recording) and at least 10 dB louder than the half minute around it; then the peak's excess in dB and how long the top stretch lasts. The time is its peak.",
     "- [time] ~marker <type> \"title\": a Steam marker (usermarker: someone pressed the bookmark key; achievement: its internal name).",
@@ -90,6 +92,7 @@ pub const OVERVIEW_LEGEND: &[&str] = &[
     "Legend:",
     "- Times are seconds from the recording's start: m:ss, or h:mm:ss from an hour on.",
     "- Records: every existing record of this recording (suggested, kept or ignored); don't suggest them again.",
+    "- ~gag lines: the recording's running gags, with their member record ids.",
     "- One row per minute. Per signal one digit per 10-s stretch: its percentile band within this recording, 0 (lowest) to 9 (top 10 %); - is missing footage. A last minute may be shorter.",
     "- Signals: laugh, shout, crash (audio model), loud (louder than the minute around it), talk (words said).",
     "- Flags: M a Steam marker, G a speech gap of 30 s or more starts, R a record starts in that minute.",
@@ -109,6 +112,8 @@ pub struct Recording<'a> {
     pub words: Vec<&'a Word>,
     /// The recording's records, every status.
     pub records: &'a [HighlightRecord],
+    /// The recording's running gags.
+    pub gags: &'a [Gag],
     /// The recording's events, in any order.
     pub events: &'a [Event],
 }
@@ -227,7 +232,7 @@ pub fn overview(rec: &Recording, signals: &Signals) -> String {
         text.push('\n');
     }
     text.push('\n');
-    let mut records: Vec<Line> = rec.records.iter().map(record_line).collect();
+    let mut records: Vec<Line> = rec.records.iter().map(record_line).chain(gag_lines(rec)).collect();
     records.sort_by(|a, b| a.at_s.total_cmp(&b.at_s));
     for line in &records {
         text.push_str(&line.text);
@@ -251,7 +256,7 @@ pub fn overview(rec: &Recording, signals: &Signals) -> String {
         }
     }
     for r in rec.records {
-        if let Some(f) = flags.get_mut(minute_of(r.start_s)) {
+        if let Some(f) = flags.get_mut(minute_of(r.start_s())) {
             f[2] = true;
         }
     }
@@ -306,6 +311,7 @@ fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) 
 fn lines(rec: &Recording) -> Vec<Line> {
     let mut lines = transcript_lines(&rec.words);
     lines.extend(rec.records.iter().map(record_line));
+    lines.extend(gag_lines(rec));
     lines.extend(rec.events.iter().map(event_line));
     lines.sort_by(|a, b| (a.at_s.floor(), !a.marked).partial_cmp(&(b.at_s.floor(), !b.marked)).expect("finite times"));
     lines
@@ -338,16 +344,40 @@ fn transcript_lines(words: &[&Word]) -> Vec<Line> {
 }
 
 fn record_line(r: &HighlightRecord) -> Line {
+    let times: Vec<String> =
+        r.segments.iter().map(|s| format!("{}–{}", format_time(s.start_s), format_time(s.end_s))).collect();
     let text = format!(
-        "[{}–{}] {MARK}record {} {} {} \"{}\"",
-        format_time(r.start_s),
-        format_time(r.end_s),
+        "[{}] {MARK}record {} {} {} \"{}\"",
+        times.join(" + "),
         r.id,
         status_name(r.status),
         kind_name(r.kind),
         one_line(&r.title)
     );
-    Line { at_s: r.start_s, marked: true, text }
+    Line { at_s: r.start_s(), marked: true, text }
+}
+
+/// A line per running gag: from its first member's start to its last member's end, at its first
+/// member. Members that are no record of the recording are left out, and a gag without any too.
+fn gag_lines<'a>(rec: &'a Recording) -> impl Iterator<Item = Line> + 'a {
+    rec.gags.iter().filter_map(|g| {
+        let members: Vec<&HighlightRecord> =
+            g.members.iter().filter_map(|id| rec.records.iter().find(|r| &r.id == id)).collect();
+        let start_s = members.iter().map(|r| r.start_s()).min_by(f64::total_cmp)?;
+        let end_s = members.iter().map(|r| r.end_s()).max_by(f64::total_cmp)?;
+        let mut ordered = members;
+        ordered.sort_by(|a, b| a.start_s().total_cmp(&b.start_s()));
+        let ids: Vec<&str> = ordered.iter().map(|r| r.id.as_str()).collect();
+        let text = format!(
+            "[{}–{}] {MARK}gag {} \"{}\" members {}",
+            format_time(start_s),
+            format_time(end_s),
+            g.id,
+            one_line(&g.title),
+            ids.join(" ")
+        );
+        Some(Line { at_s: start_s, marked: true, text })
+    })
 }
 
 fn event_line(e: &Event) -> Line {

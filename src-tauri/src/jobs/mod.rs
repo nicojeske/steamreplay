@@ -6,10 +6,11 @@
 //! Everything a job needs comes in as arguments ([`Ctx`], an [`Exporter`], a Fireshare [`Client`]),
 //! so tests run jobs on a temporary data folder with a stub exporter and the Fireshare test server.
 
+pub mod gag_video;
 pub mod publish;
 pub mod queue;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -19,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::fireshare::{Client, UploadResult};
 use crate::media::clip_export::{self, Clip, Request};
-use crate::media::export::ExportResult;
+use crate::media::export::{ExportResult, Exported};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::HighlightRecord;
 use steamreplay_core::media::ffmpeg::ProgressFn;
@@ -142,6 +143,37 @@ pub struct ClipExporter {
 impl Exporter for ClipExporter {
     fn export<'a>(&'a self, req: &'a Request<'a>, job: &'a clip_export::Job) -> BoxFuture<'a, AppResult<Clip>> {
         Box::pin(clip_export::export(&self.deps, &self.detail, req, job))
+    }
+}
+
+/// Joins clips into a gag video. The app's is [`ClipJoiner`]; tests pass a stub.
+pub trait Joiner: Send + Sync {
+    /// Writes the whole of `clips`, in order, joined with crossfades, to `out` as
+    /// [`clip_export::join_clips`] does: progress and cancelling through `job`, no output file
+    /// (and the one it replaces untouched) when it fails.
+    fn join<'a>(
+        &'a self,
+        clips: &'a [PathBuf],
+        title: &'a str,
+        out: &'a Path,
+        job: &'a clip_export::Job,
+    ) -> BoxFuture<'a, AppResult<Exported>>;
+}
+
+/// The clip export module with this machine's ffmpeg.
+pub struct ClipJoiner {
+    pub deps: clip_export::Deps,
+}
+
+impl Joiner for ClipJoiner {
+    fn join<'a>(
+        &'a self,
+        clips: &'a [PathBuf],
+        title: &'a str,
+        out: &'a Path,
+        job: &'a clip_export::Job,
+    ) -> BoxFuture<'a, AppResult<Exported>> {
+        Box::pin(clip_export::join_clips(&self.deps, clips, title, out, job))
     }
 }
 

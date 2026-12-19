@@ -15,9 +15,10 @@ use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
     ReviewStates, SpeakerList, TranscriptSpeaker, UploadMeta,
 };
+use crate::jobs::gag_video::{GagVideo, Make};
 use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
 use crate::jobs::queue::{self, QueueExport, QueueJob};
-use crate::jobs::{self, ClipExporter, JobEvent, JobPhase};
+use crate::jobs::{self, ClipExporter, ClipJoiner, JobEvent, JobPhase};
 use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{ExportPrefs, ExportRequest, Snap};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
@@ -510,6 +511,54 @@ pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult
     blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
 }
 
+/// Renames running gag `gag` of `recording`. A gag that is gone is `notFound`; an empty title is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_gag(recording: String, gag: String, title: String) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::rename_gag(&dir, &recording, &gag, &title)).await
+}
+
+/// Adds record `highlight` to running gag `gag`. A record already in a gag is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_gag_member(recording: String, gag: String, highlight: String) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::add_gag_member(&dir, &recording, &gag, &highlight)).await
+}
+
+/// Takes record `highlight` out of running gag `gag`; the record itself is unchanged.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_gag_member(recording: String, gag: String, highlight: String) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::remove_gag_member(&dir, &recording, &gag, &highlight)).await
+}
+
+/// Deletes running gag `gag`: only the grouping, its members stay as they are.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_gag(recording: String, gag: String) -> AppResult<()> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::delete_gag(&dir, &recording, &gag)).await
+}
+
+/// Puts a deleted running gag back as it was: Undo of a delete. An id or a member taken meanwhile is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_gag(recording: String, gag: highlights::Gag) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::restore_gag(&dir, &recording, &gag)).await
+}
+
+/// Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignore_rest_of_gag(recording: String, gag: String) -> AppResult<Vec<highlights::HighlightRecord>> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::ignore_rest_of_gag(&dir, &recording, &gag)).await
+}
+
 /// Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
 /// approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
 #[tauri::command]
@@ -517,7 +566,7 @@ pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult
 pub async fn restore_highlight(
     recording: String,
     highlight: String,
-    put_back: Option<highlights::TitledRange>,
+    put_back: Option<highlights::TitledSegments>,
 ) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::restore(&dir, &recording, &highlight, put_back.as_ref())).await
@@ -529,7 +578,7 @@ pub async fn restore_highlight(
 #[serde(rename_all = "camelCase")]
 pub struct ApproveRequest {
     pub expected: highlights::Status,
-    pub saved: highlights::TitledRange,
+    pub saved: highlights::TitledSegments,
     pub people: Vec<String>,
 }
 
@@ -611,6 +660,62 @@ pub async fn publish_highlight(
     })
 }
 
+/// Makes the video of running gag `gag` of `recording` and/or uploads it, as one job run as
+/// `job_id`. With `make`, joins the clips of its kept members (crossfade, Original preset) into
+/// `<data dir>/highlights/clips/<recording>.<gag>.mp4`, replacing an earlier video, and stores it on
+/// the gag; a missing clip fails the job naming it, with no partial video. With `upload` and Fireshare
+/// connected, uploads the video the gag has then, titled like the gag and tagged with everyone on
+/// its kept members, and stores the link on the gag. Without `make` it starts at the upload. Progress
+/// comes down `events`; returns the end event (never an error).
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+#[specta::specta]
+pub async fn publish_gag_video(
+    app: AppHandle,
+    state: State<'_, MediaState>,
+    preview: State<'_, PreviewState>,
+    recording: String,
+    gag: String,
+    make: bool,
+    upload: Option<HighlightUpload>,
+    job_id: String,
+    events: Channel<JobEvent>,
+) -> AppResult<JobEvent> {
+    let job = state.start_job(&job_id);
+    let phase = if make { JobPhase::Export } else { JobPhase::Upload };
+    let setup = async {
+        let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
+        let game =
+            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game) });
+        let make = if make {
+            let detail = {
+                let (app, id) = (app.clone(), recording.clone());
+                blocking(move || session(&app, &id)).await
+            };
+            // The video is made from the clips, so the recording may be gone; its machine's encoders
+            // and GPU family still come from it when it is there.
+            let deps = match detail {
+                Ok(detail) => clip_deps(&app, &state, &preview, &detail, true).await?,
+                Err(_) => {
+                    let paths = ffmpeg_paths(&app, &state).await?;
+                    let caps = capabilities(&state, &paths).await;
+                    clip_export::Deps { paths, caps, backend: Backend::Software }
+                }
+            };
+            Some(Make { joiner: Arc::new(ClipJoiner { deps }) })
+        } else {
+            None
+        };
+        let ctx = job_ctx(&job, &job_id, fireshare, events)?;
+        Ok((ctx, GagVideo { recording: recording.clone(), gag: gag.clone(), make, upload: game }))
+    };
+    // A job that could not start failed in its first step; the command itself never fails.
+    Ok(match setup.await {
+        Ok((ctx, job)) => jobs::gag_video::run(&ctx, job).await,
+        Err(e) => JobEvent::stopped(phase, e, None),
+    })
+}
+
 /// Undo of an approve: cancels the record's running publish job and waits for it to end, then, if the
 /// record is kept, puts it back among the suggestions with `before` (its range and title before the
 /// approve) and deletes its clip. The restored record, or null when nothing changed. A restored record
@@ -621,7 +726,7 @@ pub async fn undo_highlight_approve(
     publishing: State<'_, Publishing>,
     recording: String,
     highlight: String,
-    before: highlights::TitledRange,
+    before: highlights::TitledSegments,
 ) -> AppResult<Option<highlights::HighlightRecord>> {
     let dir = app_dirs::data_dir()?;
     publishing.undo(&dir, &recording, &highlight, &before).await
