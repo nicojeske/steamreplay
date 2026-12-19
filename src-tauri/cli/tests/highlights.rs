@@ -316,3 +316,23 @@ fn list_carries_gags_and_lines_print_one_per_gag_after_the_records() {
          gag | Nico vs. Claw | 0:05–1:05, 59:59–1:00:05\n"
     );
 }
+
+#[test]
+fn list_lines_skips_a_gag_none_of_whose_members_are_listed_under_since() {
+    let t = TestEnv::with_recordings();
+    let old = "2026-10-16T10:00:00+02:00";
+    let gag = json!({
+        "id": "g1", "title": "Nico vs. Claw", "reason": "Kehrt wieder", "members": ["a"],
+        "model": "opus", "createdAt": old
+    });
+    let file = json!({
+        "version": 2,
+        "records": [placed("a", 5.0, 65.5, "funny", 5, "Erster", old)],
+        "runs": [],
+        "gags": [gag]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-17T00:00:00+02:00", "--lines"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(ran.stdout, "");
+}

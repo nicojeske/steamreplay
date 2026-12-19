@@ -35,7 +35,7 @@ impl Listed {
     /// The records as plain text, one `mm:ss–mm:ss | kind | rank | title` line each, in the order
     /// held; the segments of a record are joined with ` + `. After them, one
     /// `gag | title | member ranges` line per running gag, its members in time order and
-    /// comma-separated (a member that `--since` left out is not listed).
+    /// comma-separated (a member that `--since` left out is not listed, and a gag left with none is not either).
     pub fn lines(&self) -> String {
         let times = |r: &HighlightRecord| -> String {
             let times: Vec<String> =
@@ -54,6 +54,9 @@ impl Listed {
         for gag in &self.gags {
             let mut members: Vec<&HighlightRecord> =
                 gag.members.iter().filter_map(|id| self.records.iter().find(|r| &r.id == id)).collect();
+            if members.is_empty() {
+                continue;
+            }
             members.sort_by(|a, b| a.start_s().total_cmp(&b.start_s()));
             let ranges: Vec<String> = members.into_iter().map(times).collect();
             out.push_str(&format!("gag | {} | {}\n", gag.title, ranges.join(", ")));
