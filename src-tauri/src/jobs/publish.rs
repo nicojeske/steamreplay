@@ -3,8 +3,12 @@
 //! for, uploads the clip and stores the link on the record. Upload and Retry from a row run the same
 //! job from the upload step.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use tokio_util::sync::CancellationToken;
 
 use super::{Ctx, Exporter, JobEvent, JobPhase};
 use crate::fireshare::{Client, FireshareOptions, UploadMeta, UploadResult};
@@ -41,8 +45,74 @@ pub struct Publish {
     pub upload: Option<GameChoice>,
 }
 
-/// Runs `job` to its end and returns the end event (also the cancelled or failed one).
-pub async fn publish(ctx: &Ctx, job: Publish) -> JobEvent {
+/// The Highlight publishes running now, by record, so that Undo can cancel one and wait for it to
+/// end. Jobs of the same record run one after another.
+#[derive(Default, Clone)]
+pub struct Publishing {
+    records: Arc<Mutex<HashMap<String, Slot>>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    /// Held by the job of the record that runs, and by Undo while it restores.
+    turn: Arc<tokio::sync::Mutex<()>>,
+    /// The jobs of the record that are running or waiting for their turn, by number.
+    jobs: Vec<(u64, CancellationToken)>,
+}
+
+fn key(recording: &str, id: &str) -> String {
+    format!("{recording}\n{id}")
+}
+
+impl Publishing {
+    fn slot<T>(&self, key: &str, f: impl FnOnce(&mut Slot) -> T) -> T {
+        f(self.records.lock().expect("publishing lock").entry(key.to_owned()).or_default())
+    }
+
+    /// Runs `job` to its end and returns the end event (also the cancelled or failed one).
+    pub async fn publish(&self, ctx: &Ctx, job: Publish) -> JobEvent {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let (key, number) = (key(&job.recording, &job.id), NEXT.fetch_add(1, Ordering::Relaxed));
+        let turn = self.slot(&key, |slot| {
+            slot.jobs.push((number, ctx.cancel.clone()));
+            slot.turn.clone()
+        });
+        let end = {
+            let _turn = turn.lock().await;
+            if ctx.cancel.is_cancelled() { JobEvent::Cancelled } else { run(ctx, job).await }
+        };
+        self.slot(&key, |slot| slot.jobs.retain(|(n, _)| *n != number));
+        end
+    }
+
+    /// Undo of an approve: cancels the record's running job (its export or upload) and waits for it
+    /// to end, then, if the record is kept, puts it back among the suggestions with `before`, the
+    /// range and title it had (its clip is deleted). Returns the restored record; `None` when the
+    /// record isn't kept (the job was cancelled before it kept it), so nothing changed. A restored
+    /// record that still has a link is on Fireshare anyway.
+    pub async fn undo(
+        &self,
+        data_dir: &Path,
+        recording: &str,
+        id: &str,
+        before: &TitledRange,
+    ) -> AppResult<Option<HighlightRecord>> {
+        let turn = self.slot(&key(recording, id), |slot| {
+            slot.jobs.iter().for_each(|(_, cancel)| cancel.cancel());
+            slot.turn.clone()
+        });
+        let _turn = turn.lock().await;
+        let (data_dir, recording, id, before) = (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
+        blocking(move || match find(&data_dir, &recording, &id)? {
+            Some(r) if r.status == Status::Kept => highlights::restore(&data_dir, &recording, &id, Some(&before)).map(Some),
+            _ => Ok(None),
+        })
+        .await
+    }
+}
+
+/// Runs the steps of `job`.
+async fn run(ctx: &Ctx, job: Publish) -> JobEvent {
     let Publish { recording, id, approve, upload } = job;
     let mut record = None;
     if let Some(approval) = approve {
@@ -74,7 +144,11 @@ async fn send(ctx: &Ctx, client: &Client, recording: &str, id: &str, game: GameC
     if ctx.cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
-    let current = current(&ctx.data_dir, recording, id).await?;
+    let current = blocking({
+        let (data_dir, recording, id) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned());
+        move || find(&data_dir, &recording, &id)
+    })
+    .await?;
     let clip = match &current {
         Some(HighlightRecord { status: Status::Kept, clip: Some(clip), .. }) => PathBuf::from(clip),
         _ => {
@@ -112,9 +186,8 @@ async fn send(ctx: &Ctx, client: &Client, recording: &str, id: &str, game: GameC
 }
 
 /// The record as stored now; `None` if it is gone.
-async fn current(data_dir: &Path, recording: &str, id: &str) -> AppResult<Option<HighlightRecord>> {
-    let (data_dir, recording, id) = (data_dir.to_owned(), recording.to_owned(), id.to_owned());
-    match blocking(move || highlights::list(&data_dir, &recording)).await {
+fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<Option<HighlightRecord>> {
+    match highlights::list(data_dir, recording) {
         Ok(listing) => Ok(listing.records.into_iter().find(|r| r.id == id)),
         Err(AppError::NotFound(_)) => Ok(None),
         Err(e) => Err(e),
@@ -167,7 +240,7 @@ async fn keep(ctx: &Ctx, recording: &str, id: &str, approval: Approval) -> AppRe
 mod tests {
     use super::super::stub::{self, Stub};
     use super::*;
-    use crate::fireshare::test_server::{mock, test_client};
+    use crate::fireshare::test_server::{HOLD, mock, test_client};
     use steamreplay_core::highlights::{Kind, Suggestion};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
@@ -214,7 +287,7 @@ mod tests {
     async fn approving_without_fireshare_keeps_the_record_with_its_clip_and_uploads_nothing() {
         let data = with_suggestion();
         let (ctx, events) = stub::ctx(data.path(), None);
-        let end = publish(&ctx, approve(Stub::Writes(CLIP), Some(GameChoice::default()))).await;
+        let end = Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), Some(GameChoice::default()))).await;
         let JobEvent::Done { record: Some(done), export: None, upload: None } = end else { panic!("{end:?}") };
         assert_eq!(done, record(data.path()));
         assert_eq!((done.status, done.title.as_str(), done.people.as_slice()), (Status::Kept, "Ace!", &["anna".to_owned()][..]));
@@ -252,7 +325,7 @@ mod tests {
         let data = with_suggestion();
         let (base, seen) = mock([vec![(200, OPTIONS)], UPLOAD.to_vec()].concat()).await;
         let (ctx, events) = stub::ctx(data.path(), Some(test_client(&base)));
-        let end = publish(&ctx, approve(Stub::Writes(CLIP), picked(2))).await;
+        let end = Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), picked(2))).await;
         let JobEvent::Done { record: Some(done), upload: Some(upload), .. } = end else { panic!("{end:?}") };
         assert!(!upload.duplicate);
         assert!(upload.url.starts_with(&format!("{base}/w/")), "{}", upload.url);
@@ -284,7 +357,7 @@ mod tests {
         let data = with_suggestion();
         let (base, seen) = mock(vec![(200, OPTIONS), (200, r#"{"exists":true,"url":"/w/abc"}"#)]).await;
         let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
-        let end = publish(&ctx, approve(Stub::Writes(b"already there"), picked(2))).await;
+        let end = Publishing::default().publish(&ctx, approve(Stub::Writes(b"already there"), picked(2))).await;
         let JobEvent::Done { record: Some(done), upload: Some(upload), .. } = end else { panic!("{end:?}") };
         assert!(upload.duplicate);
         assert_eq!(done.fireshare_url, Some(format!("{base}/w/abc")));
@@ -297,7 +370,7 @@ mod tests {
         let data = with_suggestion();
         let (base, _) = mock(vec![(200, OPTIONS), (200, r#"{"exists":false}"#), (401, "Invalid API token.")]).await;
         let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
-        let end = publish(&ctx, approve(Stub::Writes(b"refused"), picked(2))).await;
+        let end = Publishing::default().publish(&ctx, approve(Stub::Writes(b"refused"), picked(2))).await;
         let JobEvent::Failed { phase: JobPhase::Upload, error, path: None } = end else { panic!("{end:?}") };
         assert!(error.to_string().contains("rejected the API token"), "{error}");
         let kept = record(data.path());
@@ -311,7 +384,7 @@ mod tests {
         let before = std::fs::read(highlights::path(data.path(), RECORDING)).unwrap();
         let (base, seen) = mock(vec![]).await;
         let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
-        let end = publish(&ctx, approve(Stub::Fails, picked(2))).await;
+        let end = Publishing::default().publish(&ctx, approve(Stub::Fails, picked(2))).await;
         assert!(matches!(end, JobEvent::Failed { phase: JobPhase::Export, .. }), "{end:?}");
         assert_eq!(std::fs::read(highlights::path(data.path(), RECORDING)).unwrap(), before);
         assert!(seen.lock().unwrap().is_empty());
@@ -327,11 +400,11 @@ mod tests {
     async fn retry_after_un_approve_uploads_nothing() {
         let data = with_suggestion();
         let (ctx, _) = stub::ctx(data.path(), None);
-        publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
+        Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
         highlights::unapprove(data.path(), RECORDING, "h1").unwrap();
         let (base, seen) = mock(vec![]).await;
         let (ctx, events) = stub::ctx(data.path(), Some(test_client(&base)));
-        let end = publish(&ctx, upload_only()).await;
+        let end = Publishing::default().publish(&ctx, upload_only()).await;
         let JobEvent::Done { record: Some(r), upload: None, .. } = end else { panic!("{end:?}") };
         assert_eq!((r.status, r.fireshare_url), (Status::Ignored, None));
         assert!(seen.lock().unwrap().is_empty());
@@ -342,7 +415,7 @@ mod tests {
     async fn upload_from_a_row_uses_the_title_and_people_the_record_has_now() {
         let data = with_suggestion();
         let (ctx, _) = stub::ctx(data.path(), None);
-        publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
+        Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
         // Re-approved meanwhile with another title and people.
         highlights::unapprove(data.path(), RECORDING, "h1").unwrap();
         let again = Approval {
@@ -350,10 +423,10 @@ mod tests {
             saved: TitledRange { title: "Ace again".into(), ..saved() },
             ..approval(Stub::Writes(b"0123456789ab"), &["ben"])
         };
-        publish(&ctx, Publish { approve: Some(again), ..approve(Stub::Fails, None) }).await;
+        Publishing::default().publish(&ctx, Publish { approve: Some(again), ..approve(Stub::Fails, None) }).await;
         let (base, seen) = mock([vec![(200, OPTIONS)], UPLOAD.to_vec()].concat()).await;
         let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
-        let end = publish(&ctx, upload_only()).await;
+        let end = Publishing::default().publish(&ctx, upload_only()).await;
         assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
         let chunk = &seen.lock().unwrap()[2];
         assert_eq!(field(chunk, "title").as_deref(), Some("Ace again"));
@@ -377,7 +450,7 @@ mod tests {
                 });
             }
         });
-        let end = publish(&ctx, approve(Stub::Writes(CLIP), picked(2))).await;
+        let end = Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), picked(2))).await;
         let JobEvent::Done { record: Some(done), upload: Some(upload), .. } = end else { panic!("{end:?}") };
         assert_eq!(done.status, Status::Ignored);
         assert_eq!(record(data.path()).fireshare_url, Some(upload.url));
@@ -444,5 +517,79 @@ mod tests {
             let meta = upload_meta(&options(), &highlight(&["carl", "ben"]), game(None, None));
             assert_eq!(meta.tag_ids, [2]);
         }
+    }
+
+    /// A context whose events also go down the returned channel, to wait for one.
+    fn watched(data: &Path, fireshare: Option<Client>) -> (Ctx, tokio::sync::mpsc::UnboundedReceiver<JobEvent>) {
+        let (mut ctx, _) = stub::ctx(data, fireshare);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        ctx.report = Arc::new(move |e| {
+            let _ = tx.send(e);
+        });
+        (ctx, rx)
+    }
+
+    async fn wait_for(rx: &mut tokio::sync::mpsc::UnboundedReceiver<JobEvent>, phase: JobPhase) {
+        while let Some(e) = rx.recv().await {
+            if matches!(e, JobEvent::Running { phase: p, fraction } if p == phase && (phase == JobPhase::Export || fraction > 0.0))
+            {
+                return;
+            }
+        }
+        panic!("the job ended before its {phase:?} phase");
+    }
+
+    fn before() -> TitledRange {
+        TitledRange { start_s: 1.0, end_s: 8.0, title: "Ace".into() }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn undo_while_saving_cancels_the_job_and_changes_nothing() {
+        let data = with_suggestion();
+        let file_before = std::fs::read(highlights::path(data.path(), RECORDING)).unwrap();
+        let publishing = Publishing::default();
+        let (ctx, mut rx) = watched(data.path(), None);
+        let job = tokio::spawn({
+            let publishing = publishing.clone();
+            async move { publishing.publish(&ctx, approve(Stub::Hangs, picked(2))).await }
+        });
+        wait_for(&mut rx, JobPhase::Export).await;
+        let restored = publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap();
+        assert_eq!(restored, None);
+        assert!(matches!(job.await.unwrap(), JobEvent::Cancelled));
+        assert_eq!(std::fs::read(highlights::path(data.path(), RECORDING)).unwrap(), file_before);
+        assert!(!highlights::clip_path(data.path(), RECORDING, "h1").exists());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn undo_while_uploading_cancels_the_upload_then_restores_the_record() {
+        let data = with_suggestion();
+        let (base, _) = mock(vec![(200, OPTIONS), (200, r#"{"exists":false}"#), (HOLD, "")]).await;
+        let publishing = Publishing::default();
+        let (ctx, mut rx) = watched(data.path(), Some(test_client(&base)));
+        let job = tokio::spawn({
+            let publishing = publishing.clone();
+            async move { publishing.publish(&ctx, approve(Stub::Writes(b"held upload"), picked(2))).await }
+        });
+        wait_for(&mut rx, JobPhase::Upload).await;
+        let restored = publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap().expect("restored");
+        assert!(matches!(job.await.unwrap(), JobEvent::Cancelled));
+        assert_eq!(restored, record(data.path()));
+        assert_eq!(restored.status, Status::Suggested);
+        assert_eq!((restored.start_s, restored.end_s, restored.title.as_str()), (1.0, 8.0, "Ace"));
+        assert_eq!((restored.clip, restored.fireshare_url), (None, None));
+        assert!(!highlights::clip_path(data.path(), RECORDING, "h1").exists());
+    }
+
+    #[tokio::test]
+    async fn undo_after_the_upload_restores_the_record_and_keeps_its_link() {
+        let data = with_suggestion();
+        let (base, _) = mock([vec![(200, OPTIONS)], UPLOAD.to_vec()].concat()).await;
+        let publishing = Publishing::default();
+        let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        publishing.publish(&ctx, approve(Stub::Writes(b"0123456789cd"), picked(2))).await;
+        let restored = publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap().expect("restored");
+        assert_eq!(restored.status, Status::Suggested);
+        assert!(restored.fireshare_url.is_some(), "the video is still on Fireshare");
     }
 }
