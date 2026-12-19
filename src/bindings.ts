@@ -109,10 +109,12 @@ export const commands = {
 	/**  The folder an export goes to when the user does not choose one. */
 	defaultExportDir: (id: string) => typedError<string, AppError>(__TAURI_INVOKE("default_export_dir", { id })),
 	/**
-	 *  Exports the selection (stream copy or re-encode). `job_id` is chosen by the frontend for
-	 *  `cancel_job`.
+	 *  Runs a job of the export queue as `job_id` (for `cancel_job`): exports the selection (stream copy
+	 *  or re-encode) and records it in the Clip ledger, uploads the clip or file unless the server already
+	 *  has it, and attaches the share link in the Clip ledger. Progress comes down `events`; returns the
+	 *  end event (never an error).
 	 */
-	exportClip: (req: ExportRequest, jobId: string, progress: Channel<Progress>) => typedError<ExportResult, AppError>(__TAURI_INVOKE("export_clip", { req, jobId, progress })),
+	runExportJob: (req: ExportJobRequest, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("run_export_job", { req, jobId, events })),
 	/**  Codecs a precise export can use with this ffmpeg and the session's GPU family. */
 	getExportCapabilities: (id: string) => typedError<VideoCodec[], AppError>(__TAURI_INVOKE("get_export_capabilities", { id })),
 	/**  The last used export mode, preset and custom options. */
@@ -184,25 +186,58 @@ export const commands = {
 	title: string,
 } | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
 	/**
-	 *  Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
-	 *  highlight with `saved` as its range and title and `people` (Fireshare tag names) as the people
-	 *  in it. Its clip re-encodes exactly that range with the Original preset into the app's
-	 *  highlights folder, run as job `job_id` for `cancel_job`; the record is kept only once the clip
-	 *  is written. A failed or cancelled export changes nothing.
+	 *  Publishes record `highlight` of `recording` as one job, run as `job_id`: with `approve`, exports
+	 *  its clip (exact range, Original preset) and keeps the record; then, with `upload` and Fireshare
+	 *  connected, uploads the clip of the record as it is then (its current title and people) and stores
+	 *  the link on it. Without `approve` it starts at the upload (Upload and Retry from a row). Progress
+	 *  comes down `events`; returns the end event (never an error). Undo goes through `undo_highlight_approve`.
 	 */
-	approveHighlight: (recording: string, highlight: string, expected: Status, saved: TitledRange, people: string[], jobId: string, progress: Channel<Progress>) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("approve_highlight", { recording, highlight, expected, saved, people, jobId, progress })),
+	publishHighlight: (recording: string, highlight: string, approve: {
+	expected: Status,
+	saved: TitledRange,
+	people: string[],
+} | null, upload: {
+	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
+	steamGame: string,
+	/**  The Fireshare game picked in the approve picker, `0` for "no game"; null when the picker didn't ask. */
+	game: number | null,
+} | null, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("publish_highlight", { recording, highlight, approve, upload, jobId, events })),
+	/**
+	 *  Undo of an approve: cancels the record's running publish job and waits for it to end, then, if the
+	 *  record is kept, puts it back among the suggestions with `before` (its range and title before the
+	 *  approve) and deletes its clip. The restored record, or null when nothing changed. A restored record
+	 *  with a link is still on Fireshare.
+	 */
+	undoHighlightApprove: (recording: string, highlight: string, before: TitledRange) => typedError<{
+	id: string,
+	/**  The recording id this record belongs to. */
+	recording: string,
+	/**  Seconds from the recording's start. */
+	startS: number,
+	endS: number,
+	kind: Kind,
+	title: string,
+	reason: string,
+	quote?: string | null,
+	/**  1 to 5. */
+	rank: number,
+	status: Status,
+	/**  The model that suggested it. */
+	model: string,
+	createdAt: string,
+	/**  The exported clip; set only on `kept`. */
+	clip?: string | null,
+	people: string[],
+	fireshareUrl?: string | null,
+} | null, AppError>(__TAURI_INVOKE("undo_highlight_approve", { recording, highlight, before })),
 	/**  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted. */
 	unapproveHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
-	/**
-	 *  Records that record `highlight` of `recording` is on Fireshare at `url`, whatever its status.
-	 *  A record that is gone is `notFound`.
-	 */
-	recordHighlightUpload: (recording: string, highlight: string, url: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("record_highlight_upload", { recording, highlight, url })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
-	/**  Newest first, with whether each file still exists. */
-	getRecentExports: () => typedError<RecentEntry[], AppError>(__TAURI_INVOKE("get_recent_exports")),
+	/**  The newest 20 exported clips of all recordings, newest first, with whether each file still exists. */
+	getRecentExports: () => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports")),
+	/**  Hides an exported clip from Recent exports; it stays in its recording's export log. */
 	removeRecentExport: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("remove_recent_export", { path })),
 	getCacheSizes: () => typedError<CacheSizes, AppError>(__TAURI_INVOKE("get_cache_sizes")),
 	/**
@@ -242,13 +277,6 @@ export const commands = {
 	 */
 	getFireshareLastPeople: () => typedError<string[], AppError>(__TAURI_INVOKE("get_fireshare_last_people")),
 	setFireshareLastPeople: (people: string[]) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_last_people", { people })),
-	/**
-	 *  Uploads a file, unless the server already has it, and stores the share link on its Recent
-	 *  exports entry and in the export log of its recording. `recording` is the recording the file was
-	 *  exported from, when the caller knows it; else the Recent exports entry tells. With neither, the
-	 *  log is not updated. `job_id` is for `cancel_job`.
-	 */
-	fireshareUpload: (path: string, meta: UploadMeta, recording: string | null, jobId: string, progress: Channel<Progress>) => typedError<UploadResult, AppError>(__TAURI_INVOKE("fireshare_upload", { path, meta, recording, jobId, progress })),
 	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
 	listUploadedClips: () => typedError<UploadedClip[], AppError>(__TAURI_INVOKE("list_uploaded_clips")),
 	/**
@@ -297,6 +325,16 @@ export type AppError = {
 };
 
 export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "correctionReset" | "cancelled";
+
+/**
+ *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
+ *  becomes a kept highlight with `saved` as its range and title and `people` (Fireshare tag names).
+ */
+export type ApproveRequest = {
+	expected: Status,
+	saved: TitledRange,
+	people: string[],
+};
 
 /**  How a segment is decoded, scaled and encoded. */
 export type Backend = 
@@ -439,6 +477,18 @@ export type DiscoveryInfo = {
 	recordingsRootOverride: string | null,
 };
 
+/**  A job of the export queue: export the selection, upload a file, or both. */
+export type ExportJobRequest = {
+	/**  Export this selection; null for an upload-only job. */
+	export: ExportRequest | null,
+	/**  The file an upload-only job uploads. */
+	path: string | null,
+	/**  The recording an upload-only job's file was exported from, when known: its export log gets the link. */
+	recording: string | null,
+	/**  Upload the clip with these details; null: no upload. */
+	upload: UploadMeta | null,
+};
+
 export type ExportMode = 
 /**  Stream copy, cut at chunk boundaries. */
 { kind: "fast" } | 
@@ -485,14 +535,16 @@ export type ExportResult = {
 	fellBack: boolean,
 };
 
-/**  One clip exported from a recording. */
+/**  One Clip exported from a Recording. */
 export type ExportedClip = ExportedClip_Serialize | ExportedClip_Deserialize;
 
-/**  One clip exported from a recording. */
+/**  One Clip exported from a Recording. */
 export type ExportedClip_Deserialize = {
 	path: string,
 	/**  The name the user gave the clip. */
 	name?: string | null,
+	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
+	gameName?: string,
 	/**  The actual (snapped) range, in seconds from the recording's start. */
 	inS: number,
 	outS: number,
@@ -502,13 +554,17 @@ export type ExportedClip_Deserialize = {
 	finishedAt: string,
 	/**  The share link once the clip was uploaded to Fireshare. */
 	fireshareUrl?: string | null,
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	removedFromRecent?: boolean,
 };
 
-/**  One clip exported from a recording. */
+/**  One Clip exported from a Recording. */
 export type ExportedClip_Serialize = {
 	path: string,
 	/**  The name the user gave the clip. */
 	name?: string | null,
+	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
+	gameName: string,
 	/**  The actual (snapped) range, in seconds from the recording's start. */
 	inS: number,
 	outS: number,
@@ -518,6 +574,8 @@ export type ExportedClip_Serialize = {
 	finishedAt: string,
 	/**  The share link once the clip was uploaded to Fireshare. */
 	fireshareUrl?: string | null,
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	removedFromRecent: boolean,
 };
 
 export type FfmpegPaths = {
@@ -610,6 +668,71 @@ export type HighlightRecord_Serialize = {
 	people: string[],
 	fireshareUrl?: string | null,
 };
+
+/**  The upload step of [`publish_highlight`]. */
+export type HighlightUpload = {
+	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
+	steamGame: string,
+	/**  The Fireshare game picked in the approve picker, `0` for "no game"; null when the picker didn't ask. */
+	game: number | null,
+};
+
+/**
+ *  What a job reports. `running` comes any number of times; a job ends with exactly one of `done`,
+ *  `failed` or `cancelled`.
+ */
+export type JobEvent = JobEvent_Serialize | JobEvent_Deserialize;
+
+/**
+ *  What a job reports. `running` comes any number of times; a job ends with exactly one of `done`,
+ *  `failed` or `cancelled`.
+ */
+export type JobEvent_Deserialize = 
+/**  The job is in `phase`, `fraction` (0 to 1) of the way through it. */
+({ kind: "running"; phase: JobPhase; fraction: number }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
+/**  The job ended well. */
+({ kind: "done"; 
+/**  A Highlight publish: the record as stored at the end (`None` if it is gone). */
+record: HighlightRecord_Deserialize | null; 
+/**  The clip the job exported, if it exported one. */
+export: ExportResult | null; 
+/**  The upload, if the job uploaded (or found the clip already on Fireshare). */
+upload: UploadResult | null }) & { error?: never; fraction?: never; path?: never; phase?: never } | 
+/**  A step failed; the steps before it stay done. */
+({ kind: "failed"; phase: JobPhase; error: AppError; 
+/**  An export-queue job whose export worked: the clip, for Retry. */
+path: string | null }) & { export?: never; fraction?: never; record?: never; upload?: never } | 
+/**  The job was cancelled. Steps that finished before stay done. */
+({ kind: "cancelled" }) & { error?: never; export?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never };
+
+/**
+ *  What a job reports. `running` comes any number of times; a job ends with exactly one of `done`,
+ *  `failed` or `cancelled`.
+ */
+export type JobEvent_Serialize = 
+/**  The job is in `phase`, `fraction` (0 to 1) of the way through it. */
+({ kind: "running"; phase: JobPhase; fraction: number }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
+/**  The job ended well. */
+({ kind: "done"; 
+/**  A Highlight publish: the record as stored at the end (`None` if it is gone). */
+record: HighlightRecord_Serialize | null; 
+/**  The clip the job exported, if it exported one. */
+export: ExportResult | null; 
+/**  The upload, if the job uploaded (or found the clip already on Fireshare). */
+upload: UploadResult | null }) & { error?: never; fraction?: never; path?: never; phase?: never } | 
+/**  A step failed; the steps before it stay done. */
+({ kind: "failed"; phase: JobPhase; error: AppError; 
+/**  An export-queue job whose export worked: the clip, for Retry. */
+path: string | null }) & { export?: never; fraction?: never; record?: never; upload?: never } | 
+/**  The job was cancelled. Steps that finished before stay done. */
+({ kind: "cancelled" }) & { error?: never; export?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never };
+
+/**  The step a job is in. */
+export type JobPhase = 
+/**  Exporting the clip: a Highlight's clip while it is saved, or the export panel's clip. */
+"export" | 
+/**  Uploading the clip to Fireshare. */
+"upload";
 
 export type Kind = "funny" | "hype" | "fail" | "story" | "other";
 
@@ -736,31 +859,21 @@ export type Quality =
 /**  Average bitrate chosen so the file stays below `mb` megabytes. */
 { kind: "maxSizeMb"; mb: number };
 
-export type RecentEntry = {
-	entry: RecentExport,
+/**  An entry of Recent exports. */
+export type RecentEntry = RecentEntry_Serialize | RecentEntry_Deserialize;
+
+/**  An entry of Recent exports. */
+export type RecentEntry_Deserialize = {
+	entry: ExportedClip_Deserialize,
 	/**  The file is still there (false also when its drive is not connected). */
 	exists: boolean,
 };
 
-/**  A finished export, for the "Recent exports" list. */
-export type RecentExport = {
-	path: string,
-	gameName: string,
-	inS: number,
-	outS: number,
-	mode: ExportModeKind,
-	sizeBytes: number,
-	/**  RFC 3339 local time. */
-	finishedAt: string,
-	/**  The share link once the file was uploaded to Fireshare (M10). */
-	fireshareUrl?: string | null,
-	/**  The name the user gave the clip (M16), the suggested Fireshare title. */
-	name?: string | null,
-	/**
-	 *  The recording it was exported from, to find its export log when the file is uploaded later.
-	 *  Entries from before the export log have none.
-	 */
-	recording?: string | null,
+/**  An entry of Recent exports. */
+export type RecentEntry_Serialize = {
+	entry: ExportedClip_Serialize,
+	/**  The file is still there (false also when its drive is not connected). */
+	exists: boolean,
 };
 
 /**  A held clip's Review state on Fireshare. */

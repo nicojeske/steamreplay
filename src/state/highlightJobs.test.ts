@@ -1,0 +1,240 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { HighlightRecord, JobEvent } from "../bindings";
+import type { JobEnd } from "../lib/jobs";
+
+const mocks = vi.hoisted(() => ({
+  publishHighlight: vi.fn(),
+  undoHighlightApprove: vi.fn(),
+  getHighlights: vi.fn(),
+  setFireshareLastPeople: vi.fn(),
+  setFireshareGame: vi.fn(),
+}));
+vi.mock("../bindings", () => ({ commands: mocks }));
+vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class {
+    onmessage: (e: unknown) => void = () => {};
+  },
+}));
+const reviewStates = vi.hoisted(() => ({ refreshReviewStates: vi.fn() }));
+vi.mock("./reviewStates", () => reviewStates);
+
+import { confirmApprove, uploadKept, useHighlights } from "./highlights";
+import { useFireshare } from "./fireshare";
+import { useToasts } from "./toasts";
+import { useView } from "./view";
+
+const ok = <T>(data: T) => Promise.resolve({ status: "ok" as const, data });
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+const record = (over: Partial<HighlightRecord> = {}): HighlightRecord => ({
+  id: "h1",
+  recording: "rec",
+  startS: 10,
+  endS: 20,
+  kind: "funny",
+  title: "Titel",
+  reason: "why",
+  rank: 3,
+  status: "suggested",
+  model: "m",
+  createdAt: "2026-12-12T00:00:00Z",
+  ...over,
+});
+const suggestion = record();
+const kept = record({ status: "kept", startS: 12, endS: 18, title: "Ace!", clip: "/data/h1.mp4", people: ["anna"] });
+const URL = "https://clips.example.com/w/abc";
+
+/** A publish job the store started: its arguments, its events channel, and how to end it. */
+type Job = { args: unknown[]; send: (e: JobEvent) => void; end: (e: JobEnd) => void };
+let jobs: Job[] = [];
+
+const toastTexts = () => useToasts.getState().toasts.map((t) => t.text);
+const action = (text: string, label: string) => {
+  const t = useToasts.getState().toasts.find((x) => x.text.startsWith(text));
+  const a = t?.actions?.find((x) => x.label === label);
+  if (!a) throw new Error(`no ${label} on “${text}” in ${JSON.stringify(toastTexts())}`);
+  a.run();
+};
+const inFlight = () => useHighlights.getState().inFlight;
+
+beforeEach(() => {
+  jobs = [];
+  for (const m of Object.values(mocks)) m.mockReset();
+  reviewStates.refreshReviewStates.mockReset();
+  mocks.publishHighlight.mockImplementation(
+    (...args: unknown[]) =>
+      new Promise((resolve) => {
+        const events = args[args.length - 1] as { onmessage: (e: JobEvent) => void };
+        jobs.push({ args, send: (e) => events.onmessage(e), end: (e) => resolve({ status: "ok", data: e }) });
+      }),
+  );
+  mocks.getHighlights.mockImplementation(() => ok({ records: [suggestion] }));
+  mocks.setFireshareLastPeople.mockReturnValue(ok(null));
+  mocks.setFireshareGame.mockReturnValue(ok(null));
+  useHighlights.setState({
+    id: "rec",
+    state: { kind: "ready", listing: { records: [suggestion] } as never },
+    selectedId: suggestion.id,
+    approvingId: suggestion.id,
+    inFlight: [],
+  });
+  useView.setState({ durationS: 100 });
+  useView.getState().setSelection(12, 18);
+  useFireshare.setState({ config: { url: "https://clips.example.com", hasToken: true } });
+  useToasts.setState({ toasts: [] });
+});
+
+const approveWithUpload = (game?: number | null) =>
+  confirmApprove(suggestion, "Ace!", { gameName: "Deadlock", people: ["anna"], ...(game !== undefined ? { game } : {}) });
+
+describe("approving a suggestion runs one publish job", () => {
+  it("asks for the approve and the upload with the picked game", () => {
+    approveWithUpload(2);
+    expect(mocks.publishHighlight).toHaveBeenCalledWith(
+      "rec",
+      "h1",
+      { expected: "suggested", saved: { startS: 12, endS: 18, title: "Ace!" }, people: ["anna"] },
+      { steamGame: "Deadlock", game: 2 },
+      expect.any(String),
+      expect.anything(),
+    );
+  });
+
+  it("sends 0 for a picked “no game” and null when the picker didn't ask", () => {
+    approveWithUpload(null);
+    approveWithUpload();
+    expect(mocks.publishHighlight.mock.calls.map((c) => c[3])).toEqual([
+      { steamGame: "Deadlock", game: 0 },
+      { steamGame: "Deadlock", game: null },
+    ]);
+  });
+
+  it("asks for no upload without Fireshare", () => {
+    confirmApprove(suggestion, "Ace!", null);
+    expect(mocks.publishHighlight.mock.calls[0][3]).toBeNull();
+  });
+
+  it("shows saving, then uploading, then the row is done and the review states refresh", async () => {
+    approveWithUpload(2);
+    const [job] = jobs;
+    expect(toastTexts()).toEqual(["Saving “Ace!”…"]);
+    job.send({ kind: "running", phase: "export", fraction: 0.5 });
+    expect(inFlight()).toMatchObject([{ recording: "rec", id: "h1", phase: "saving", fraction: 0.5 }]);
+    job.send({ kind: "running", phase: "upload", fraction: 0.25 });
+    expect(inFlight()).toMatchObject([{ phase: "uploading", fraction: 0.25 }]);
+    expect(toastTexts()).toEqual(["Approved “Ace!”"]);
+    job.end({ kind: "done", record: { ...kept, fireshareUrl: URL }, export: null, upload: { videoId: "abc", url: URL, duplicate: false } });
+    await flush();
+    expect(inFlight()).toEqual([]);
+    expect(reviewStates.refreshReviewStates).toHaveBeenCalled();
+    expect(toastTexts()).toEqual(["Approved “Ace!”"]);
+  });
+
+  it("says approved when the job ends kept without an upload", async () => {
+    confirmApprove(suggestion, "Ace!", null);
+    jobs[0].end({ kind: "done", record: kept, export: null, upload: null });
+    await flush();
+    expect(toastTexts()).toEqual(["Approved “Ace!”"]);
+    expect(inFlight()).toEqual([]);
+    expect(reviewStates.refreshReviewStates).not.toHaveBeenCalled();
+  });
+
+  it("drops events that arrive after the end", async () => {
+    approveWithUpload(2);
+    const [job] = jobs;
+    job.end({ kind: "done", record: kept, export: null, upload: null });
+    await flush();
+    job.send({ kind: "running", phase: "upload", fraction: 0.9 });
+    expect(inFlight()).toEqual([]);
+  });
+
+  it("offers Retry of the approve when the clip could not be saved", async () => {
+    approveWithUpload(2);
+    jobs[0].end({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "no encoder" }, path: null });
+    await flush();
+    expect(toastTexts()).toEqual(["Could not save the clip of “Ace!”: ffmpeg: no encoder"]);
+    expect(inFlight()).toEqual([]);
+    action("Could not save", "Retry");
+    expect(mocks.publishHighlight).toHaveBeenCalledTimes(2);
+    expect(mocks.publishHighlight.mock.calls[1].slice(0, 4)).toEqual(mocks.publishHighlight.mock.calls[0].slice(0, 4));
+  });
+
+  it("does nothing on Retry of the approve when the record is not the suggestion it was", async () => {
+    approveWithUpload(2);
+    jobs[0].end({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "no encoder" }, path: null });
+    await flush();
+    // Meanwhile the record was approved some other way.
+    mocks.getHighlights.mockImplementation(() => ok({ records: [kept] }));
+    await useHighlights.getState().load("rec");
+    action("Could not save", "Retry");
+    expect(mocks.publishHighlight).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Retry of the upload alone when the upload failed", async () => {
+    approveWithUpload(2);
+    jobs[0].send({ kind: "running", phase: "upload", fraction: 0 });
+    jobs[0].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: null });
+    await flush();
+    expect(toastTexts()).toEqual(["Approved “Ace!”", "Could not upload “Ace!” to Fireshare: fireshare: refused"]);
+    action("Could not upload", "Retry");
+    expect(mocks.publishHighlight.mock.calls[1].slice(0, 4)).toEqual(["rec", "h1", null, { steamGame: "Deadlock", game: null }]);
+    expect(inFlight()).toMatchObject([{ id: "h1", phase: "uploading" }]);
+  });
+});
+
+describe("Undo of an approve", () => {
+  it("while saving hands the record to undo with its range and title before, and shows no more of the job", async () => {
+    let undone: (r: HighlightRecord | null) => void = () => {};
+    mocks.undoHighlightApprove.mockReturnValue(new Promise((resolve) => (undone = (r) => resolve({ status: "ok", data: r }))));
+    approveWithUpload(2);
+    const [job] = jobs;
+    action("Saving", "Undo");
+    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { startS: 10, endS: 20, title: "Titel" });
+    // The job got as far as the upload before Undo cancelled it.
+    job.send({ kind: "running", phase: "upload", fraction: 0 });
+    job.end({ kind: "cancelled" });
+    undone(null);
+    await flush();
+    expect(toastTexts()).not.toContain("Approved “Ace!”");
+    expect(useToasts.getState().toasts.filter((t) => t.kind === "error")).toEqual([]);
+    expect(inFlight()).toEqual([]);
+    expect(useHighlights.getState().selectedId).toBe("h1");
+    expect(useView.getState()).toMatchObject({ inS: 10, outS: 20 });
+  });
+
+  it("after the upload says the video is still on Fireshare", async () => {
+    mocks.undoHighlightApprove.mockReturnValue(ok(record({ fireshareUrl: URL })));
+    approveWithUpload(2);
+    jobs[0].end({ kind: "done", record: { ...kept, fireshareUrl: URL }, export: null, upload: { videoId: "abc", url: URL, duplicate: false } });
+    await flush();
+    action("Approved", "Undo");
+    await flush();
+    expect(toastTexts()).toContain("Undone; “Ace!” is still on Fireshare");
+  });
+});
+
+describe("Upload from a kept row", () => {
+  beforeEach(() => {
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [kept] } as never } });
+  });
+
+  it("runs the publish job from the upload step with the remembered game", () => {
+    uploadKept(kept, "Deadlock");
+    expect(mocks.publishHighlight.mock.calls[0].slice(0, 4)).toEqual(["rec", "h1", null, { steamGame: "Deadlock", game: null }]);
+    expect(inFlight()).toMatchObject([{ id: "h1", phase: "uploading", fraction: 0 }]);
+  });
+
+  it("does nothing while the record is already uploading", () => {
+    uploadKept(kept, "Deadlock");
+    uploadKept(kept, "Deadlock");
+    expect(mocks.publishHighlight).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the record was no longer kept", async () => {
+    uploadKept(kept, "Deadlock");
+    jobs[0].end({ kind: "done", record: record({ status: "ignored" }), export: null, upload: null });
+    await flush();
+    expect(toastTexts()).toEqual(["Not uploading: the highlight is no longer kept"]);
+    expect(inFlight()).toEqual([]);
+  });
+});

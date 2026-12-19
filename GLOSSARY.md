@@ -48,6 +48,10 @@ _Avoid_: Category, type, tag
 An MP4 cut from a recording: exported by the user, saved with a highlight, or saved in Steam by the user. A highlight's clip outlives its recording.
 _Avoid_: Highlight, export
 
+**Clip ledger**:
+The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range, its share link, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
+_Avoid_: Export history, recent exports list
+
 **Clip transcript**:
 The Transcript Fireshare keeps for a clip SteamReplay uploaded: its speech split into turns by Speaker, which a person corrects and marks reviewed. Its Correction and Review state are Fireshare's terms.
 _Avoid_: Transcript (on its own), subtitles

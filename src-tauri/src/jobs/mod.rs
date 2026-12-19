@@ -1,0 +1,218 @@
+//! Clip jobs: one Rust job per Highlight publish ([`publish`]) and per export-queue job ([`queue`]).
+//! A job runs its steps in order (export the clip, keep the record, upload, store the link), reads
+//! what is stored again between steps, and reports one [`JobEvent`] type for every kind of job. The
+//! TS stores only display the events.
+//!
+//! Everything a job needs comes in as arguments ([`Ctx`], an [`Exporter`], a Fireshare [`Client`]),
+//! so tests run jobs on a temporary data folder with a stub exporter and the Fireshare test server.
+
+pub mod publish;
+pub mod queue;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+use serde::Serialize;
+use specta::Type;
+use tokio_util::sync::CancellationToken;
+
+use crate::fireshare::{Client, UploadResult};
+use crate::media::clip_export::{self, Clip, Request};
+use crate::media::export::ExportResult;
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::highlights::HighlightRecord;
+use steamreplay_core::media::ffmpeg::ProgressFn;
+use steamreplay_core::steam::recordings::SessionDetail;
+
+/// The step a job is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum JobPhase {
+    /// Exporting the clip: a Highlight's clip while it is saved, or the export panel's clip.
+    Export,
+    /// Uploading the clip to Fireshare.
+    Upload,
+}
+
+/// What a job reports. `running` comes any number of times; a job ends with exactly one of `done`,
+/// `failed` or `cancelled`.
+// Each event is built once and sent at once; boxing the record would only make it harder to match on.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum JobEvent {
+    /// The job is in `phase`, `fraction` (0 to 1) of the way through it.
+    Running {
+        phase: JobPhase,
+        #[specta(type = specta_typescript::Number)]
+        fraction: f64,
+    },
+    /// The job ended well.
+    Done {
+        /// A Highlight publish: the record as stored at the end (`None` if it is gone).
+        record: Option<HighlightRecord>,
+        /// The clip the job exported, if it exported one.
+        export: Option<ExportResult>,
+        /// The upload, if the job uploaded (or found the clip already on Fireshare).
+        upload: Option<UploadResult>,
+    },
+    /// A step failed; the steps before it stay done.
+    Failed {
+        phase: JobPhase,
+        error: AppError,
+        /// An export-queue job whose export worked: the clip, for Retry.
+        path: Option<PathBuf>,
+    },
+    /// The job was cancelled. Steps that finished before stay done.
+    Cancelled,
+}
+
+impl JobEvent {
+    fn running(phase: JobPhase, fraction: f64) -> Self {
+        Self::Running { phase, fraction }
+    }
+
+    /// The end of a job that stopped in `phase` with `error`.
+    pub fn stopped(phase: JobPhase, error: AppError, path: Option<PathBuf>) -> Self {
+        match error {
+            AppError::Cancelled => Self::Cancelled,
+            error => Self::Failed { phase, error, path },
+        }
+    }
+}
+
+/// The error of an upload while Fireshare isn't connected.
+fn not_connected() -> AppError {
+    AppError::Fireshare("Fireshare is not connected. Connect it in Settings → Fireshare.".into())
+}
+
+/// Where a job's events go.
+pub type Report = Arc<dyn Fn(JobEvent) + Send + Sync>;
+
+/// What every job is given.
+pub struct Ctx {
+    /// The app's data folder: highlights files and export logs.
+    pub data_dir: PathBuf,
+    /// The job folder an export runs in; removed when the export ends.
+    pub work_dir: PathBuf,
+    /// The connected Fireshare server; `None` when Fireshare isn't connected.
+    pub fireshare: Option<Client>,
+    pub cancel: CancellationToken,
+    pub report: Report,
+}
+
+impl Ctx {
+    /// Progress of `phase` as `running` events.
+    fn progress(&self, phase: JobPhase) -> ProgressFn {
+        let report = self.report.clone();
+        Arc::new(move |fraction| report(JobEvent::running(phase, fraction)))
+    }
+
+    fn export_job(&self) -> clip_export::Job {
+        clip_export::Job {
+            dir: self.work_dir.clone(),
+            progress: self.progress(JobPhase::Export),
+            cancel: self.cancel.clone(),
+        }
+    }
+
+    /// `step`, or [`AppError::Cancelled`] as soon as the job is cancelled.
+    async fn cancellable<T>(&self, step: impl Future<Output = AppResult<T>>) -> AppResult<T> {
+        tokio::select! {
+            _ = self.cancel.cancelled() => Err(AppError::Cancelled),
+            r = step => r,
+        }
+    }
+}
+
+/// Writes clips. The app's is [`ClipExporter`]; tests pass a stub.
+pub trait Exporter: Send + Sync {
+    /// Writes the clip `req` asks for, as [`clip_export::export`] does: progress and cancelling
+    /// through `job`, no output file left behind when it fails.
+    fn export<'a>(&'a self, req: &'a Request<'a>, job: &'a clip_export::Job) -> BoxFuture<'a, AppResult<Clip>>;
+}
+
+/// The clip export module on one Recording with this machine's ffmpeg.
+pub struct ClipExporter {
+    pub deps: clip_export::Deps,
+    pub detail: SessionDetail,
+}
+
+impl Exporter for ClipExporter {
+    fn export<'a>(&'a self, req: &'a Request<'a>, job: &'a clip_export::Job) -> BoxFuture<'a, AppResult<Clip>> {
+        Box::pin(clip_export::export(&self.deps, &self.detail, req, job))
+    }
+}
+
+/// Exporters for the tests: one that writes the clip, one that fails, one that runs until it is cancelled.
+#[cfg(test)]
+pub(crate) mod stub {
+    use super::*;
+    use crate::media::clip_export::Target;
+    use crate::media::export::ExportModeKind;
+
+    pub enum Stub {
+        /// Writes `bytes` as the clip, reporting half way and done.
+        Writes(&'static [u8]),
+        Fails,
+        /// Reports that it started, then runs until it is cancelled.
+        Hangs,
+    }
+
+    pub fn exporter(stub: Stub) -> Arc<dyn Exporter> {
+        Arc::new(stub)
+    }
+
+    impl Exporter for Stub {
+        fn export<'a>(&'a self, req: &'a Request<'a>, job: &'a clip_export::Job) -> BoxFuture<'a, AppResult<Clip>> {
+            Box::pin(async move {
+                let path = match req.target {
+                    Target::File { path, .. } => path.to_owned(),
+                    Target::Folder { dir, name } => dir.join(format!("{}.mp4", name.unwrap_or("clip"))),
+                };
+                (job.progress)(0.5);
+                match self {
+                    Stub::Writes(bytes) => {
+                        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                        std::fs::write(&path, bytes).unwrap();
+                    }
+                    Stub::Fails => return Err(AppError::Ffmpeg("no encoder".into())),
+                    Stub::Hangs => {
+                        job.cancel.cancelled().await;
+                        return Err(AppError::Cancelled);
+                    }
+                }
+                (job.progress)(1.0);
+                let (in_s, out_s) = (req.in_s.min(req.out_s), req.in_s.max(req.out_s));
+                let result = ExportResult {
+                    path,
+                    actual_in_s: in_s,
+                    actual_out_s: out_s,
+                    size_bytes: 10,
+                    encoder: "stub".into(),
+                    fell_back: false,
+                };
+                let name = match req.target {
+                    Target::Folder { name, .. } => name.map(str::to_owned),
+                    Target::File { .. } => None,
+                };
+                Ok(Clip { result, name, mode: ExportModeKind::Fast })
+            })
+        }
+    }
+
+    /// A context on `data_dir` whose events land in the returned list.
+    pub fn ctx(data_dir: &std::path::Path, fireshare: Option<Client>) -> (Ctx, Arc<std::sync::Mutex<Vec<JobEvent>>>) {
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let ctx = Ctx {
+            data_dir: data_dir.to_owned(),
+            work_dir: data_dir.join("job"),
+            fireshare,
+            cancel: CancellationToken::new(),
+            report: Arc::new(move |e| seen.lock().unwrap().push(e)),
+        };
+        (ctx, events)
+    }
+}

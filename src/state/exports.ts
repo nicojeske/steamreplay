@@ -1,9 +1,9 @@
 import { create } from "zustand";
-import { Channel } from "@tauri-apps/api/core";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { commands, type ExportMode, type ExportResult, type Progress, type UploadMeta, type UploadResult } from "../bindings";
-import { IpcError, errorMessage, unwrap } from "../lib/ipc";
+import { commands, type ExportJobRequest, type ExportMode, type ExportResult, type UploadMeta, type UploadResult } from "../bindings";
+import { errorMessage } from "../lib/ipc";
+import { jobError, runJob } from "../lib/jobs";
 import { isConfigured, useFireshare } from "./fireshare";
 import { toast, type ToastAction } from "./toasts";
 
@@ -93,64 +93,66 @@ export function requestUpload(path: string, gameName: string, defaultTitle: stri
   });
 }
 
+/** What the Rust job is asked to do for `job`. */
+const toRequest = (job: Job): ExportJobRequest => ({
+  export: job.export && {
+    id: job.export.sessionId,
+    inS: job.export.inS,
+    outS: job.export.outS,
+    name: job.export.name,
+    dir: job.export.dir,
+    mode: job.export.mode,
+  },
+  path: job.path,
+  recording: job.recording ?? null,
+  upload: job.upload,
+});
+
 /**
  * The queue of the whole app. Jobs run one after another and keep running when another
- * recording is opened. A job exports, uploads, or exports and then uploads.
+ * recording is opened. A job exports, uploads, or exports and then uploads, each as one Rust job
+ * whose events the queue shows.
  */
 export const useExports = create<ExportsState>((set, get) => {
   const update = (jobId: string, status: JobStatus) =>
     set((s) => ({ jobs: s.jobs.map((j) => (j.jobId === jobId ? { ...j, status } : j)) }));
 
-  const runExport = (job: Job, spec: ExportSpec) => {
-    const progress = new Channel<Progress>();
-    progress.onmessage = (p) => update(job.jobId, { kind: "running", phase: "export", fraction: p.fraction });
-    const { sessionId: id, inS, outS, name, dir, mode } = spec;
-    return unwrap(commands.exportClip({ id, inS, outS, name, dir, mode }, job.jobId, progress));
-  };
+  const bumpRecent = () => set((s) => ({ recentSeq: s.recentSeq + 1 }));
 
-  const runUpload = (job: Job, path: string, meta: UploadMeta) => {
-    update(job.jobId, { kind: "running", phase: "upload", fraction: 0 });
-    const progress = new Channel<Progress>();
-    progress.onmessage = (p) => update(job.jobId, { kind: "running", phase: "upload", fraction: p.fraction });
-    const recording = job.export?.sessionId ?? job.recording ?? null;
-    return unwrap(commands.fireshareUpload(path, meta, recording, job.jobId, progress));
-  };
-
+  /** Runs `job` as one Rust job (export, upload, or export then upload) and shows its events. */
   const run = async (job: Job) => {
-    let result: ExportResult | null = null;
-    let path = job.path;
-    try {
-      if (job.export) {
-        result = await runExport(job, job.export);
-        path = result.path;
-        set((s) => ({ recentSeq: s.recentSeq + 1 }));
-      }
-      if (!path) throw new Error("nothing to upload");
-      if (!job.upload) {
-        update(job.jobId, { kind: "done", path, result, upload: null });
-        const exported = path;
-        const actions: ToastAction[] = [{ label: "Show in folder", run: () => void revealItemInDir(exported).catch(toast.error) }];
+    const exportSpec = job.export;
+    const end = await runJob((events) => commands.runExportJob(toRequest(job), job.jobId, events), exportSpec ? "export" : "upload", (e) => {
+      const now = get().jobs.find((j) => j.jobId === job.jobId)?.status;
+      // The export is done and in the Clip ledger: the recent list and the timeline read it again.
+      if (e.phase === "upload" && now?.kind === "running" && now.phase === "export") bumpRecent();
+      update(job.jobId, { kind: "running", phase: e.phase, fraction: e.fraction });
+    });
+    // A Clip was written, or a link attached; a job that did neither (cancelled, a failed export) changes nothing.
+    if (end.kind === "done" || (end.kind === "failed" && end.path !== null)) bumpRecent();
+    if (end.kind === "cancelled") {
+      update(job.jobId, { kind: "cancelled" });
+    } else if (end.kind === "failed") {
+      const error = jobError(end);
+      update(job.jobId, { kind: "failed", message: errorMessage(error), path: end.path });
+      toast.error(error);
+    } else {
+      const path = end.export?.path ?? job.path ?? "";
+      const upload = end.upload;
+      update(job.jobId, { kind: "done", path, result: end.export, upload });
+      if (!upload) {
+        const actions: ToastAction[] = [{ label: "Show in folder", run: () => void revealItemInDir(path).catch(toast.error) }];
         if (isConfigured(useFireshare.getState().config)) {
-          actions.push({ label: "Upload to Fireshare", run: () => requestUpload(exported, job.gameName, job.defaultTitle, job.export?.sessionId) });
+          actions.push({ label: "Upload to Fireshare", run: () => requestUpload(path, job.gameName, job.defaultTitle, exportSpec?.sessionId) });
         }
         toast.success(`Exported ${fileName(path)}`, actions);
-        return;
-      }
-      const upload = await runUpload(job, path, job.upload);
-      update(job.jobId, { kind: "done", path, result, upload });
-      set((s) => ({ recentSeq: s.recentSeq + 1 }));
-      toast.success(
-        upload.duplicate
-          ? `${fileName(path)} is already on Fireshare`
-          : `Uploaded ${fileName(path)}. Fireshare shows it once it has processed it (seconds to a minute).`,
-        linkActions(upload.url),
-      );
-    } catch (e) {
-      if (e instanceof IpcError && e.kind === "cancelled") {
-        update(job.jobId, { kind: "cancelled" });
       } else {
-        update(job.jobId, { kind: "failed", message: errorMessage(e), path });
-        toast.error(e);
+        toast.success(
+          upload.duplicate
+            ? `${fileName(path)} is already on Fireshare`
+            : `Uploaded ${fileName(path)}. Fireshare shows it once it has processed it (seconds to a minute).`,
+          linkActions(upload.url),
+        );
       }
     }
   };

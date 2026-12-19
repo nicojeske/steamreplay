@@ -1,6 +1,8 @@
 mod commands;
 mod fireshare;
+mod jobs;
 mod media;
+mod settings;
 
 use tauri::{Manager, RunEvent};
 use tauri_specta::{Builder, collect_commands};
@@ -33,7 +35,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::export_snap,
             commands::default_export_path,
             commands::default_export_dir,
-            commands::export_clip,
+            commands::run_export_job,
             commands::get_export_capabilities,
             commands::get_export_prefs,
             commands::set_export_prefs,
@@ -47,9 +49,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_exported_clips,
             commands::ignore_highlight,
             commands::restore_highlight,
-            commands::approve_highlight,
+            commands::publish_highlight,
+            commands::undo_highlight_approve,
             commands::unapprove_highlight,
-            commands::record_highlight_upload,
             commands::get_export_dir_override,
             commands::set_export_dir_override,
             commands::get_recent_exports,
@@ -68,7 +70,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::set_fireshare_game,
             commands::get_fireshare_last_people,
             commands::set_fireshare_last_people,
-            commands::fireshare_upload,
             commands::list_uploaded_clips,
             commands::fireshare_review_states,
             commands::fireshare_clip_context,
@@ -110,11 +111,13 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(media::MediaState::default())
         .manage(steamreplay_core::media::laughter::LaughState::default())
+        .manage(jobs::publish::Publishing::default())
         .setup(|app| {
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             app.manage(commands::init_preview(app.handle())?);
             commands::clean_export_cache();
+            settings::import_legacy_recent_exports(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("replay", |ctx, request, responder| {

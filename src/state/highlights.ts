@@ -1,16 +1,15 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import { Channel } from "@tauri-apps/api/core";
 import {
   commands,
   type Game,
   type HighlightRecord,
+  type HighlightUpload,
   type Listing,
-  type Progress,
   type TitledRange,
-  type UploadMeta,
 } from "../bindings";
-import { IpcError, errorMessage, unwrap, type Result } from "../lib/ipc";
+import { errorMessage, unwrap, type Result } from "../lib/ipc";
+import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
 import { adjacent, nextPending, pendingInTimeOrder } from "../lib/suggestions";
 import { isConfigured, useFireshare } from "./fireshare";
 import { refreshReviewStates } from "./reviewStates";
@@ -23,12 +22,18 @@ export type HighlightsState =
   | { kind: "ready"; listing: Listing }
   | { kind: "error"; message: string };
 
-/** An approval still under way: its clip exporting (`saving`) or uploading to Fireshare (`uploading`), with progress (0..1). */
+/**
+ * A publish job of a record still under way: its clip exporting (`saving`) or uploading to Fireshare
+ * (`uploading`), with progress (0..1). `jobId` is the job whose events it shows; `undone` once the dev
+ * pressed Undo, which then puts things right.
+ */
 export type InFlight = {
   recording: string;
   id: string;
+  jobId: string;
   phase: "saving" | "uploading";
   fraction: number;
+  undone?: boolean;
 };
 
 type Store = {
@@ -83,42 +88,46 @@ export const inFlightOf = (
   id: string,
 ) => inFlight.find(sameApproval(recording, id));
 
-/** Sets the phase and progress of an approval (`null`: it is over). */
-function setInFlight(
-  recording: string,
-  id: string,
-  phase: InFlight["phase"] | null,
-  fraction = 0,
-) {
-  useHighlights.setState((s) => {
-    const others = s.inFlight.filter((x) => !sameApproval(recording, id)(x));
-    return {
-      inFlight:
-        phase === null
-          ? others
-          : [...others, { recording, id, phase, fraction }],
-    };
+/** Shows `job` as the publish job of its record, in place of an earlier one. */
+function startInFlight(job: InFlight) {
+  useHighlights.setState((s) => ({
+    inFlight: [...s.inFlight.filter((x) => !sameApproval(job.recording, job.id)(x)), job],
+  }));
+}
+
+/** The record's publish job, if it is job `jobId`. */
+const jobOf = (jobId: string) =>
+  useHighlights.getState().inFlight.find((x) => x.jobId === jobId);
+
+/** Changes job `jobId`'s entry; one that is over (or replaced) stays as it is. */
+function updateJob(jobId: string, change: Partial<InFlight>) {
+  useHighlights.setState((s) => ({
+    inFlight: s.inFlight.map((x) => (x.jobId === jobId ? { ...x, ...change } : x)),
+  }));
+}
+
+/** Removes job `jobId`'s entry and returns it as it was last. */
+function endJob(jobId: string): InFlight | undefined {
+  const entry = jobOf(jobId);
+  useHighlights.setState((s) => ({
+    inFlight: s.inFlight.filter((x) => x.jobId !== jobId),
+  }));
+  return entry;
+}
+
+/** The in-flight phase of a job phase: the clip exports (`saving`), or uploads (`uploading`). */
+const inFlightPhase = (phase: JobRunning["phase"]): InFlight["phase"] =>
+  phase === "export" ? "saving" : "uploading";
+
+/** Shows a `running` event of job `jobId` on its row. */
+const showRunning = (jobId: string) => (e: JobRunning) =>
+  updateJob(jobId, {
+    phase: inFlightPhase(e.phase),
+    fraction: e.fraction,
   });
-}
 
-const phaseOf = (recording: string, id: string) =>
-  inFlightOf(useHighlights.getState().inFlight, recording, id)?.phase;
 const isInFlight = (recording: string, id: string) =>
-  phaseOf(recording, id) !== undefined;
-
-/** A progress channel that updates the approval while it is in `phase`. */
-function progressOf(
-  recording: string,
-  id: string,
-  phase: InFlight["phase"],
-): Channel<Progress> {
-  const progress = new Channel<Progress>();
-  progress.onmessage = (p) => {
-    if (phaseOf(recording, id) === phase)
-      setInFlight(recording, id, phase, p.fraction);
-  };
-  return progress;
-}
+  inFlightOf(useHighlights.getState().inFlight, recording, id) !== undefined;
 
 /**
  * Reads the open recording's highlights when it opens and whenever the window is focused again
@@ -208,11 +217,11 @@ async function refresh(recording: string) {
  * (a record gone or changed on disk, an unreadable file) is shown as `onError` says, by default
  * as an error toast. The record as written when the decision went through, else null.
  */
-async function decide(
+async function decide<T>(
   recording: string,
-  command: Promise<Result<HighlightRecord>>,
+  command: Promise<Result<T>>,
   onError: (e: unknown) => void = (e) => toast.error(e),
-): Promise<HighlightRecord | null> {
+): Promise<T | null> {
   try {
     return await unwrap(command);
   } catch (e) {
@@ -267,22 +276,28 @@ async function restore(
 }
 
 /**
- * Undo of an approve whose clip was kept: cancels its upload if one still runs and waits for it
- * to end (an upload the server already finished records its link), then restores `r` with
- * `before` (its clip is deleted). Says so when the video is on Fireshare anyway.
+ * Undo of an approve: Rust cancels its job if it still runs (an export, or an upload), waits for it
+ * to end, and puts `r` back among the suggestions with `before` if the approve kept it; an upload the
+ * server already finished keeps its link. Selects `r` again and says so when the video is on
+ * Fireshare anyway.
  */
-async function undoKept(
+async function undoApprove(
   recording: string,
   r: HighlightRecord,
   before: TitledRange,
   title: string,
 ) {
-  const running = uploads.get(uploadKey(recording, r.id));
-  if (running) {
-    running.cancel();
-    await running.done;
-  }
-  const restored = await restore(recording, r, before);
+  useHighlights.setState((s) => ({
+    inFlight: s.inFlight.map((x) =>
+      sameApproval(recording, r.id)(x) ? { ...x, undone: true } : x,
+    ),
+  }));
+  const restored = await decide(
+    recording,
+    commands.undoHighlightApprove(recording, r.id, before),
+  );
+  if (useHighlights.getState().id === recording)
+    selectHighlight(restored ? { ...r, ...before } : r);
   if (restored?.fireshareUrl)
     toast.info(`Undone; “${title}” is still on Fireshare`);
 }
@@ -363,7 +378,10 @@ export function confirmApprove(
     r,
     { startS: inS, endS: outS, title: title.trim() || r.title },
     people ?? r.people ?? [],
-    fireshare,
+    fireshare && {
+      steamGame: fireshare.gameName,
+      game: fireshare.game === undefined ? null : (fireshare.game ?? NO_GAME),
+    },
   );
   if (people) {
     unwrap(commands.setFireshareLastPeople(people)).catch((e: unknown) =>
@@ -380,16 +398,17 @@ export function confirmApprove(
 }
 
 /**
- * Exports `r`'s clip for `saved` and keeps it, then uploads it when `fireshare` is given and
- * Fireshare is still connected. Undo cancels a running export, or restores the record with the
- * range and title it had. A failed export leaves it as it was, with Retry, and uploads nothing.
+ * Approves `r` with `saved` and `people` as one publish job: exports the clip and keeps the record,
+ * then uploads it when `upload` is given and Fireshare is connected. Undo cancels the job, or restores
+ * the record with the range and title it had. A failed export leaves it as it was, with Retry; a
+ * failed upload leaves it kept without a link, with Retry of the upload.
  */
 function approve(
   recording: string,
   r: HighlightRecord,
   saved: TitledRange,
   people: string[],
-  fireshare: FireshareChoice | null,
+  upload: HighlightUpload | null,
 ) {
   const jobId = crypto.randomUUID();
   const before: TitledRange = {
@@ -397,161 +416,131 @@ function approve(
     endS: r.endS,
     title: r.title,
   };
-  let outcome: "running" | "kept" | "failed" = "running";
-  let undone = false;
-
-  setInFlight(recording, r.id, "saving");
-  const progress = progressOf(recording, r.id, "saving");
   const undo: ToastAction[] = [
     {
       label: "Undo",
-      run: () => {
-        if (outcome === "kept")
-          void undoKept(recording, r, before, saved.title);
-        else if (outcome === "running") {
-          undone = true;
-          void commands.cancelJob(jobId);
-        }
-      },
+      run: () => void undoApprove(recording, r, before, saved.title),
     },
   ];
+  startInFlight({ recording, id: r.id, jobId, phase: "saving", fraction: 0 });
   const toastId = toast.success(`Saving “${saved.title}”…`, undo);
+  // Still offers Undo, which now restores the record.
+  const approved = () =>
+    toast.replaceSuccess(toastId, `Approved “${saved.title}”`, undo);
+  const show = showRunning(jobId);
 
-  void (async () => {
-    const keptRecord = await decide(
-      recording,
-      commands.approveHighlight(
+  void runJob(
+    (events) =>
+      commands.publishHighlight(
         recording,
         r.id,
-        r.status,
-        saved,
-        people,
+        { expected: r.status, saved, people },
+        upload,
         jobId,
-        progress,
+        events,
       ),
-      (e) => {
-        toast.dismiss(toastId);
-        if (e instanceof IpcError && e.kind === "cancelled") return;
-        const failed = new Error(
-          `Could not save the clip of “${saved.title}”: ${errorMessage(e)}`,
-        );
-        toast.error(failed, [
-          {
-            label: "Retry",
-            run: () => approve(recording, r, saved, people, fireshare),
-          },
-        ]);
-      },
-    );
-    outcome = keptRecord ? "kept" : "failed";
-    // Straight from "saving…" to "uploading…", so the row never shows a bare kept in between.
-    if (
-      keptRecord?.clip &&
-      fireshare &&
-      !undone &&
-      isConfigured(useFireshare.getState().config)
-    ) {
-      void upload(
-        recording,
-        keptRecord.id,
-        keptRecord.clip,
-        saved.title,
-        people,
-        fireshare,
-      );
-    } else setInFlight(recording, r.id, null);
-    // Still offers Undo, which now restores the record.
-    if (keptRecord && !undone)
-      toast.replaceSuccess(toastId, `Approved “${saved.title}”`, undo);
-    if (!undone) return;
-    // Undo came while the export was finishing, or cancelled it.
-    if (keptRecord) await restore(recording, r, before);
-    else if (useHighlights.getState().id === recording) selectHighlight(r);
-  })();
-}
-
-/** An upload still running: `cancel` stops it, `done` settles once it has ended either way. */
-type RunningUpload = { jobId: string; cancel: () => void; done: Promise<void> };
-
-/** The uploads still running, by recording and record (see {@link uploadKey}). */
-const uploads = new Map<string, RunningUpload>();
-const uploadKey = (recording: string, id: string) => `${recording}\n${id}`;
-
-/**
- * Uploads kept highlight `id`'s `clip` to Fireshare as its own cancellable job and records the
- * link on it (also when the server already had the clip, or the record was un-approved or
- * restored meanwhile). A failure leaves the record kept without a link ("not on Fireshare") and
- * shows the server's reason with Retry; a cancelled upload is quiet.
- */
-function upload(
-  recording: string,
-  id: string,
-  clip: string,
-  title: string,
-  people: string[],
-  fireshare: FireshareChoice,
-) {
-  const jobId = crypto.randomUUID();
-  let cancelled = false;
-  setInFlight(recording, id, "uploading");
-  const progress = progressOf(recording, id, "uploading");
-  const done = (async () => {
-    try {
-      const meta = await uploadMeta(title, people, fireshare);
-      // Undo came while the options loaded, before the job existed to be cancelled.
-      if (cancelled) return;
-      const result = await unwrap(
-        commands.fireshareUpload(clip, meta, null, jobId, progress),
-      );
-      await recordLink(recording, id, result.url);
-    } catch (e) {
-      console.warn(
-        `could not upload highlight ${id} of ${recording} to Fireshare`,
-        e,
-      );
-      if (cancelled || (e instanceof IpcError && e.kind === "cancelled"))
-        return;
+    "export",
+    (e) => {
+      const entry = jobOf(jobId);
+      // Straight from "saving…" to "uploading…": the record is kept now.
+      if (inFlightPhase(e.phase) === "uploading" && entry?.phase === "saving") {
+        if (!entry.undone) approved();
+        void refresh(recording);
+      }
+      show(e);
+    },
+  ).then(async (end) => {
+    const entry = endJob(jobId);
+    await refresh(recording);
+    // Undo puts things right; a cancelled job was cancelled by it.
+    if (entry?.undone || end.kind === "cancelled") return;
+    const kept = end.kind === "done" || end.phase === "upload";
+    if (kept && entry?.phase === "saving") approved();
+    if (end.kind === "done") {
+      if (end.upload) void refreshReviewStates();
+    } else if (end.phase === "export") {
+      toast.dismiss(toastId);
       toast.error(
         new Error(
-          `Could not upload “${title}” to Fireshare: ${errorMessage(e)}`,
+          `Could not save the clip of “${saved.title}”: ${errorMessage(jobError(end))}`,
         ),
         [
           {
             label: "Retry",
-            run: () => void retryUpload(recording, id, fireshare.gameName),
+            run: () => retryApprove(recording, r.id, saved, people, upload),
           },
         ],
       );
-    } finally {
-      // A newer upload of the same record has its own entry and progress; leave those alone.
-      if (uploads.get(uploadKey(recording, id))?.jobId === jobId) {
-        uploads.delete(uploadKey(recording, id));
-        setInFlight(recording, id, null);
-      }
-      await refresh(recording);
-    }
-  })();
-  const cancel = () => {
-    cancelled = true;
-    void commands.cancelJob(jobId);
-  };
-  uploads.set(uploadKey(recording, id), { jobId, cancel, done });
-  return done;
+    } else if (upload) uploadFailed(recording, r.id, saved.title, upload.steamGame, end);
+  });
 }
 
-/** Stores `url` on record `id`. A record that is gone by now is logged and dropped: the upload itself went through. */
-async function recordLink(recording: string, id: string, url: string) {
-  try {
-    await unwrap(commands.recordHighlightUpload(recording, id, url));
-    // The clip is now Transcribing on Fireshare.
-    void refreshReviewStates();
-  } catch (e) {
-    if (!(e instanceof IpcError && e.kind === "notFound")) throw e;
-    console.warn(
-      `highlight ${id} of ${recording} is gone; not storing its Fireshare link ${url}`,
-      e,
-    );
-  }
+/**
+ * Retry of an approve that failed to save: acts on the record as it is now, and only if it is still
+ * the pending record the approve started from (not approved, undone or in flight again meanwhile).
+ */
+function retryApprove(
+  recording: string,
+  id: string,
+  saved: TitledRange,
+  people: string[],
+  upload: HighlightUpload | null,
+) {
+  if (useHighlights.getState().id !== recording || isInFlight(recording, id)) return;
+  const now = currentRecords().find((x) => x.id === id);
+  if (!now || now.status === "kept") return;
+  approve(recording, now, saved, people, upload);
+}
+
+/** Shows why the upload of record `id` failed, with Retry of the upload. */
+function uploadFailed(
+  recording: string,
+  id: string,
+  title: string,
+  gameName: string,
+  end: Extract<JobEnd, { kind: "failed" }>,
+) {
+  toast.error(
+    new Error(
+      `Could not upload “${title}” to Fireshare: ${errorMessage(jobError(end))}`,
+    ),
+    [{ label: "Retry", run: () => upload(recording, id, title, gameName) }],
+  );
+}
+
+/**
+ * Uploads record `id` of `recording` as a publish job from the upload step, with the Fireshare game
+ * remembered for `gameName`. Rust reads the record as it is now: one that was undone or un-approved
+ * meanwhile is not uploaded, and a re-approved title and people are the current ones. A failure
+ * leaves the record kept without a link ("not on Fireshare"), with Retry. Nothing happens while the
+ * record is already saving or uploading.
+ */
+function upload(recording: string, id: string, title: string, gameName: string) {
+  if (isInFlight(recording, id)) return;
+  const jobId = crypto.randomUUID();
+  startInFlight({ recording, id, jobId, phase: "uploading", fraction: 0 });
+  void runJob(
+    (events) =>
+      commands.publishHighlight(
+        recording,
+        id,
+        null,
+        { steamGame: gameName, game: null },
+        jobId,
+        events,
+      ),
+    "upload",
+    showRunning(jobId),
+  ).then(async (end) => {
+    endJob(jobId);
+    await refresh(recording);
+    if (end.kind === "failed") uploadFailed(recording, id, title, gameName, end);
+    else if (end.kind === "done") {
+      if (end.upload) void refreshReviewStates();
+      else if (end.record?.status !== "kept")
+        toast.info("Not uploading: the highlight is no longer kept");
+    }
+  });
 }
 
 /**
@@ -564,67 +553,9 @@ export function uploadKept(
   gameName: string,
   recording = useHighlights.getState().id,
 ) {
-  if (
-    !recording ||
-    r.status !== "kept" ||
-    !r.clip ||
-    isInFlight(recording, r.id)
-  )
-    return;
+  if (!recording || r.status !== "kept" || !r.clip) return;
   if (!isConfigured(useFireshare.getState().config)) return;
-  const people = r.people ?? [];
-  void upload(recording, r.id, r.clip, r.title, people, { gameName, people });
-}
-
-/**
- * Retry of a failed upload: reads the record as it is now and uploads it as the row's Upload
- * does, so a clip that was undone or un-approved meanwhile is not uploaded and a re-approved
- * title and people are the current ones.
- */
-async function retryUpload(recording: string, id: string, gameName: string) {
-  try {
-    const { records } = await unwrap(commands.getHighlights(recording));
-    const r = records.find((x) => x.id === id);
-    if (r?.status === "kept" && r.clip) uploadKept(r, gameName, recording);
-    else toast.info("Not uploading: the highlight is no longer kept");
-  } catch (e) {
-    toast.error(e);
-  }
-}
-
-/**
- * Title, game, folder and tags of a highlight's upload: the game picked in the picker, else the
- * one remembered for the Steam game (if the server still has it), with that game's folder rule;
- * the people as the server's current tag ids. A person the server no longer has is skipped.
- */
-async function uploadMeta(
-  title: string,
-  people: string[],
-  fireshare: FireshareChoice,
-): Promise<UploadMeta> {
-  const options = await useFireshare.getState().loadOptions();
-  const remembered =
-    fireshare.game !== undefined
-      ? fireshare.game
-      : await unwrap(commands.getFireshareGame(fireshare.gameName)).catch(
-          () => null,
-        );
-  const gameId = options.games.some((g) => g.id === remembered)
-    ? remembered
-    : null;
-  const folder =
-    gameId === null
-      ? null
-      : (options.folderRules.find((r) => r.gameId === gameId)?.folder ?? null);
-  const tagIds = people.flatMap((name) => {
-    const tag = options.tags.find((t) => t.name === name);
-    if (!tag)
-      console.warn(
-        `not tagging ${name}: the Fireshare server has no such tag any more`,
-      );
-    return tag ? [tag.id] : [];
-  });
-  return { title, gameId, tagIds, folder };
+  upload(recording, r.id, r.title, gameName);
 }
 
 /** Un-approves kept highlight `r`: it is ignored again and its clip is deleted; a video on Fireshare stays there. */

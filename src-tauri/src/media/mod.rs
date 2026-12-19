@@ -1,5 +1,6 @@
 //! The app's media work: export, preview, thumbnails and the clip editor's clip file. Analysis lives in `steamreplay-core`.
 
+pub mod clip_export;
 pub mod encoders;
 pub mod export;
 pub mod preview;

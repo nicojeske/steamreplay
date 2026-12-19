@@ -1,0 +1,402 @@
+//! The Clip ledger: the one place that records exported Clips and their share links.
+//!
+//! An export log is one versioned JSON file per Recording at `<data dir>/exports/<file stem>.exports.json`
+//! with every Clip the user exported from it. The logs are the ledger's only store. Recent exports and
+//! the list of uploaded Clips are read from them; the share link of a Highlight stays on its Highlight
+//! record (ADR 0002), which the uploaded list reads too.
+//!
+//! Like the highlights file, a log that fails to parse or has a newer `version` than [`VERSION`] is an
+//! [`AppError::Parse`] and is never overwritten. Writes are read-modify-write through a `.tmp` file and a
+//! rename. A log has no size limit and never drops a Clip. Reads across all logs (Recent, the uploaded
+//! list, finding a Clip by its file) skip a log they can't read with a warning, so one bad file doesn't
+//! hide the other Recordings' Clips.
+
+use std::cmp::Reverse;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, FixedOffset};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::error::{AppError, AppResult};
+use crate::highlights::{self, read, write_atomic};
+use crate::steam::recordings::file_stem;
+
+/// The file format version this build reads and writes.
+pub const VERSION: u32 = 1;
+
+/// How many Clips Recent exports shows.
+pub const RECENT_LIMIT: usize = 20;
+
+/// How an export cut its clip; also what the export panel remembers between runs (settings keys
+/// `exportMode`, `exportPrecise`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportModeKind {
+    Fast,
+    Precise,
+}
+
+/// One Clip exported from a Recording.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedClip {
+    pub path: PathBuf,
+    /// The name the user gave the clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The Steam game the Recording is of; empty for a Clip logged before the ledger kept it.
+    #[serde(default)]
+    pub game_name: String,
+    /// The actual (snapped) range, in seconds from the recording's start.
+    #[specta(type = specta_typescript::Number)]
+    pub in_s: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub out_s: f64,
+    pub mode: ExportModeKind,
+    #[specta(type = specta_typescript::Number)]
+    pub size_bytes: u64,
+    /// RFC 3339 local time.
+    pub finished_at: String,
+    /// The share link once the clip was uploaded to Fireshare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fireshare_url: Option<String>,
+    /// Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane.
+    #[serde(default)]
+    pub removed_from_recent: bool,
+}
+
+/// An entry of Recent exports.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentEntry {
+    pub entry: ExportedClip,
+    /// The file is still there (false also when its drive is not connected).
+    pub exists: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum UploadKind {
+    Highlight,
+    Export,
+}
+
+/// One uploaded clip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadedClip {
+    pub kind: UploadKind,
+    /// The recording id the clip was cut from.
+    pub recording: String,
+    /// The highlight's title, or the export's name (its file name when it has none).
+    pub title: String,
+    /// The local clip file; `None` for a highlight that was un-approved (its clip is deleted).
+    pub clip_path: Option<PathBuf>,
+    /// Whether `clip_path` is a file on disk now.
+    pub exists: bool,
+    /// The share link as stored: `<server>/w/<video id>`.
+    pub url: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct ExportsFile {
+    version: u32,
+    clips: Vec<ExportedClip>,
+}
+
+/// Where the export log of Recording `id` lives.
+pub fn log_path(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir.join("exports").join(format!("{}.exports.json", file_stem(id)))
+}
+
+fn parse_error(path: &Path, e: impl std::fmt::Display) -> AppError {
+    AppError::Parse(format!("{}: {e}", path.display()))
+}
+
+fn load(path: &Path) -> AppResult<Vec<ExportedClip>> {
+    let Some(data) = read(path)? else { return Ok(Vec::new()) };
+    let value: serde_json::Value = serde_json::from_slice(&data).map_err(|e| parse_error(path, e))?;
+    if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
+        && version > u64::from(VERSION)
+    {
+        return Err(parse_error(path, format!("file version {version} is newer than this build knows ({VERSION})")));
+    }
+    let file: ExportsFile = serde_json::from_value(value).map_err(|e| parse_error(path, e))?;
+    Ok(file.clips)
+}
+
+fn save(path: &Path, clips: Vec<ExportedClip>) -> AppResult<()> {
+    let text = serde_json::to_string_pretty(&ExportsFile { version: VERSION, clips })
+        .map_err(|e| AppError::Parse(e.to_string()))?;
+    write_atomic(path, &(text + "\n"))
+}
+
+/// Reads the log of `id`, applies `update` to its clips and writes it back when `update` returned `true`.
+/// A broken or newer log is an error and stays as it is.
+fn modify(data_dir: &Path, id: &str, update: impl FnOnce(&mut Vec<ExportedClip>) -> bool) -> AppResult<()> {
+    let path = log_path(data_dir, id);
+    let mut clips = load(&path)?;
+    if update(&mut clips) { save(&path, clips) } else { Ok(()) }
+}
+
+/// The stems of the files named `*<suffix>` in `<data dir>/<folder>`, sorted; none when the folder is missing.
+fn stems(data_dir: &Path, folder: &str, suffix: &str) -> AppResult<Vec<String>> {
+    let dir = data_dir.join(folder);
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(AppError::io(dir.display(), e)),
+    };
+    let mut out: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(suffix).map(str::to_owned))
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// `115461900__bg__bg_1445790_…` → `115461900/bg/bg_1445790_…`: the inverse of [`file_stem`]
+/// for the recording ids Steam makes (their folder names have no double underscore).
+fn recording_of_stem(stem: &str) -> String {
+    stem.replace("__", "/")
+}
+
+/// The ids of the Recordings that have an export log, sorted.
+fn logged_recordings(data_dir: &Path) -> AppResult<Vec<String>> {
+    Ok(stems(data_dir, "exports", ".exports.json")?.iter().map(|s| recording_of_stem(s)).collect())
+}
+
+/// The clips of every log that can be read, with the Recording each is from; a log that can't be read
+/// is skipped with a warning.
+fn all_logged(data_dir: &Path) -> AppResult<Vec<(String, Vec<ExportedClip>)>> {
+    let mut out = Vec::new();
+    for id in logged_recordings(data_dir)? {
+        match load(&log_path(data_dir, &id)) {
+            Ok(clips) => out.push((id, clips)),
+            Err(e) => log::warn!("skipping the exports of {id}: {e}"),
+        }
+    }
+    Ok(out)
+}
+
+/// Applies `update` to the clips of every readable log and writes back those it changed.
+fn modify_all(data_dir: &Path, update: impl Fn(&mut Vec<ExportedClip>) -> bool) -> AppResult<()> {
+    for id in logged_recordings(data_dir)? {
+        if let Err(e) = modify(data_dir, &id, &update) {
+            log::warn!("left the exports of {id} as they are: {e}");
+        }
+    }
+    Ok(())
+}
+
+// --- Recording and reading Clips -----------------------------------------------------------------
+
+/// The Clips exported from Recording `id` in time order (by their in point, stable for equal ones);
+/// empty when there is no log yet. A log that can't be read, or is from a newer version, is an error.
+pub fn clips_of(data_dir: &Path, id: &str) -> AppResult<Vec<ExportedClip>> {
+    let mut clips = load(&log_path(data_dir, id))?;
+    clips.sort_by(|a, b| a.in_s.total_cmp(&b.in_s));
+    Ok(clips)
+}
+
+/// Adds `clip`, exported from Recording `id`, to its log. Read-modify-write, last writer wins. A broken
+/// or newer log is an error and stays as it is.
+pub fn record(data_dir: &Path, id: &str, clip: &ExportedClip) -> AppResult<()> {
+    modify(data_dir, id, |clips| {
+        clips.push(clip.clone());
+        true
+    })
+}
+
+/// Sets the Fireshare link of the Clip at `clip_path`. With `recording`, only that Recording's log is
+/// looked at (a broken or newer one is an error); without, the ledger finds the Clip in its own logs,
+/// skipping any it can't read. A path no log knows changes nothing.
+pub fn attach_link(data_dir: &Path, clip_path: &Path, recording: Option<&str>, url: &str) -> AppResult<()> {
+    let set = |clips: &mut Vec<ExportedClip>| {
+        let mut found = false;
+        for clip in clips.iter_mut().filter(|c| c.path == clip_path) {
+            clip.fireshare_url = Some(url.to_owned());
+            found = true;
+        }
+        found
+    };
+    match recording {
+        Some(id) => modify(data_dir, id, set),
+        None => modify_all(data_dir, set),
+    }
+}
+
+// --- Recent exports ------------------------------------------------------------------------------
+
+/// The newest [`RECENT_LIMIT`] Clips across all logs, newest first, each with whether its file still
+/// exists. A Clip removed from Recent is left out of those, not replaced by an older one; a file exported to again shows its newest Clip once.
+pub fn recent(data_dir: &Path) -> AppResult<Vec<RecentEntry>> {
+    let finished = |c: &ExportedClip| DateTime::<FixedOffset>::parse_from_rfc3339(&c.finished_at).ok();
+    let mut clips: Vec<ExportedClip> = all_logged(data_dir)?.into_iter().flat_map(|(_, clips)| clips).collect();
+    // Unreadable times count as the oldest; the sort is stable, so equal times keep their log order.
+    clips.sort_by_key(|c| Reverse(finished(c)));
+    let mut seen = std::collections::HashSet::new();
+    clips.retain(|c| seen.insert(c.path.clone()));
+    // The newest Clips first, then those removed from Recent: removing one shrinks the list.
+    clips.truncate(RECENT_LIMIT);
+    clips.retain(|c| !c.removed_from_recent);
+    Ok(clips.into_iter().map(|entry| RecentEntry { exists: entry.path.is_file(), entry }).collect())
+}
+
+/// Hides the Clips at `clip_path` from Recent exports. They stay in their Recording's log.
+pub fn remove_from_recent(data_dir: &Path, clip_path: &Path) -> AppResult<()> {
+    modify_all(data_dir, |clips| {
+        let mut changed = false;
+        for clip in clips.iter_mut().filter(|c| c.path == clip_path && !c.removed_from_recent) {
+            clip.removed_from_recent = true;
+            changed = true;
+        }
+        changed
+    })
+}
+
+// --- Uploaded Clips ------------------------------------------------------------------------------
+
+/// Every Clip SteamReplay uploaded to Fireshare, across all recordings: per recording (in id order) its
+/// highlights with a share link in time order (kept, or un-approved after the upload; links from the
+/// highlights files), then its exported Clips with a link in time order (from the export logs). A file
+/// that can't be read is skipped with a warning and never touched.
+pub fn uploaded(data_dir: &Path) -> AppResult<Vec<UploadedClip>> {
+    let mut recordings: Vec<String> = stems(data_dir, "highlights", ".highlights.json")?
+        .iter()
+        .map(|s| recording_of_stem(s))
+        .chain(logged_recordings(data_dir)?)
+        .collect();
+    recordings.sort();
+    recordings.dedup();
+
+    let mut out = Vec::new();
+    for id in recordings {
+        match highlights::load(data_dir, &id) {
+            Ok(file) => {
+                for r in file.records_by_time() {
+                    let Some(url) = r.fireshare_url else { continue };
+                    let clip_path = r.clip.map(|c| data_dir.join("highlights").join(c));
+                    let exists = clip_path.as_deref().is_some_and(Path::is_file);
+                    out.push(UploadedClip {
+                        kind: UploadKind::Highlight,
+                        recording: id.clone(),
+                        title: r.title,
+                        clip_path,
+                        exists,
+                        url,
+                    });
+                }
+            }
+            Err(e) => log::warn!("skipping the highlights of {id}: {e}"),
+        }
+        match clips_of(data_dir, &id) {
+            Ok(clips) => {
+                for c in clips {
+                    let Some(url) = c.fireshare_url else { continue };
+                    let title = c.name.unwrap_or_else(|| {
+                        c.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                    });
+                    let exists = c.path.is_file();
+                    out.push(UploadedClip {
+                        kind: UploadKind::Export,
+                        recording: id.clone(),
+                        title,
+                        clip_path: Some(c.path),
+                        exists,
+                        url,
+                    });
+                }
+            }
+            Err(e) => log::warn!("skipping the exports of {id}: {e}"),
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `clip_path` is the file of an uploaded Clip that exists on disk now.
+pub fn is_uploaded_on_disk(data_dir: &Path, clip_path: &Path) -> AppResult<bool> {
+    Ok(uploaded(data_dir)?.iter().any(|u| u.exists && u.clip_path.as_deref() == Some(clip_path)))
+}
+
+// --- The one-time import of the settings list `recentExports` --------------------------------------
+
+/// An entry of the settings list `recentExports` that earlier versions kept next to the export logs.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegacyRecent {
+    path: PathBuf,
+    #[serde(default)]
+    game_name: String,
+    in_s: f64,
+    out_s: f64,
+    mode: ExportModeKind,
+    size_bytes: u64,
+    finished_at: String,
+    #[serde(default)]
+    fireshare_url: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    recording: Option<String>,
+}
+
+/// Imports the settings list `recentExports` (`legacy`, as stored) into the export logs. An entry whose
+/// Clip is missing from its Recording's log is added; one already in the log passes its game name and
+/// share link on to the log entry where that has none. Entries without a Recording (made before the export
+/// log existed) and entries that don't parse are dropped. Safe to run again.
+///
+/// Every log is tried even after one fails. A log that is broken or from a newer version is never
+/// overwritten and makes this return its error, so the caller keeps the settings list and tries again.
+pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> AppResult<()> {
+    let Some(list) = legacy.as_array() else { return Ok(()) };
+    let mut by_recording: std::collections::BTreeMap<String, Vec<LegacyRecent>> = std::collections::BTreeMap::new();
+    for value in list {
+        match serde_json::from_value::<LegacyRecent>(value.clone()) {
+            Ok(entry) => match entry.recording.clone() {
+                Some(recording) => by_recording.entry(recording).or_default().push(entry),
+                None => log::info!("dropping the recent export {} from before the export log", entry.path.display()),
+            },
+            Err(e) => log::warn!("dropping a recent export that doesn't parse: {e}"),
+        }
+    }
+    let mut first_error = None;
+    for (id, entries) in by_recording {
+        let result = modify(data_dir, &id, |clips| {
+            let mut changed = false;
+            for entry in entries {
+                if let Some(logged) = clips.iter_mut().find(|c| c.path == entry.path) {
+                    if logged.game_name.is_empty() && !entry.game_name.is_empty() {
+                        logged.game_name = entry.game_name;
+                        changed = true;
+                    }
+                    if logged.fireshare_url.is_none() && entry.fireshare_url.is_some() {
+                        logged.fireshare_url = entry.fireshare_url;
+                        changed = true;
+                    }
+                } else {
+                    clips.push(ExportedClip {
+                        path: entry.path,
+                        name: entry.name,
+                        game_name: entry.game_name,
+                        in_s: entry.in_s,
+                        out_s: entry.out_s,
+                        mode: entry.mode,
+                        size_bytes: entry.size_bytes,
+                        finished_at: entry.finished_at,
+                        fireshare_url: entry.fireshare_url,
+                        removed_from_recent: false,
+                    });
+                    changed = true;
+                }
+            }
+            changed
+        });
+        if let Err(e) = result {
+            log::warn!("could not import the recent exports of {id}: {e}");
+            first_error.get_or_insert(e);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}

@@ -78,7 +78,7 @@ pub struct ExportResult {
 }
 
 // The export mode, defined in core because the export log stores it.
-pub use steamreplay_core::exports::ExportModeKind;
+pub use steamreplay_core::ledger::ExportModeKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -101,55 +101,6 @@ pub struct PrecisePrefs {
 pub struct ExportPrefs {
     pub mode: Option<ExportModeKind>,
     pub precise: Option<PrecisePrefs>,
-}
-
-/// Recent exports kept in the settings store.
-pub const RECENT_EXPORTS: usize = 20;
-
-/// A finished export, for the "Recent exports" list.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RecentExport {
-    pub path: PathBuf,
-    pub game_name: String,
-    #[specta(type = specta_typescript::Number)]
-    pub in_s: f64,
-    #[specta(type = specta_typescript::Number)]
-    pub out_s: f64,
-    pub mode: ExportModeKind,
-    #[specta(type = specta_typescript::Number)]
-    pub size_bytes: u64,
-    /// RFC 3339 local time.
-    pub finished_at: String,
-    /// The share link once the file was uploaded to Fireshare (M10).
-    #[serde(default)]
-    pub fireshare_url: Option<String>,
-    /// The name the user gave the clip (M16), the suggested Fireshare title.
-    #[serde(default)]
-    pub name: Option<String>,
-    /// The recording it was exported from, to find its export log when the file is uploaded later.
-    /// Entries from before the export log have none.
-    #[serde(default)]
-    pub recording: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RecentEntry {
-    pub entry: RecentExport,
-    /// The file is still there (false also when its drive is not connected).
-    pub exists: bool,
-}
-
-/// Puts `entry` first, drops an older entry for the same file and keeps the newest
-/// [`RECENT_EXPORTS`].
-pub fn push_recent(list: Vec<RecentExport>, entry: RecentExport) -> Vec<RecentExport> {
-    let mut out = Vec::with_capacity(RECENT_EXPORTS);
-    let path = entry.path.clone();
-    out.push(entry);
-    out.extend(list.into_iter().filter(|e| e.path != path));
-    out.truncate(RECENT_EXPORTS);
-    out
 }
 
 /// The selection snapped to chunk boundaries.
@@ -236,22 +187,6 @@ pub const ORIGINAL_OPTS: PreciseOpts = PreciseOpts {
     crop_16x9: false,
     target: Quality::Crf { q: 22 },
 };
-
-/// A highlight's clip (ADR 0002): the Original preset, cut exactly at `[in_s, out_s]` inside the
-/// snapped chunks, so a trimmed suggestion keeps its trim.
-pub fn highlight_plan(
-    snap: &Snap,
-    in_s: f64,
-    out_s: f64,
-    choice: EncoderChoice,
-    fallback: Option<EncoderChoice>,
-    src: Option<(u32, u32)>,
-) -> Plan {
-    // The source frame rate is not known here; one 60 fps frame is the shortest cut, as in a
-    // Precise export without a frame rate.
-    let range = precise_range(snap, in_s, out_s, 1.0 / 60.0);
-    Plan::Encode { choice, fallback, opts: ORIGINAL_OPTS, src, range }
-}
 
 /// `-vf` of a precise export: optional 16:9 centre crop, downscale (never up) with conversion to
 /// limited range, frame rate, pixel format. `src` is the source size from the manifest; without
@@ -772,32 +707,6 @@ mod tests {
         assert!((r.duration_s - frame).abs() < 1e-9 && (r.actual_out_s - 18.0).abs() < 1e-9);
     }
 
-    #[test]
-    fn a_highlight_clip_is_cut_exactly_with_the_original_preset() {
-        // Saved 10.5 → 40.2 s, inside chunks that start at 9 s and end at 42 s.
-        let s = snap(3421, 3431, 3418);
-        let sw = EncoderChoice { encoder: "libx265".into(), hwaccel: None };
-        let hw = EncoderChoice { encoder: "hevc_nvenc".into(), hwaccel: Some("cuda") };
-        let Plan::Encode { choice, fallback, opts, src, range } =
-            highlight_plan(&s, 10.5, 40.2, hw.clone(), Some(sw.clone()), Some((2560, 1440)))
-        else {
-            panic!("a highlight clip is re-encoded");
-        };
-        assert_eq!((choice, fallback, src), (hw, Some(sw), Some((2560, 1440))));
-        assert_eq!(
-            opts,
-            PreciseOpts {
-                codec: VideoCodec::Hevc,
-                max_height: None,
-                fps: None,
-                crop_16x9: false,
-                target: Quality::Crf { q: 22 }
-            }
-        );
-        assert_eq!((range.actual_in_s, range.actual_out_s), (10.5, 40.2));
-        assert!((range.offset_s - 1.5).abs() < 1e-9 && (range.duration_s - 29.7).abs() < 1e-9);
-    }
-
     fn opts(max_height: Option<u32>, fps: Option<u32>, crop: bool) -> PreciseOpts {
         PreciseOpts { codec: VideoCodec::H264, max_height, fps, crop_16x9: crop, target: Quality::MaxSizeMb { mb: 10 } }
     }
@@ -895,42 +804,6 @@ mod tests {
         assert_eq!(prefs.mode, Some(ExportModeKind::Precise));
     }
 
-    #[test]
-    fn a_recent_export_from_before_the_recording_id_still_loads() {
-        let old =
-            r#"{"path":"a.mp4","gameName":"G","inS":1.0,"outS":2.0,"mode":"fast","sizeBytes":5,"finishedAt":"x"}"#;
-        let entry: RecentExport = serde_json::from_str(old).unwrap();
-        assert_eq!(entry.recording, None);
-    }
-
-    #[test]
-    fn recent_exports_newest_first_trimmed() {
-        let entry = |i: u32| RecentExport {
-            path: PathBuf::from(format!("clip{i}.mp4")),
-            game_name: "Game".into(),
-            in_s: 0.0,
-            out_s: 1.0,
-            mode: ExportModeKind::Fast,
-            size_bytes: 1,
-            finished_at: String::new(),
-            fireshare_url: None,
-            name: None,
-            recording: None,
-        };
-        let mut list = Vec::new();
-        for i in 0..25 {
-            list = push_recent(list, entry(i));
-        }
-        assert_eq!(list.len(), RECENT_EXPORTS);
-        assert_eq!(list[0], entry(24));
-        assert_eq!(list[19], entry(5));
-        // Exporting to the same file again moves it to the front instead of duplicating it.
-        let list = push_recent(list, entry(10));
-        assert_eq!(list.len(), RECENT_EXPORTS);
-        assert_eq!(list[0], entry(10));
-        assert_eq!(list.iter().filter(|e| e.path == entry(10).path).count(), 1);
-    }
-
     /// A highlight clip starts and ends on the saved range (within a frame), not on chunk bounds.
     /// Needs ffmpeg/ffprobe on PATH and a real bg folder with at least 3 chunks:
     /// `STEAMREPLAY_SESSION_DIR=<…/video/bg_…> cargo test highlight_clip_session -- --ignored`.
@@ -950,7 +823,8 @@ mod tests {
         let (in_s, out_s) = (1.0, 8.0);
         let snap = chunk_range(&inv, 3.0, in_s, out_s, false, size).unwrap();
         let sw = encoders::software(VideoCodec::Hevc, &caps).unwrap();
-        let plan = highlight_plan(&snap, in_s, out_s, sw, None, None);
+        let range = precise_range(&snap, in_s, out_s, 1.0 / 60.0);
+        let plan = Plan::Encode { choice: sw, fallback: None, opts: ORIGINAL_OPTS, src: None, range };
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("clip.mp4");
         export(
