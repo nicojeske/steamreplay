@@ -40,7 +40,7 @@ The step is done when every pick is skipped or its reader has returned, with the
 
 ## 4. Report
 
-For each recording, run `steamreplay-cli highlights list --recording <id> --since <run start> --lines` (the `date -Iseconds` value from the start). It prints this run's suggestions as plain lines in time order, `mm:ss–mm:ss | kind | rank | title` (`h:mm:ss` past an hour; a suggestion of several segments joins their ranges with ` + `), then one `gag | title | member ranges` line per running gag of the recording, or nothing when there are none.
+For each recording, run `steamreplay-cli highlights list --recording <id> --since <run start> --lines` (the `date -Iseconds` value from the start). It prints this run's suggestions as plain lines in time order, `mm:ss–mm:ss | kind | rank | title` (`h:mm:ss` past an hour; a suggestion of several segments joins their ranges with ` + `), then one `gag | title | member ranges` line per running gag of the recording (one created this run, or with a member from this run), each with the ranges of all its members, earlier runs included, or nothing when there are none.
 
 Write, per recording in table order:
 
