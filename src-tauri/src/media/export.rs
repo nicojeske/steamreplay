@@ -188,7 +188,7 @@ pub const ORIGINAL_OPTS: PreciseOpts = PreciseOpts {
     target: Quality::Crf { q: 22 },
 };
 
-/// How long the crossfade is where the parts of a joined clip meet, in picture and sound.
+/// How long the crossfade is where the inputs of a joined clip meet, in picture and sound.
 pub const CROSSFADE_S: f64 = 0.3;
 
 /// `-vf` of a precise export: optional 16:9 centre crop, downscale (never up) with conversion to
@@ -263,21 +263,21 @@ pub fn encode_args(
     Ok(args)
 }
 
-/// One part of a joined clip: `duration_s` seconds of a file's picture and sound. `video` and
-/// `audio` are the same file for a clip ([`JoinPart::of_file`]), and two files for the chunks of a
+/// One input of a joined clip: `duration_s` seconds of a file's picture and sound. `video` and
+/// `audio` are the same file for a clip ([`JoinInput::of_file`]), and two files for the chunks of a
 /// recording, whose timelines can start a little apart.
 #[derive(Debug, Clone, PartialEq)]
-pub struct JoinPart {
+pub struct JoinInput {
     pub video: PathBuf,
     pub audio: PathBuf,
-    /// Where the part starts, in seconds from the start of `video`.
+    /// Where the input starts, in seconds from the start of `video`.
     pub video_start_s: f64,
     /// Where the same moment is, in seconds from the start of `audio`.
     pub audio_start_s: f64,
     pub duration_s: f64,
 }
 
-impl JoinPart {
+impl JoinInput {
     /// `duration_s` seconds from `start_s` of one file with both picture and sound.
     pub fn of_file(file: &Path, start_s: f64, duration_s: f64) -> Self {
         Self {
@@ -290,16 +290,16 @@ impl JoinPart {
     }
 }
 
-/// Whether each join (between part `i` and part `i + 1`) crossfades: only where both parts are at
+/// Whether each join (between input `i` and input `i + 1`) crossfades: only where both inputs are at
 /// least as long as the fade, else it is a cut.
-fn fades(parts: &[JoinPart]) -> Vec<bool> {
-    parts.windows(2).map(|w| w.iter().all(|p| p.duration_s >= CROSSFADE_S)).collect()
+fn fades(inputs: &[JoinInput]) -> Vec<bool> {
+    inputs.windows(2).map(|w| w.iter().all(|p| p.duration_s >= CROSSFADE_S)).collect()
 }
 
-/// The length of `parts` joined: their durations less [`CROSSFADE_S`] for each crossfade.
-pub fn joined_duration(parts: &[JoinPart]) -> f64 {
-    let fades = fades(parts).into_iter().filter(|&f| f).count();
-    parts.iter().map(|p| p.duration_s).sum::<f64>() - CROSSFADE_S * fades as f64
+/// The length of `inputs` joined: their durations less [`CROSSFADE_S`] for each crossfade.
+pub fn joined_duration(inputs: &[JoinInput]) -> f64 {
+    let fades = fades(inputs).into_iter().filter(|&f| f).count();
+    inputs.iter().map(|p| p.duration_s).sum::<f64>() - CROSSFADE_S * fades as f64
 }
 
 /// How a joined clip is encoded: the encoder, the software one to retry with, the preset, and the
@@ -310,20 +310,20 @@ pub struct Encoding {
     pub fallback: Option<EncoderChoice>,
     pub opts: PreciseOpts,
     pub src: Option<(u32, u32)>,
-    /// The constant frame rate every part is brought to before they are joined, which `xfade`
-    /// needs them to share; `None` leaves them as they are (the parts of one recording share theirs).
-    pub part_fps: Option<u32>,
+    /// The constant frame rate every input is brought to before they are joined, which `xfade`
+    /// needs them to share; `None` leaves them as they are (the inputs of one recording share theirs).
+    pub input_fps: Option<u32>,
 }
 
-/// Everything after `ffmpeg_command(paths, true)` for `parts` cut exactly, joined in order with
-/// `xfade` and `acrossfade` (or `concat` where a part is too short to fade), encoded as `enc`
+/// Everything after `ffmpeg_command(paths, true)` for `inputs` cut exactly, joined in order with
+/// `xfade` and `acrossfade` (or `concat` where an input is too short to fade), encoded as `enc`
 /// says into `out`.
 pub fn join_args(
     choice: &EncoderChoice,
     opts: &PreciseOpts,
     src: Option<(u32, u32)>,
-    part_fps: Option<u32>,
-    parts: &[JoinPart],
+    input_fps: Option<u32>,
+    inputs: &[JoinInput],
     title: &str,
     out: &Path,
 ) -> AppResult<Vec<OsString>> {
@@ -334,31 +334,31 @@ pub fn join_args(
     }
     // Each file is read once; `-hwaccel` is an input option, so it goes before every video input.
     let mut files: Vec<&Path> = Vec::new();
-    for f in parts.iter().flat_map(|p| [p.video.as_path(), p.audio.as_path()]) {
+    for f in inputs.iter().flat_map(|p| [p.video.as_path(), p.audio.as_path()]) {
         if !files.contains(&f) {
             files.push(f);
         }
     }
     for f in &files {
-        if let Some(hw) = choice.hwaccel.filter(|_| parts.iter().any(|p| p.video == *f)) {
+        if let Some(hw) = choice.hwaccel.filter(|_| inputs.iter().any(|p| p.video == *f)) {
             args.extend(["-hwaccel", hw].map(OsString::from));
         }
         args.extend(["-i".into(), f.as_os_str().to_owned()]);
     }
     let at = |f: &Path| files.iter().position(|x| *x == f).expect("every file is an input");
     let mut graph = Vec::new();
-    for (i, p) in parts.iter().enumerate() {
+    for (i, p) in inputs.iter().enumerate() {
         let (v, a, d) = (at(&p.video), at(&p.audio), p.duration_s);
         let (vs, as_) = (p.video_start_s, p.audio_start_s);
-        // One timebase for every part: xfade refuses inputs whose timebases differ, as clips made
+        // One timebase for every input: xfade refuses inputs whose timebases differ, as clips made
         // at different times can have.
-        let fps = part_fps.map_or_else(String::new, |n| format!(",fps={n}"));
+        let fps = input_fps.map_or_else(String::new, |n| format!(",fps={n}"));
         graph.push(format!("[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS{fps},settb=AVTB[v{i}]"));
         graph.push(format!("[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS[a{i}]"));
     }
     let (mut v, mut a) = ("v0".to_owned(), "a0".to_owned());
-    let mut length = parts.first().map_or(0.0, |p| p.duration_s);
-    for (i, (p, fade)) in parts.iter().skip(1).zip(fades(parts)).enumerate().map(|(i, x)| (i + 1, x)) {
+    let mut length = inputs.first().map_or(0.0, |p| p.duration_s);
+    for (i, (p, fade)) in inputs.iter().skip(1).zip(fades(inputs)).enumerate().map(|(i, x)| (i + 1, x)) {
         if fade {
             let offset = length - CROSSFADE_S;
             graph.push(format!("[{v}][v{i}]xfade=transition=fade:duration={CROSSFADE_S}:offset={offset:.6}[vj{i}]"));
@@ -508,10 +508,10 @@ async fn snapshot_file(src: &Path, dst: &Path) -> AppResult<()> {
     }
 }
 
-/// Concatenates `parts` into `out` without holding them in memory.
-async fn join_files(parts: &[PathBuf], out: &Path) -> AppResult<()> {
+/// Concatenates `inputs` into `out` without holding them in memory.
+async fn join_files(inputs: &[PathBuf], out: &Path) -> AppResult<()> {
     let mut w = tokio::fs::File::create(out).await.map_err(|e| AppError::io(out.display(), e))?;
-    for p in parts {
+    for p in inputs {
         let mut r = tokio::fs::File::open(p).await.map_err(|e| AppError::io(p.display(), e))?;
         tokio::io::copy(&mut r, &mut w).await.map_err(|e| AppError::io(out.display(), e))?;
     }
@@ -570,45 +570,45 @@ pub async fn export_joined(
     cancel: &CancellationToken,
 ) -> AppResult<Exported> {
     let _cleanup = Cleanup { job_dir: Some(job_dir.to_owned()), part: part_path(out) };
-    let mut parts = Vec::with_capacity(cuts.len());
+    let mut inputs = Vec::with_capacity(cuts.len());
     let share_s = 0.5 / cuts.len().max(1) as f64;
     for (i, (snap, range)) in cuts.iter().enumerate() {
-        let into = job_dir.join(format!("part{i}"));
+        let into = job_dir.join(format!("input{i}"));
         tokio::fs::create_dir_all(&into).await.map_err(|e| AppError::io(into.display(), e))?;
         let (video, audio) =
             snapshot_and_join(dir, snap, &into, &share(&progress, i as f64 * share_s, share_s), cancel).await?;
         // ffmpeg starts each file at 0, but a recording's audio chunks can start a little before or
-        // after its video chunks: the sound of the part's start is that much later in the audio.
+        // after its video chunks: the sound of the input's start is that much later in the audio.
         let lead_s = start_time(paths, &video, cancel).await? - start_time(paths, &audio, cancel).await?;
         let (video_start_s, duration_s) = (range.offset_s, range.duration_s);
         let audio_start_s = (video_start_s + lead_s).max(0.0);
-        parts.push(JoinPart { video, audio, video_start_s, audio_start_s, duration_s });
+        inputs.push(JoinInput { video, audio, video_start_s, audio_start_s, duration_s });
     }
-    join(paths, &parts, enc, title, out, share(&progress, 0.5, 0.5), cancel).await
+    join(paths, &inputs, enc, title, out, share(&progress, 0.5, 0.5), cancel).await
 }
 
-/// Writes `parts` cut exactly and joined in order with a crossfade ([`join_args`]) into `out`,
+/// Writes `inputs` cut exactly and joined in order with a crossfade ([`join_args`]) into `out`,
 /// encoded as `enc` says; a hardware encoder that fails is retried with the software one.
 /// Progress covers the joined length. A failed or cancelled join leaves no output file.
 pub async fn join(
     paths: &FfmpegPaths,
-    parts: &[JoinPart],
+    inputs: &[JoinInput],
     enc: &Encoding,
     title: &str,
     out: &Path,
     progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Exported> {
-    if parts.is_empty() {
+    if inputs.is_empty() {
         return Err(AppError::NotFound("nothing to join".into()));
     }
     let part = part_path(out);
     let _cleanup = Cleanup { job_dir: None, part: part.clone() };
     create_parent(out).await?;
-    let args = |c: &EncoderChoice| join_args(c, &enc.opts, enc.src, enc.part_fps, parts, title, &part);
+    let args = |c: &EncoderChoice| join_args(c, &enc.opts, enc.src, enc.input_fps, inputs, title, &part);
     let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
-        encode_with_fallback(paths, choices, args, joined_duration(parts), &part, progress.clone(), cancel).await?;
+        encode_with_fallback(paths, choices, args, joined_duration(inputs), &part, progress.clone(), cancel).await?;
     finish(&part, out, &progress, encoder, fell_back).await
 }
 
