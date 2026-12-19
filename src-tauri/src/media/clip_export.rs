@@ -1,0 +1,554 @@
+//! Exporting a Clip from a Recording: the one place that snaps the range, names the file, picks the
+//! encoder (with its software fallback), runs the export in a job folder, forwards progress and logs
+//! the result. The export panel (Fast copy, Precise with a preset) and a Highlight's clip on approve
+//! (exact range, Original preset, ADR 0002) both go through [`export`]. Everything it needs comes in as
+//! arguments ([`Deps`], [`Job`]); it never reads the Tauri app handle or managed state, so tests call
+//! it with a stand-in ffmpeg.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tokio_util::sync::CancellationToken;
+
+use super::encoders::{self, Capabilities, EncoderChoice, VideoCodec};
+use super::export::{self, ExportMode, ExportModeKind, ExportResult, Plan, Snap};
+use super::preview::Backend;
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::highlights::ClipRequest;
+use steamreplay_core::media::ffmpeg::{FfmpegPaths, ProgressFn};
+use steamreplay_core::steam::recordings::SessionDetail;
+
+/// What this machine offers: the ffmpeg to run, and how an encode picks its encoder (what the
+/// ffmpeg can encode, and the GPU family of the preview backend).
+#[derive(Clone)]
+pub struct Deps {
+    pub paths: FfmpegPaths,
+    pub caps: Arc<Capabilities>,
+    pub backend: Backend,
+}
+
+/// One run: its job folder (removed when the export ends, however it ends), where progress goes
+/// (fractions from 0 to 1) and how to cancel it.
+#[derive(Clone)]
+pub struct Job {
+    pub dir: PathBuf,
+    pub progress: ProgressFn,
+    pub cancel: CancellationToken,
+}
+
+/// Where the clip goes.
+pub enum Target<'a> {
+    /// `<dir>/<name>.mp4`, or the default file name without a `name` (blank counts as none); made
+    /// unique. The mp4 title is the name, else the recording's game and start time.
+    Folder { dir: &'a Path, name: Option<&'a str> },
+    /// Exactly this file, replacing what is there. Its folder exists.
+    File { path: &'a Path, title: &'a str },
+}
+
+pub struct Request<'a> {
+    /// The selection in seconds of the recording; either order.
+    pub in_s: f64,
+    pub out_s: f64,
+    pub mode: ExportMode,
+    pub target: Target<'a>,
+}
+
+/// A written Clip.
+#[derive(Debug, Clone)]
+pub struct Clip {
+    pub result: ExportResult,
+    /// The name the user gave it (trimmed), if any.
+    pub name: Option<String>,
+    pub mode: ExportModeKind,
+}
+
+/// Whether the mode re-encodes, and so needs [`Deps::caps`] and [`Deps::backend`] to be real.
+pub fn encodes(mode: &ExportMode) -> bool {
+    matches!(mode, ExportMode::Precise(_))
+}
+
+/// `session.mpd` changed in the last few seconds: the game is still recording.
+fn is_live(detail: &SessionDetail) -> bool {
+    std::fs::metadata(detail.summary.dir.join("session.mpd"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age.as_secs() < export::LIVE_MPD_AGE_S)
+}
+
+fn segment_s(detail: &SessionDetail) -> f64 {
+    detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s)
+}
+
+/// The chunks that cover the selection, with an estimated file size.
+pub fn snap(detail: &SessionDetail, in_s: f64, out_s: f64) -> AppResult<Snap> {
+    export::chunk_range(&detail.chunks, segment_s(detail), in_s, out_s, is_live(detail), detail.summary.size_bytes)
+}
+
+/// Where the file name's time comes from: the snapped in point (Fast) or `in_s` itself (Precise).
+fn name_time(detail: &SessionDetail, in_s: f64, exact: bool) -> AppResult<f64> {
+    let s = snap(detail, in_s, in_s)?;
+    Ok(if exact { in_s.clamp(s.actual_in_s, s.actual_out_s) } else { s.actual_in_s })
+}
+
+/// `<dir>/<Game>_<date>.mp4` for the in point, made unique.
+pub fn default_path(detail: &SessionDetail, dir: &Path, in_s: f64, exact: bool) -> AppResult<PathBuf> {
+    let t = name_time(detail, in_s, exact)?;
+    let name = export::default_file_name(&detail.summary.game_name, &detail.summary.started_at, t);
+    Ok(export::dedupe(&dir.join(name)))
+}
+
+/// The encoder of a precise export, and the software one to retry with.
+struct Encoder {
+    choice: EncoderChoice,
+    fallback: Option<EncoderChoice>,
+}
+
+fn encoder(deps: &Deps, codec: VideoCodec) -> AppResult<Encoder> {
+    let choice = encoders::choose(deps.backend, codec, &deps.caps)
+        .ok_or_else(|| AppError::Ffmpeg(format!("this ffmpeg has no {codec:?} encoder")))?;
+    Ok(Encoder { choice, fallback: encoders::software(codec, &deps.caps) })
+}
+
+/// How the snapped chunks become the clip. Returns the plan and the range the clip really covers.
+fn plan(deps: &Deps, detail: &SessionDetail, snap: &Snap, req: &Request) -> AppResult<(Plan, f64, f64)> {
+    match &req.mode {
+        ExportMode::Fast => Ok((Plan::Copy, snap.actual_in_s, snap.actual_out_s)),
+        ExportMode::Precise(opts) => {
+            let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
+            let frame_s = 1.0 / f64::from(opts.fps.unwrap_or(60).max(1));
+            let range = export::precise_range(snap, req.in_s, req.out_s, frame_s);
+            let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
+            let (a, b) = (range.actual_in_s, range.actual_out_s);
+            Ok((Plan::Encode { choice, fallback, opts: *opts, src, range }, a, b))
+        }
+    }
+}
+
+/// The output file, its mp4 title and the clean name the user gave.
+fn output(detail: &SessionDetail, req: &Request) -> AppResult<(PathBuf, String, Option<String>)> {
+    match req.target {
+        Target::File { path, title } => Ok((path.to_owned(), title.to_owned(), None)),
+        Target::Folder { dir, name } => {
+            let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
+            std::fs::create_dir_all(dir).map_err(|e| AppError::Io(format!("{}: {e}", dir.display())))?;
+            let file = match &name {
+                Some(n) => export::clip_file_name(n),
+                None => {
+                    let t = name_time(detail, req.in_s.min(req.out_s), matches!(req.mode, ExportMode::Precise(_)))?;
+                    export::default_file_name(&detail.summary.game_name, &detail.summary.started_at, t)
+                }
+            };
+            let title = name
+                .clone()
+                .unwrap_or_else(|| format!("{} {}", detail.summary.game_name, detail.summary.started_at));
+            Ok((export::dedupe(&dir.join(file)), title, name))
+        }
+    }
+}
+
+/// Exports the selection of `detail`'s recording as `req` says. A failed or cancelled export leaves
+/// no output file and no job folder.
+pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job: &Job) -> AppResult<Clip> {
+    let snap = snap(detail, req.in_s, req.out_s)?;
+    let (out, title, name) = output(detail, req)?;
+    let (plan, actual_in_s, actual_out_s) = plan(deps, detail, &snap, req)?;
+    let started = std::time::Instant::now();
+    let done = export::export(
+        &deps.paths,
+        &detail.summary.dir,
+        &snap,
+        segment_s(detail),
+        &title,
+        &out,
+        &job.dir,
+        &plan,
+        job.progress.clone(),
+        &job.cancel,
+    )
+    .await?;
+    log::info!(
+        "exported {actual_in_s:.2}–{actual_out_s:.2} s ({} chunks) to {} with {}{} in {:?}",
+        snap.chunks(),
+        out.display(),
+        done.encoder,
+        if done.fell_back { " (software fallback)" } else { "" },
+        started.elapsed()
+    );
+    let mode = if matches!(req.mode, ExportMode::Precise(_)) { ExportModeKind::Precise } else { ExportModeKind::Fast };
+    let result = ExportResult {
+        path: out,
+        actual_in_s,
+        actual_out_s,
+        size_bytes: done.size_bytes,
+        encoder: done.encoder,
+        fell_back: done.fell_back,
+    };
+    Ok(Clip { result, name, mode })
+}
+
+/// A Highlight's clip (ADR 0002): the requested range re-encoded exactly with the Original preset
+/// into `clip.out`. Blocks, for [`steamreplay_core::highlights::approve`], which calls its exporter
+/// on a blocking thread.
+pub fn export_highlight_clip(deps: &Deps, detail: &SessionDetail, clip: &ClipRequest, job: &Job) -> AppResult<()> {
+    let req = Request {
+        in_s: clip.start_s,
+        out_s: clip.end_s,
+        mode: ExportMode::Precise(export::ORIGINAL_OPTS),
+        target: Target::File { path: clip.out, title: clip.title },
+    };
+    tauri::async_runtime::block_on(export(deps, detail, &req, job)).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::export::PreciseOpts;
+    use steamreplay_core::highlights::{self, Kind, Status, Suggestion, TitledRange};
+    use steamreplay_core::media::ffmpeg::FfmpegSource;
+    use steamreplay_core::steam::recordings::{ChunkInventory, SessionKind, SessionSummary};
+
+    const RECORDING: &str = "1/bg/bg_1_20261015_210120";
+
+    /// A recording of three 3 s chunks (1 to 3) of a game called "Foo: Bar" that started at
+    /// 2026-10-15 21:01:20, in a folder of `root`.
+    fn recording(root: &Path) -> SessionDetail {
+        let dir = root.join("bg_1_20261015_210120");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["init-stream0.m4s", "init-stream1.m4s"] {
+            std::fs::write(dir.join(name), b"init").unwrap();
+        }
+        for n in 1..=3 {
+            std::fs::write(dir.join(format!("chunk-stream0-{n:05}.m4s")), b"video").unwrap();
+            std::fs::write(dir.join(format!("chunk-stream1-{n:05}.m4s")), b"audio").unwrap();
+        }
+        let started_at = "2026-10-15T21:01:20".to_owned();
+        SessionDetail {
+            summary: SessionSummary {
+                id: RECORDING.into(),
+                kind: SessionKind::Background,
+                account_id: "1".into(),
+                app_id: "1".into(),
+                game_name: "Foo: Bar".into(),
+                started: chrono::NaiveDateTime::parse_from_str(&started_at, "%Y-%m-%dT%H:%M:%S").unwrap(),
+                started_at,
+                duration_s: 9.0,
+                marker_count: 0,
+                size_bytes: 3000,
+                dir,
+            },
+            mpd: None,
+            mpd_error: None,
+            chunks: ChunkInventory { first: 1, last: 3, count: 3, missing: vec![] },
+            offset_s: 0.0,
+            markers: vec![],
+            markers_outside: 0,
+            timeline_file: None,
+            timeline_lead_s: None,
+            timeline_end_s: None,
+        }
+    }
+
+    fn precise(codec: VideoCodec) -> ExportMode {
+        ExportMode::Precise(PreciseOpts { codec, ..export::ORIGINAL_OPTS })
+    }
+
+    fn job(root: &Path) -> Job {
+        Job { dir: root.join("job"), progress: Arc::new(|_| {}), cancel: CancellationToken::new() }
+    }
+
+    fn fast(target: Target<'_>) -> Request<'_> {
+        Request { in_s: 1.0, out_s: 8.0, mode: ExportMode::Fast, target }
+    }
+
+    /// Deps for an ffmpeg that has `encoders` and, for a hardware encoder, the CUDA backend.
+    fn deps(ffmpeg: PathBuf, encoders: &str) -> Deps {
+        let list: String = encoders.split_whitespace().map(|e| format!(" V....D {e}    {e}\n")).collect();
+        Deps {
+            paths: FfmpegPaths { ffprobe: ffmpeg.clone(), ffmpeg, version: "stub".into(), source: FfmpegSource::Path },
+            caps: Arc::new(Capabilities::parse(&list, "Hardware acceleration methods:\ncuda\n")),
+            backend: Backend::Cuda,
+        }
+    }
+
+    #[test]
+    fn the_default_name_comes_from_the_game_and_the_time_of_the_in_point() {
+        let root = tempfile::tempdir().unwrap();
+        let detail = recording(root.path());
+        let out = root.path().join("out");
+        // Fast cuts at the chunk start (0 s); Precise names the exact in point, 1.5 s in.
+        assert_eq!(default_path(&detail, &out, 1.5, false).unwrap(), out.join("Foo_Bar_2026-10-15_21-01-20.mp4"));
+        assert_eq!(default_path(&detail, &out, 1.5, true).unwrap(), out.join("Foo_Bar_2026-10-15_21-01-21.mp4"));
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("Foo_Bar_2026-10-15_21-01-20.mp4"), b"").unwrap();
+        assert_eq!(default_path(&detail, &out, 1.5, false).unwrap(), out.join("Foo_Bar_2026-10-15_21-01-20_2.mp4"));
+    }
+
+    // The stand-in ffmpeg is a shell script, so these tests run where there is a `sh`.
+    #[cfg(unix)]
+    mod with_stub_ffmpeg {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        /// An `ffmpeg` that logs its arguments to `<script>.log`, then runs `body` (shell). The output
+        /// file of an export is its last argument, in `$last`.
+        fn stub(root: &Path, body: &str) -> PathBuf {
+            let path = root.join("ffmpeg");
+            let script = format!(
+                "#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\necho \"$@\" >> \"$0.log\"\n{body}\n"
+            );
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+
+        /// An ffmpeg that writes its output file; one that is told to use `broken` fails.
+        fn working(root: &Path, broken: &str) -> PathBuf {
+            stub(root, &format!("case \" $* \" in *\" {broken} \"*) echo 'no device' >&2; exit 1;; esac\necho clip > \"$last\""))
+        }
+
+        fn calls(ffmpeg: &Path) -> Vec<String> {
+            let log = std::fs::read_to_string(format!("{}.log", ffmpeg.display())).unwrap_or_default();
+            log.lines().map(str::to_owned).collect()
+        }
+
+        fn files(dir: &Path) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+                .unwrap_or_default();
+            names.sort();
+            names
+        }
+
+        #[tokio::test]
+        async fn an_export_without_a_name_gets_the_default_file_name_and_is_made_unique() {
+            let root = tempfile::tempdir().unwrap();
+            let detail = recording(root.path());
+            let deps = deps(working(root.path(), "unused"), "");
+            let out = root.path().join("out");
+            let run = || async {
+                let target = Target::Folder { dir: &out, name: Some("  ") };
+                export(&deps, &detail, &fast(target), &job(root.path())).await.unwrap()
+            };
+            let first = run().await;
+            let second = run().await;
+            assert_eq!(first.result.path, out.join("Foo_Bar_2026-10-15_21-01-20.mp4"));
+            assert_eq!(second.result.path, out.join("Foo_Bar_2026-10-15_21-01-20_2.mp4"));
+            assert_eq!(first.name, None);
+            // Fast covers the whole chunks around the selection.
+            assert_eq!((first.result.actual_in_s, first.result.actual_out_s), (0.0, 9.0));
+            assert_eq!((first.result.encoder.as_str(), first.mode), ("copy", ExportModeKind::Fast));
+            assert!(first.result.size_bytes > 0);
+        }
+
+        #[tokio::test]
+        async fn an_export_with_a_name_uses_it_for_the_file_and_the_title_and_is_made_unique() {
+            let root = tempfile::tempdir().unwrap();
+            let ffmpeg = working(root.path(), "unused");
+            let detail = recording(root.path());
+            let deps = deps(ffmpeg.clone(), "");
+            let out = root.path().join("out");
+            let run = || async {
+                let target = Target::Folder { dir: &out, name: Some(" Ace: on Inferno ") };
+                export(&deps, &detail, &fast(target), &job(root.path())).await.unwrap()
+            };
+            let (first, second) = (run().await, run().await);
+            assert_eq!(first.result.path, out.join("Ace on Inferno.mp4"));
+            assert_eq!(second.result.path, out.join("Ace on Inferno_2.mp4"));
+            assert_eq!(first.name.as_deref(), Some("Ace: on Inferno"));
+            assert!(calls(&ffmpeg)[0].contains("title=Ace: on Inferno"), "{:?}", calls(&ffmpeg));
+            // Only the clips are left: no job folder, no partial file.
+            assert_eq!(files(&out), ["Ace on Inferno.mp4", "Ace on Inferno_2.mp4"]);
+            assert!(!root.path().join("job").exists());
+        }
+
+        #[tokio::test]
+        async fn progress_runs_to_one() {
+            let root = tempfile::tempdir().unwrap();
+            let detail = recording(root.path());
+            let deps = deps(working(root.path(), "unused"), "");
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let job = Job {
+                progress: {
+                    let seen = seen.clone();
+                    Arc::new(move |f| seen.lock().unwrap().push(f))
+                },
+                ..job(root.path())
+            };
+            let out = root.path().join("out");
+            export(&deps, &detail, &fast(Target::Folder { dir: &out, name: None }), &job).await.unwrap();
+            let seen = seen.lock().unwrap();
+            assert_eq!(seen.last(), Some(&1.0));
+            assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+        }
+
+        #[tokio::test]
+        async fn a_precise_export_falls_back_to_the_software_encoder_when_the_hardware_one_fails() {
+            let root = tempfile::tempdir().unwrap();
+            let ffmpeg = working(root.path(), "hevc_nvenc");
+            let detail = recording(root.path());
+            let deps = deps(ffmpeg.clone(), "hevc_nvenc libx265");
+            let out = root.path().join("out");
+            let req = Request {
+                in_s: 1.0,
+                out_s: 8.0,
+                mode: precise(VideoCodec::Hevc),
+                target: Target::Folder { dir: &out, name: Some("clip") },
+            };
+            let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+            assert_eq!((clip.result.encoder.as_str(), clip.result.fell_back), ("libx265", true));
+            assert_eq!(clip.mode, ExportModeKind::Precise);
+            assert_eq!((clip.result.actual_in_s, clip.result.actual_out_s), (1.0, 8.0));
+            assert!(clip.result.path.is_file());
+            let calls = calls(&ffmpeg);
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            assert!(calls[0].contains("-c:v hevc_nvenc") && calls[1].contains("-c:v libx265"), "{calls:?}");
+        }
+
+        #[tokio::test]
+        async fn a_precise_export_uses_the_hardware_encoder_when_it_works() {
+            let root = tempfile::tempdir().unwrap();
+            let ffmpeg = working(root.path(), "unused");
+            let detail = recording(root.path());
+            let deps = deps(ffmpeg.clone(), "hevc_nvenc libx265");
+            let out = root.path().join("out");
+            let req = Request {
+                in_s: 1.0,
+                out_s: 8.0,
+                mode: precise(VideoCodec::Hevc),
+                target: Target::Folder { dir: &out, name: None },
+            };
+            let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+            assert_eq!((clip.result.encoder.as_str(), clip.result.fell_back), ("hevc_nvenc", false));
+            assert_eq!(calls(&ffmpeg).len(), 1);
+        }
+
+        #[tokio::test]
+        async fn a_failing_software_encoder_fails_the_export_and_leaves_nothing() {
+            let root = tempfile::tempdir().unwrap();
+            let detail = recording(root.path());
+            let deps = deps(working(root.path(), "libx265"), "libx265");
+            let out = root.path().join("out");
+            let req = Request {
+                in_s: 1.0,
+                out_s: 8.0,
+                mode: precise(VideoCodec::Hevc),
+                target: Target::Folder { dir: &out, name: Some("clip") },
+            };
+            let err = export(&deps, &detail, &req, &job(root.path())).await.unwrap_err();
+            assert!(matches!(err, AppError::Ffmpeg(_)), "{err:?}");
+            assert!(files(&out).is_empty(), "{:?}", files(&out));
+            assert!(!root.path().join("job").exists());
+        }
+
+        #[tokio::test]
+        async fn a_cancelled_export_leaves_no_output_file() {
+            let root = tempfile::tempdir().unwrap();
+            let detail = recording(root.path());
+            let deps = deps(stub(root.path(), "echo partial > \"$last\"\nexec sleep 30"), "");
+            let job = job(root.path());
+            let cancel = job.cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                cancel.cancel();
+            });
+            let out = root.path().join("out");
+            let err = export(&deps, &detail, &fast(Target::Folder { dir: &out, name: Some("clip") }), &job)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, AppError::Cancelled), "{err:?}");
+            assert!(files(&out).is_empty(), "{:?}", files(&out));
+            assert!(!root.path().join("job").exists());
+        }
+
+        /// The data folder with one suggestion, `h1`, covering 1 to 8 s of the recording.
+        fn with_suggestion(root: &Path) -> PathBuf {
+            let data = root.join("data");
+            let batch = [Suggestion {
+                start_s: 1.0,
+                end_s: 8.0,
+                kind: Kind::Funny,
+                title: "Ace".into(),
+                reason: "laughter".into(),
+                quote: None,
+                rank: 3,
+            }];
+            highlights::add_suggestions(&data, RECORDING, "test", "2026-10-15T22:00:00+00:00", &batch, true).unwrap();
+            data
+        }
+
+        fn approve(data: &Path, deps: &Deps, detail: &SessionDetail, job: &Job) -> AppResult<highlights::HighlightRecord> {
+            let saved = TitledRange { start_s: 2.0, end_s: 7.0, title: "Ace!".into() };
+            highlights::approve(data, RECORDING, "h1", Status::Suggested, &saved, &[], |clip| {
+                export_highlight_clip(deps, detail, clip, job)
+            })
+        }
+
+        #[tokio::test]
+        async fn approving_writes_the_clip_of_the_saved_range_and_keeps_the_record() {
+            let root = tempfile::tempdir().unwrap();
+            let ffmpeg = working(root.path(), "unused");
+            let detail = recording(root.path());
+            let deps = deps(ffmpeg.clone(), "libx265");
+            let data = with_suggestion(root.path());
+            let job = job(root.path());
+            let record = tokio::task::spawn_blocking({
+                let (data, deps, detail, job) = (data.clone(), deps.clone(), detail.clone(), job.clone());
+                move || approve(&data, &deps, &detail, &job)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(record.status, Status::Kept);
+            let clip = PathBuf::from(record.clip.expect("a kept highlight has a clip"));
+            assert_eq!(clip, highlights::clip_path(&data, RECORDING, "h1"));
+            assert!(clip.is_file());
+            // Original preset: HEVC at CRF 22, the exact range, the highlight's title.
+            let call = &calls(&ffmpeg)[0];
+            assert!(call.contains("-c:v libx265") && call.contains("-crf 22"), "{call}");
+            assert!(call.contains("-ss 2.000000") && call.contains("-t 5.000000"), "{call}");
+            assert!(call.contains("title=Ace!"), "{call}");
+        }
+
+        #[tokio::test]
+        async fn a_failed_approve_export_leaves_the_highlight_unchanged() {
+            let root = tempfile::tempdir().unwrap();
+            let detail = recording(root.path());
+            let deps = deps(working(root.path(), "libx265"), "libx265");
+            let data = with_suggestion(root.path());
+            let before = std::fs::read(highlights::path(&data, RECORDING)).unwrap();
+            let job = job(root.path());
+            let err = tokio::task::spawn_blocking({
+                let data = data.clone();
+                move || approve(&data, &deps, &detail, &job)
+            })
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert!(matches!(err, AppError::Ffmpeg(_)), "{err:?}");
+            assert_eq!(std::fs::read(highlights::path(&data, RECORDING)).unwrap(), before);
+            assert!(!highlights::clip_path(&data, RECORDING, "h1").exists());
+            assert_eq!(highlights::list(&data, RECORDING).unwrap().records[0].status, Status::Suggested);
+        }
+    }
+
+    #[test]
+    fn a_highlight_clip_is_cut_exactly_with_the_original_preset() {
+        let root = tempfile::tempdir().unwrap();
+        let detail = recording(root.path());
+        let deps = deps(PathBuf::from("ffmpeg"), "hevc_nvenc libx265");
+        let req = Request {
+            in_s: 1.5,
+            out_s: 7.2,
+            mode: ExportMode::Precise(export::ORIGINAL_OPTS),
+            target: Target::File { path: Path::new("clip.mp4"), title: "t" },
+        };
+        let snap = snap(&detail, 1.5, 7.2).unwrap();
+        let (plan, a, b) = plan(&deps, &detail, &snap, &req).unwrap();
+        let Plan::Encode { choice, fallback, opts, range, .. } = plan else { panic!("a highlight clip is re-encoded") };
+        assert_eq!((choice.encoder.as_str(), fallback.map(|f| f.encoder)), ("hevc_nvenc", Some("libx265".into())));
+        assert_eq!(opts, export::ORIGINAL_OPTS);
+        assert_eq!((a, b), (1.5, 7.2));
+        assert!((range.offset_s - 1.5).abs() < 1e-9 && (range.duration_s - 5.7).abs() < 1e-9);
+    }
+}
