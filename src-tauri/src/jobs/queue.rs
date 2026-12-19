@@ -1,1 +1,268 @@
-//! Export-queue jobs: export only, upload only, or export then upload, each as one job.
+//! Export-queue jobs: export only, upload only, or export then upload, each as one job. An exported
+//! Clip is recorded in the Clip ledger, and so is its share link.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::{Ctx, Exporter, JobEvent, JobPhase};
+use crate::fireshare::{UploadMeta, UploadResult};
+use crate::media::clip_export::{Request, Target};
+use crate::media::export::{ExportMode, ExportResult};
+use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::ledger::{self, ExportedClip};
+
+/// The export step: the selection of a Recording, written into `dir`.
+pub struct QueueExport {
+    pub exporter: Arc<dyn Exporter>,
+    pub recording: String,
+    /// The Recording's Steam game, for the Clip ledger.
+    pub game_name: String,
+    pub in_s: f64,
+    pub out_s: f64,
+    /// The clip name; `None` or blank: the default file name.
+    pub name: Option<String>,
+    pub dir: PathBuf,
+    pub mode: ExportMode,
+}
+
+/// One job of the export queue.
+pub struct QueueJob {
+    /// Export first; `None` for an upload-only job.
+    pub export: Option<QueueExport>,
+    /// The file an upload-only job uploads.
+    pub path: Option<PathBuf>,
+    /// The Recording an upload-only job's file was exported from, when known.
+    pub recording: Option<String>,
+    /// Upload the clip with these details; `None`: no upload.
+    pub upload: Option<UploadMeta>,
+}
+
+/// Runs `job` to its end and returns the end event (also the cancelled or failed one).
+pub async fn run(ctx: &Ctx, job: QueueJob) -> JobEvent {
+    let QueueJob { export, mut path, mut recording, upload } = job;
+    let mut exported = None;
+    if let Some(spec) = export {
+        recording = Some(spec.recording.clone());
+        match export_clip(ctx, spec).await {
+            Ok(result) => {
+                path = Some(result.path.clone());
+                exported = Some(result);
+            }
+            Err(e) => return JobEvent::stopped(JobPhase::Export, e, None),
+        }
+    }
+    let Some(meta) = upload else { return JobEvent::Done { record: None, export: exported, upload: None } };
+    let Some(path) = path else {
+        return JobEvent::stopped(JobPhase::Upload, AppError::NotFound("nothing to upload".into()), None);
+    };
+    match upload_clip(ctx, &path, recording, &meta).await {
+        Ok(upload) => JobEvent::Done { record: None, export: exported, upload: Some(upload) },
+        Err(e) => JobEvent::stopped(JobPhase::Upload, e, Some(path)),
+    }
+}
+
+/// Uploads the file, unless the server already has it, and attaches the share link to its Clip in
+/// the Clip ledger: in the log of `recording` when it is known, else wherever the ledger finds it.
+async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &UploadMeta) -> AppResult<UploadResult> {
+    let Some(client) = &ctx.fireshare else {
+        return Err(AppError::Fireshare("Fireshare is not connected. Connect it in Settings → Fireshare.".into()));
+    };
+    ctx.report.as_ref()(JobEvent::running(JobPhase::Upload, 0.0));
+    let started = std::time::Instant::now();
+    let upload = client.upload(path, meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
+    log::info!(
+        "{} {} at {} in {:?}",
+        if upload.duplicate { "found" } else { "uploaded" },
+        path.display(),
+        upload.url,
+        started.elapsed()
+    );
+    let (data_dir, path, url) = (ctx.data_dir.clone(), path.to_owned(), upload.url.clone());
+    update_ledger("could not store the share link in the Clip ledger", move || {
+        ledger::attach_link(&data_dir, &path, recording.as_deref(), &url)
+    })
+    .await;
+    Ok(upload)
+}
+
+/// Exports the selection and records the Clip in the Clip ledger (a failure there is only logged:
+/// the file is written).
+async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
+    ctx.report.as_ref()(JobEvent::running(JobPhase::Export, 0.0));
+    let QueueExport { exporter, recording, game_name, in_s, out_s, name, dir, mode } = spec;
+    let req = Request { in_s, out_s, mode, target: Target::Folder { dir: &dir, name: name.as_deref() } };
+    let clip = exporter.export(&req, &ctx.export_job()).await?;
+    let ExportResult { path, actual_in_s, actual_out_s, size_bytes, .. } = &clip.result;
+    let logged = ExportedClip {
+        path: path.clone(),
+        name: clip.name.clone(),
+        game_name,
+        in_s: *actual_in_s,
+        out_s: *actual_out_s,
+        mode: clip.mode,
+        size_bytes: *size_bytes,
+        finished_at: chrono::Local::now().to_rfc3339(),
+        fireshare_url: None,
+        removed_from_recent: false,
+    };
+    let data_dir = ctx.data_dir.clone();
+    update_ledger("could not record the exported clip", move || ledger::record(&data_dir, &recording, &logged)).await;
+    Ok(clip.result)
+}
+
+/// Runs a Clip ledger write off the async runtime; a failure is only logged as `what`.
+async fn update_ledger(what: &'static str, update: impl FnOnce() -> AppResult<()> + Send + 'static) {
+    let done = tokio::task::spawn_blocking(update).await.unwrap_or_else(|e| Err(AppError::Io(e.to_string())));
+    if let Err(e) = done {
+        log::warn!("{what}: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::stub::{self, Stub};
+    use super::*;
+    use crate::fireshare::test_server::{HOLD, mock, test_client};
+
+    /// A whole upload of a 10-byte clip in 4-byte chunks.
+    const UPLOAD: [(u16, &str); 4] = [
+        (200, r#"{"exists":false}"#),
+        (202, r#"{"received":1,"total":3}"#),
+        (202, r#"{"received":2,"total":3}"#),
+        (201, r#"{"status":"accepted"}"#),
+    ];
+
+    fn meta() -> Option<UploadMeta> {
+        Some(UploadMeta { title: Some("Ace".into()), game_id: Some(2), tag_ids: vec![1], folder: None })
+    }
+
+    const RECORDING: &str = "1/bg/bg_1_20261015_210120";
+
+    fn export(stub: Stub, dir: &std::path::Path) -> QueueExport {
+        QueueExport {
+            exporter: stub::exporter(stub),
+            recording: RECORDING.into(),
+            game_name: "Deadlock".into(),
+            in_s: 1.0,
+            out_s: 8.0,
+            name: Some("ace".into()),
+            dir: dir.join("out"),
+            mode: ExportMode::Fast,
+        }
+    }
+
+    fn job(export: Option<QueueExport>, upload: Option<UploadMeta>) -> QueueJob {
+        QueueJob { export, path: None, recording: None, upload }
+    }
+
+    #[tokio::test]
+    async fn an_export_only_job_records_the_clip_in_the_ledger() {
+        let data = tempfile::tempdir().unwrap();
+        let (ctx, events) = stub::ctx(data.path(), None);
+        let end = run(&ctx, job(Some(export(Stub::Writes(b"clip"), data.path())), None)).await;
+        let JobEvent::Done { record: None, export: Some(result), upload: None } = end else { panic!("{end:?}") };
+        assert_eq!(result.path, data.path().join("out").join("ace.mp4"));
+        let logged = ledger::clips_of(data.path(), RECORDING).unwrap();
+        assert_eq!(logged.len(), 1);
+        assert_eq!((&logged[0].path, logged[0].name.as_deref(), logged[0].game_name.as_str()), (&result.path, Some("ace"), "Deadlock"));
+        assert_eq!(logged[0].fireshare_url, None);
+        let events = events.lock().unwrap();
+        assert!(events.iter().all(|e| matches!(e, JobEvent::Running { phase: JobPhase::Export, .. })), "{events:?}");
+        assert!(matches!(events.last(), Some(JobEvent::Running { fraction, .. }) if *fraction == 1.0), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn an_upload_only_job_attaches_the_link_to_the_logged_clip() {
+        let data = tempfile::tempdir().unwrap();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let end = run(&ctx, job(Some(export(Stub::Writes(b"0123456789"), data.path())), None)).await;
+        let JobEvent::Done { export: Some(exported), .. } = end else { panic!("{end:?}") };
+        let (base, _) = mock(UPLOAD.to_vec()).await;
+        let (ctx, events) = stub::ctx(data.path(), Some(test_client(&base)));
+        let upload_only =
+            QueueJob { export: None, path: Some(exported.path.clone()), recording: Some(RECORDING.into()), upload: meta() };
+        let end = run(&ctx, upload_only).await;
+        let JobEvent::Done { export: None, upload: Some(upload), .. } = end else { panic!("{end:?}") };
+        assert_eq!(ledger::clips_of(data.path(), RECORDING).unwrap()[0].fireshare_url, Some(upload.url));
+        let events = events.lock().unwrap();
+        assert!(events.iter().all(|e| matches!(e, JobEvent::Running { phase: JobPhase::Upload, .. })), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn an_export_then_upload_job_logs_the_clip_with_its_link() {
+        let data = tempfile::tempdir().unwrap();
+        let (base, seen) = mock(UPLOAD.to_vec()).await;
+        let (ctx, events) = stub::ctx(data.path(), Some(test_client(&base)));
+        let end = run(&ctx, job(Some(export(Stub::Writes(b"abcdefghij"), data.path())), meta())).await;
+        let JobEvent::Done { export: Some(exported), upload: Some(upload), .. } = end else { panic!("{end:?}") };
+        let logged = ledger::clips_of(data.path(), RECORDING).unwrap();
+        assert_eq!((&logged[0].path, logged[0].fireshare_url.as_ref()), (&exported.path, Some(&upload.url)));
+        assert!(seen.lock().unwrap()[1].contains("name=\"title\"\r\n\r\nAce\r\n"));
+        let phases: Vec<JobPhase> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                JobEvent::Running { phase, .. } => Some(*phase),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(phases.first(), Some(&JobPhase::Export));
+        assert_eq!(phases.last(), Some(&JobPhase::Upload));
+    }
+
+    #[tokio::test]
+    async fn a_failed_upload_after_an_export_keeps_the_path_for_retry() {
+        let data = tempfile::tempdir().unwrap();
+        let (base, _) = mock(vec![(200, r#"{"exists":false}"#), (401, "Invalid API token.")]).await;
+        let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        let end = run(&ctx, job(Some(export(Stub::Writes(b"refused"), data.path())), meta())).await;
+        let JobEvent::Failed { phase: JobPhase::Upload, error, path: Some(path) } = end else { panic!("{end:?}") };
+        assert!(error.to_string().contains("rejected the API token"), "{error}");
+        assert_eq!(path, data.path().join("out").join("ace.mp4"));
+        assert!(path.is_file());
+        assert_eq!(ledger::clips_of(data.path(), RECORDING).unwrap()[0].fireshare_url, None);
+    }
+
+    #[tokio::test]
+    async fn an_upload_without_fireshare_fails_and_keeps_the_path() {
+        let data = tempfile::tempdir().unwrap();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let end = run(&ctx, job(Some(export(Stub::Writes(b"x"), data.path())), meta())).await;
+        assert!(matches!(end, JobEvent::Failed { phase: JobPhase::Upload, path: Some(_), .. }), "{end:?}");
+    }
+
+    /// Runs `job` and cancels it once it reports `phase` (an upload once bytes are on their way).
+    async fn cancelled_in(data: &Path, fireshare: Option<crate::fireshare::Client>, job: QueueJob, phase: JobPhase) -> JobEvent {
+        let (mut ctx, _) = stub::ctx(data, fireshare);
+        let cancel = ctx.cancel.clone();
+        ctx.report = Arc::new(move |e| {
+            if matches!(e, JobEvent::Running { phase: p, fraction } if p == phase && (p == JobPhase::Export || fraction > 0.0)) {
+                cancel.cancel();
+            }
+        });
+        run(&ctx, job).await
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancelling_the_export_leaves_no_clip_and_uploads_nothing() {
+        let data = tempfile::tempdir().unwrap();
+        let (base, seen) = mock(vec![]).await;
+        let job = job(Some(export(Stub::Hangs, data.path())), meta());
+        let end = cancelled_in(data.path(), Some(test_client(&base)), job, JobPhase::Export).await;
+        assert!(matches!(end, JobEvent::Cancelled), "{end:?}");
+        assert!(ledger::clips_of(data.path(), RECORDING).unwrap().is_empty());
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancelling_the_upload_keeps_the_exported_clip_without_a_link() {
+        let data = tempfile::tempdir().unwrap();
+        let (base, _) = mock(vec![(200, r#"{"exists":false}"#), (HOLD, "")]).await;
+        let job = job(Some(export(Stub::Writes(b"held upload"), data.path())), meta());
+        let end = cancelled_in(data.path(), Some(test_client(&base)), job, JobPhase::Upload).await;
+        assert!(matches!(end, JobEvent::Cancelled), "{end:?}");
+        let logged = ledger::clips_of(data.path(), RECORDING).unwrap();
+        assert_eq!((logged.len(), logged[0].fireshare_url.as_ref()), (1, None));
+    }
+}
