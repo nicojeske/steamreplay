@@ -237,22 +237,6 @@ pub const ORIGINAL_OPTS: PreciseOpts = PreciseOpts {
     target: Quality::Crf { q: 22 },
 };
 
-/// A highlight's clip (ADR 0002): the Original preset, cut exactly at `[in_s, out_s]` inside the
-/// snapped chunks, so a trimmed suggestion keeps its trim.
-pub fn highlight_plan(
-    snap: &Snap,
-    in_s: f64,
-    out_s: f64,
-    choice: EncoderChoice,
-    fallback: Option<EncoderChoice>,
-    src: Option<(u32, u32)>,
-) -> Plan {
-    // The source frame rate is not known here; one 60 fps frame is the shortest cut, as in a
-    // Precise export without a frame rate.
-    let range = precise_range(snap, in_s, out_s, 1.0 / 60.0);
-    Plan::Encode { choice, fallback, opts: ORIGINAL_OPTS, src, range }
-}
-
 /// `-vf` of a precise export: optional 16:9 centre crop, downscale (never up) with conversion to
 /// limited range, frame rate, pixel format. `src` is the source size from the manifest; without
 /// it the same is done with ffmpeg expressions.
@@ -772,32 +756,6 @@ mod tests {
         assert!((r.duration_s - frame).abs() < 1e-9 && (r.actual_out_s - 18.0).abs() < 1e-9);
     }
 
-    #[test]
-    fn a_highlight_clip_is_cut_exactly_with_the_original_preset() {
-        // Saved 10.5 → 40.2 s, inside chunks that start at 9 s and end at 42 s.
-        let s = snap(3421, 3431, 3418);
-        let sw = EncoderChoice { encoder: "libx265".into(), hwaccel: None };
-        let hw = EncoderChoice { encoder: "hevc_nvenc".into(), hwaccel: Some("cuda") };
-        let Plan::Encode { choice, fallback, opts, src, range } =
-            highlight_plan(&s, 10.5, 40.2, hw.clone(), Some(sw.clone()), Some((2560, 1440)))
-        else {
-            panic!("a highlight clip is re-encoded");
-        };
-        assert_eq!((choice, fallback, src), (hw, Some(sw), Some((2560, 1440))));
-        assert_eq!(
-            opts,
-            PreciseOpts {
-                codec: VideoCodec::Hevc,
-                max_height: None,
-                fps: None,
-                crop_16x9: false,
-                target: Quality::Crf { q: 22 }
-            }
-        );
-        assert_eq!((range.actual_in_s, range.actual_out_s), (10.5, 40.2));
-        assert!((range.offset_s - 1.5).abs() < 1e-9 && (range.duration_s - 29.7).abs() < 1e-9);
-    }
-
     fn opts(max_height: Option<u32>, fps: Option<u32>, crop: bool) -> PreciseOpts {
         PreciseOpts { codec: VideoCodec::H264, max_height, fps, crop_16x9: crop, target: Quality::MaxSizeMb { mb: 10 } }
     }
@@ -950,7 +908,8 @@ mod tests {
         let (in_s, out_s) = (1.0, 8.0);
         let snap = chunk_range(&inv, 3.0, in_s, out_s, false, size).unwrap();
         let sw = encoders::software(VideoCodec::Hevc, &caps).unwrap();
-        let plan = highlight_plan(&snap, in_s, out_s, sw, None, None);
+        let range = precise_range(&snap, in_s, out_s, 1.0 / 60.0);
+        let plan = Plan::Encode { choice: sw, fallback: None, opts: ORIGINAL_OPTS, src: None, range };
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("clip.mp4");
         export(

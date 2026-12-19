@@ -139,9 +139,8 @@ fn output(detail: &SessionDetail, req: &Request) -> AppResult<(PathBuf, String, 
                     export::default_file_name(&detail.summary.game_name, &detail.summary.started_at, t)
                 }
             };
-            let title = name
-                .clone()
-                .unwrap_or_else(|| format!("{} {}", detail.summary.game_name, detail.summary.started_at));
+            let title =
+                name.clone().unwrap_or_else(|| format!("{} {}", detail.summary.game_name, detail.summary.started_at));
             Ok((export::dedupe(&dir.join(file)), title, name))
         }
     }
@@ -294,9 +293,8 @@ mod tests {
         /// file of an export is its last argument, in `$last`.
         fn stub(root: &Path, body: &str) -> PathBuf {
             let path = root.join("ffmpeg");
-            let script = format!(
-                "#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\necho \"$@\" >> \"$0.log\"\n{body}\n"
-            );
+            let script =
+                format!("#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\necho \"$@\" >> \"$0.log\"\n{body}\n");
             std::fs::write(&path, script).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
             path
@@ -304,7 +302,12 @@ mod tests {
 
         /// An ffmpeg that writes its output file; one that is told to use `broken` fails.
         fn working(root: &Path, broken: &str) -> PathBuf {
-            stub(root, &format!("case \" $* \" in *\" {broken} \"*) echo 'no device' >&2; exit 1;; esac\necho clip > \"$last\""))
+            stub(
+                root,
+                &format!(
+                    "case \" $* \" in *\" {broken} \"*) echo 'no device' >&2; exit 1;; esac\necho clip > \"$last\""
+                ),
+            )
         }
 
         fn calls(ffmpeg: &Path) -> Vec<String> {
@@ -477,7 +480,12 @@ mod tests {
             data
         }
 
-        fn approve(data: &Path, deps: &Deps, detail: &SessionDetail, job: &Job) -> AppResult<highlights::HighlightRecord> {
+        fn approve(
+            data: &Path,
+            deps: &Deps,
+            detail: &SessionDetail,
+            job: &Job,
+        ) -> AppResult<highlights::HighlightRecord> {
             let saved = TitledRange { start_s: 2.0, end_s: 7.0, title: "Ace!".into() };
             highlights::approve(data, RECORDING, "h1", Status::Suggested, &saved, &[], |clip| {
                 export_highlight_clip(deps, detail, clip, job)
