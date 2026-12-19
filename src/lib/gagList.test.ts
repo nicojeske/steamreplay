@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Gag, HighlightRecord } from "../bindings";
-import { arrangeHighlights, gagStatusGroup, type ListRow } from "./gagList";
+import { arrangeHighlights, gagOf, gagStatusGroup, highlightedGag, type ListRow } from "./gagList";
 
 const record = (id: string, startS: number, over: Partial<HighlightRecord> = {}): HighlightRecord =>
   ({ id, segments: [{ startS, endS: startS + 20 }], status: "suggested", rank: 3, ...over }) as HighlightRecord;
@@ -90,5 +90,27 @@ describe("gagStatusGroup", () => {
     expect(gagStatusGroup(s("ignored", "kept"))).toBe("kept");
     expect(gagStatusGroup(s("ignored"))).toBe("ignored");
     expect(gagStatusGroup([])).toBe("suggested");
+  });
+});
+
+describe("the running gag shown on the lane", () => {
+  const gags = [gag("g1", ["a", "b"]), gag("g2", ["c", "d"])];
+
+  it("is the one whose header was clicked", () => {
+    expect(highlightedGag(gags, "a", "g2")?.id).toBe("g2");
+  });
+
+  it("is the one the selected record belongs to otherwise", () => {
+    expect(highlightedGag(gags, "d", null)?.id).toBe("g2");
+  });
+
+  it("is none for a record outside any gag or no selection", () => {
+    expect(highlightedGag(gags, "x", null)).toBeUndefined();
+    expect(highlightedGag(gags, null, null)).toBeUndefined();
+  });
+
+  it("finds the gag of a record", () => {
+    expect(gagOf(gags, "c")?.id).toBe("g2");
+    expect(gagOf(gags, "x")).toBeUndefined();
   });
 });

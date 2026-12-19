@@ -78,3 +78,15 @@ export function arrangeHighlights(
     .sort((a, b) => STATUS_ORDER[a.group] - STATUS_ORDER[b.group] || (sort === "rank" ? b.rank - a.rank : 0) || a.startS - b.startS)
     .map((e) => e.row);
 }
+
+/** The running gag that has record `id` as a member. */
+export const gagOf = (gags: readonly Gag[], id: string): Gag | undefined => gags.find((g) => g.members.includes(id));
+
+/**
+ * The running gag whose members the lane marks: the one whose header the dev clicked, else the one
+ * the selected record belongs to.
+ */
+export function highlightedGag(gags: readonly Gag[], selectedId: string | null, selectedGagId: string | null): Gag | undefined {
+  if (selectedGagId !== null) return gags.find((g) => g.id === selectedGagId);
+  return selectedId === null ? undefined : gagOf(gags, selectedId);
+}
