@@ -583,6 +583,8 @@ pub async fn publish_highlight(
     events: Channel<JobEvent>,
 ) -> AppResult<JobEvent> {
     let job = state.start_job(&job_id);
+    // Registered before the setup, so that Undo reaches the job from the first moment.
+    let entry = publishing.enter(&recording, &highlight, job.token.clone());
     let phase = if approve.is_some() { JobPhase::Export } else { JobPhase::Upload };
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
@@ -604,7 +606,7 @@ pub async fn publish_highlight(
     };
     // A job that could not start failed in its first step; the command itself never fails.
     Ok(match setup.await {
-        Ok((ctx, publish)) => publishing.publish(&ctx, publish).await,
+        Ok((ctx, publish)) => entry.publish(&ctx, publish).await,
         Err(e) => JobEvent::stopped(phase, e, None),
     })
 }

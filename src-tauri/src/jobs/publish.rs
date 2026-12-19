@@ -60,6 +60,29 @@ struct Slot {
     jobs: Vec<(u64, CancellationToken)>,
 }
 
+/// A registered job of a record: see [`Publishing::enter`].
+pub struct Entry {
+    publishing: Publishing,
+    key: String,
+    number: u64,
+}
+
+impl Entry {
+    /// Runs `job` to its end, after the record's earlier jobs, unless it was cancelled meanwhile.
+    pub async fn publish(self, ctx: &Ctx, job: Publish) -> JobEvent {
+        let turn = self.publishing.slot(&self.key, |slot| slot.turn.clone());
+        let _turn = turn.lock().await;
+        if ctx.cancel.is_cancelled() { JobEvent::Cancelled } else { run(ctx, job).await }
+    }
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        self.publishing.slot(&self.key, |slot| slot.jobs.retain(|(n, _)| *n != self.number));
+        self.publishing.release(&self.key);
+    }
+}
+
 fn key(recording: &str, id: &str) -> String {
     format!("{recording}\n{id}")
 }
@@ -69,20 +92,26 @@ impl Publishing {
         f(self.records.lock().expect("publishing lock").entry(key.to_owned()).or_default())
     }
 
+    /// Registers a job of the record with its cancel token, so that Undo reaches it from now on,
+    /// while the job is still being set up. Run it with [`Entry::publish`]; dropping it unregisters it.
+    pub fn enter(&self, recording: &str, id: &str, cancel: CancellationToken) -> Entry {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let (key, number) = (key(recording, id), NEXT.fetch_add(1, Ordering::Relaxed));
+        self.slot(&key, |slot| slot.jobs.push((number, cancel)));
+        Entry { publishing: self.clone(), key, number }
+    }
+
     /// Runs `job` to its end and returns the end event (also the cancelled or failed one).
     pub async fn publish(&self, ctx: &Ctx, job: Publish) -> JobEvent {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let (key, number) = (key(&job.recording, &job.id), NEXT.fetch_add(1, Ordering::Relaxed));
-        let turn = self.slot(&key, |slot| {
-            slot.jobs.push((number, ctx.cancel.clone()));
-            slot.turn.clone()
-        });
-        let end = {
-            let _turn = turn.lock().await;
-            if ctx.cancel.is_cancelled() { JobEvent::Cancelled } else { run(ctx, job).await }
-        };
-        self.slot(&key, |slot| slot.jobs.retain(|(n, _)| *n != number));
-        end
+        self.enter(&job.recording, &job.id, ctx.cancel.clone()).publish(ctx, job).await
+    }
+
+    /// Forgets the record's slot once no job holds it and nobody waits for its turn.
+    fn release(&self, key: &str) {
+        let mut records = self.records.lock().expect("publishing lock");
+        if records.get(key).is_some_and(|slot| slot.jobs.is_empty() && Arc::strong_count(&slot.turn) == 1) {
+            records.remove(key);
+        }
     }
 
     /// Undo of an approve: cancels the record's running job (its export or upload) and waits for it
@@ -97,20 +126,26 @@ impl Publishing {
         id: &str,
         before: &TitledRange,
     ) -> AppResult<Option<HighlightRecord>> {
-        let turn = self.slot(&key(recording, id), |slot| {
+        let key = key(recording, id);
+        let turn = self.slot(&key, |slot| {
             slot.jobs.iter().for_each(|(_, cancel)| cancel.cancel());
             slot.turn.clone()
         });
-        let _turn = turn.lock().await;
-        let (data_dir, recording, id, before) =
-            (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
-        blocking(move || match find(&data_dir, &recording, &id)? {
-            Some(r) if r.status == Status::Kept => {
-                highlights::restore(&data_dir, &recording, &id, Some(&before)).map(Some)
-            }
-            _ => Ok(None),
-        })
-        .await
+        let restored = {
+            let _turn = turn.lock().await;
+            let (data_dir, recording, id, before) =
+                (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
+            blocking(move || match find(&data_dir, &recording, &id)? {
+                Some(r) if r.status == Status::Kept => {
+                    highlights::restore(&data_dir, &recording, &id, Some(&before)).map(Some)
+                }
+                _ => Ok(None),
+            })
+            .await
+        };
+        drop(turn);
+        self.release(&key);
+        restored
     }
 }
 
@@ -568,6 +603,33 @@ mod tests {
 
     fn before() -> TitledRange {
         TitledRange { start_s: 1.0, end_s: 8.0, title: "Ace".into() }
+    }
+
+    #[tokio::test]
+    async fn undo_before_the_job_starts_cancels_it_and_changes_nothing() {
+        let data = with_suggestion();
+        let file_before = std::fs::read(highlights::path(data.path(), RECORDING)).unwrap();
+        let publishing = Publishing::default();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        // The job is registered, its setup is still running.
+        let entry = publishing.enter(RECORDING, "h1", ctx.cancel.clone());
+        let restored = publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap();
+        assert_eq!(restored, None);
+        let end = entry.publish(&ctx, approve(Stub::Writes(CLIP), picked(2))).await;
+        assert!(matches!(end, JobEvent::Cancelled), "{end:?}");
+        assert_eq!(std::fs::read(highlights::path(data.path(), RECORDING)).unwrap(), file_before);
+        assert!(!highlights::clip_path(data.path(), RECORDING, "h1").exists());
+    }
+
+    #[tokio::test]
+    async fn a_record_has_no_slot_once_no_job_holds_it() {
+        let data = with_suggestion();
+        let publishing = Publishing::default();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        publishing.publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
+        publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap();
+        drop(publishing.enter(RECORDING, "h1", CancellationToken::new()));
+        assert_eq!(publishing.records.lock().unwrap().len(), 0);
     }
 
     #[tokio::test(flavor = "multi_thread")]
