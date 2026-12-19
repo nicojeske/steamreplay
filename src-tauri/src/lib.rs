@@ -1,6 +1,7 @@
 mod commands;
 mod fireshare;
 mod media;
+mod settings;
 
 use tauri::{Manager, RunEvent};
 use tauri_specta::{Builder, collect_commands};

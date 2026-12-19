@@ -2,6 +2,7 @@
 //! connecting (M12).
 
 pub mod client;
+pub mod config;
 pub mod connect;
 pub mod hash;
 mod review;
