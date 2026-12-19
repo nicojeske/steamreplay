@@ -155,7 +155,7 @@ fn three_segments_within_three_minutes_are_accepted_including_the_exact_limit() 
 
 #[test]
 fn every_broken_limit_is_refused_with_a_message_naming_it() {
-    let cases: [(&str, Value, &str); 9] = [
+    let cases: [(&str, Value, &str); 10] = [
         ("no segments", item(json!([])), "at least one segment"),
         (
             "4 segments",
