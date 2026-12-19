@@ -164,7 +164,10 @@ mod tests {
         assert_eq!(result.path, data.path().join("out").join("ace.mp4"));
         let logged = ledger::clips_of(data.path(), RECORDING).unwrap();
         assert_eq!(logged.len(), 1);
-        assert_eq!((&logged[0].path, logged[0].name.as_deref(), logged[0].game_name.as_str()), (&result.path, Some("ace"), "Deadlock"));
+        assert_eq!(
+            (&logged[0].path, logged[0].name.as_deref(), logged[0].game_name.as_str()),
+            (&result.path, Some("ace"), "Deadlock")
+        );
         assert_eq!(logged[0].fireshare_url, None);
         let events = events.lock().unwrap();
         assert!(events.iter().all(|e| matches!(e, JobEvent::Running { phase: JobPhase::Export, .. })), "{events:?}");
@@ -179,8 +182,12 @@ mod tests {
         let JobEvent::Done { export: Some(exported), .. } = end else { panic!("{end:?}") };
         let (base, _) = mock(UPLOAD.to_vec()).await;
         let (ctx, events) = stub::ctx(data.path(), Some(test_client(&base)));
-        let upload_only =
-            QueueJob { export: None, path: Some(exported.path.clone()), recording: Some(RECORDING.into()), upload: meta() };
+        let upload_only = QueueJob {
+            export: None,
+            path: Some(exported.path.clone()),
+            recording: Some(RECORDING.into()),
+            upload: meta(),
+        };
         let end = run(&ctx, upload_only).await;
         let JobEvent::Done { export: None, upload: Some(upload), .. } = end else { panic!("{end:?}") };
         assert_eq!(ledger::clips_of(data.path(), RECORDING).unwrap()[0].fireshare_url, Some(upload.url));
@@ -233,11 +240,17 @@ mod tests {
     }
 
     /// Runs `job` and cancels it once it reports `phase` (an upload once bytes are on their way).
-    async fn cancelled_in(data: &Path, fireshare: Option<crate::fireshare::Client>, job: QueueJob, phase: JobPhase) -> JobEvent {
+    async fn cancelled_in(
+        data: &Path,
+        fireshare: Option<crate::fireshare::Client>,
+        job: QueueJob,
+        phase: JobPhase,
+    ) -> JobEvent {
         let (mut ctx, _) = stub::ctx(data, fireshare);
         let cancel = ctx.cancel.clone();
         ctx.report = Arc::new(move |e| {
-            if matches!(e, JobEvent::Running { phase: p, fraction } if p == phase && (p == JobPhase::Export || fraction > 0.0)) {
+            if matches!(e, JobEvent::Running { phase: p, fraction } if p == phase && (p == JobPhase::Export || fraction > 0.0))
+            {
                 cancel.cancel();
             }
         });

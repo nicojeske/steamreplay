@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -13,10 +13,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
-    ReviewStates, SpeakerList, TranscriptSpeaker, UploadMeta, UploadResult,
+    ReviewStates, SpeakerList, TranscriptSpeaker, UploadMeta,
 };
+use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
+use crate::jobs::queue::{self, QueueExport, QueueJob};
+use crate::jobs::{self, ClipExporter, JobEvent, JobPhase};
 use crate::media::encoders::{self, Capabilities, VideoCodec};
-use crate::media::export::{ExportPrefs, ExportRequest, ExportResult, Snap};
+use crate::media::export::{ExportPrefs, ExportRequest, Snap};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::{MediaState, clip_export, review_clip, thumbs};
 use steamreplay_core::app as app_dirs;
@@ -520,44 +523,106 @@ pub async fn restore_highlight(
     blocking(move || highlights::restore(&dir, &recording, &highlight, put_back.as_ref())).await
 }
 
-/// Approves record `highlight` of `recording`, which the app read as `expected`, into a kept
-/// highlight with `saved` as its range and title and `people` (Fireshare tag names) as the people
-/// in it. Its clip re-encodes exactly that range with the Original preset into the app's
-/// highlights folder, run as job `job_id` for `cancel_job`; the record is kept only once the clip
-/// is written. A failed or cancelled export changes nothing.
+/// The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
+/// becomes a kept highlight with `saved` as its range and title and `people` (Fireshare tag names).
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ApproveRequest {
+    pub expected: highlights::Status,
+    pub saved: highlights::TitledRange,
+    pub people: Vec<String>,
+}
+
+/// The upload step of [`publish_highlight`].
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HighlightUpload {
+    /// The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null.
+    pub steam_game: String,
+    /// The Fireshare game picked in the approve picker, `0` for "no game"; null when the picker didn't ask.
+    pub game: Option<u32>,
+}
+
+/// What a job needs of the app: the data folder, its job folder in the export cache, the cancel
+/// token of job `job_id` (for `cancel_job`), and its events going down `events`.
+fn job_ctx(
+    job: &steamreplay_core::media::JobGuard<'_>,
+    job_id: &str,
+    fireshare: Option<fireshare::Client>,
+    events: Channel<JobEvent>,
+) -> AppResult<jobs::Ctx> {
+    Ok(jobs::Ctx {
+        data_dir: app_dirs::data_dir()?,
+        work_dir: export_cache_dir()?.join(job_id),
+        fireshare,
+        cancel: job.token.clone(),
+        report: Arc::new(move |e| {
+            let _ = events.send(e);
+        }),
+    })
+}
+
+/// Publishes record `highlight` of `recording` as one job, run as `job_id`: with `approve`, exports
+/// its clip (exact range, Original preset) and keeps the record; then, with `upload` and Fireshare
+/// connected, uploads the clip of the record as it is then (its current title and people) and stores
+/// the link on it. Without `approve` it starts at the upload (Upload and Retry from a row). Progress
+/// comes down `events`; returns the end event (never an error). Undo goes through `undo_highlight_approve`.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
-pub async fn approve_highlight(
+pub async fn publish_highlight(
     app: AppHandle,
     state: State<'_, MediaState>,
     preview: State<'_, PreviewState>,
+    publishing: State<'_, Publishing>,
     recording: String,
     highlight: String,
-    expected: highlights::Status,
-    saved: highlights::TitledRange,
-    people: Vec<String>,
+    approve: Option<ApproveRequest>,
+    upload: Option<HighlightUpload>,
     job_id: String,
-    progress: Channel<Progress>,
-) -> AppResult<highlights::HighlightRecord> {
+    events: Channel<JobEvent>,
+) -> AppResult<JobEvent> {
     let job = state.start_job(&job_id);
-    let dir = app_dirs::data_dir()?;
-    let detail = {
-        let (app, id) = (app.clone(), recording.clone());
-        blocking(move || session(&app, &id)).await?
+    let phase = if approve.is_some() { JobPhase::Export } else { JobPhase::Upload };
+    let setup = async {
+        let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
+        let game =
+            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game) });
+        let approve = match approve {
+            Some(ApproveRequest { expected, saved, people }) => {
+                let detail = {
+                    let (app, id) = (app.clone(), recording.clone());
+                    blocking(move || session(&app, &id)).await?
+                };
+                let deps = clip_deps(&app, &state, &preview, &detail, true).await?;
+                Some(Approval { exporter: Arc::new(ClipExporter { deps, detail }), expected, saved, people })
+            }
+            None => None,
+        };
+        let ctx = job_ctx(&job, &job_id, fireshare, events)?;
+        Ok((ctx, Publish { recording: recording.clone(), id: highlight.clone(), approve, upload: game }))
     };
-    let deps = clip_deps(&app, &state, &preview, &detail, true).await?;
-    let job = clip_export::Job {
-        dir: export_cache_dir()?.join(&job_id),
-        progress: channel_progress(progress),
-        cancel: job.token.clone(),
-    };
-    blocking(move || {
-        highlights::approve(&dir, &recording, &highlight, expected, &saved, &people, |req| {
-            tauri::async_runtime::block_on(clip_export::export(&deps, &detail, &clip_export::highlight_request(req), &job)).map(|_| ())
-        })
+    // A job that could not start failed in its first step; the command itself never fails.
+    Ok(match setup.await {
+        Ok((ctx, publish)) => publishing.publish(&ctx, publish).await,
+        Err(e) => JobEvent::stopped(phase, e, None),
     })
-    .await
+}
+
+/// Undo of an approve: cancels the record's running publish job and waits for it to end, then, if the
+/// record is kept, puts it back among the suggestions with `before` (its range and title before the
+/// approve) and deletes its clip. The restored record, or null when nothing changed. A restored record
+/// with a link is still on Fireshare.
+#[tauri::command]
+#[specta::specta]
+pub async fn undo_highlight_approve(
+    publishing: State<'_, Publishing>,
+    recording: String,
+    highlight: String,
+    before: highlights::TitledRange,
+) -> AppResult<Option<highlights::HighlightRecord>> {
+    let dir = app_dirs::data_dir()?;
+    publishing.undo(&dir, &recording, &highlight, &before).await
 }
 
 /// What the clip export module needs of this machine: the ffmpeg and, when the export encodes
@@ -579,32 +644,12 @@ async fn clip_deps(
     Ok(clip_export::Deps { paths, caps, backend })
 }
 
-/// Sends each progress fraction of a job down its channel.
-fn channel_progress(channel: Channel<Progress>) -> ffmpeg::ProgressFn {
-    Arc::new(move |fraction| {
-        let _ = channel.send(Progress { fraction });
-    })
-}
-
 /// Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted.
 #[tauri::command]
 #[specta::specta]
 pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
-}
-
-/// Records that record `highlight` of `recording` is on Fireshare at `url`, whatever its status.
-/// A record that is gone is `notFound`.
-#[tauri::command]
-#[specta::specta]
-pub async fn record_highlight_upload(
-    recording: String,
-    highlight: String,
-    url: String,
-) -> AppResult<highlights::HighlightRecord> {
-    let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::record_upload(&dir, &recording, &highlight, &url)).await
 }
 
 #[tauri::command]
@@ -933,59 +978,75 @@ pub async fn default_export_dir(app: AppHandle, id: String) -> AppResult<PathBuf
     blocking(move || export_dir(&app, &session(&app, &id)?.summary.account_id)).await
 }
 
-/// Exports the selection (stream copy or re-encode). `job_id` is chosen by the frontend for
-/// `cancel_job`.
+/// A job of the export queue: export the selection, upload a file, or both.
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportJobRequest {
+    /// Export this selection; null for an upload-only job.
+    pub export: Option<ExportRequest>,
+    /// The file an upload-only job uploads.
+    pub path: Option<PathBuf>,
+    /// The recording an upload-only job's file was exported from, when known: its export log gets the link.
+    pub recording: Option<String>,
+    /// Upload the clip with these details; null: no upload.
+    pub upload: Option<UploadMeta>,
+}
+
+/// Runs a job of the export queue as `job_id` (for `cancel_job`): exports the selection (stream copy
+/// or re-encode) and records it in the Clip ledger, uploads the clip or file unless the server already
+/// has it, and attaches the share link in the Clip ledger. Progress comes down `events`; returns the
+/// end event (never an error).
 #[tauri::command]
 #[specta::specta]
-pub async fn export_clip(
+pub async fn run_export_job(
     app: AppHandle,
     state: State<'_, MediaState>,
     preview: State<'_, PreviewState>,
-    req: ExportRequest,
+    req: ExportJobRequest,
     job_id: String,
-    progress: Channel<Progress>,
-) -> AppResult<ExportResult> {
+    events: Channel<JobEvent>,
+) -> AppResult<JobEvent> {
     let job = state.start_job(&job_id);
-    let (detail, dir) = {
-        let (app, req) = (app.clone(), req.clone());
-        blocking(move || {
-            let detail = session(&app, &req.id)?;
-            let dir = match req.dir {
-                Some(d) => d,
-                None => export_dir(&app, &detail.summary.account_id)?,
-            };
-            Ok((detail, dir))
-        })
-        .await?
+    let phase = if req.export.is_some() { JobPhase::Export } else { JobPhase::Upload };
+    let setup = async {
+        let ExportJobRequest { export, path, recording, upload } = req;
+        let export = match export {
+            Some(spec) => {
+                let (detail, dir) = {
+                    let (app, spec) = (app.clone(), spec.clone());
+                    blocking(move || {
+                        let detail = session(&app, &spec.id)?;
+                        let dir = match spec.dir {
+                            Some(d) => d,
+                            None => export_dir(&app, &detail.summary.account_id)?,
+                        };
+                        Ok((detail, dir))
+                    })
+                    .await?
+                };
+                let deps = clip_deps(&app, &state, &preview, &detail, clip_export::encodes(&spec.mode)).await?;
+                Some(QueueExport {
+                    recording: spec.id,
+                    game_name: detail.summary.game_name.clone(),
+                    in_s: spec.in_s,
+                    out_s: spec.out_s,
+                    name: spec.name,
+                    dir,
+                    mode: spec.mode,
+                    exporter: Arc::new(ClipExporter { deps, detail }),
+                })
+            }
+            None => None,
+        };
+        let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
+        let ctx = job_ctx(&job, &job_id, fireshare, events)?;
+        Ok((ctx, QueueJob { export, path, recording, upload }))
     };
-    let deps = clip_deps(&app, &state, &preview, &detail, clip_export::encodes(&req.mode)).await?;
-    let job = clip_export::Job {
-        dir: export_cache_dir()?.join(&job_id),
-        progress: channel_progress(progress),
-        cancel: job.token.clone(),
-    };
-    let request = clip_export::Request {
-        in_s: req.in_s,
-        out_s: req.out_s,
-        mode: req.mode,
-        target: clip_export::Target::Folder { dir: &dir, name: req.name.as_deref() },
-    };
-    let clip = clip_export::export(&deps, &detail, &request, &job).await?;
-    let ExportResult { path, actual_in_s, actual_out_s, size_bytes, .. } = &clip.result;
-    let logged = ExportedClip {
-        path: path.clone(),
-        name: clip.name.clone(),
-        game_name: detail.summary.game_name.clone(),
-        in_s: *actual_in_s,
-        out_s: *actual_out_s,
-        mode: clip.mode,
-        size_bytes: *size_bytes,
-        finished_at: chrono::Local::now().to_rfc3339(),
-        fireshare_url: None,
-        removed_from_recent: false,
-    };
-    update_ledger("could not record the exported clip", |dir| ledger::record(dir, &req.id, &logged));
-    Ok(clip.result)
+    // A job that could not start failed in its first step; the command itself never fails.
+    Ok(match setup.await {
+        Ok((ctx, job)) => queue::run(&ctx, job).await,
+        Err(e) => JobEvent::stopped(phase, e, None),
+    })
 }
 
 /// Codecs a precise export can use with this ffmpeg and the session's GPU family.
@@ -1160,45 +1221,6 @@ pub async fn get_fireshare_last_people(app: AppHandle) -> AppResult<Vec<String>>
 #[specta::specta]
 pub async fn set_fireshare_last_people(app: AppHandle, people: Vec<String>) -> AppResult<()> {
     fireshare::config::set_last_people(&app, people)
-}
-
-/// Runs `update` on the app's data dir; a failure, also of finding the dir, is only logged as `what`.
-fn update_ledger(what: &str, update: impl FnOnce(&Path) -> AppResult<()>) {
-    if let Err(e) = app_dirs::data_dir().and_then(|dir| update(&dir)) {
-        log::warn!("{what}: {e}");
-    }
-}
-
-/// Uploads a file, unless the server already has it, and attaches the share link to it in the Clip
-/// ledger. `recording` is the recording the file was exported from, when the caller knows it; else the
-/// ledger finds the clip itself. `job_id` is for `cancel_job`.
-#[tauri::command]
-#[specta::specta]
-pub async fn fireshare_upload(
-    app: AppHandle,
-    state: State<'_, MediaState>,
-    path: PathBuf,
-    meta: UploadMeta,
-    recording: Option<String>,
-    job_id: String,
-    progress: Channel<Progress>,
-) -> AppResult<UploadResult> {
-    let job = state.start_job(&job_id);
-    let client = fireshare_client(&app)?;
-    let on_progress = channel_progress(progress);
-    let started = std::time::Instant::now();
-    let result = client.upload(&path, &meta, &on_progress, &job.token).await?;
-    log::info!(
-        "{} {} to {} in {:?}",
-        if result.duplicate { "found" } else { "uploaded" },
-        path.display(),
-        result.url,
-        started.elapsed()
-    );
-    update_ledger("could not store the share link in the Clip ledger", |dir| {
-        ledger::attach_link(dir, &path, recording.as_deref(), &result.url)
-    });
-    Ok(result)
 }
 
 /// Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link.

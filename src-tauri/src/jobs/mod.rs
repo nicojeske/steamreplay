@@ -37,6 +37,8 @@ pub enum JobPhase {
 
 /// What a job reports. `running` comes any number of times; a job ends with exactly one of `done`,
 /// `failed` or `cancelled`.
+// Each event is built once and sent at once; boxing the record would only make it harder to match on.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum JobEvent {
@@ -72,7 +74,7 @@ impl JobEvent {
     }
 
     /// The end of a job that stopped in `phase` with `error`.
-    fn stopped(phase: JobPhase, error: AppError, path: Option<PathBuf>) -> Self {
+    pub fn stopped(phase: JobPhase, error: AppError, path: Option<PathBuf>) -> Self {
         match error {
             AppError::Cancelled => Self::Cancelled,
             error => Self::Failed { phase, error, path },
@@ -103,7 +105,11 @@ impl Ctx {
     }
 
     fn export_job(&self) -> clip_export::Job {
-        clip_export::Job { dir: self.work_dir.clone(), progress: self.progress(JobPhase::Export), cancel: self.cancel.clone() }
+        clip_export::Job {
+            dir: self.work_dir.clone(),
+            progress: self.progress(JobPhase::Export),
+            cancel: self.cancel.clone(),
+        }
     }
 
     /// `step`, or [`AppError::Cancelled`] as soon as the job is cancelled.

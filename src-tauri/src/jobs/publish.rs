@@ -102,9 +102,12 @@ impl Publishing {
             slot.turn.clone()
         });
         let _turn = turn.lock().await;
-        let (data_dir, recording, id, before) = (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
+        let (data_dir, recording, id, before) =
+            (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
         blocking(move || match find(&data_dir, &recording, &id)? {
-            Some(r) if r.status == Status::Kept => highlights::restore(&data_dir, &recording, &id, Some(&before)).map(Some),
+            Some(r) if r.status == Status::Kept => {
+                highlights::restore(&data_dir, &recording, &id, Some(&before)).map(Some)
+            }
             _ => Ok(None),
         })
         .await
@@ -170,7 +173,8 @@ async fn send(ctx: &Ctx, client: &Client, recording: &str, id: &str, game: GameC
     );
     // Stored whatever became of the record meanwhile: the video is on Fireshare either way.
     let record = match blocking({
-        let (data_dir, recording, id, url) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned(), upload.url.clone());
+        let (data_dir, recording, id, url) =
+            (ctx.data_dir.clone(), recording.to_owned(), id.to_owned(), upload.url.clone());
         move || highlights::record_upload(&data_dir, &recording, &id, &url)
     })
     .await
@@ -199,8 +203,7 @@ fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<Option<Highligh
 /// current tag ids. A person the server has no tag for any more is skipped.
 pub fn upload_meta(options: &FireshareOptions, record: &HighlightRecord, game: GameChoice) -> UploadMeta {
     let game_id = game.picked.or(game.remembered).filter(|g| options.games.iter().any(|known| known.id == *g));
-    let folder =
-        game_id.and_then(|g| options.folder_rules.iter().find(|r| r.game_id == g)).map(|r| r.folder.clone());
+    let folder = game_id.and_then(|g| options.folder_rules.iter().find(|r| r.game_id == g)).map(|r| r.folder.clone());
     let tag_ids = record
         .people
         .iter()
@@ -290,7 +293,10 @@ mod tests {
         let end = Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), Some(GameChoice::default()))).await;
         let JobEvent::Done { record: Some(done), export: None, upload: None } = end else { panic!("{end:?}") };
         assert_eq!(done, record(data.path()));
-        assert_eq!((done.status, done.title.as_str(), done.people.as_slice()), (Status::Kept, "Ace!", &["anna".to_owned()][..]));
+        assert_eq!(
+            (done.status, done.title.as_str(), done.people.as_slice()),
+            (Status::Kept, "Ace!", &["anna".to_owned()][..])
+        );
         assert_eq!(std::fs::read(done.clip.unwrap()).unwrap(), CLIP);
         let events = events.lock().unwrap();
         assert!(matches!(events.first(), Some(JobEvent::Running { phase: JobPhase::Export, .. })), "{events:?}");
@@ -349,7 +355,11 @@ mod tests {
             })
             .collect();
         let first_upload = phases.iter().position(|p| *p == JobPhase::Upload).expect("an upload phase");
-        assert!(phases[..first_upload].iter().all(|p| *p == JobPhase::Export) && phases[first_upload..].iter().all(|p| *p == JobPhase::Upload), "{phases:?}");
+        assert!(
+            phases[..first_upload].iter().all(|p| *p == JobPhase::Export)
+                && phases[first_upload..].iter().all(|p| *p == JobPhase::Upload),
+            "{phases:?}"
+        );
     }
 
     #[tokio::test]
