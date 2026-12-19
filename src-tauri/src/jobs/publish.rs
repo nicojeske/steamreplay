@@ -244,10 +244,14 @@ fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<Option<Highligh
 /// Steam game, if the server still has it, with that game's folder rule; the people as the server's
 /// current tag ids. A person the server has no tag for any more is skipped.
 pub fn upload_meta(options: &FireshareOptions, record: &HighlightRecord, game: GameChoice) -> UploadMeta {
+    upload_meta_of(options, &record.title, &record.people, game)
+}
+
+/// [`upload_meta`] of something that isn't a record, such as a running gag's video.
+pub fn upload_meta_of(options: &FireshareOptions, title: &str, people: &[String], game: GameChoice) -> UploadMeta {
     let game_id = game.picked.or(game.remembered).filter(|g| options.games.iter().any(|known| known.id == *g));
     let folder = game_id.and_then(|g| options.folder_rules.iter().find(|r| r.game_id == g)).map(|r| r.folder.clone());
-    let tag_ids = record
-        .people
+    let tag_ids = people
         .iter()
         .filter_map(|name| {
             let tag = options.tags.iter().find(|t| t.name == *name);
@@ -257,11 +261,11 @@ pub fn upload_meta(options: &FireshareOptions, record: &HighlightRecord, game: G
             tag.map(|t| t.id)
         })
         .collect();
-    UploadMeta { title: Some(record.title.clone()), game_id, tag_ids, folder }
+    UploadMeta { title: Some(title.to_owned()), game_id, tag_ids, folder }
 }
 
 /// Runs filesystem work off the async runtime.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}")))?
 }
 

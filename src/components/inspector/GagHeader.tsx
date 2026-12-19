@@ -1,8 +1,21 @@
 import { useState } from "react";
-import { ChevronDown, Film, Pencil, Trash2 } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { ChevronDown, ExternalLink, Film, Pencil, Trash2, Upload } from "lucide-react";
 import { formatTimecode } from "../../lib/format";
 import type { ListRow } from "../../lib/gagList";
-import { deleteGag, ignoreRestOfGag, renameGag, selectGag, useHighlights } from "../../state/highlights";
+import { gagVideoView } from "../../lib/gagVideo";
+import {
+  deleteGag,
+  gagJobOf,
+  ignoreRestOfGag,
+  makeGagVideo,
+  renameGag,
+  selectGag,
+  uploadGagVideo,
+  useHighlights,
+} from "../../state/highlights";
+import { isConfigured, useFireshare } from "../../state/fireshare";
+import { toast } from "../../state/toasts";
 import { Button, IconButton } from "../ui/Button";
 
 type GagRow = Extract<ListRow, { kind: "gag" }>;
@@ -10,13 +23,30 @@ type GagRow = Extract<ListRow, { kind: "gag" }>;
 /**
  * The header of a running gag in the Highlights list: title, reason, kept/total members and its
  * actions. Clicking it marks the gag's members on the timeline lane; the chevron folds its members.
- * "Make video" waits for the gag video.
+ * "Make video" joins the kept members' clips (and makes the video again when it is out of date);
+ * once a video exists it can be uploaded to Fireshare, and opened there.
  */
-export function GagHeader({ row, collapsed, onToggle }: { row: GagRow; collapsed: boolean; onToggle: () => void }) {
+export function GagHeader({
+  row,
+  collapsed,
+  onToggle,
+  gameName,
+}: {
+  row: GagRow;
+  collapsed: boolean;
+  onToggle: () => void;
+  /** The recording's Steam game, whose Fireshare game an upload uses. */
+  gameName: string;
+}) {
   const { gag, kept, total, range, members } = row;
   const selected = useHighlights((s) => s.selectedGagId === gag.id);
   const [renaming, setRenaming] = useState(false);
   const pending = members.some((m) => m.status === "suggested");
+  const stale = useHighlights((s) => s.state.kind === "ready" && s.state.listing.staleGagVideos.includes(gag.id));
+  const job = useHighlights((s) => (s.id ? gagJobOf(s.gagJobs, s.id, gag.id) : undefined));
+  const connected = useFireshare((s) => isConfigured(s.config));
+  const video = gagVideoView(gag, kept, stale, connected);
+  const { upload } = video;
 
   return (
     <li
@@ -71,6 +101,15 @@ export function GagHeader({ row, collapsed, onToggle }: { row: GagRow; collapsed
         <div className="highlight-title">{gag.title}</div>
       )}
       <div className="highlight-reason muted">{gag.reason}</div>
+      {(job || video.note) && (
+        <div className="highlight-fireshare muted num">
+          {job
+            ? `${job.phase === "making" ? "Making the video" : "Uploading the video"}… ${Math.round(job.fraction * 100)}%`
+            : video.note === "stale"
+              ? "Video out of date: its members or their clips changed since it was made"
+              : "Video made"}
+        </div>
+      )}
       <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
         <IconButton label="Rename" size="sm" icon={<Pencil size={14} />} onClick={() => setRenaming(true)} />
         <Button
@@ -88,7 +127,37 @@ export function GagHeader({ row, collapsed, onToggle }: { row: GagRow; collapsed
           icon={<Trash2 size={14} />}
           onClick={() => void deleteGag(gag)}
         />
-        <Button size="sm" variant="secondary" icon={<Film size={14} />} disabled title="Making a video of a running gag comes later">
+        {upload?.kind === "open" && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<ExternalLink size={14} />}
+            onClick={() => void openUrl(upload.url).catch(toast.error)}
+            title="Open the video on Fireshare"
+          >
+            Open
+          </Button>
+        )}
+        {upload?.kind === "upload" && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Upload size={14} />}
+            disabled={!!job}
+            onClick={() => uploadGagVideo(gag, gameName)}
+            title="Upload the video to Fireshare with the gag's title and the people of its kept members"
+          >
+            Upload
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={<Film size={14} />}
+          disabled={!video.canMake || !!job}
+          onClick={() => makeGagVideo(gag)}
+          title={video.makeTitle}
+        >
           Make video
         </Button>
       </div>

@@ -44,6 +44,18 @@ export type InFlight = {
  */
 export type SegmentDraft = { id: string; segments: readonly Segment[]; active: number | null };
 
+/**
+ * A gag video job still under way for running gag `gagId`: its clips being joined (`making`) or
+ * its video uploading to Fireshare (`uploading`), with progress (0..1).
+ */
+export type GagJob = {
+  recording: string;
+  gagId: string;
+  jobId: string;
+  phase: "making" | "uploading";
+  fraction: number;
+};
+
 type Store = {
   /** The recording the state belongs to. */
   id: string | null;
@@ -58,6 +70,8 @@ type Store = {
   approvingId: string | null;
   /** Approvals whose clip is still exporting or uploading. They outlive the open recording. */
   inFlight: readonly InFlight[];
+  /** Gag video jobs still running. They outlive the open recording. */
+  gagJobs: readonly GagJob[];
   /** Reads the recording's highlights file again. Keeps showing the old list while it reads. */
   load: (id: string) => Promise<void>;
 };
@@ -70,6 +84,7 @@ export const useHighlights = create<Store>((set, get) => ({
   selectedGagId: null,
   approvingId: null,
   inFlight: [],
+  gagJobs: [],
   load: async (id) => {
     if (get().id !== id)
       set({
@@ -776,4 +791,61 @@ export async function deleteGag(gag: Gag) {
   toast.success(`Deleted running gag “${gag.title}”`, [
     { label: "Undo", run: () => void decide(recording, commands.restoreGag(recording, gag)) },
   ]);
+}
+
+// ---- Gag videos ----
+
+/** The gag video job of gag `gagId` of `recording` that is running; undefined when none is. */
+export const gagJobOf = (jobs: readonly GagJob[], recording: string, gagId: string) =>
+  jobs.find((j) => j.recording === recording && j.gagId === gagId);
+
+/**
+ * Runs the gag video job of `gag` of `recording`: with `make`, joins its kept members' clips
+ * into the video; with `upload`, sends the video it has to Fireshare. Nothing happens while the
+ * gag already has a job running. The listing is read again when it ends, so the header shows the
+ * new video or link; a failure is shown with Retry.
+ */
+function runGagJob(recording: string, gag: Gag, make: boolean, upload: HighlightUpload | null) {
+  if (gagJobOf(useHighlights.getState().gagJobs, recording, gag.id)) return;
+  const jobId = crypto.randomUUID();
+  const phase = make ? "making" : "uploading";
+  useHighlights.setState((s) => ({ gagJobs: [...s.gagJobs, { recording, gagId: gag.id, jobId, phase, fraction: 0 }] }));
+  const change = (patch: Partial<GagJob>) =>
+    useHighlights.setState((s) => ({ gagJobs: s.gagJobs.map((j) => (j.jobId === jobId ? { ...j, ...patch } : j)) }));
+  void runJob(
+    (events) => commands.publishGagVideo(recording, gag.id, make, upload, jobId, events),
+    make ? "export" : "upload",
+    (e) => change({ phase: e.phase === "export" ? "making" : "uploading", fraction: e.fraction }),
+  ).then(async (end) => {
+    // Removes only the entry this job added.
+    useHighlights.setState((s) => ({ gagJobs: s.gagJobs.filter((j) => j.jobId !== jobId) }));
+    await refresh(recording);
+    if (end.kind === "cancelled") return;
+    if (end.kind === "failed") {
+      const what = end.phase === "export" ? "make the video of" : "upload the video of";
+      toast.error(new Error(`Could not ${what} “${gag.title}”: ${errorMessage(jobError(end))}`), [
+        { label: "Retry", run: () => runGagJob(recording, gag, make, upload) },
+      ]);
+      return;
+    }
+    if (end.upload) {
+      void refreshReviewStates();
+      toast.success(`Uploaded “${gag.title}” to Fireshare`);
+    } else if (make) toast.success(`Made the video of “${gag.title}”`);
+  });
+}
+
+/** "Make video": joins the clips of `gag`'s kept members, in time order, into its video, replacing an earlier one. */
+export function makeGagVideo(gag: Gag) {
+  const { id: recording } = useHighlights.getState();
+  if (recording) runGagJob(recording, gag, true, null);
+}
+
+/**
+ * "Upload" on a gag header: sends the video `gag` has to Fireshare with the Fireshare game
+ * remembered for `gameName` (the recording's game). Does nothing when Fireshare isn't connected.
+ */
+export function uploadGagVideo(gag: Gag, gameName: string) {
+  const { id: recording } = useHighlights.getState();
+  if (recording && isConfigured(useFireshare.getState().config)) runGagJob(recording, gag, false, { steamGame: gameName, game: null });
 }

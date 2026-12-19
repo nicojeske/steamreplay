@@ -144,7 +144,7 @@ function GagRows({
 }) {
   return (
     <>
-      <GagHeader row={row} collapsed={collapsed} onToggle={onToggle} />
+      <GagHeader row={row} collapsed={collapsed} onToggle={onToggle} gameName={gameName} />
       {!collapsed &&
         row.members.map((m) => <HighlightRow key={m.id} r={m} gameName={gameName} member={row.gag} />)}
     </>

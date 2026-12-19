@@ -108,9 +108,13 @@ pub struct Gag {
     /// The model that found it.
     pub model: String,
     pub created_at: String,
-    /// The gag video, once made.
+    /// The gag video, once made: the path of the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<String>,
+    /// The kept members the video was made from, in time order. Compared with the kept members of
+    /// now to tell a video that is out of date.
+    #[serde(default, rename = "videoMembers", skip_serializing_if = "Vec::is_empty")]
+    pub video_members: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fireshare_url: Option<String>,
 }
@@ -196,6 +200,9 @@ pub struct Listing {
     pub records: Vec<HighlightRecord>,
     pub counts: StatusCounts,
     pub gags: Vec<Gag>,
+    /// The ids of the gags whose video is out of date: members or their clips changed since it was
+    /// made, or the file is gone. See [`crate::gag_video`].
+    pub stale_gag_videos: Vec<String>,
     /// Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions".
     pub gathered: bool,
 }
@@ -208,6 +215,7 @@ pub fn list(data_dir: &Path, id: &str) -> AppResult<Listing> {
         records: file.records_by_time(),
         counts: file.counts(),
         gags: file.gags.clone(),
+        stale_gag_videos: crate::gag_video::stale_videos(&file),
         gathered: file.is_gathered(),
     })
 }
@@ -798,6 +806,7 @@ pub fn add_suggestions_and_gags(
             model: model.to_owned(),
             created_at: created_at.to_owned(),
             video: None,
+            video_members: Vec::new(),
             fireshare_url: None,
         });
     }
@@ -1166,6 +1175,39 @@ fn edit_gag(
     stored.gags[index] = fields.render()?;
     write_atomic(&path, &stored.render())?;
     Ok(after)
+}
+
+/// Records that gag `id`'s video is the file `video`, made from the kept `members`, replacing an
+/// earlier one. The link of the earlier video's upload goes, since it is another video. Changes
+/// nothing else; see [`find_gag`] for errors.
+pub fn record_gag_video(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    video: &Path,
+    members: &[String],
+) -> AppResult<Gag> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
+    let video = video.to_string_lossy().into_owned();
+    fields.set("video", &video)?;
+    fields.set("videoMembers", &members)?;
+    fields.remove("fireshareUrl");
+    stored.gags[index] = fields.render()?;
+    write_atomic(&path, &stored.render())?;
+    let gag = &file.gags[index];
+    Ok(Gag { video: Some(video), video_members: members.to_vec(), fireshare_url: None, ..gag.clone() })
+}
+
+/// Records that gag `id`'s video is on Fireshare at `url`, replacing an earlier link. Changes
+/// nothing else; see [`find_gag`] for errors.
+pub fn record_gag_upload(data_dir: &Path, recording: &str, id: &str, url: &str) -> AppResult<Gag> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
+    fields.set("fireshareUrl", &url)?;
+    stored.gags[index] = fields.render()?;
+    write_atomic(&path, &stored.render())?;
+    Ok(Gag { fireshare_url: Some(url.to_owned()), ..file.gags[index].clone() })
 }
 
 /// Renames running gag `id`. An empty title is an [`AppError::Conflict`]. See [`edit_gag`].

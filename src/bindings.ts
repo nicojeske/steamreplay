@@ -214,6 +214,21 @@ export const commands = {
 	game: number | null,
 } | null, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("publish_highlight", { recording, highlight, approve, upload, jobId, events })),
 	/**
+	 *  Makes the video of running gag `gag` of `recording` and/or uploads it, as one job run as
+	 *  `job_id`. With `make`, joins the clips of its kept members (crossfade, Original preset) into
+	 *  `<data dir>/highlights/clips/<recording>.<gag>.mp4`, replacing an earlier video, and stores it on
+	 *  the gag; a missing clip fails the job naming it, with no partial video. With `upload` and Fireshare
+	 *  connected, uploads the video the gag has then, titled like the gag and tagged with everyone on
+	 *  its kept members, and stores the link on the gag. Without `make` it starts at the upload. Progress
+	 *  comes down `events`; returns the end event (never an error).
+	 */
+	publishGagVideo: (recording: string, gag: string, make: boolean, upload: {
+	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
+	steamGame: string,
+	/**  The Fireshare game picked in the approve picker, `0` for "no game"; null when the picker didn't ask. */
+	game: number | null,
+} | null, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("publish_gag_video", { recording, gag, make, upload, jobId, events })),
+	/**
 	 *  Undo of an approve: cancels the record's running publish job and waits for it to end, then, if the
 	 *  record is kept, puts it back among the suggestions with `before` (its range and title before the
 	 *  approve) and deletes its clip. The restored record, or null when nothing changed. A restored record
@@ -639,8 +654,13 @@ export type Gag_Deserialize = {
 	/**  The model that found it. */
 	model: string,
 	createdAt: string,
-	/**  The gag video, once made. */
+	/**  The gag video, once made: the path of the file. */
 	video?: string | null,
+	/**
+	 *  The kept members the video was made from, in time order. Compared with the kept members of
+	 *  now to tell a video that is out of date.
+	 */
+	videoMembers?: string[],
 	fireshareUrl?: string | null,
 };
 
@@ -658,8 +678,13 @@ export type Gag_Serialize = {
 	/**  The model that found it. */
 	model: string,
 	createdAt: string,
-	/**  The gag video, once made. */
+	/**  The gag video, once made: the path of the file. */
 	video?: string | null,
+	/**
+	 *  The kept members the video was made from, in time order. Compared with the kept members of
+	 *  now to tell a video that is out of date.
+	 */
+	videoMembers?: string[],
 	fireshareUrl?: string | null,
 };
 
@@ -809,6 +834,11 @@ export type Listing_Deserialize = {
 	records: HighlightRecord_Deserialize[],
 	counts: StatusCounts,
 	gags: Gag_Deserialize[],
+	/**
+	 *  The ids of the gags whose video is out of date: members or their clips changed since it was
+	 *  made, or the file is gone. See [`crate::gag_video`].
+	 */
+	staleGagVideos: string[],
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
 };
@@ -819,6 +849,11 @@ export type Listing_Serialize = {
 	records: HighlightRecord_Serialize[],
 	counts: StatusCounts,
 	gags: Gag_Serialize[],
+	/**
+	 *  The ids of the gags whose video is out of date: members or their clips changed since it was
+	 *  made, or the file is gone. See [`crate::gag_video`].
+	 */
+	staleGagVideos: string[],
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
 };

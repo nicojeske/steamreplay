@@ -208,7 +208,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
     let (out, title, name) = output(detail, req)?;
     let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
     let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
-    let enc = Encoding { choice, fallback, opts, src };
+    let enc = Encoding { choice, fallback, opts, src, part_fps: None };
     let started = std::time::Instant::now();
     let done = export::export_joined(
         &deps.paths,
@@ -248,13 +248,34 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
 /// to the next in order with a crossfade of [`export::CROSSFADE_S`] in picture and sound (a cut
 /// where a part is shorter than that), re-encoded with the Original preset, the hardware encoder
 /// falling back to software. Progress through `job` covers the joined length; a failed or
-/// cancelled join leaves no output file.
-#[cfg_attr(not(test), expect(dead_code, reason = "made for the gag video, which joins highlight clips"))]
-pub async fn join(deps: &Deps, parts: &[JoinPart], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
+/// cancelled join leaves no output file. `part_fps`: see [`Encoding::part_fps`].
+async fn join(
+    deps: &Deps,
+    parts: &[JoinPart],
+    part_fps: Option<u32>,
+    title: &str,
+    out: &Path,
+    job: &Job,
+) -> AppResult<Exported> {
     let opts = export::ORIGINAL_OPTS;
     let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
-    let enc = Encoding { choice, fallback, opts, src: None };
+    let enc = Encoding { choice, fallback, opts, src: None, part_fps };
     export::join(&deps.paths, parts, &enc, title, out, job.progress.clone(), &job.cancel).await
+}
+
+/// The gag video (ADR 0005): the whole of each of `clips`, in the order given, joined as [`join`] says, at the first clip's frame rate.
+pub async fn join_clips(deps: &Deps, clips: &[PathBuf], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
+    let mut parts = Vec::with_capacity(clips.len());
+    for clip in clips {
+        parts.push(JoinPart::of_file(clip, 0.0, export::file_duration(&deps.paths, clip, &job.cancel).await?));
+    }
+    // Clips made at different times can differ in frame rate and timebase, which the crossfade
+    // refuses: every part is brought to the rate of the first clip.
+    let fps = match clips.first() {
+        Some(first) => Some(export::file_fps(&deps.paths, first, &job.cancel).await?),
+        None => None,
+    };
+    join(deps, &parts, fps, title, out, job).await
 }
 
 /// The export of a Highlight's clip (ADR 0002): the segments [`steamreplay_core::highlights::approve`]
@@ -941,7 +962,7 @@ mod tests {
             // 1–4 s of the first clip, then 17–21 s of the second.
             let parts = [JoinPart::of_file(&clips[0], 1.0, 3.0), JoinPart::of_file(&clips[1], 17.0, 4.0)];
             let out = root.path().join("gag/video.mp4");
-            let done = join(&deps, &parts, "Gag", &out, &job(root.path())).await.unwrap();
+            let done = join(&deps, &parts, None, "Gag", &out, &job(root.path())).await.unwrap();
             assert_eq!((done.encoder.as_str(), done.fell_back), ("libx265", false));
             let got = duration(&paths, &out).await;
             assert!((got - 6.7).abs() <= 1.0 / FPS, "{got} s long, want 6.7 s");
@@ -952,6 +973,35 @@ mod tests {
                 let filmed = filmed_at(&paths, &out, t + 0.01).await;
                 assert!((filmed - filmed.round()).abs() <= 1.0 / FPS + 1e-6, "beep at {t} s filmed at {filmed} s");
             }
+        }
+
+        #[tokio::test]
+        async fn joining_whole_clip_files_crossfades_each_join_whatever_their_timebases_and_rates() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let deps = real_deps(paths.clone()).await;
+            // Three clips of 4 s each, as a gag with three kept members has.
+            // Clips made at different times can differ in timebase and frame rate (found with real clips,
+            // 1/15360 and 1/60000, 120 and 59.94 fps): xfade refuses to join those as they are.
+            let mut clips = Vec::new();
+            for (n, timescale, rate) in [(1, "15360", "20"), (2, "60000", "25"), (3, "15360", "20")] {
+                let clip = root.path().join(format!("h{n}.mp4"));
+                let mut args = film();
+                args.extend(
+                    ["-t", "4", "-r", rate, "-c:v", "libx264", "-crf", "5", "-video_track_timescale", timescale]
+                        .map(str::to_owned),
+                );
+                args.extend(["-c:a", "aac"].map(str::to_owned));
+                args.extend(["-y".to_owned(), clip.to_str().unwrap().to_owned()]);
+                run(&paths, &args.iter().map(String::as_str).collect::<Vec<_>>()).await;
+                clips.push(clip);
+            }
+            let out = root.path().join("gag/video.mp4");
+            let done = join_clips(&deps, &clips, "Gag", &out, &job(root.path())).await.unwrap();
+            assert_eq!((done.encoder.as_str(), done.fell_back), ("libx265", false));
+            // Two crossfades of 0.3 s: 12 s less 0.6 s.
+            let got = duration(&paths, &out).await;
+            assert!((got - 11.4).abs() <= 2.0 / FPS, "{got} s long, want 11.4 s");
         }
     }
 
