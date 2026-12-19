@@ -188,6 +188,9 @@ pub const ORIGINAL_OPTS: PreciseOpts = PreciseOpts {
     target: Quality::Crf { q: 22 },
 };
 
+/// How long the crossfade is where the parts of a joined clip meet, in picture and sound.
+pub const CROSSFADE_S: f64 = 0.3;
+
 /// `-vf` of a precise export: optional 16:9 centre crop, downscale (never up) with conversion to
 /// limited range, frame rate, pixel format. `src` is the source size from the manifest; without
 /// it the same is done with ffmpeg expressions.
@@ -256,6 +259,123 @@ pub fn encode_args(
     args.push(filter_chain(src, opts, encoders::pix_fmt(enc)).into());
     args.extend(["-c:v".into(), enc.into()]);
     args.extend(encoders::rate_args(enc, opts.target, range.duration_s)?.into_iter().map(OsString::from));
+    output_args(&mut args, opts, title, out);
+    Ok(args)
+}
+
+/// One part of a joined clip: `duration_s` seconds of a file's picture and sound. `video` and
+/// `audio` are the same file for a clip ([`JoinPart::of_file`]), and two files for the chunks of a
+/// recording, whose timelines can start a little apart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JoinPart {
+    pub video: PathBuf,
+    pub audio: PathBuf,
+    /// Where the part starts, in seconds from the start of `video`.
+    pub video_start_s: f64,
+    /// Where the same moment is, in seconds from the start of `audio`.
+    pub audio_start_s: f64,
+    pub duration_s: f64,
+}
+
+impl JoinPart {
+    /// `duration_s` seconds from `start_s` of one file with both picture and sound.
+    #[cfg_attr(not(test), expect(dead_code, reason = "made for the gag video, which joins highlight clips"))]
+    pub fn of_file(file: &Path, start_s: f64, duration_s: f64) -> Self {
+        Self {
+            video: file.to_owned(),
+            audio: file.to_owned(),
+            video_start_s: start_s,
+            audio_start_s: start_s,
+            duration_s,
+        }
+    }
+}
+
+/// Whether each join (between part `i` and part `i + 1`) crossfades: only where both parts are at
+/// least as long as the fade, else it is a cut.
+fn fades(parts: &[JoinPart]) -> Vec<bool> {
+    parts.windows(2).map(|w| w.iter().all(|p| p.duration_s >= CROSSFADE_S)).collect()
+}
+
+/// The length of `parts` joined: their durations less [`CROSSFADE_S`] for each crossfade.
+pub fn joined_duration(parts: &[JoinPart]) -> f64 {
+    let fades = fades(parts).into_iter().filter(|&f| f).count();
+    parts.iter().map(|p| p.duration_s).sum::<f64>() - CROSSFADE_S * fades as f64
+}
+
+/// How a joined clip is encoded: the encoder, the software one to retry with, the preset, and the
+/// source size for its filter chain.
+#[derive(Debug, Clone)]
+pub struct Encoding {
+    pub choice: EncoderChoice,
+    pub fallback: Option<EncoderChoice>,
+    pub opts: PreciseOpts,
+    pub src: Option<(u32, u32)>,
+}
+
+/// Everything after `ffmpeg_command(paths, true)` for `parts` cut exactly, joined in order with
+/// `xfade` and `acrossfade` (or `concat` where a part is too short to fade), encoded as `enc`
+/// says into `out`.
+pub fn join_args(
+    choice: &EncoderChoice,
+    opts: &PreciseOpts,
+    src: Option<(u32, u32)>,
+    parts: &[JoinPart],
+    title: &str,
+    out: &Path,
+) -> AppResult<Vec<OsString>> {
+    let enc = choice.encoder.as_str();
+    let mut args: Vec<OsString> = Vec::new();
+    if enc.ends_with("_vaapi") {
+        args.extend(["-vaapi_device", "/dev/dri/renderD128"].map(OsString::from));
+    }
+    // Each file is read once; `-hwaccel` is an input option, so it goes before every video input.
+    let mut files: Vec<&Path> = Vec::new();
+    for f in parts.iter().flat_map(|p| [p.video.as_path(), p.audio.as_path()]) {
+        if !files.contains(&f) {
+            files.push(f);
+        }
+    }
+    for f in &files {
+        if let Some(hw) = choice.hwaccel.filter(|_| parts.iter().any(|p| p.video == *f)) {
+            args.extend(["-hwaccel", hw].map(OsString::from));
+        }
+        args.extend(["-i".into(), f.as_os_str().to_owned()]);
+    }
+    let at = |f: &Path| files.iter().position(|x| *x == f).expect("every file is an input");
+    let mut graph = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        let (v, a, d) = (at(&p.video), at(&p.audio), p.duration_s);
+        let (vs, as_) = (p.video_start_s, p.audio_start_s);
+        graph.push(format!("[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS[v{i}]"));
+        graph.push(format!("[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS[a{i}]"));
+    }
+    let (mut v, mut a) = ("v0".to_owned(), "a0".to_owned());
+    let mut length = parts.first().map_or(0.0, |p| p.duration_s);
+    for (i, (p, fade)) in parts.iter().skip(1).zip(fades(parts)).enumerate().map(|(i, x)| (i + 1, x)) {
+        if fade {
+            let offset = length - CROSSFADE_S;
+            graph.push(format!("[{v}][v{i}]xfade=transition=fade:duration={CROSSFADE_S}:offset={offset:.6}[vj{i}]"));
+            graph.push(format!("[{a}][a{i}]acrossfade=d={CROSSFADE_S}[aj{i}]"));
+            length += p.duration_s - CROSSFADE_S;
+        } else {
+            graph.push(format!("[{v}][v{i}]concat=n=2:v=1:a=0[vj{i}]"));
+            graph.push(format!("[{a}][a{i}]concat=n=2:v=0:a=1[aj{i}]"));
+            length += p.duration_s;
+        }
+        (v, a) = (format!("vj{i}"), format!("aj{i}"));
+    }
+    graph.push(format!("[{v}]{}[vout]", filter_chain(src, opts, encoders::pix_fmt(enc))));
+    args.extend(["-filter_complex".into(), graph.join(";").into()]);
+    args.extend(["-map".into(), "[vout]".into(), "-map".into(), format!("[{a}]").into()]);
+    args.extend(["-c:v".into(), enc.into()]);
+    args.extend(encoders::rate_args(enc, opts.target, length)?.into_iter().map(OsString::from));
+    output_args(&mut args, opts, title, out);
+    Ok(args)
+}
+
+/// The arguments after the rate control that every precise export ends with.
+fn output_args(args: &mut Vec<OsString>, opts: &PreciseOpts, title: &str, out: &Path) {
     if opts.codec == VideoCodec::Hevc {
         args.extend(["-tag:v", "hvc1"].map(OsString::from));
     }
@@ -271,7 +391,6 @@ pub fn encode_args(
     args.push(format!("title={title}").into());
     args.extend(["-f", "mp4", "-y"].map(OsString::from));
     args.push(out.as_os_str().to_owned());
-    Ok(args)
 }
 
 /// How the joined chunks become the output file.
@@ -356,13 +475,15 @@ fn part_path(out: &Path) -> PathBuf {
 
 /// Deletes the job folder and the partial output when dropped, so errors and cancels leave nothing.
 struct Cleanup {
-    job_dir: PathBuf,
+    job_dir: Option<PathBuf>,
     part: PathBuf,
 }
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.job_dir);
+        if let Some(dir) = &self.job_dir {
+            let _ = std::fs::remove_dir_all(dir);
+        }
         let _ = std::fs::remove_file(&self.part);
     }
 }
@@ -382,7 +503,7 @@ async fn snapshot_file(src: &Path, dst: &Path) -> AppResult<()> {
 }
 
 /// Concatenates `parts` into `out` without holding them in memory.
-async fn join(parts: &[PathBuf], out: &Path) -> AppResult<()> {
+async fn join_files(parts: &[PathBuf], out: &Path) -> AppResult<()> {
     let mut w = tokio::fs::File::create(out).await.map_err(|e| AppError::io(out.display(), e))?;
     for p in parts {
         let mut r = tokio::fs::File::open(p).await.map_err(|e| AppError::io(p.display(), e))?;
@@ -407,16 +528,11 @@ pub async fn export(
     cancel: &CancellationToken,
 ) -> AppResult<Exported> {
     let part = part_path(out);
-    let _cleanup = Cleanup { job_dir: job_dir.to_owned(), part: part.clone() };
+    let _cleanup = Cleanup { job_dir: Some(job_dir.to_owned()), part: part.clone() };
     tokio::fs::create_dir_all(job_dir).await.map_err(|e| AppError::io(job_dir.display(), e))?;
-    if let Some(parent) = out.parent() {
-        tokio::fs::create_dir_all(parent).await.map_err(|e| AppError::io(parent.display(), e))?;
-    }
-    let (v, a) = snapshot_and_join(dir, snap, job_dir, &progress, cancel).await?;
-    let second_half: ProgressFn = {
-        let progress = progress.clone();
-        std::sync::Arc::new(move |f| progress(0.5 + f * 0.5))
-    };
+    create_parent(out).await?;
+    let (v, a) = snapshot_and_join(dir, snap, job_dir, &share(&progress, 0.0, 0.5), cancel).await?;
+    let second_half = share(&progress, 0.5, 0.5);
 
     let (encoder, fell_back) = match plan {
         Plan::Copy => {
@@ -425,29 +541,108 @@ pub async fn export(
             ("copy".to_owned(), false)
         }
         Plan::Encode { choice, fallback, opts, src, range } => {
-            let job = EncodeJob { paths, opts, src: *src, range, title, v: &v, a: &a, part: &part };
-            match encode(&job, choice, second_half.clone(), cancel).await {
-                Ok(()) => (choice.encoder.clone(), false),
-                Err(e @ AppError::Ffmpeg(_)) if choice.is_hardware() => {
-                    let Some(sw) = fallback else { return Err(e) };
-                    log::warn!("{} failed, retrying with {}: {e}", choice.encoder, sw.encoder);
-                    let _ = tokio::fs::remove_file(&part).await;
-                    second_half(0.0);
-                    encode(&job, sw, second_half, cancel).await?;
-                    (sw.encoder.clone(), true)
-                }
-                Err(e) => return Err(e),
-            }
+            let args = |c: &EncoderChoice| encode_args(c, opts, *src, range, title, &v, &a, &part);
+            let enc = (choice, fallback.as_ref());
+            encode_with_fallback(paths, enc, args, range.duration_s, &part, second_half, cancel).await?
         }
     };
+    finish(&part, out, &progress, encoder, fell_back).await
+}
 
-    tokio::fs::rename(&part, out).await.map_err(|e| AppError::io(out.display(), e))?;
+/// Snapshots the chunks around each cut of `dir` into the job folder, then [`join`]s the cuts
+/// (each `range` of its own snapped chunks). Progress: 0..0.5 snapshots, 0.5..1 encode.
+#[allow(clippy::too_many_arguments)]
+pub async fn export_joined(
+    paths: &FfmpegPaths,
+    dir: &Path,
+    cuts: &[(Snap, PreciseRange)],
+    enc: &Encoding,
+    title: &str,
+    out: &Path,
+    job_dir: &Path,
+    progress: ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<Exported> {
+    let _cleanup = Cleanup { job_dir: Some(job_dir.to_owned()), part: part_path(out) };
+    let mut parts = Vec::with_capacity(cuts.len());
+    let share_s = 0.5 / cuts.len().max(1) as f64;
+    for (i, (snap, range)) in cuts.iter().enumerate() {
+        let into = job_dir.join(format!("part{i}"));
+        tokio::fs::create_dir_all(&into).await.map_err(|e| AppError::io(into.display(), e))?;
+        let (video, audio) =
+            snapshot_and_join(dir, snap, &into, &share(&progress, i as f64 * share_s, share_s), cancel).await?;
+        // ffmpeg starts each file at 0, but a recording's audio chunks can start a little before or
+        // after its video chunks: the sound of the part's start is that much later in the audio.
+        let lead_s = start_time(paths, &video, cancel).await? - start_time(paths, &audio, cancel).await?;
+        let (video_start_s, duration_s) = (range.offset_s, range.duration_s);
+        let audio_start_s = (video_start_s + lead_s).max(0.0);
+        parts.push(JoinPart { video, audio, video_start_s, audio_start_s, duration_s });
+    }
+    join(paths, &parts, enc, title, out, share(&progress, 0.5, 0.5), cancel).await
+}
+
+/// Writes `parts` cut exactly and joined in order with a crossfade ([`join_args`]) into `out`,
+/// encoded as `enc` says; a hardware encoder that fails is retried with the software one.
+/// Progress covers the joined length. A failed or cancelled join leaves no output file.
+pub async fn join(
+    paths: &FfmpegPaths,
+    parts: &[JoinPart],
+    enc: &Encoding,
+    title: &str,
+    out: &Path,
+    progress: ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<Exported> {
+    if parts.is_empty() {
+        return Err(AppError::NotFound("nothing to join".into()));
+    }
+    let part = part_path(out);
+    let _cleanup = Cleanup { job_dir: None, part: part.clone() };
+    create_parent(out).await?;
+    let args = |c: &EncoderChoice| join_args(c, &enc.opts, enc.src, parts, title, &part);
+    let choices = (&enc.choice, enc.fallback.as_ref());
+    let (encoder, fell_back) =
+        encode_with_fallback(paths, choices, args, joined_duration(parts), &part, progress.clone(), cancel).await?;
+    finish(&part, out, &progress, encoder, fell_back).await
+}
+
+/// The `start_time` of `file`, in seconds of its own timeline.
+async fn start_time(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken) -> AppResult<f64> {
+    let mut cmd = ffmpeg::ffprobe_command(paths);
+    cmd.args(["-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0"]).arg(file);
+    let out = ffmpeg::run(cmd, None, None, cancel).await?;
+    let text = String::from_utf8_lossy(&out);
+    text.trim().parse().map_err(|_| AppError::Ffmpeg(format!("no start time for {}: {text}", file.display())))
+}
+
+/// `progress` for a step that makes up `len` of the whole, starting at `from`.
+fn share(progress: &ProgressFn, from: f64, len: f64) -> ProgressFn {
+    let progress = progress.clone();
+    std::sync::Arc::new(move |f| progress(from + f * len))
+}
+
+async fn create_parent(out: &Path) -> AppResult<()> {
+    match out.parent() {
+        Some(parent) => tokio::fs::create_dir_all(parent).await.map_err(|e| AppError::io(parent.display(), e)),
+        None => Ok(()),
+    }
+}
+
+/// Moves the finished `part` to `out` and reports it done.
+async fn finish(
+    part: &Path,
+    out: &Path,
+    progress: &ProgressFn,
+    encoder: String,
+    fell_back: bool,
+) -> AppResult<Exported> {
+    tokio::fs::rename(part, out).await.map_err(|e| AppError::io(out.display(), e))?;
     progress(1.0);
     let size_bytes = tokio::fs::metadata(out).await.map_err(|e| AppError::io(out.display(), e))?.len();
     Ok(Exported { size_bytes, encoder, fell_back })
 }
 
-/// Copies the chunks into `job_dir` and joins them into `v.mp4` and `a.mp4` (progress 0..0.5).
+/// Copies the chunks into `job_dir` and joins them into `v.mp4` and `a.mp4` (progress 0..1).
 async fn snapshot_and_join(
     dir: &Path,
     snap: &Snap,
@@ -467,13 +662,13 @@ async fn snapshot_and_join(
             return Err(AppError::Cancelled);
         }
         snapshot_file(&dir.join(name), &job_dir.join(name)).await?;
-        progress((i + 1) as f64 / total * 0.5);
+        progress((i + 1) as f64 / total);
     }
 
     // 2. Join init + chunks into one fragmented MP4 per stream.
     let (v, a) = (job_dir.join("v.mp4"), job_dir.join("a.mp4"));
-    join(&video.iter().map(|n| job_dir.join(n)).collect::<Vec<_>>(), &v).await?;
-    join(&audio.iter().map(|n| job_dir.join(n)).collect::<Vec<_>>(), &a).await?;
+    join_files(&video.iter().map(|n| job_dir.join(n)).collect::<Vec<_>>(), &v).await?;
+    join_files(&audio.iter().map(|n| job_dir.join(n)).collect::<Vec<_>>(), &a).await?;
     for name in video.iter().chain(&audio) {
         let _ = tokio::fs::remove_file(job_dir.join(name)).await;
     }
@@ -503,31 +698,46 @@ async fn mux_copy(
     ffmpeg::check_exit(status, stderr, "export").await
 }
 
-/// What both attempts of a precise encode share.
-struct EncodeJob<'a> {
-    paths: &'a FfmpegPaths,
-    opts: &'a PreciseOpts,
-    src: Option<(u32, u32)>,
-    range: &'a PreciseRange,
-    title: &'a str,
-    v: &'a Path,
-    a: &'a Path,
-    part: &'a Path,
+/// Encodes into `part` with the arguments `args` gives for the encoder `choices.0`, and when that
+/// is a hardware encoder and fails, once more with the software one `choices.1`. Progress is the
+/// fraction of `duration_s` written. Returns the encoder that made the file and whether it was the
+/// fallback.
+async fn encode_with_fallback(
+    paths: &FfmpegPaths,
+    (choice, fallback): (&EncoderChoice, Option<&EncoderChoice>),
+    args: impl Fn(&EncoderChoice) -> AppResult<Vec<OsString>>,
+    duration_s: f64,
+    part: &Path,
+    progress: ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<(String, bool)> {
+    match encode(paths, choice, args(choice)?, duration_s, progress.clone(), cancel).await {
+        Ok(()) => Ok((choice.encoder.clone(), false)),
+        Err(e @ AppError::Ffmpeg(_)) if choice.is_hardware() => {
+            let Some(sw) = fallback else { return Err(e) };
+            log::warn!("{} failed, retrying with {}: {e}", choice.encoder, sw.encoder);
+            let _ = tokio::fs::remove_file(part).await;
+            progress(0.0);
+            encode(paths, sw, args(sw)?, duration_s, progress, cancel).await?;
+            Ok((sw.encoder.clone(), true))
+        }
+        Err(e) => Err(e),
+    }
 }
 
-/// Precise: re-encode the exact range with `choice`.
+/// Runs one encode with `choice`.
 async fn encode(
-    job: &EncodeJob<'_>,
+    paths: &FfmpegPaths,
     choice: &EncoderChoice,
+    args: Vec<OsString>,
+    duration_s: f64,
     progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<()> {
-    let mut cmd = ffmpeg::ffmpeg_command(job.paths, true);
-    cmd.args(encode_args(choice, job.opts, job.src, job.range, job.title, job.v, job.a, job.part)?)
-        .stdout(Stdio::null());
+    let mut cmd = ffmpeg::ffmpeg_command(paths, true);
+    cmd.args(args).stdout(Stdio::null());
     let mut child = ffmpeg::spawn(&mut cmd)?;
-    let stderr =
-        ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), Some((job.range.duration_s, progress)));
+    let stderr = ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), Some((duration_s, progress)));
     let status = ffmpeg::wait_or_kill(&mut child, cancel).await?;
     ffmpeg::check_exit(status, stderr, &choice.encoder).await
 }
