@@ -4,7 +4,9 @@ import {
   fireshareRowState,
   needsGame,
   openApproveFor,
+  savedSegments,
   selectHighlight,
+  selectSegment,
   suggestionOwnsSelection,
   useHighlights,
 } from "./highlights";
@@ -175,6 +177,96 @@ describe("selecting a record with segments", () => {
   it("skips no gap for a single-range suggestion", () => {
     selectHighlight(record({}));
     expect(useView.getState()).toMatchObject({ inS: 10, outS: 20, skips: [] });
+  });
+});
+
+describe("trimming one segment of a suggestion", () => {
+  const gag = record({
+    segments: [
+      { startS: 100, endS: 130 },
+      { startS: 150, endS: 170 },
+    ],
+  });
+
+  beforeEach(() => {
+    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null });
+    useView.setState({ durationS: 1000, skips: [] });
+    useToasts.setState({ toasts: [] });
+  });
+
+  it("saves the segments as they are while the selection is the suggestion's outer range", () => {
+    selectHighlight(gag);
+    expect(savedSegments(gag)).toEqual(gag.segments);
+  });
+
+  it("makes a clicked segment the in/out selection and plays it", () => {
+    selectSegment(gag, 1);
+    expect(useHighlights.getState().selectedId).toBe(gag.id);
+    expect(useView.getState()).toMatchObject({ inS: 150, outS: 170, seekTarget: 150, skips: [] });
+  });
+
+  it("changes only the clicked segment when in/out changes", () => {
+    selectSegment(gag, 1);
+    useView.getState().setSelection(152, 165);
+    expect(savedSegments(gag)).toEqual([
+      { startS: 100, endS: 130 },
+      { startS: 152, endS: 165 },
+    ]);
+  });
+
+  it("keeps a trimmed segment when the dev clicks another one", () => {
+    selectSegment(gag, 1);
+    useView.getState().setSelection(152, 165);
+    selectSegment(gag, 0);
+    expect(useView.getState()).toMatchObject({ inS: 100, outS: 130 });
+    useView.getState().setSelection(105, 130);
+    expect(savedSegments(gag)).toEqual([
+      { startS: 105, endS: 130 },
+      { startS: 152, endS: 165 },
+    ]);
+  });
+
+  it("moves the outer ends when in/out of the whole suggestion changes", () => {
+    selectHighlight(gag);
+    useView.getState().setSelection(95, 168);
+    expect(savedSegments(gag)).toEqual([
+      { startS: 95, endS: 130 },
+      { startS: 150, endS: 168 },
+    ]);
+  });
+
+  it("joins a segment trimmed into its neighbour with it", () => {
+    selectSegment(gag, 0);
+    useView.getState().setSelection(100, 155);
+    expect(savedSegments(gag)).toEqual([{ startS: 100, endS: 170 }]);
+  });
+
+  it("refuses to approve with a selection outside the clicked segment", () => {
+    selectSegment(gag, 1);
+    for (const [a, b] of [[135, 145], [110, 120]]) {
+      useView.getState().setSelection(a, b);
+      expect(savedSegments(gag)).toBeNull();
+      openApproveFor(gag);
+      expect(useHighlights.getState().approvingId).toBeNull();
+    }
+    expect(useToasts.getState().toasts.map((t) => t.text)).toEqual([
+      "Selection is outside this suggestion",
+      "Selection is outside this suggestion",
+    ]);
+  });
+
+  it("refuses to approve the whole suggestion with a selection in a gap", () => {
+    selectHighlight(gag);
+    useView.getState().setSelection(135, 145);
+    openApproveFor(gag);
+    expect(useHighlights.getState().approvingId).toBeNull();
+  });
+
+  it("opens the title row with the clicked segment trimmed", () => {
+    selectSegment(gag, 1);
+    useView.getState().setSelection(152, 165);
+    expect(openApproveFor(gag)).toBe(true);
+    expect(useHighlights.getState().approvingId).toBe(gag.id);
   });
 });
 

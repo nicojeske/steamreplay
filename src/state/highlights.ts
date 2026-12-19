@@ -11,7 +11,7 @@ import {
 } from "../bindings";
 import { errorMessage, unwrap, type Result } from "../lib/ipc";
 import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
-import { adjacent, nextPending, outerBounds, pendingInTimeOrder } from "../lib/suggestions";
+import { adjacent, nextPending, outerBounds, pendingInTimeOrder, trimSegments } from "../lib/suggestions";
 import { isConfigured, useFireshare } from "./fireshare";
 import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
@@ -37,12 +37,20 @@ export type InFlight = {
   undone?: boolean;
 };
 
+/**
+ * The selected record's segments as the dev reviews them (with the segments trimmed so far), and
+ * the one that owns the in/out selection; `null`: the whole record, its outer range.
+ */
+export type SegmentDraft = { id: string; segments: readonly Segment[]; active: number | null };
+
 type Store = {
   /** The recording the state belongs to. */
   id: string | null;
   state: HighlightsState;
   /** The suggestion the dev last selected. Cleared when a recording is opened. */
   selectedId: string | null;
+  /** The selected record's segments under review; null with nothing selected. */
+  draft: SegmentDraft | null;
   /** The record whose title row is open for approving. */
   approvingId: string | null;
   /** Approvals whose clip is still exporting or uploading. They outlive the open recording. */
@@ -55,6 +63,7 @@ export const useHighlights = create<Store>((set, get) => ({
   id: null,
   state: { kind: "loading" },
   selectedId: null,
+  draft: null,
   approvingId: null,
   inFlight: [],
   load: async (id) => {
@@ -63,6 +72,7 @@ export const useHighlights = create<Store>((set, get) => ({
         id,
         state: { kind: "loading" },
         selectedId: null,
+        draft: null,
         approvingId: null,
       });
     let state: HighlightsState;
@@ -137,7 +147,7 @@ const isInFlight = (recording: string, id: string) =>
  */
 export function useLoadHighlights(id: string) {
   useEffect(() => {
-    useHighlights.setState({ selectedId: null, approvingId: null });
+    useHighlights.setState({ selectedId: null, draft: null, approvingId: null });
     const load = () => void useHighlights.getState().load(id);
     load();
     window.addEventListener("focus", load);
@@ -158,11 +168,34 @@ export function selectedRecord(): HighlightRecord | undefined {
   );
 }
 
-/** Whether the in/out selection overlaps `r` at all; approving `r` needs it to. */
-function selectionOverlaps(r: HighlightRecord): boolean {
+/** The draft of `r` while it is selected. */
+function selectedDraft(r: HighlightRecord): SegmentDraft | null {
+  const { selectedId, draft } = useHighlights.getState();
+  return selectedId === r.id && draft?.id === r.id ? draft : null;
+}
+
+/** `r`'s segments under review: the draft while `r` is selected, else its own, as a whole. */
+const draftOf = (r: HighlightRecord): SegmentDraft =>
+  selectedDraft(r) ?? { id: r.id, segments: r.segments, active: null };
+
+/**
+ * The segments approving `r` would save now: its segments under review with the in/out selection
+ * applied to the segment it owns (see `trimSegments`). Null when the selection is outside that
+ * segment, so approving is refused.
+ */
+export function savedSegments(r: HighlightRecord): Segment[] | null {
+  const { segments, active } = draftOf(r);
   const { inS, outS } = useView.getState();
-  const { startS, endS } = outerBounds(r);
-  return inS !== null && outS !== null && inS < endS && outS > startS;
+  return trimSegments(segments, active, inS, outS);
+}
+
+/**
+ * The segments to show of `r`: while it is selected, those approving would save (or, with the
+ * selection outside, the ones under review); else its own.
+ */
+export function shownSegments(r: HighlightRecord): readonly Segment[] {
+  const draft = selectedDraft(r);
+  return draft ? (savedSegments(r) ?? draft.segments) : r.segments;
 }
 
 /**
@@ -172,7 +205,7 @@ function selectionOverlaps(r: HighlightRecord): boolean {
  */
 export function suggestionOwnsSelection(): boolean {
   const r = selectedRecord();
-  return r !== undefined && r.status !== "kept" && selectionOverlaps(r);
+  return r !== undefined && r.status !== "kept" && savedSegments(r) !== null;
 }
 
 /** The gaps between `segments`, which playback of them skips. */
@@ -182,12 +215,32 @@ const gapsBetween = (segments: readonly Segment[]): Gap[] =>
 /** Makes the suggestion the in/out selection, seeks to its start and plays. */
 export function selectHighlight(r: HighlightRecord) {
   const view = useView.getState();
-  useHighlights.setState({ selectedId: r.id, approvingId: null });
+  useHighlights.setState({
+    selectedId: r.id,
+    draft: { id: r.id, segments: r.segments, active: null },
+    approvingId: null,
+  });
   const { startS, endS } = outerBounds(r);
   view.setSelection(startS, endS);
   view.seek(startS);
   view.setSkips(gapsBetween(r.segments));
   reveal(startS);
+  view.requestPlay();
+}
+
+/**
+ * Makes segment `i` of `r` (as shown) the in/out selection, keeping the segments trimmed so far,
+ * so changing in/out changes that segment; seeks to its start and plays. Selects `r` if it isn't.
+ */
+export function selectSegment(r: HighlightRecord, i: number) {
+  const segments = shownSegments(r);
+  const segment = segments[i];
+  if (!segment) return;
+  useHighlights.setState({ selectedId: r.id, draft: { id: r.id, segments, active: i }, approvingId: null });
+  const view = useView.getState();
+  view.setSelection(segment.startS, segment.endS);
+  view.seek(segment.startS);
+  reveal(segment.startS);
   view.requestPlay();
 }
 
@@ -328,7 +381,7 @@ export function openApproveFor(r: HighlightRecord | undefined): boolean {
     outS === null
   )
     return false;
-  if (!selectionOverlaps(r)) {
+  if (!savedSegments(r)) {
     toast.info("Selection is outside this suggestion");
     return true;
   }
