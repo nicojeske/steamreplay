@@ -4,7 +4,7 @@ use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use steamreplay_core::app::Settings;
 use steamreplay_core::context::format_time;
-use steamreplay_core::highlights::{self, HighlightRecord, Kind, KindCounts, Overlap, Run, Suggested};
+use steamreplay_core::highlights::{self, HighlightRecord, Kind, KindCounts, Overlap, Run, Segment, Suggested};
 
 use super::find_recording;
 use crate::{CliError, CliResult, Env};
@@ -31,15 +31,17 @@ pub fn list(env: &Env, recording: &str, since: Option<&str>) -> CliResult<Listed
 }
 
 impl Listed {
-    /// The records as plain text, one `mm:ss–mm:ss | kind | rank | title` line each, in the order held.
+    /// The records as plain text, one `mm:ss–mm:ss | kind | rank | title` line each, in the order
+    /// held; the segments of a record are joined with ` + `.
     pub fn lines(&self) -> String {
         self.records
             .iter()
             .map(|r| {
                 let kind =
                     serde_json::to_value(r.kind).ok().and_then(|k| k.as_str().map(str::to_owned)).unwrap_or_default();
-                let (start, end) = (format_time(r.start_s), format_time(r.end_s));
-                format!("{start}–{end} | {kind} | {} | {}\n", r.rank, r.title)
+                let times: Vec<String> =
+                    r.segments.iter().map(|s| format!("{}–{}", format_time(s.start_s), format_time(s.end_s))).collect();
+                format!("{} | {kind} | {} | {}\n", times.join(" + "), r.rank, r.title)
             })
             .collect()
     }
@@ -58,8 +60,7 @@ fn parse_since(since: &str) -> CliResult<DateTime<FixedOffset>> {
 #[serde(rename_all = "camelCase")]
 pub struct AddedRecord {
     id: String,
-    start_s: f64,
-    end_s: f64,
+    segments: Vec<Segment>,
     kind: Kind,
     rank: u8,
 }
@@ -69,8 +70,7 @@ pub struct AddedRecord {
 #[serde(rename_all = "camelCase")]
 pub struct DroppedSuggestion {
     index: usize,
-    start_s: f64,
-    end_s: f64,
+    segments: Vec<Segment>,
     overlaps: Overlap,
 }
 
@@ -92,17 +92,12 @@ impl From<Suggested> for SuggestReply {
         let added = s
             .added
             .into_iter()
-            .map(|r| AddedRecord { id: r.id, start_s: r.start_s, end_s: r.end_s, kind: r.kind, rank: r.rank })
+            .map(|r| AddedRecord { id: r.id, segments: r.segments, kind: r.kind, rank: r.rank })
             .collect();
         let dropped = s
             .dropped
             .into_iter()
-            .map(|d| DroppedSuggestion {
-                index: d.index,
-                start_s: d.suggestion.start_s,
-                end_s: d.suggestion.end_s,
-                overlaps: d.overlaps,
-            })
+            .map(|d| DroppedSuggestion { index: d.index, segments: d.suggestion.segments, overlaps: d.overlaps })
             .collect();
         Self { added, dropped, run: s.run, run_added: s.run_added }
     }
