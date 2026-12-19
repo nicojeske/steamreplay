@@ -502,3 +502,27 @@ fn a_record_with_segments_shows_each_on_its_line_where_its_first_segment_starts(
     let overview = std::fs::read_to_string(r["overview"].as_str().unwrap()).unwrap();
     assert!(overview.contains("[0:10–0:25 + 1:10–1:40] ~record h1 suggested funny"), "{overview}");
 }
+
+#[test]
+fn running_gags_show_on_the_page_of_their_first_member_and_in_the_overview() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    suggest(
+        &t,
+        json!([
+            {"startS": 10.0, "endS": 25.0, "kind": "funny", "title": "Eins", "reason": "r", "rank": 3},
+            {"startS": 70.0, "endS": 100.0, "kind": "funny", "title": "Zwei", "reason": "r", "rank": 3}
+        ]),
+    );
+    t.run_with_stdin(
+        &["highlights", "suggest", "--recording", MAIN_ID, "--model", "m", "--done"],
+        &json!({"gags": [{"title": "Nico vs. Claw", "reason": "r", "members": ["h1", "h2"]}]}).to_string(),
+    )
+    .ok();
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    let line = "[0:10–1:40] ~gag g1 \"Nico vs. Claw\" members h1 h2";
+    let page = read(&r["pages"][0]);
+    assert!(page.lines().any(|l| l == line), "{page}");
+    let overview = std::fs::read_to_string(r["overview"].as_str().unwrap()).unwrap();
+    assert!(overview.lines().any(|l| l == line), "{overview}");
+}
