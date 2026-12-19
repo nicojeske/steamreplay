@@ -263,15 +263,31 @@ pub fn encode_args(
     Ok(args)
 }
 
-/// One part of a joined clip: `duration_s` seconds from `start_s` of a file. `video` and `audio`
-/// are the same file for a clip, and two files for chunks of a recording.
+/// One part of a joined clip: `duration_s` seconds of a file's picture and sound. `video` and
+/// `audio` are the same file for a clip ([`JoinPart::of_file`]), and two files for the chunks of a
+/// recording, whose timelines can start a little apart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JoinPart {
     pub video: PathBuf,
     pub audio: PathBuf,
-    /// Seconds from the start of the file.
-    pub start_s: f64,
+    /// Where the part starts, in seconds from the start of `video`.
+    pub video_start_s: f64,
+    /// Where the same moment is, in seconds from the start of `audio`.
+    pub audio_start_s: f64,
     pub duration_s: f64,
+}
+
+impl JoinPart {
+    /// `duration_s` seconds from `start_s` of one file with both picture and sound.
+    pub fn of_file(file: &Path, start_s: f64, duration_s: f64) -> Self {
+        Self {
+            video: file.to_owned(),
+            audio: file.to_owned(),
+            video_start_s: start_s,
+            audio_start_s: start_s,
+            duration_s,
+        }
+    }
 }
 
 /// Whether each join (between part `i` and part `i + 1`) crossfades: only where both parts are at
@@ -328,9 +344,10 @@ pub fn join_args(
     let at = |f: &Path| files.iter().position(|x| *x == f).expect("every file is an input");
     let mut graph = Vec::new();
     for (i, p) in parts.iter().enumerate() {
-        let (v, a, s, d) = (at(&p.video), at(&p.audio), p.start_s, p.duration_s);
-        graph.push(format!("[{v}:v:0]trim=start={s:.6}:duration={d:.6},setpts=PTS-STARTPTS[v{i}]"));
-        graph.push(format!("[{a}:a:0]atrim=start={s:.6}:duration={d:.6},asetpts=PTS-STARTPTS[a{i}]"));
+        let (v, a, d) = (at(&p.video), at(&p.audio), p.duration_s);
+        let (vs, as_) = (p.video_start_s, p.audio_start_s);
+        graph.push(format!("[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS[v{i}]"));
+        graph.push(format!("[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS[a{i}]"));
     }
     let (mut v, mut a) = ("v0".to_owned(), "a0".to_owned());
     let mut length = parts.first().map_or(0.0, |p| p.duration_s);
@@ -553,7 +570,12 @@ pub async fn export_joined(
         tokio::fs::create_dir_all(&into).await.map_err(|e| AppError::io(into.display(), e))?;
         let (video, audio) =
             snapshot_and_join(dir, snap, &into, &share(&progress, i as f64 * share_s, share_s), cancel).await?;
-        parts.push(JoinPart { video, audio, start_s: range.offset_s, duration_s: range.duration_s });
+        // ffmpeg starts each file at 0, but a recording's audio chunks can start a little before or
+        // after its video chunks: the sound of the part's start is that much later in the audio.
+        let lead_s = start_time(paths, &video, cancel).await? - start_time(paths, &audio, cancel).await?;
+        let (video_start_s, duration_s) = (range.offset_s, range.duration_s);
+        let audio_start_s = (video_start_s + lead_s).max(0.0);
+        parts.push(JoinPart { video, audio, video_start_s, audio_start_s, duration_s });
     }
     join(paths, &parts, enc, title, out, share(&progress, 0.5, 0.5), cancel).await
 }
@@ -581,6 +603,15 @@ pub async fn join(
     let (encoder, fell_back) =
         encode_with_fallback(paths, choices, args, joined_duration(parts), &part, progress.clone(), cancel).await?;
     finish(&part, out, &progress, encoder, fell_back).await
+}
+
+/// The `start_time` of `file`, in seconds of its own timeline.
+async fn start_time(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken) -> AppResult<f64> {
+    let mut cmd = ffmpeg::ffprobe_command(paths);
+    cmd.args(["-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0"]).arg(file);
+    let out = ffmpeg::run(cmd, None, None, cancel).await?;
+    let text = String::from_utf8_lossy(&out);
+    text.trim().parse().map_err(|_| AppError::Ffmpeg(format!("no start time for {}: {text}", file.display())))
 }
 
 /// `progress` for a step that makes up `len` of the whole, starting at `from`.

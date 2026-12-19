@@ -723,8 +723,47 @@ mod tests {
             String::from_utf8(out).unwrap().trim().parse().unwrap()
         }
 
-        /// Exports the highlight clip of `segments` from [`footage`] and checks it: its length is
-        /// the segments' less a crossfade per join, within a frame.
+        /// When the frame of `file` at `t` seconds was filmed, read from its colour (see [`footage`]).
+        async fn filmed_at(paths: &FfmpegPaths, file: &Path, t: f64) -> f64 {
+            let at = format!("{t:.3}");
+            #[rustfmt::skip]
+            let raw = run(paths, &[
+                "-ss", &at, "-i", file.to_str().unwrap(), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-",
+            ]).await;
+            let (w, h) = SIZE;
+            let mean = |plane: &[u8]| plane.iter().map(|&b| f64::from(b)).sum::<f64>() / plane.len() as f64;
+            let (luma, blue) = (mean(&raw[..w * h]), mean(&raw[w * h..w * h + w * h / 4]));
+            ((luma - 16.0) / 6.0).round() + ((blue - 32.0) / 9.0).round() / FPS
+        }
+
+        /// When each beep of `file`'s sound starts, in seconds of `file`.
+        async fn beeps(paths: &FfmpegPaths, file: &Path) -> Vec<f64> {
+            const RATE: f64 = 8000.0;
+            #[rustfmt::skip]
+            let raw = run(paths, &[
+                "-i", file.to_str().unwrap(), "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
+            ]).await;
+            let loud: Vec<bool> =
+                raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 3000).collect();
+            let mut starts = Vec::new();
+            let mut quiet_since = 0;
+            for (i, &l) in loud.iter().enumerate() {
+                if !l {
+                    continue;
+                }
+                // A beep starts after at least half a second of silence.
+                if i - quiet_since > (RATE / 2.0) as usize || starts.is_empty() && i == quiet_since {
+                    starts.push(i as f64 / RATE);
+                }
+                quiet_since = i;
+            }
+            starts
+        }
+
+        /// Exports the highlight clip of `segments` from [`footage`] and checks it: its length is the
+        /// segments' less a crossfade per join, the picture after each crossfade is the right moment
+        /// of its segment, and every beep heard outside the crossfades is on a frame filmed on a whole
+        /// second, so the sound stays in sync after each join. All within a frame.
         async fn check_joined(segments: &[Segment]) {
             let Some(paths) = ffmpeg_or_skip() else { return };
             let root = tempfile::tempdir().unwrap();
@@ -734,10 +773,48 @@ mod tests {
             let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
             export(&deps, &detail, &req, &job(root.path())).await.unwrap();
 
+            let frame = 1.0 / FPS;
+            let fade = export::CROSSFADE_S;
             let length: f64 = segments.iter().map(|s| s.end_s - s.start_s).sum();
-            let want = length - export::CROSSFADE_S * (segments.len() - 1) as f64;
+            let want = length - fade * (segments.len() - 1) as f64;
             let got = duration(&paths, &out).await;
-            assert!((got - want).abs() <= 1.0 / FPS, "{got} s long, want {want} s");
+            assert!((got - want).abs() <= frame, "{got} s long, want {want} s");
+
+            // Where each segment starts in the clip, and where it ends.
+            let mut starts = vec![0.0];
+            for s in &segments[..segments.len() - 1] {
+                starts.push(starts.last().unwrap() + s.end_s - s.start_s - fade);
+            }
+            assert!((filmed_at(&paths, &out, 0.0).await - segments[0].start_s).abs() <= frame);
+            for (k, (s, &at)) in segments.iter().zip(&starts).enumerate().skip(1) {
+                let after_fade = fade + 0.1;
+                let filmed = filmed_at(&paths, &out, at + after_fade).await;
+                let want = s.start_s + after_fade;
+                assert!((filmed - want).abs() <= frame + 1e-6, "segment {k}: filmed at {filmed} s, want {want} s");
+            }
+
+            let heard = beeps(&paths, &out).await;
+            let in_fade = |t: f64| starts[1..].iter().any(|&at| t >= at - frame && t <= at + fade + frame);
+            for (k, (s, &at)) in segments.iter().zip(&starts).enumerate() {
+                let end = at + s.end_s - s.start_s;
+                let beeps: Vec<f64> = heard.iter().copied().filter(|&t| t > at && t < end && !in_fade(t)).collect();
+                assert!(!beeps.is_empty(), "segment {k} ({at}–{end} s of the clip) has no beep: {heard:?}");
+                for t in beeps {
+                    let filmed = filmed_at(&paths, &out, t + 0.01).await;
+                    let off = filmed - filmed.round();
+                    assert!(off.abs() <= frame + 1e-6, "segment {k}: beep at {t} s is on a frame filmed at {filmed} s");
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn a_three_segment_highlight_clip_is_all_three_joined_with_crossfades() {
+            check_joined(&[
+                Segment { start_s: 1.0, end_s: 4.0 },
+                Segment { start_s: 8.25, end_s: 10.5 },
+                Segment { start_s: 20.0, end_s: 24.5 },
+            ])
+            .await;
         }
 
         #[tokio::test]
