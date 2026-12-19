@@ -244,6 +244,30 @@ export function selectSegment(r: HighlightRecord, i: number) {
   view.requestPlay();
 }
 
+/**
+ * Makes `segments` the ones under review of `r` (selecting it), as a whole: in/out is their outer
+ * range. Playback that was skipping gaps skips the new ones.
+ */
+function reviewWhole(r: HighlightRecord, segments: readonly Segment[]) {
+  useHighlights.setState({ selectedId: r.id, draft: { id: r.id, segments, active: null }, approvingId: null });
+  const view = useView.getState();
+  view.setSelection(segments[0].startS, segments[segments.length - 1].endS);
+  if (view.skips.length > 0) view.setSkips(gapsBetween(segments));
+}
+
+/** Drops segment `i` of `r` (as shown), keeping the others as trimmed so far; the last one left stays. */
+export function dropSegment(r: HighlightRecord, i: number) {
+  const segments = shownSegments(r);
+  if (segments.length < 2 || !segments[i]) return;
+  reviewWhole(r, segments.filter((_, j) => j !== i));
+}
+
+/** Merges the segments of `r` (as shown) into one continuous range, from the first start to the last end. */
+export function mergeSegments(r: HighlightRecord) {
+  const segments = shownSegments(r);
+  reviewWhole(r, [{ startS: segments[0].startS, endS: segments[segments.length - 1].endS }]);
+}
+
 /** Selects the next (`1`) or previous (`-1`) pending suggestion in time order. */
 export function stepHighlight(dir: 1 | -1) {
   const next = adjacent(

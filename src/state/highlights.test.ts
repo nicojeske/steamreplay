@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Game, HighlightRecord } from "../bindings";
 import {
   fireshareRowState,
+  dropSegment,
+  mergeSegments,
   needsGame,
   openApproveFor,
   savedSegments,
@@ -267,6 +269,62 @@ describe("trimming one segment of a suggestion", () => {
     useView.getState().setSelection(152, 165);
     expect(openApproveFor(gag)).toBe(true);
     expect(useHighlights.getState().approvingId).toBe(gag.id);
+  });
+});
+
+describe("dropping and merging segments", () => {
+  const gag = record({
+    segments: [
+      { startS: 100, endS: 130 },
+      { startS: 150, endS: 170 },
+      { startS: 200, endS: 210 },
+    ],
+  });
+
+  beforeEach(() => {
+    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null });
+    useView.setState({ durationS: 1000, skips: [] });
+  });
+
+  it("drops a segment and selects what is left as a whole", () => {
+    selectHighlight(gag);
+    dropSegment(gag, 1);
+    expect(savedSegments(gag)).toEqual([
+      { startS: 100, endS: 130 },
+      { startS: 200, endS: 210 },
+    ]);
+    expect(useView.getState()).toMatchObject({ inS: 100, outS: 210 });
+  });
+
+  it("keeps a trimmed segment when another one is dropped", () => {
+    selectSegment(gag, 0);
+    useView.getState().setSelection(105, 125);
+    dropSegment(gag, 2);
+    expect(savedSegments(gag)).toEqual([
+      { startS: 105, endS: 125 },
+      { startS: 150, endS: 170 },
+    ]);
+  });
+
+  it("doesn't drop the last segment left", () => {
+    const single = record({ id: "s" });
+    selectHighlight(single);
+    dropSegment(single, 0);
+    expect(savedSegments(single)).toEqual(single.segments);
+  });
+
+  it("merges all segments into one continuous range", () => {
+    selectSegment(gag, 2);
+    useView.getState().setSelection(200, 215);
+    mergeSegments(gag);
+    expect(savedSegments(gag)).toEqual([{ startS: 100, endS: 215 }]);
+    expect(useView.getState()).toMatchObject({ inS: 100, outS: 215 });
+  });
+
+  it("stops skipping the gaps once the segments are merged", () => {
+    selectHighlight(gag);
+    mergeSegments(gag);
+    expect(useView.getState().skips).toEqual([]);
   });
 });
 
