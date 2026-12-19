@@ -8,7 +8,7 @@ export type GagVideoView = {
   makeTitle: string;
   /** `made`: a video exists and is current; `stale`: members or their clips changed since; null: no video. */
   note: "made" | "stale" | null;
-  /** `open` once it is on Fireshare; `upload` when it exists, is not there and Fireshare is connected. */
+  /** `open` once it is on Fireshare; `upload` when it exists, is current, is not there and Fireshare is connected. */
   upload: { kind: "open"; url: string } | { kind: "upload" } | null;
 };
 
@@ -21,6 +21,6 @@ export function gagVideoView(gag: Gag, kept: number, stale: boolean, connected: 
       ? "Make the video again from the kept members"
       : "Join the clips of the kept members into one video"
     : "A video needs at least 2 kept members";
-  const upload = !hasVideo ? null : gag.fireshareUrl ? ({ kind: "open", url: gag.fireshareUrl } as const) : connected ? ({ kind: "upload" } as const) : null;
+  const upload = !hasVideo ? null : gag.fireshareUrl ? ({ kind: "open", url: gag.fireshareUrl } as const) : connected && !stale ? ({ kind: "upload" } as const) : null;
   return { canMake, makeTitle, note: !hasVideo ? null : stale ? "stale" : "made", upload };
 }
