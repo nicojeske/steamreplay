@@ -26,9 +26,13 @@ export function GagHeader({ row, collapsed, onToggle }: { row: GagRow; collapsed
       onClick={() => selectGag(gag)}
     >
       <div className="highlight-head">
-        <IconButton
-          label={collapsed ? "Show its members" : "Hide its members"}
+        {/* Not an IconButton: its tooltip trigger sets data-state="closed", which the chevron style reads as folded. */}
+        <Button
           size="sm"
+          variant="ghost"
+          className="btn-icon"
+          aria-label={collapsed ? "Show its members" : "Hide its members"}
+          title={collapsed ? "Show its members" : "Hide its members"}
           aria-expanded={!collapsed}
           icon={<ChevronDown size={14} className="chevron" />}
           onClick={(e) => {

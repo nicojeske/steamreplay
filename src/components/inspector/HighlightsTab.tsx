@@ -234,7 +234,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
                 if (gag) void addToGag(gag, r);
               }}
             >
-              <option value="">Add to running gag…</option>
+              <option value="">Add to a gag…</option>
               {gags.map((g) => (
                 <option key={g.id} value={g.id}>
                   {g.title}
