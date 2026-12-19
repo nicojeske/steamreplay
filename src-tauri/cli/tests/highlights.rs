@@ -318,7 +318,7 @@ fn list_carries_gags_and_lines_print_one_per_gag_after_the_records() {
 }
 
 #[test]
-fn list_lines_skips_a_gag_none_of_whose_members_are_listed_under_since() {
+fn list_lines_skips_a_gag_created_before_since_none_of_whose_members_are_listed() {
     let t = TestEnv::with_recordings();
     let old = "2026-10-16T10:00:00+02:00";
     let gag = json!({
@@ -335,4 +335,55 @@ fn list_lines_skips_a_gag_none_of_whose_members_are_listed_under_since() {
     let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-17T00:00:00+02:00", "--lines"]);
     assert_eq!(ran.code, 0, "{}", ran.stderr);
     assert_eq!(ran.stdout, "");
+}
+
+#[test]
+fn list_lines_prints_a_gag_created_in_the_window_with_all_its_members_including_earlier_ones() {
+    let t = TestEnv::with_recordings();
+    let old = "2026-10-16T10:00:00+02:00";
+    let new = "2026-10-18T10:00:00+02:00";
+    let gag = json!({
+        "id": "g1", "title": "Nico vs. Claw", "reason": "Kehrt wieder", "members": ["c", "a", "b"],
+        "model": "opus", "createdAt": new
+    });
+    let file = json!({
+        "version": 2,
+        "records": [
+            placed("c", 3599.9, 3605.0, "story", 2, "Spät", new),
+            placed("a", 5.0, 65.5, "funny", 5, "Erster", old),
+            placed("b", 100.0, 130.0, "fail", 4, "Zweiter", old),
+        ],
+        "runs": [],
+        "gags": [gag]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-17T00:00:00+02:00", "--lines"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        ran.stdout,
+        "59:59–1:00:05 | story | 2 | Spät\ngag | Nico vs. Claw | 0:05–1:05, 1:40–2:10, 59:59–1:00:05\n"
+    );
+}
+
+#[test]
+fn list_lines_prints_an_older_gag_with_all_its_members_when_one_member_is_listed() {
+    let t = TestEnv::with_recordings();
+    let old = "2026-10-16T10:00:00+02:00";
+    let new = "2026-10-18T10:00:00+02:00";
+    let gag = json!({
+        "id": "g1", "title": "Nico vs. Claw", "reason": "Kehrt wieder", "members": ["a", "c"],
+        "model": "opus", "createdAt": old
+    });
+    let file = json!({
+        "version": 2,
+        "records": [
+            placed("a", 5.0, 65.5, "funny", 5, "Erster", old),
+            placed("c", 3599.9, 3605.0, "story", 2, "Spät", new),
+        ],
+        "runs": [],
+        "gags": [gag]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--since", "2026-10-17T00:00:00+02:00", "--lines"]);
+    assert_eq!(ran.stdout, "59:59–1:00:05 | story | 2 | Spät\ngag | Nico vs. Claw | 0:05–1:05, 59:59–1:00:05\n");
 }

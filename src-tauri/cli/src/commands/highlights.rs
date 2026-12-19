@@ -14,6 +14,12 @@ pub struct Listed {
     records: Vec<HighlightRecord>,
     runs: Vec<Run>,
     gags: Vec<Gag>,
+    /// Every record of the recording, whatever `--since` left out: a gag line shows all its members.
+    #[serde(skip)]
+    all_records: Vec<HighlightRecord>,
+    /// The `--since` instant, if given.
+    #[serde(skip)]
+    since: Option<DateTime<FixedOffset>>,
 }
 
 /// Every record (in time order) and run of a recording. No file means empty lists. With `since`
@@ -24,18 +30,20 @@ pub fn list(env: &Env, recording: &str, since: Option<&str>) -> CliResult<Listed
     let rec = find_recording(env, &settings, recording)?;
     let file = highlights::load(&env.data_dir, &rec.id)?;
     let mut records = file.records_by_time();
+    let all_records = records.clone();
     if let Some(since) = since {
         // A stored time that does not parse cannot be shown to be recent, so it is left out.
         records.retain(|r| DateTime::parse_from_rfc3339(&r.created_at).is_ok_and(|t| t >= since));
     }
-    Ok(Listed { records, runs: file.runs, gags: file.gags })
+    Ok(Listed { records, runs: file.runs, gags: file.gags, all_records, since })
 }
 
 impl Listed {
     /// The records as plain text, one `mm:ss–mm:ss | kind | rank | title` line each, in the order
     /// held; the segments of a record are joined with ` + `. After them, one
     /// `gag | title | member ranges` line per running gag, its members in time order and
-    /// comma-separated (a member that `--since` left out is not listed, and a gag left with none is not either).
+    /// comma-separated. Under `--since`, a gag is printed when it was created at or after that
+    /// instant or has a member listed, and then with all its members, listed or not.
     pub fn lines(&self) -> String {
         let times = |r: &HighlightRecord| -> String {
             let times: Vec<String> =
@@ -53,8 +61,12 @@ impl Listed {
             .collect();
         for gag in &self.gags {
             let mut members: Vec<&HighlightRecord> =
-                gag.members.iter().filter_map(|id| self.records.iter().find(|r| &r.id == id)).collect();
-            if members.is_empty() {
+                gag.members.iter().filter_map(|id| self.all_records.iter().find(|r| &r.id == id)).collect();
+            let shown = self.since.is_none_or(|since| {
+                DateTime::parse_from_rfc3339(&gag.created_at).is_ok_and(|t| t >= since)
+                    || members.iter().any(|m| self.records.iter().any(|r| r.id == m.id))
+            });
+            if members.is_empty() || !shown {
                 continue;
             }
             members.sort_by(|a, b| a.start_s().total_cmp(&b.start_s()));
