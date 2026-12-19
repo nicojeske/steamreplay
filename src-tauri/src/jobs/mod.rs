@@ -82,6 +82,11 @@ impl JobEvent {
     }
 }
 
+/// The error of an upload while Fireshare isn't connected.
+fn not_connected() -> AppError {
+    AppError::Fireshare("Fireshare is not connected. Connect it in Settings → Fireshare.".into())
+}
+
 /// Where a job's events go.
 pub type Report = Arc<dyn Fn(JobEvent) + Send + Sync>;
 

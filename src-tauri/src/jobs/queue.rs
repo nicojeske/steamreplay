@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{Ctx, Exporter, JobEvent, JobPhase};
+use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
 use crate::fireshare::{UploadMeta, UploadResult};
 use crate::media::clip_export::{Request, Target};
 use crate::media::export::{ExportMode, ExportResult};
@@ -65,9 +65,9 @@ pub async fn run(ctx: &Ctx, job: QueueJob) -> JobEvent {
 /// the Clip ledger: in the log of `recording` when it is known, else wherever the ledger finds it.
 async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &UploadMeta) -> AppResult<UploadResult> {
     let Some(client) = &ctx.fireshare else {
-        return Err(AppError::Fireshare("Fireshare is not connected. Connect it in Settings → Fireshare.".into()));
+        return Err(not_connected());
     };
-    ctx.report.as_ref()(JobEvent::running(JobPhase::Upload, 0.0));
+    (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
     let started = std::time::Instant::now();
     let upload = client.upload(path, meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
     log::info!(
@@ -88,7 +88,7 @@ async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &U
 /// Exports the selection and records the Clip in the Clip ledger (a failure there is only logged:
 /// the file is written).
 async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
-    ctx.report.as_ref()(JobEvent::running(JobPhase::Export, 0.0));
+    (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
     let QueueExport { exporter, recording, game_name, in_s, out_s, name, dir, mode } = spec;
     let req = Request { in_s, out_s, mode, target: Target::Folder { dir: &dir, name: name.as_deref() } };
     let clip = exporter.export(&req, &ctx.export_job()).await?;

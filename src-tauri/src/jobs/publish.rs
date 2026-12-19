@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio_util::sync::CancellationToken;
 
-use super::{Ctx, Exporter, JobEvent, JobPhase};
+use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
 use crate::fireshare::{Client, FireshareOptions, UploadMeta, UploadResult};
 use crate::media::clip_export::highlight_request;
 use steamreplay_core::error::{AppError, AppResult};
@@ -124,8 +124,14 @@ async fn run(ctx: &Ctx, job: Publish) -> JobEvent {
             Err(e) => return JobEvent::stopped(JobPhase::Export, e, None),
         }
     }
-    let (Some(game), Some(client)) = (upload, &ctx.fireshare) else {
-        return JobEvent::Done { record, export: None, upload: None };
+    let Some(game) = upload else { return JobEvent::Done { record, export: None, upload: None } };
+    let Some(client) = &ctx.fireshare else {
+        // An approve without Fireshare connected keeps the Highlight and uploads nothing; an upload
+        // from a row has nowhere to go.
+        return match record {
+            Some(_) => JobEvent::Done { record, export: None, upload: None },
+            None => JobEvent::stopped(JobPhase::Upload, not_connected(), None),
+        };
     };
     match send(ctx, client, &recording, &id, game).await {
         Ok(Sent { record, upload }) => JobEvent::Done { record, export: None, upload },
@@ -160,7 +166,7 @@ async fn send(ctx: &Ctx, client: &Client, recording: &str, id: &str, game: GameC
         }
     };
     let current = current.expect("a kept record");
-    ctx.report.as_ref()(JobEvent::running(JobPhase::Upload, 0.0));
+    (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
     let options = ctx.cancellable(client.options()).await?;
     let meta = upload_meta(&options, &current, game);
     let started = std::time::Instant::now();
@@ -226,7 +232,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + '
 /// Exports the clip and keeps the record (see [`highlights::approve`]); a failed or cancelled export
 /// changes nothing.
 async fn keep(ctx: &Ctx, recording: &str, id: &str, approval: Approval) -> AppResult<HighlightRecord> {
-    ctx.report.as_ref()(JobEvent::running(JobPhase::Export, 0.0));
+    (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
     let Approval { exporter, expected, saved, people } = approval;
     let (data_dir, recording, id, job) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned(), ctx.export_job());
     // `approve` calls its exporter on this thread and keeps the record once the clip is written.
@@ -419,6 +425,17 @@ mod tests {
         assert_eq!((r.status, r.fireshare_url), (Status::Ignored, None));
         assert!(seen.lock().unwrap().is_empty());
         assert!(events.lock().unwrap().is_empty(), "{:?}", events.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn upload_from_a_row_without_fireshare_fails_and_leaves_the_record_as_it_is() {
+        let data = with_suggestion();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
+        let end = Publishing::default().publish(&ctx, upload_only()).await;
+        let JobEvent::Failed { phase: JobPhase::Upload, error, .. } = end else { panic!("{end:?}") };
+        assert!(error.to_string().contains("not connected"), "{error}");
+        assert_eq!(record(data.path()).status, Status::Kept);
     }
 
     #[tokio::test]
