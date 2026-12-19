@@ -11,10 +11,10 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use super::encoders::{self, Capabilities, EncoderChoice, VideoCodec};
-use super::export::{self, ExportMode, ExportModeKind, ExportResult, Plan, Snap};
+use super::export::{self, Encoding, ExportMode, ExportModeKind, ExportResult, Exported, JoinPart, Plan, Snap};
 use super::preview::Backend;
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::highlights::ClipRequest;
+use steamreplay_core::highlights::{ClipRequest, Segment};
 use steamreplay_core::media::ffmpeg::{FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::SessionDetail;
 
@@ -49,6 +49,10 @@ pub struct Request<'a> {
     /// The selection in seconds of the recording; either order.
     pub in_s: f64,
     pub out_s: f64,
+    /// Two or more: the clip is only these ranges of the selection, in time order, each cut
+    /// exactly and joined to the next with a crossfade ([`join`]); Precise mode only. Fewer: the
+    /// whole selection.
+    pub segments: &'a [Segment],
     pub mode: ExportMode,
     pub target: Target<'a>,
 }
@@ -149,6 +153,9 @@ fn output(detail: &SessionDetail, req: &Request) -> AppResult<(PathBuf, String, 
 /// Exports the selection of `detail`'s recording as `req` says. A failed or cancelled export leaves
 /// no output file and no job folder.
 pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job: &Job) -> AppResult<Clip> {
+    if req.segments.len() > 1 {
+        return export_segments(deps, detail, req, job).await;
+    }
     let snap = snap(detail, req.in_s, req.out_s)?;
     let (out, title, name) = output(detail, req)?;
     let (plan, actual_in_s, actual_out_s) = plan(deps, detail, &snap, req)?;
@@ -186,15 +193,80 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
     Ok(Clip { result, name, mode })
 }
 
-/// The export of a Highlight's clip (ADR 0002): the range [`steamreplay_core::highlights::approve`]
-/// asks for, re-encoded exactly with the Original preset into `clip.out`. Until segments are
-/// joined, a request of several segments exports the range from the first start to the last end.
+/// The segments of `req`, each cut exactly with its Precise options and joined with a crossfade.
+async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job: &Job) -> AppResult<Clip> {
+    let ExportMode::Precise(opts) = req.mode else {
+        return Err(AppError::Ffmpeg("joining segments needs a precise export".into()));
+    };
+    let frame_s = 1.0 / f64::from(opts.fps.unwrap_or(60).max(1));
+    let cuts = req
+        .segments
+        .iter()
+        .map(|s| Ok((snap(detail, s.start_s, s.end_s)?, s)))
+        .map(|r: AppResult<_>| r.map(|(snap, s)| (snap, export::precise_range(&snap, s.start_s, s.end_s, frame_s))))
+        .collect::<AppResult<Vec<_>>>()?;
+    let (out, title, name) = output(detail, req)?;
+    let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
+    let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
+    let enc = Encoding { choice, fallback, opts, src };
+    let started = std::time::Instant::now();
+    let done = export::export_joined(
+        &deps.paths,
+        &detail.summary.dir,
+        &cuts,
+        &enc,
+        &title,
+        &out,
+        &job.dir,
+        job.progress.clone(),
+        &job.cancel,
+    )
+    .await?;
+    let ranges: Vec<String> =
+        cuts.iter().map(|(_, r)| format!("{:.2}–{:.2} s", r.actual_in_s, r.actual_out_s)).collect();
+    log::info!(
+        "exported {} joined to {} with {}{} in {:?}",
+        ranges.join(", "),
+        out.display(),
+        done.encoder,
+        if done.fell_back { " (software fallback)" } else { "" },
+        started.elapsed()
+    );
+    let (first, last) = (&cuts[0].1, &cuts[cuts.len() - 1].1);
+    let result = ExportResult {
+        path: out,
+        actual_in_s: first.actual_in_s,
+        actual_out_s: last.actual_out_s,
+        size_bytes: done.size_bytes,
+        encoder: done.encoder,
+        fell_back: done.fell_back,
+    };
+    Ok(Clip { result, name, mode: ExportModeKind::Precise })
+}
+
+/// Writes `parts` (each a range of a file) into `out` as one clip: each part cut exactly, joined
+/// to the next in order with a crossfade of [`export::CROSSFADE_S`] in picture and sound (a cut
+/// where a part is shorter than that), re-encoded with the Original preset, the hardware encoder
+/// falling back to software. Progress through `job` covers the joined length; a failed or
+/// cancelled join leaves no output file.
+#[cfg_attr(not(test), expect(dead_code, reason = "made for the gag video, which joins highlight clips"))]
+pub async fn join(deps: &Deps, parts: &[JoinPart], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
+    let opts = export::ORIGINAL_OPTS;
+    let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
+    let enc = Encoding { choice, fallback, opts, src: None };
+    export::join(&deps.paths, parts, &enc, title, out, job.progress.clone(), &job.cancel).await
+}
+
+/// The export of a Highlight's clip (ADR 0002): the segments [`steamreplay_core::highlights::approve`]
+/// asks for, each re-encoded exactly with the Original preset and joined with a crossfade, into
+/// `clip.out`.
 pub fn highlight_request<'a>(clip: &ClipRequest<'a>) -> Request<'a> {
     let (first, last) =
         (clip.segments.first().expect("a clip has a segment"), clip.segments.last().expect("a clip has a segment"));
     Request {
         in_s: first.start_s,
         out_s: last.end_s,
+        segments: clip.segments,
         mode: ExportMode::Precise(export::ORIGINAL_OPTS),
         target: Target::File { path: clip.out, title: clip.title },
     }
@@ -258,7 +330,7 @@ mod tests {
     }
 
     fn fast(target: Target<'_>) -> Request<'_> {
-        Request { in_s: 1.0, out_s: 8.0, mode: ExportMode::Fast, target }
+        Request { in_s: 1.0, out_s: 8.0, segments: &[], mode: ExportMode::Fast, target }
     }
 
     /// Deps for an ffmpeg that has `encoders` and, for a hardware encoder, the CUDA backend.
@@ -403,6 +475,7 @@ mod tests {
             let req = Request {
                 in_s: 1.0,
                 out_s: 8.0,
+                segments: &[],
                 mode: precise(VideoCodec::Hevc),
                 target: Target::Folder { dir: &out, name: Some("clip") },
             };
@@ -427,6 +500,7 @@ mod tests {
             let req = Request {
                 in_s: 1.0,
                 out_s: 8.0,
+                segments: &[],
                 mode: precise(VideoCodec::Hevc),
                 target: Target::Folder { dir: &out, name: None },
             };
@@ -445,6 +519,7 @@ mod tests {
             let req = Request {
                 in_s: 1.0,
                 out_s: 8.0,
+                segments: &[],
                 mode: precise(VideoCodec::Hevc),
                 target: Target::Folder { dir: &out, name: Some("clip") },
             };
@@ -502,16 +577,6 @@ mod tests {
             })
         }
 
-        #[test]
-        fn a_highlight_request_covers_the_first_start_to_the_last_end_until_segments_are_joined() {
-            let segments = [Segment { start_s: 2.0, end_s: 4.0 }, Segment { start_s: 6.0, end_s: 9.0 }];
-            let out = Path::new("clip.mp4");
-            let one = highlight_request(&ClipRequest { out, segments: &segments[..1], title: "Ace" });
-            assert_eq!((one.in_s, one.out_s), (2.0, 4.0));
-            let two = highlight_request(&ClipRequest { out, segments: &segments, title: "Ace" });
-            assert_eq!((two.in_s, two.out_s), (2.0, 9.0));
-        }
-
         #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn approving_writes_the_clip_of_the_saved_range_and_keeps_the_record() {
@@ -558,13 +623,11 @@ mod tests {
             // The arguments of the release before segments (v0.7.2), recorded from it.
             assert_eq!(
                 calls_in(&ffmpeg, root.path()),
-                [
-                    "-hide_banner -nostdin -v error -progress pipe:2 -stats_period 0.5 -hwaccel cuda \
+                ["-hide_banner -nostdin -v error -progress pipe:2 -stats_period 0.5 -hwaccel cuda \
                      -i <root>/job/v.mp4 -i <root>/job/a.mp4 -ss 1.500000 -t 5.700000 -map 0:v:0 -map 1:a:0 \
                      -vf scale=out_range=tv,format=yuv420p -c:v hevc_nvenc -rc vbr -cq 22 -b:v 0 -preset p5 \
                      -tag:v hvc1 -color_range tv -c:a aac -b:a 160k -movflags +faststart -metadata title=Ace \
-                     -f mp4 -y <root>/clip.part.mp4"
-                ]
+                     -f mp4 -y <root>/clip.part.mp4"]
             );
         }
 
@@ -591,6 +654,98 @@ mod tests {
         }
     }
 
+    // Real ffmpeg on footage it makes itself; skipped with a note where there is no ffmpeg.
+    mod with_ffmpeg {
+        use super::*;
+        use steamreplay_core::media::ffmpeg;
+
+        /// Frames per second of [`footage`].
+        const FPS: f64 = 20.0;
+        const SIZE: (usize, usize) = (128, 72);
+
+        fn ffmpeg_or_skip() -> Option<FfmpegPaths> {
+            match ffmpeg::locate(None) {
+                Ok(paths) => Some(paths),
+                Err(e) => {
+                    eprintln!("ffmpeg not found, skipping ({e})");
+                    None
+                }
+            }
+        }
+
+        async fn run(paths: &FfmpegPaths, args: &[&str]) -> Vec<u8> {
+            let mut cmd = ffmpeg::ffmpeg_command(paths, false);
+            cmd.args(args);
+            ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.unwrap()
+        }
+
+        /// 30 s of footage in Steam's layout (ten 3 s chunks, H.264 + AAC) whose frames say when
+        /// they are: the luma is `16 + 6 × whole seconds`, the blue chroma `32 + 9 × frame within
+        /// the second`, all flat. The sound is a 50 ms beep at every whole second, silence between.
+        async fn footage(root: &Path, paths: &FfmpegPaths) -> SessionDetail {
+            let mut detail = recording(root);
+            let dir = detail.summary.dir.clone();
+            std::fs::remove_dir_all(&dir).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            let (w, h) = SIZE;
+            let video = format!(
+                "color=c=black:s={w}x{h}:r={FPS}:d=30,format=yuv420p,\
+                 geq=lum='16+6*floor(N/{FPS})':cb='32+9*mod(N,{FPS})':cr=128"
+            );
+            let sound = "aevalsrc='0.5*sin(2*PI*1000*t)*lt(mod(t\\,1)\\,0.05)':s=48000:d=30";
+            let mpd = dir.join("out.mpd");
+            #[rustfmt::skip]
+            run(paths, &[
+                "-f", "lavfi", "-i", &video, "-f", "lavfi", "-i", sound,
+                "-c:v", "libx264", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-crf", "5", "-c:a", "aac",
+                "-f", "dash", "-seg_duration", "3", "-use_template", "1", "-use_timeline", "0",
+                "-init_seg_name", "init-stream$RepresentationID$.m4s",
+                "-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s",
+                mpd.to_str().unwrap(),
+            ]).await;
+            std::fs::remove_file(mpd).unwrap();
+            detail.chunks = ChunkInventory { first: 1, last: 10, count: 10, missing: vec![] };
+            detail.summary.duration_s = 30.0;
+            detail
+        }
+
+        /// The Original preset on this machine's ffmpeg, software encoders only.
+        async fn real_deps(paths: FfmpegPaths) -> Deps {
+            let caps = Capabilities::probe(&paths, &CancellationToken::new()).await;
+            Deps { paths, caps: Arc::new(caps), backend: Backend::Software }
+        }
+
+        /// The duration of `file` as ffprobe reads it.
+        async fn duration(paths: &FfmpegPaths, file: &Path) -> f64 {
+            let mut cmd = ffmpeg::ffprobe_command(paths);
+            cmd.args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(file);
+            let out = ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.unwrap();
+            String::from_utf8(out).unwrap().trim().parse().unwrap()
+        }
+
+        /// Exports the highlight clip of `segments` from [`footage`] and checks it: its length is
+        /// the segments' less a crossfade per join, within a frame.
+        async fn check_joined(segments: &[Segment]) {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let detail = footage(root.path(), &paths).await;
+            let deps = real_deps(paths.clone()).await;
+            let out = root.path().join("clip.mp4");
+            let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
+            export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+
+            let length: f64 = segments.iter().map(|s| s.end_s - s.start_s).sum();
+            let want = length - export::CROSSFADE_S * (segments.len() - 1) as f64;
+            let got = duration(&paths, &out).await;
+            assert!((got - want).abs() <= 1.0 / FPS, "{got} s long, want {want} s");
+        }
+
+        #[tokio::test]
+        async fn a_two_segment_highlight_clip_is_both_segments_joined_with_a_crossfade() {
+            check_joined(&[Segment { start_s: 2.0, end_s: 5.0 }, Segment { start_s: 10.5, end_s: 14.0 }]).await;
+        }
+    }
+
     #[test]
     fn a_highlight_clip_is_cut_exactly_with_the_original_preset() {
         let root = tempfile::tempdir().unwrap();
@@ -599,6 +754,7 @@ mod tests {
         let req = Request {
             in_s: 1.5,
             out_s: 7.2,
+            segments: &[],
             mode: ExportMode::Precise(export::ORIGINAL_OPTS),
             target: Target::File { path: Path::new("clip.mp4"), title: "t" },
         };
