@@ -169,6 +169,11 @@ fn every_broken_limit_is_refused_with_a_message_naming_it() {
         ("unordered", item(json!([{"startS": 100, "endS": 110}, {"startS": 0, "endS": 10}])), "time order"),
         ("overlapping", item(json!([{"startS": 0, "endS": 20}, {"startS": 10, "endS": 30}])), "overlap"),
         ("touching", item(json!([{"startS": 0, "endS": 20}, {"startS": 20, "endS": 30}])), "touch"),
+        (
+            "touching within a millisecond",
+            item(json!([{"startS": 0, "endS": 20}, {"startS": 20.0004, "endS": 30}])),
+            "touch",
+        ),
         ("end before start", item(json!([{"startS": 20, "endS": 10}])), "endS must be after startS"),
         (
             "past the recording",

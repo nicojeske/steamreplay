@@ -320,6 +320,9 @@ fn range_of(
     Ok(Segment { start_s, end_s })
 }
 
+/// Segments whose gap is no wider than this (1 ms) touch: a time is not known more exactly.
+const TOUCH_TOLERANCE_S: f64 = 0.001;
+
 /// Checks the limits of a record's segments: 1 to [`MAX_SEGMENTS`], in time order, neither
 /// overlapping nor touching (touching ranges are one segment), the last ending at most
 /// [`MAX_SPAN_S`] after the first starts. The error names the broken limit.
@@ -336,10 +339,10 @@ fn check_segments(segments: &[Segment]) -> Result<(), String> {
         if b.start_s < a.start_s {
             return Err(format!("segments[{n}] is not in time order: it starts before segments[{i}]"));
         }
-        if b.start_s < a.end_s {
+        if b.start_s < a.end_s - TOUCH_TOLERANCE_S {
             return Err(format!("segments[{i}] and segments[{n}] overlap"));
         }
-        if b.start_s == a.end_s {
+        if b.start_s <= a.end_s + TOUCH_TOLERANCE_S {
             return Err(format!("segments[{i}] and segments[{n}] touch: touching ranges are one segment"));
         }
     }
