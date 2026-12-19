@@ -281,11 +281,10 @@ mod tests {
         assert_eq!(default_path(&detail, &out, 1.5, false).unwrap(), out.join("Foo_Bar_2026-10-15_21-01-20_2.mp4"));
     }
 
-    // The stand-in ffmpeg is a shell script, so these tests run where there is a `sh`.
-    #[cfg(unix)]
+    // The stand-in ffmpeg is a shell script, so these tests run where there is a `sh`; elsewhere
+    // (Windows) they compile and are ignored with that reason.
     mod with_stub_ffmpeg {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
 
         /// An `ffmpeg` that logs its arguments to `<script>.log`, then runs `body` (shell). The output
         /// file of an export is its last argument, in `$last`.
@@ -294,7 +293,11 @@ mod tests {
             let script =
                 format!("#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\necho \"$@\" >> \"$0.log\"\n{body}\n");
             std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
             path
         }
 
@@ -321,6 +324,7 @@ mod tests {
             names
         }
 
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn an_export_without_a_name_gets_the_default_file_name_and_is_made_unique() {
             let root = tempfile::tempdir().unwrap();
@@ -342,6 +346,7 @@ mod tests {
             assert!(first.result.size_bytes > 0);
         }
 
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn an_export_with_a_name_uses_it_for_the_file_and_the_title_and_is_made_unique() {
             let root = tempfile::tempdir().unwrap();
@@ -363,6 +368,7 @@ mod tests {
             assert!(!root.path().join("job").exists());
         }
 
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn progress_runs_to_one() {
             let root = tempfile::tempdir().unwrap();
@@ -383,6 +389,7 @@ mod tests {
             assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
         }
 
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn a_precise_export_falls_back_to_the_software_encoder_when_the_hardware_one_fails() {
             let root = tempfile::tempdir().unwrap();
@@ -406,6 +413,7 @@ mod tests {
             assert!(calls[0].contains("-c:v hevc_nvenc") && calls[1].contains("-c:v libx265"), "{calls:?}");
         }
 
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn a_precise_export_uses_the_hardware_encoder_when_it_works() {
             let root = tempfile::tempdir().unwrap();
@@ -424,6 +432,7 @@ mod tests {
             assert_eq!(calls(&ffmpeg).len(), 1);
         }
 
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn a_failing_software_encoder_fails_the_export_and_leaves_nothing() {
             let root = tempfile::tempdir().unwrap();
@@ -442,6 +451,7 @@ mod tests {
             assert!(!root.path().join("job").exists());
         }
 
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn a_cancelled_export_leaves_no_output_file() {
             let root = tempfile::tempdir().unwrap();
@@ -490,6 +500,7 @@ mod tests {
             })
         }
 
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn approving_writes_the_clip_of_the_saved_range_and_keeps_the_record() {
             let root = tempfile::tempdir().unwrap();
@@ -516,6 +527,7 @@ mod tests {
             assert!(call.contains("title=Ace!"), "{call}");
         }
 
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn a_failed_approve_export_leaves_the_highlight_unchanged() {
             let root = tempfile::tempdir().unwrap();
