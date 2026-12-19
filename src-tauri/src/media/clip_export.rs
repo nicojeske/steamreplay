@@ -187,11 +187,14 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
 }
 
 /// The export of a Highlight's clip (ADR 0002): the range [`steamreplay_core::highlights::approve`]
-/// asks for, re-encoded exactly with the Original preset into `clip.out`.
+/// asks for, re-encoded exactly with the Original preset into `clip.out`. Until segments are
+/// joined, a request of several segments exports the range from the first start to the last end.
 pub fn highlight_request<'a>(clip: &ClipRequest<'a>) -> Request<'a> {
+    let (first, last) =
+        (clip.segments.first().expect("a clip has a segment"), clip.segments.last().expect("a clip has a segment"));
     Request {
-        in_s: clip.start_s,
-        out_s: clip.end_s,
+        in_s: first.start_s,
+        out_s: last.end_s,
         mode: ExportMode::Precise(export::ORIGINAL_OPTS),
         target: Target::File { path: clip.out, title: clip.title },
     }
@@ -201,7 +204,7 @@ pub fn highlight_request<'a>(clip: &ClipRequest<'a>) -> Request<'a> {
 mod tests {
     use super::*;
     use crate::media::export::PreciseOpts;
-    use steamreplay_core::highlights::{self, Kind, Status, Suggestion, TitledRange};
+    use steamreplay_core::highlights::{self, Kind, Segment, Status, Suggestion, TitledSegments};
     use steamreplay_core::media::ffmpeg::FfmpegSource;
     use steamreplay_core::steam::recordings::{ChunkInventory, SessionKind, SessionSummary};
 
@@ -476,8 +479,7 @@ mod tests {
         fn with_suggestion(root: &Path) -> PathBuf {
             let data = root.join("data");
             let batch = [Suggestion {
-                start_s: 1.0,
-                end_s: 8.0,
+                segments: vec![Segment { start_s: 1.0, end_s: 8.0 }],
                 kind: Kind::Funny,
                 title: "Ace".into(),
                 reason: "laughter".into(),
@@ -494,10 +496,20 @@ mod tests {
             detail: &SessionDetail,
             job: &Job,
         ) -> AppResult<highlights::HighlightRecord> {
-            let saved = TitledRange { start_s: 2.0, end_s: 7.0, title: "Ace!".into() };
+            let saved = TitledSegments { segments: vec![Segment { start_s: 2.0, end_s: 7.0 }], title: "Ace!".into() };
             highlights::approve(data, RECORDING, "h1", Status::Suggested, &saved, &[], |clip| {
                 tauri::async_runtime::block_on(export(deps, detail, &highlight_request(clip), job)).map(|_| ())
             })
+        }
+
+        #[test]
+        fn a_highlight_request_covers_the_first_start_to_the_last_end_until_segments_are_joined() {
+            let segments = [Segment { start_s: 2.0, end_s: 4.0 }, Segment { start_s: 6.0, end_s: 9.0 }];
+            let out = Path::new("clip.mp4");
+            let one = highlight_request(&ClipRequest { out, segments: &segments[..1], title: "Ace" });
+            assert_eq!((one.in_s, one.out_s), (2.0, 4.0));
+            let two = highlight_request(&ClipRequest { out, segments: &segments, title: "Ace" });
+            assert_eq!((two.in_s, two.out_s), (2.0, 9.0));
         }
 
         #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]

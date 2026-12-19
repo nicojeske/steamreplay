@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { HighlightRecord } from "../../bindings";
-import { inTimeOrder } from "../../lib/suggestions";
+import { inTimeOrder, outerBounds } from "../../lib/suggestions";
 import { selectHighlight, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
@@ -43,8 +43,9 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
       if (span <= 0) return;
       const toX = (t: number) => ((t - viewStartS) / span) * width;
       for (const r of marks) {
-        const x0 = toX(r.startS);
-        const x1 = Math.max(toX(r.endS), x0 + MIN_MARK_PX);
+        const { startS, endS } = outerBounds(r);
+        const x0 = toX(startS);
+        const x1 = Math.max(toX(endS), x0 + MIN_MARK_PX);
         if (x1 < 0 || x0 > width) continue;
         const color = cs.getPropertyValue(`--kind-${r.kind}`).trim() || cs.getPropertyValue("--accent").trim();
         const selected = r.id === selectedId;
@@ -76,8 +77,12 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
     const pxS = (viewEndS - viewStartS) / width;
     const t = viewStartS + (e.clientX - e.currentTarget.getBoundingClientRect().left - 1) * pxS;
     // The shortest mark under the pointer wins, so a suggestion inside another stays reachable.
-    const under = inTimeOrder(records).filter((r) => t >= r.startS - 2 * pxS && t <= Math.max(r.endS, r.startS + MIN_MARK_PX * pxS) + 2 * pxS);
-    under.sort((a, b) => a.endS - a.startS - (b.endS - b.startS));
+    const length = (r: HighlightRecord) => outerBounds(r).endS - outerBounds(r).startS;
+    const under = inTimeOrder(records).filter((r) => {
+      const { startS, endS } = outerBounds(r);
+      return t >= startS - 2 * pxS && t <= Math.max(endS, startS + MIN_MARK_PX * pxS) + 2 * pxS;
+    });
+    under.sort((a, b) => length(a) - length(b));
     return under[0] ?? null;
   };
 

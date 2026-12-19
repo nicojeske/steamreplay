@@ -6,11 +6,11 @@ import {
   type HighlightRecord,
   type HighlightUpload,
   type Listing,
-  type TitledRange,
+  type TitledSegments,
 } from "../bindings";
 import { errorMessage, unwrap, type Result } from "../lib/ipc";
 import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
-import { adjacent, nextPending, pendingInTimeOrder } from "../lib/suggestions";
+import { adjacent, nextPending, outerBounds, pendingInTimeOrder } from "../lib/suggestions";
 import { isConfigured, useFireshare } from "./fireshare";
 import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
@@ -160,7 +160,8 @@ export function selectedRecord(): HighlightRecord | undefined {
 /** Whether the in/out selection overlaps `r` at all; approving `r` needs it to. */
 function selectionOverlaps(r: HighlightRecord): boolean {
   const { inS, outS } = useView.getState();
-  return inS !== null && outS !== null && inS < r.endS && outS > r.startS;
+  const { startS, endS } = outerBounds(r);
+  return inS !== null && outS !== null && inS < endS && outS > startS;
 }
 
 /**
@@ -177,9 +178,10 @@ export function suggestionOwnsSelection(): boolean {
 export function selectHighlight(r: HighlightRecord) {
   const view = useView.getState();
   useHighlights.setState({ selectedId: r.id, approvingId: null });
-  view.setSelection(r.startS, r.endS);
-  view.seek(r.startS);
-  reveal(r.startS);
+  const { startS, endS } = outerBounds(r);
+  view.setSelection(startS, endS);
+  view.seek(startS);
+  reveal(startS);
   view.requestPlay();
 }
 
@@ -264,7 +266,7 @@ export function ignoreSelected(): boolean {
 async function restore(
   recording: string,
   r: HighlightRecord,
-  putBack: TitledRange | null,
+  putBack: TitledSegments | null,
 ): Promise<HighlightRecord | null> {
   const restored = await decide(
     recording,
@@ -284,7 +286,7 @@ async function restore(
 async function undoApprove(
   recording: string,
   r: HighlightRecord,
-  before: TitledRange,
+  before: TitledSegments,
   title: string,
 ) {
   useHighlights.setState((s) => ({
@@ -376,7 +378,7 @@ export function confirmApprove(
   approve(
     recording,
     r,
-    { startS: inS, endS: outS, title: title.trim() || r.title },
+    { segments: [{ startS: inS, endS: outS }], title: title.trim() || r.title },
     people ?? r.people ?? [],
     fireshare && {
       steamGame: fireshare.gameName,
@@ -406,16 +408,12 @@ export function confirmApprove(
 function approve(
   recording: string,
   r: HighlightRecord,
-  saved: TitledRange,
+  saved: TitledSegments,
   people: string[],
   upload: HighlightUpload | null,
 ) {
   const jobId = crypto.randomUUID();
-  const before: TitledRange = {
-    startS: r.startS,
-    endS: r.endS,
-    title: r.title,
-  };
+  const before: TitledSegments = { segments: r.segments, title: r.title };
   const undo: ToastAction[] = [
     {
       label: "Undo",
@@ -482,7 +480,7 @@ function approve(
 function retryApprove(
   recording: string,
   id: string,
-  saved: TitledRange,
+  saved: TitledSegments,
   people: string[],
   upload: HighlightUpload | null,
 ) {

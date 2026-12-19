@@ -4,6 +4,7 @@ import {
   fireshareRowState,
   needsGame,
   openApproveFor,
+  selectHighlight,
   suggestionOwnsSelection,
   useHighlights,
 } from "./highlights";
@@ -13,8 +14,7 @@ import { useView } from "./view";
 const record = (over: Partial<HighlightRecord>): HighlightRecord => ({
   id: "h1",
   recording: "rec",
-  startS: 10,
-  endS: 20,
+  segments: [{ startS: 10, endS: 20 }],
   kind: "funny",
   title: "Titel",
   reason: "why",
@@ -82,7 +82,7 @@ describe("needsGame", () => {
 });
 
 describe("approving a suggestion", () => {
-  const suggestion = record({ startS: 10, endS: 20 });
+  const suggestion = record({ segments: [{ startS: 10, endS: 20 }] });
 
   beforeEach(() => {
     useHighlights.setState({
@@ -122,6 +122,30 @@ describe("approving a suggestion", () => {
     useView.getState().setSelection(20, 25);
     openApproveFor(suggestion);
     expect(useHighlights.getState().approvingId).toBeNull();
+  });
+});
+
+describe("selecting a record with segments", () => {
+  const gag = record({
+    segments: [
+      { startS: 100, endS: 130 },
+      { startS: 150, endS: 170 },
+    ],
+  });
+
+  beforeEach(() => {
+    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null });
+    useView.setState({ durationS: 1000 });
+  });
+
+  it("selects its outer range until segments are handled in the editor", () => {
+    selectHighlight(gag);
+    expect(useView.getState()).toMatchObject({ inS: 100, outS: 170 });
+  });
+
+  it("lets approving start from a selection inside the gap, as it overlaps the outer range", () => {
+    useView.getState().setSelection(135, 145);
+    expect(openApproveFor(gag)).toBe(true);
   });
 });
 

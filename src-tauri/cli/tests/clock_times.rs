@@ -20,7 +20,10 @@ fn listed(t: &TestEnv) -> Vec<(f64, f64)> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|r| (r["startS"].as_f64().unwrap(), r["endS"].as_f64().unwrap()))
+        .map(|r| {
+            let only = &r["segments"][0];
+            (only["startS"].as_f64().unwrap(), only["endS"].as_f64().unwrap())
+        })
         .collect()
 }
 
@@ -28,7 +31,7 @@ fn listed(t: &TestEnv) -> Vec<(f64, f64)> {
 fn suggest_takes_seconds_or_clock_times_and_stores_seconds() {
     let t = TestEnv::with_recordings();
     let batch = [
-        item(json!("12:34"), json!("1:01:03")),
+        item(json!("12:34"), json!("14:03")),
         item(json!(1.0), json!(20)),
         item(json!(" 100 "), json!("130.5")),
         item(json!("61:10"), json!("61:40.5")),
@@ -36,7 +39,7 @@ fn suggest_takes_seconds_or_clock_times_and_stores_seconds() {
     ];
     let out = suggest(&t, &batch).ok();
     assert_eq!(out["added"].as_array().unwrap().len(), 5, "{out}");
-    assert_eq!(listed(&t), [(1.0, 20.0), (25.0, 28.0), (100.0, 130.5), (754.0, 3663.0), (3670.0, 3700.5)]);
+    assert_eq!(listed(&t), [(1.0, 20.0), (25.0, 28.0), (100.0, 130.5), (754.0, 843.0), (3670.0, 3700.5)]);
 }
 
 #[test]

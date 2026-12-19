@@ -29,8 +29,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const record = (over: Partial<HighlightRecord> = {}): HighlightRecord => ({
   id: "h1",
   recording: "rec",
-  startS: 10,
-  endS: 20,
+  segments: [{ startS: 10, endS: 20 }],
   kind: "funny",
   title: "Titel",
   reason: "why",
@@ -41,7 +40,7 @@ const record = (over: Partial<HighlightRecord> = {}): HighlightRecord => ({
   ...over,
 });
 const suggestion = record();
-const kept = record({ status: "kept", startS: 12, endS: 18, title: "Ace!", clip: "/data/h1.mp4", people: ["anna"] });
+const kept = record({ status: "kept", segments: [{ startS: 12, endS: 18 }], title: "Ace!", clip: "/data/h1.mp4", people: ["anna"] });
 const URL = "https://clips.example.com/w/abc";
 
 /** A publish job the store started: its arguments, its events channel, and how to end it. */
@@ -93,7 +92,7 @@ describe("approving a suggestion runs one publish job", () => {
     expect(mocks.publishHighlight).toHaveBeenCalledWith(
       "rec",
       "h1",
-      { expected: "suggested", saved: { startS: 12, endS: 18, title: "Ace!" }, people: ["anna"] },
+      { expected: "suggested", saved: { segments: [{ startS: 12, endS: 18 }], title: "Ace!" }, people: ["anna"] },
       { steamGame: "Deadlock", game: 2 },
       expect.any(String),
       expect.anything(),
@@ -189,7 +188,7 @@ describe("Undo of an approve", () => {
     approveWithUpload(2);
     const [job] = jobs;
     action("Saving", "Undo");
-    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { startS: 10, endS: 20, title: "Titel" });
+    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { segments: [{ startS: 10, endS: 20 }], title: "Titel" });
     // The job got as far as the upload before Undo cancelled it.
     job.send({ kind: "running", phase: "upload", fraction: 0 });
     job.end({ kind: "cancelled" });

@@ -14,7 +14,8 @@
 //!     at a pause over [`LINE_PAUSE_S`] or once the line spans [`LINE_SPAN_S`];
 //!   - marked lines `[12:34] ~…`: anything that is not speech. The mark is [`MARK`], which no
 //!     transcript line starts with. Records read `[12:30–12:55] ~record h3 kept fail "title"`,
-//!     with the record's range as the time stamp. Event lines (see [`crate::signals`]):
+//!     with the record's range as the time stamp; a record of several segments lists each, as
+//!     `[12:30–12:55 + 13:10–13:30]`, and sits where its first segment starts. Event lines (see [`crate::signals`]):
 //!     - `[12:35] ~laugh p99.7 (0.290) 20s`, also `~shout` and `~crash`: a stretch of the
 //!       recording's top 1 % of 10-s bins (and the recording's highest bin, which is all a
 //!       recording under 100 bins can have) at its peak second, with the percentile (cut to one
@@ -77,7 +78,7 @@ pub const LEGEND: &[&str] = &[
     "- [m:ss] or [h:mm:ss]: seconds from the recording's start, on every line.",
     "- [time] text: what was said (machine transcript); a line starts after a pause over 2 s and spans at most 10 s.",
     "- [time] ~...: not speech; something that happens at that time.",
-    "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again.",
+    "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again. A record of several segments reads [start–end + start–end].",
     "- [time] ~laugh|~shout|~crash p99.7 (0.290) 20s: that sound is in this recording's top 1 % of 10-s stretches, or is its highest one in a short recording (the percentile is relative to this recording only); in brackets the audio model's raw probability at the peak (0 to 1, small on game audio); then how long the top stretch lasts. The time is its peak.",
     "- [time] ~loud p99.4 +14 dB 10s: loudness by the same rule as ~laugh: in this recording's top 1 % of 10-s stretches (or its highest one in a short recording) and at least 10 dB louder than the half minute around it; then the peak's excess in dB and how long the top stretch lasts. The time is its peak.",
     "- [time] ~marker <type> \"title\": a Steam marker (usermarker: someone pressed the bookmark key; achievement: its internal name).",
@@ -251,7 +252,7 @@ pub fn overview(rec: &Recording, signals: &Signals) -> String {
         }
     }
     for r in rec.records {
-        if let Some(f) = flags.get_mut(minute_of(r.start_s)) {
+        if let Some(f) = flags.get_mut(minute_of(r.start_s())) {
             f[2] = true;
         }
     }
@@ -338,16 +339,17 @@ fn transcript_lines(words: &[&Word]) -> Vec<Line> {
 }
 
 fn record_line(r: &HighlightRecord) -> Line {
+    let times: Vec<String> =
+        r.segments.iter().map(|s| format!("{}–{}", format_time(s.start_s), format_time(s.end_s))).collect();
     let text = format!(
-        "[{}–{}] {MARK}record {} {} {} \"{}\"",
-        format_time(r.start_s),
-        format_time(r.end_s),
+        "[{}] {MARK}record {} {} {} \"{}\"",
+        times.join(" + "),
         r.id,
         status_name(r.status),
         kind_name(r.kind),
         one_line(&r.title)
     );
-    Line { at_s: r.start_s, marked: true, text }
+    Line { at_s: r.start_s(), marked: true, text }
 }
 
 fn event_line(e: &Event) -> Line {

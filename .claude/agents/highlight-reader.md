@@ -81,7 +81,7 @@ EOF
 ```
 
 - `--model` is your own exact model id as your system prompt states it (for example `claude-opus-4-…`); use `claude-opus` if you can't tell.
-- The reply has `added` (each stored record's `id`, range, kind and rank), `dropped` (suggestions overlapping an existing record or an earlier item of the batch by more than half, each with its batch `index`, range and `overlaps`) and, with `--done`, `run` and `runAdded` (this run's stored records by kind). Count the dropped ones and leave them dropped; the overlapping record already covers that moment.
+- The reply has `added` (each stored record's `id`, `segments` (a range is one segment), kind and rank), `dropped` (suggestions overlapping an existing record or an earlier item of the batch by more than half, each with its batch `index`, `segments` and `overlaps`) and, with `--done`, `run` and `runAdded` (this run's stored records by kind). Count the dropped ones and leave them dropped; the overlapping record already covers that moment.
 
 ## Errors
 

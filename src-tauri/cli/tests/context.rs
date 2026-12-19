@@ -483,3 +483,22 @@ fn a_leftover_overview_temp_file_is_cleaned_up() {
     t.run(&["context", "--recording", MAIN_ID]).ok();
     assert!(!dir.join("overview.tmp").exists());
 }
+
+#[test]
+fn a_record_with_segments_shows_each_on_its_line_where_its_first_segment_starts() {
+    let t = TestEnv::with_recordings();
+    warm(&t, MAIN_ID);
+    suggest(
+        &t,
+        json!([{
+            "segments": [{"startS": 10.0, "endS": 25.5}, {"startS": 70.0, "endS": 100.0}],
+            "kind": "funny", "title": "Setup und Pointe", "reason": "r", "rank": 3
+        }]),
+    );
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    let page = read(&r["pages"][0]);
+    let lines = said_and_records(&page);
+    assert!(lines.contains(&"[0:10–0:25 + 1:10–1:40] ~record h1 suggested funny \"Setup und Pointe\""), "{lines:?}");
+    let overview = std::fs::read_to_string(r["overview"].as_str().unwrap()).unwrap();
+    assert!(overview.contains("[0:10–0:25 + 1:10–1:40] ~record h1 suggested funny"), "{overview}");
+}

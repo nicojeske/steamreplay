@@ -33,11 +33,14 @@ fn a_valid_batch_adds_suggested_records_visible_on_disk_and_in_list() {
     assert_eq!(added.len(), 2);
     assert_eq!(out["dropped"], json!([]));
     assert_ne!(added[0]["id"], added[1]["id"]);
-    assert_eq!(added[1], json!({"id": added[1]["id"], "startS": 100.0, "endS": 130.5, "kind": "fail", "rank": 3}));
+    assert_eq!(
+        added[1],
+        json!({"id": added[1]["id"], "segments": [{"startS": 100.0, "endS": 130.5}], "kind": "fail", "rank": 3})
+    );
     assert!(out.get("run").is_none() && out.get("runAdded").is_none());
 
     let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap()).unwrap();
-    assert_eq!(on_disk["version"], 1);
+    assert_eq!(on_disk["version"], 2);
     assert_eq!(on_disk["runs"], json!([]));
     let records = on_disk["records"].as_array().unwrap();
     assert_eq!(records.len(), 2);
@@ -46,7 +49,8 @@ fn a_valid_batch_adds_suggested_records_visible_on_disk_and_in_list() {
     assert_eq!(records[0]["recording"], MAIN_ID);
     assert_eq!(records[0]["model"], MODEL);
     assert_eq!(records[0]["createdAt"], "2026-10-20T12:00:00+02:00");
-    assert_eq!((records[0]["startS"].as_f64(), records[0]["endS"].as_f64()), (Some(10.0), Some(40.0)));
+    assert_eq!(records[0]["segments"], json!([{"startS": 10.0, "endS": 40.0}]));
+    assert!(records[0].get("startS").is_none() && records[0].get("endS").is_none());
     assert_eq!(records[0]["title"], "Titel");
     assert_eq!(records[0]["reason"], "Grund");
     assert_eq!(records[0]["rank"], 3);
@@ -161,14 +165,14 @@ fn write_file(t: &TestEnv, content: &str) -> std::path::PathBuf {
 
 fn existing(id: &str, start_s: f64, end_s: f64, status: &str) -> Value {
     json!({
-        "id": id, "recording": MAIN_ID, "startS": start_s, "endS": end_s, "kind": "funny",
+        "id": id, "recording": MAIN_ID, "segments": [{"startS": start_s, "endS": end_s}], "kind": "funny",
         "title": "Alt", "reason": "Grund", "rank": 3, "status": status, "model": "opus",
         "createdAt": "2026-10-16T10:00:00+02:00"
     })
 }
 
 fn file_with(records: &[Value]) -> String {
-    json!({"version": 1, "records": records, "runs": []}).to_string()
+    json!({"version": 2, "records": records, "runs": []}).to_string()
 }
 
 fn count_added(out: &Value) -> usize {
@@ -183,10 +187,10 @@ fn more_than_half_overlap_with_a_record_of_any_status_drops_the_suggestion() {
         let batch = [suggestion(110.0, 150.0), suggestion(300.0, 330.0)];
         let out = suggest(&t, MAIN_ID, &batch).ok();
         assert_eq!(count_added(&out), 1, "{status}");
-        assert_eq!(out["added"][0]["startS"], 300.0);
+        assert_eq!(out["added"][0]["segments"], json!([{"startS": 300.0, "endS": 330.0}]));
         assert_eq!(
             out["dropped"],
-            json!([{"index": 0, "startS": 110.0, "endS": 150.0, "overlaps": {"record": "h7"}}]),
+            json!([{"index": 0, "segments": [{"startS": 110.0, "endS": 150.0}], "overlaps": {"record": "h7"}}]),
             "{status}"
         );
     }
@@ -237,10 +241,17 @@ fn overlap_inside_the_batch_drops_the_later_item_and_names_the_batch_index() {
         suggestion(42.0, 49.0), // 3: inside accepted item 2, dropped
     ];
     let out = suggest(&t, MAIN_ID, &batch).ok();
-    let starts: Vec<f64> = out["added"].as_array().unwrap().iter().map(|r| r["startS"].as_f64().unwrap()).collect();
+    let starts: Vec<f64> =
+        out["added"].as_array().unwrap().iter().map(|r| r["segments"][0]["startS"].as_f64().unwrap()).collect();
     assert_eq!(starts, [0.0, 41.0]);
-    assert_eq!(out["dropped"][0], json!({"index": 1, "startS": 10.0, "endS": 50.0, "overlaps": {"batchIndex": 0}}));
-    assert_eq!(out["dropped"][1], json!({"index": 3, "startS": 42.0, "endS": 49.0, "overlaps": {"batchIndex": 2}}));
+    assert_eq!(
+        out["dropped"][0],
+        json!({"index": 1, "segments": [{"startS": 10.0, "endS": 50.0}], "overlaps": {"batchIndex": 0}})
+    );
+    assert_eq!(
+        out["dropped"][1],
+        json!({"index": 3, "segments": [{"startS": 42.0, "endS": 49.0}], "overlaps": {"batchIndex": 2}})
+    );
 }
 
 #[test]
@@ -257,12 +268,12 @@ fn existing_records_and_runs_come_out_byte_for_byte_untouched() {
     let t = TestEnv::with_recordings();
     // Hand-written and not what serde would print: an integer time, an exponent, a float that
     // doesn't round trip as written, escapes, an unknown field, odd spacing.
-    let first = r#"{"id":"h1","recording":"custom/bg/bg_1445790_20261015_210120","startS":10,"endS":1.5e2,"kind":"funny","title":"Käse \"Rolle\"","reason":"Grund","rank":3,"status":"kept","model":"opus","createdAt":"2026-10-16T10:00:00+02:00","clip":"clips/a.mp4","future":{"a":[1,2.50,null]}}"#;
-    let second = r#"{ "id" : "h2", "recording": "custom/bg/bg_1445790_20261015_210120", "startS": 300.1000000000000001, "endS": 320.0,
+    let first = r#"{"id":"h1","recording":"custom/bg/bg_1445790_20261015_210120","segments":[{"startS":10,"endS":1.5e2}],"kind":"funny","title":"Käse \"Rolle\"","reason":"Grund","rank":3,"status":"kept","model":"opus","createdAt":"2026-10-16T10:00:00+02:00","clip":"clips/a.mp4","future":{"a":[1,2.50,null]}}"#;
+    let second = r#"{ "id" : "h2", "recording": "custom/bg/bg_1445790_20261015_210120", "segments": [{"startS": 300.1000000000000001, "endS": 320.0}],
         "kind": "story", "title": "T", "reason": "R", "rank": 5, "status": "ignored", "model": "opus",
         "createdAt": "2026-10-16T10:00:00+02:00", "people": [] }"#;
     let run = r#"{"finishedAt":"2026-10-16T10:05:00+02:00",  "model":"opus","suggestions":2,"note":"x"}"#;
-    write_file(&t, &format!(r#"{{"version":1,"records":[{first},{second}],"runs":[{run}]}}"#));
+    write_file(&t, &format!(r#"{{"version":2,"records":[{first},{second}],"runs":[{run}]}}"#));
 
     let out = suggest(&t, MAIN_ID, &[suggestion(1000.0, 1030.0)]).ok();
     assert_eq!(out["added"][0]["id"], "h3");
@@ -292,13 +303,13 @@ fn ids_continue_after_the_highest_number_ignoring_other_ids_and_leave_no_counter
 #[test]
 fn unknown_top_level_fields_survive_a_write() {
     let t = TestEnv::with_recordings();
-    write_file(&t, r#"{"version":1,"records":[],"runs":[],"future":{"a":[1,2.50]}}"#);
+    write_file(&t, r#"{"version":2,"records":[],"runs":[],"future":{"a":[1,2.50]}}"#);
     let out = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0)]).to_string()).ok();
     assert_eq!(out["added"][0]["id"], "h1");
     let after = std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap();
     assert!(after.contains(r#""future": {"a":[1,2.50]}"#), "{after}");
     let on_disk: Value = serde_json::from_str(&after).unwrap();
-    assert_eq!(on_disk["version"], 1);
+    assert_eq!(on_disk["version"], 2);
     assert_eq!(on_disk["records"].as_array().unwrap().len(), 1);
 }
 
@@ -307,7 +318,7 @@ fn a_corrupt_or_newer_file_is_a_parse_error_and_stays_unchanged() {
     for content in [
         "{ not json",
         "",
-        r#"{"version": 2, "records": [], "runs": []}"#,
+        r#"{"version": 3, "records": [], "runs": []}"#,
         r#"{"version": 1, "records": [{"id": "h1"}], "runs": []}"#,
         r#"{"version": 1}"#,
     ] {
@@ -449,7 +460,7 @@ fn closing_a_run_writes_the_existing_run_back_byte_for_byte_and_appends_the_new_
     let t = TestEnv::with_recordings();
     let old_run = r#"{"finishedAt":"2026-10-16T10:05:00+02:00",  "model":"opus","suggestions":1,"note":"x"}"#;
     let old_record = existing("h1", 500.0, 530.0, "kept").to_string();
-    write_file(&t, &format!(r#"{{"version":1,"records":[{old_record}],"runs":[{old_run}]}}"#));
+    write_file(&t, &format!(r#"{{"version":2,"records":[{old_record}],"runs":[{old_run}]}}"#));
     let out = suggest_done(&t, MAIN_ID, &json!([suggestion(10.0, 40.0)]).to_string()).ok();
     // Only this batch counts: the old record was made before the old run finished.
     assert_eq!(out["run"]["suggestions"], 1);
@@ -471,4 +482,76 @@ fn a_rejected_batch_with_done_writes_nothing_and_closes_no_run() {
     assert_eq!(err["kind"], "invalid");
     assert!(!t.env.data_dir.join("highlights").exists());
     assert_eq!(recording_item(&t, MAIN_ID)["gathered"], false);
+}
+
+// ---- Segments ----
+
+fn segmented(segments: Value) -> Value {
+    json!({"segments": segments, "kind": "funny", "title": "Feed", "reason": "Setup und Pointe", "rank": 4})
+}
+
+#[test]
+fn a_suggestion_with_segments_is_stored_and_echoed_with_them() {
+    let t = TestEnv::with_recordings();
+    let two = segmented(json!([{"startS": "11:28", "endS": "11:58"}, {"startS": "12:17", "endS": 770}]));
+    let out = suggest(&t, MAIN_ID, &[two, suggestion(10.0, 40.0)]).ok();
+    assert_eq!(count_added(&out), 2);
+    let segments = json!([{"startS": 688.0, "endS": 718.0}, {"startS": 737.0, "endS": 770.0}]);
+    assert_eq!(out["added"][0]["segments"], segments);
+    let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(listed["records"][1]["segments"], segments);
+}
+
+#[test]
+fn a_suggestion_breaking_a_segment_limit_rejects_the_batch_naming_the_limit() {
+    let cases = [
+        ("at most 3 segments", json!([[0, 10], [20, 30], [40, 50], [60, 70]])),
+        ("180 s", json!([[0, 10], [100, 181]])),
+        ("time order", json!([[100, 110], [0, 10]])),
+        ("overlap", json!([[0, 20], [10, 30]])),
+        ("touch", json!([[0, 20], [20, 30]])),
+        ("past the end", json!([[0, 10], [3600, 4000]])),
+    ];
+    for (limit, ranges) in cases {
+        let t = TestEnv::with_recordings();
+        let segments: Vec<Value> =
+            ranges.as_array().unwrap().iter().map(|r| json!({"startS": r[0], "endS": r[1]})).collect();
+        let err = suggest(&t, MAIN_ID, &[suggestion(500.0, 530.0), segmented(json!(segments))]).err(1);
+        assert_eq!(err["kind"], "invalid", "{limit}");
+        let message = err["message"].as_str().unwrap();
+        assert!(message.contains("suggestions[1]") && message.contains(limit), "{limit}: {message}");
+        assert!(!t.env.data_dir.join("highlights").exists(), "{limit}");
+    }
+}
+
+#[test]
+fn a_range_in_the_gap_of_a_segmented_record_is_added_and_one_on_a_segment_is_dropped() {
+    let t = TestEnv::with_recordings();
+    let mut record = existing("h1", 0.0, 1.0, "kept");
+    record["segments"] = json!([{"startS": 100.0, "endS": 130.0}, {"startS": 200.0, "endS": 230.0}]);
+    write_file(&t, &file_with(&[record]));
+    let out = suggest(&t, MAIN_ID, &[suggestion(140.0, 190.0), suggestion(210.0, 240.0)]).ok();
+    assert_eq!(count_added(&out), 1);
+    assert_eq!(out["added"][0]["segments"], json!([{"startS": 140.0, "endS": 190.0}]));
+    assert_eq!(out["dropped"][0]["index"], 1);
+    assert_eq!(out["dropped"][0]["overlaps"], json!({"record": "h1"}));
+}
+
+#[test]
+fn a_version_1_file_gets_a_suggestion_and_is_written_back_as_version_2() {
+    let t = TestEnv::with_recordings();
+    let old = json!({
+        "id": "h1", "recording": MAIN_ID, "startS": 100.0, "endS": 140.0, "kind": "funny",
+        "title": "Alt", "reason": "Grund", "rank": 3, "status": "kept", "model": "opus",
+        "createdAt": "2026-10-16T10:00:00+02:00"
+    });
+    write_file(&t, &json!({"version": 1, "records": [old], "runs": []}).to_string());
+    // The old record's range still counts for overlap.
+    let out = suggest(&t, MAIN_ID, &[suggestion(110.0, 150.0), suggestion(300.0, 330.0)]).ok();
+    assert_eq!(count_added(&out), 1);
+    assert_eq!(out["dropped"][0]["overlaps"], json!({"record": "h1"}));
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap()).unwrap();
+    assert_eq!(on_disk["version"], 2);
+    assert_eq!(on_disk["records"][0]["segments"], json!([{"startS": 100.0, "endS": 140.0}]));
+    assert!(on_disk["records"][0].get("startS").is_none());
 }
