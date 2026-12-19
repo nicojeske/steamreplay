@@ -230,16 +230,17 @@ pub fn attach_link(data_dir: &Path, clip_path: &Path, recording: Option<&str>, u
 // --- Recent exports ------------------------------------------------------------------------------
 
 /// The newest [`RECENT_LIMIT`] Clips across all logs, newest first, each with whether its file still
-/// exists. A Clip removed from Recent is left out; a file exported to again shows its newest Clip once.
+/// exists. A Clip removed from Recent is left out of those, not replaced by an older one; a file exported to again shows its newest Clip once.
 pub fn recent(data_dir: &Path) -> AppResult<Vec<RecentEntry>> {
     let finished = |c: &ExportedClip| DateTime::<FixedOffset>::parse_from_rfc3339(&c.finished_at).ok();
-    let mut clips: Vec<ExportedClip> =
-        all_logged(data_dir)?.into_iter().flat_map(|(_, clips)| clips).filter(|c| !c.removed_from_recent).collect();
+    let mut clips: Vec<ExportedClip> = all_logged(data_dir)?.into_iter().flat_map(|(_, clips)| clips).collect();
     // Unreadable times count as the oldest; the sort is stable, so equal times keep their log order.
     clips.sort_by_key(|c| Reverse(finished(c)));
     let mut seen = std::collections::HashSet::new();
     clips.retain(|c| seen.insert(c.path.clone()));
+    // The newest Clips first, then those removed from Recent: removing one shrinks the list.
     clips.truncate(RECENT_LIMIT);
+    clips.retain(|c| !c.removed_from_recent);
     Ok(clips.into_iter().map(|entry| RecentEntry { exists: entry.path.is_file(), entry }).collect())
 }
 
