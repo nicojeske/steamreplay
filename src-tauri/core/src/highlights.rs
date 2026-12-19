@@ -94,6 +94,27 @@ impl HighlightRecord {
     }
 }
 
+/// A running gag: at least two records of one recording about one recurring joke. It has no
+/// status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
+/// reused.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Gag {
+    pub id: String,
+    pub title: String,
+    pub reason: String,
+    /// Ids of records of the same recording; a record is in at most one gag.
+    pub members: Vec<String>,
+    /// The model that found it.
+    pub model: String,
+    pub created_at: String,
+    /// The gag video, once made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fireshare_url: Option<String>,
+}
+
 /// A finished gather run. A recording is gathered when it has at least one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -109,11 +130,22 @@ pub struct HighlightsFile {
     pub version: u32,
     pub records: Vec<HighlightRecord>,
     pub runs: Vec<Run>,
+    /// Absent from a file that never had one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gags: Vec<Gag>,
+    /// How many gags were ever made, so that ids are not reused after a delete. Written once a
+    /// gag has been made.
+    #[serde(default, rename = "gagsMade", skip_serializing_if = "is_zero")]
+    pub gags_made: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl Default for HighlightsFile {
     fn default() -> Self {
-        Self { version: VERSION, records: Vec::new(), runs: Vec::new() }
+        Self { version: VERSION, records: Vec::new(), runs: Vec::new(), gags: Vec::new(), gags_made: 0 }
     }
 }
 
@@ -163,6 +195,7 @@ pub struct Listing {
     /// In time order.
     pub records: Vec<HighlightRecord>,
     pub counts: StatusCounts,
+    pub gags: Vec<Gag>,
     /// Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions".
     pub gathered: bool,
 }
@@ -171,7 +204,12 @@ pub struct Listing {
 /// or is from a newer version is an error, never an empty listing.
 pub fn list(data_dir: &Path, id: &str) -> AppResult<Listing> {
     let file = load(data_dir, id)?;
-    Ok(Listing { records: file.records_by_time(), counts: file.counts(), gathered: file.is_gathered() })
+    Ok(Listing {
+        records: file.records_by_time(),
+        counts: file.counts(),
+        gags: file.gags.clone(),
+        gathered: file.is_gathered(),
+    })
 }
 
 /// Where the highlights of recording `id` live.
@@ -369,6 +407,111 @@ pub fn parse_batch(input: &str, duration_s: f64) -> Result<Vec<Suggestion>, Stri
         .collect()
 }
 
+/// A running gag as Claude sends it with the closing call: no id yet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GagDraft {
+    pub title: String,
+    pub reason: String,
+    /// Record ids.
+    pub members: Vec<String>,
+}
+
+impl GagDraft {
+    fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+        let object = value.as_object().ok_or("must be an object")?;
+        let text = |field: &str| -> Result<String, String> {
+            let text =
+                object.get(field).and_then(serde_json::Value::as_str).ok_or_else(|| format!("{field} must be text"))?;
+            if text.trim().is_empty() {
+                return Err(format!("{field} must not be empty"));
+            }
+            Ok(text.to_owned())
+        };
+        let members = object
+            .get("members")
+            .and_then(serde_json::Value::as_array)
+            .ok_or("members must be a list of record ids")?
+            .iter()
+            .map(|m| m.as_str().map(str::to_owned).ok_or("members must be a list of record ids"))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { title: text("title")?, reason: text("reason")?, members })
+    }
+}
+
+/// What stdin of `suggest` holds: suggestions and, in the object form, running gags.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Input {
+    pub suggestions: Vec<Suggestion>,
+    pub gags: Vec<GagDraft>,
+}
+
+/// Reads the input of `suggest` for a recording of `duration_s` seconds: a JSON list of
+/// suggestions, or `{"suggestions": [...], "gags": [{title, reason, members}]}` (either key may
+/// be left out). The error names the offending item as `suggestions[<index>]` or `gags[<index>]`.
+pub fn parse_input(input: &str, duration_s: f64) -> Result<Input, String> {
+    let value: serde_json::Value = serde_json::from_str(input).map_err(|e| format!("not JSON: {e}"))?;
+    let Some(object) = value.as_object() else {
+        return Ok(Input { suggestions: parse_batch(input, duration_s)?, gags: Vec::new() });
+    };
+    if let Some(unknown) = object.keys().find(|k| !matches!(k.as_str(), "suggestions" | "gags")) {
+        return Err(format!(
+            "unexpected field {unknown}: expected a JSON list of suggestions or {{suggestions, gags}}"
+        ));
+    }
+    let suggestions = match object.get("suggestions") {
+        None => Vec::new(),
+        Some(list) => list
+            .as_array()
+            .ok_or("suggestions must be a list")?
+            .iter()
+            .enumerate()
+            .map(|(i, item)| Suggestion::from_json(item, duration_s).map_err(|e| format!("suggestions[{i}]: {e}")))
+            .collect::<Result<_, _>>()?,
+    };
+    let gags = match object.get("gags") {
+        None => Vec::new(),
+        Some(list) => list
+            .as_array()
+            .ok_or("gags must be a list")?
+            .iter()
+            .enumerate()
+            .map(|(i, item)| GagDraft::from_json(item).map_err(|e| format!("gags[{i}]: {e}")))
+            .collect::<Result<_, _>>()?,
+    };
+    Ok(Input { suggestions, gags })
+}
+
+/// Checks running gags about to be created against `file`: each has at least 2 different
+/// members, all records of the file, none in a gag already or in another of `drafts`.
+pub fn check_gag_drafts(file: &HighlightsFile, drafts: &[GagDraft]) -> Result<(), String> {
+    for (i, draft) in drafts.iter().enumerate() {
+        let mut distinct: Vec<&String> = Vec::new();
+        for m in &draft.members {
+            if !distinct.contains(&m) {
+                distinct.push(m);
+            }
+        }
+        if distinct.len() < 2 {
+            return Err(format!(
+                "gags[{i}]: a running gag needs at least 2 different members (got {})",
+                distinct.len()
+            ));
+        }
+        for m in distinct {
+            if !file.records.iter().any(|r| &r.id == m) {
+                return Err(format!("gags[{i}]: {m} is not a record of this recording"));
+            }
+            if let Some(gag) = file.gags.iter().find(|g| g.members.contains(m)) {
+                return Err(format!("gags[{i}]: {m} is already in running gag {}", gag.id));
+            }
+            if let Some(j) = drafts[..i].iter().position(|d| d.members.contains(m)) {
+                return Err(format!("gags[{i}]: {m} is already in a running gag of this call (gags[{j}])"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// What a dropped suggestion overlapped by more than half of the shorter range.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -424,6 +567,8 @@ pub struct Suggested {
     /// With `done`: the records the closed run counts (`run.suggestions`), by kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_added: Option<KindCounts>,
+    /// The running gags this call created.
+    pub gags: Vec<Gag>,
 }
 
 /// The file as it is on disk, with records, runs and fields this build doesn't know kept as
@@ -433,6 +578,7 @@ pub struct Suggested {
 struct Stored {
     records: Vec<Box<RawValue>>,
     runs: Vec<Box<RawValue>>,
+    gags: Vec<Box<RawValue>>,
     /// Every other top-level field except `version`, in key order.
     extra: BTreeMap<String, Box<RawValue>>,
 }
@@ -449,7 +595,8 @@ impl Stored {
             migrate_record(record)?;
         }
         let runs = list("runs")?;
-        Ok(Self { records, runs, extra: top })
+        let gags = list("gags")?;
+        Ok(Self { records, runs, gags, extra: top })
     }
 
     fn render(&self) -> String {
@@ -470,6 +617,10 @@ impl Stored {
         array(&mut out, &self.records);
         out.push_str(",\n  \"runs\": ");
         array(&mut out, &self.runs);
+        if !self.gags.is_empty() {
+            out.push_str(",\n  \"gags\": ");
+            array(&mut out, &self.gags);
+        }
         for (key, value) in &self.extra {
             let key = serde_json::to_string(key).expect("a string is JSON");
             out.push_str(&format!(",\n  {key}: {}", value.get()));
@@ -500,6 +651,10 @@ fn migrate_record(raw: &mut Box<RawValue>) -> Result<(), serde_json::Error> {
 /// The id number of `h<number>` ids; other ids (hand-written files) don't take part in counting.
 fn id_number(id: &str) -> Option<u32> {
     id.strip_prefix('h')?.parse().ok()
+}
+
+fn gag_number(id: &str) -> Option<u32> {
+    id.strip_prefix('g')?.parse().ok()
 }
 
 fn to_raw(value: &impl Serialize) -> AppResult<Box<RawValue>> {
@@ -541,6 +696,25 @@ pub fn add_suggestions(
     batch: &[Suggestion],
     done: bool,
 ) -> AppResult<Suggested> {
+    add_suggestions_and_gags(data_dir, recording, model, created_at, batch, &[], done)
+}
+
+/// [`add_suggestions`], and with `done` also creates the running gags `drafts` in the same
+/// write, with new `g<number>` ids that are never reused. Gags are only accepted with `done`; a
+/// draft [`check_gag_drafts`] refuses (also when the file changed since the caller read it) is an
+/// [`AppError::Conflict`] and nothing is written.
+pub fn add_suggestions_and_gags(
+    data_dir: &Path,
+    recording: &str,
+    model: &str,
+    created_at: &str,
+    batch: &[Suggestion],
+    drafts: &[GagDraft],
+    done: bool,
+) -> AppResult<Suggested> {
+    if !drafts.is_empty() && !done {
+        return Err(AppError::Conflict("running gags are only accepted with done".to_owned()));
+    }
     let path = path(data_dir, recording);
     let data = read(&path)?;
     let (file, mut stored) = match &data {
@@ -550,6 +724,8 @@ pub fn add_suggestions(
             (file, Stored::from_slice(data).map_err(|e| parse_error(&path, e))?)
         }
     };
+
+    check_gag_drafts(&file, drafts).map_err(AppError::Conflict)?;
 
     // Records are never deleted, so the highest number in use is the most that was ever handed out.
     let mut next = file.records.iter().filter_map(|r| id_number(&r.id)).max().map_or(1, |n| n + 1);
@@ -610,7 +786,29 @@ pub fn add_suggestions(
     });
     let (run, run_added) = closed.unzip();
 
+    let mut made_gags: Vec<Gag> = Vec::new();
+    let mut gags_made = file.gags_made.max(file.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0));
+    for draft in drafts {
+        gags_made += 1;
+        made_gags.push(Gag {
+            id: format!("g{gags_made}"),
+            title: draft.title.clone(),
+            reason: draft.reason.clone(),
+            members: draft.members.clone(),
+            model: model.to_owned(),
+            created_at: created_at.to_owned(),
+            video: None,
+            fireshare_url: None,
+        });
+    }
+
     if !added.is_empty() || run.is_some() {
+        for gag in &made_gags {
+            stored.gags.push(to_raw(gag)?);
+        }
+        if !made_gags.is_empty() {
+            stored.extra.insert("gagsMade".to_owned(), to_raw(&gags_made)?);
+        }
         for record in &added {
             stored.records.push(to_raw(record)?);
         }
@@ -619,7 +817,7 @@ pub fn add_suggestions(
         }
         write_atomic(&path, &stored.render())?;
     }
-    Ok(Suggested { added, dropped, run, run_added })
+    Ok(Suggested { added, dropped, run, run_added, gags: made_gags })
 }
 
 // ---- Decisions ----
@@ -923,6 +1121,121 @@ pub fn restore(
 pub fn record_upload(data_dir: &Path, recording: &str, id: &str, url: &str) -> AppResult<HighlightRecord> {
     let edit = RecordEdit { fireshare_url: Some(url), ..NO_EDIT };
     decide(data_dir, recording, id, |_| Ok(()), None, &edit)
+}
+
+// ---- Running gags ----
+
+/// A recording's file opened for a change to one of its gags.
+struct FoundGag {
+    path: PathBuf,
+    file: HighlightsFile,
+    stored: Stored,
+    index: usize,
+}
+
+/// A missing file or gag is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
+fn find_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundGag> {
+    let path = path(data_dir, recording);
+    let not_found = || AppError::NotFound(format!("running gag {id} of {recording} is not on record (any more)"));
+    let data = read(&path)?.ok_or_else(not_found)?;
+    let file = parse(&path, &data)?;
+    let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    let index = file.gags.iter().position(|g| g.id == id).ok_or_else(not_found)?;
+    Ok(FoundGag { path, file, stored, index })
+}
+
+/// Changes gag `id` of `recording` with `edit` and returns it as written. Read-modify-write like
+/// the record decisions: everything but the gag's `title` and `members` stays as its exact text.
+fn edit_gag(
+    data_dir: &Path,
+    recording: &str,
+    id: &str,
+    edit: impl FnOnce(&mut Gag, &HighlightsFile) -> AppResult<()>,
+) -> AppResult<Gag> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    let before = &file.gags[index];
+    let mut after = before.clone();
+    edit(&mut after, &file)?;
+    let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
+    if after.title != before.title {
+        fields.set("title", &after.title)?;
+    }
+    if after.members != before.members {
+        fields.set("members", &after.members)?;
+    }
+    stored.gags[index] = fields.render()?;
+    write_atomic(&path, &stored.render())?;
+    Ok(after)
+}
+
+/// Renames running gag `id`. An empty title is an [`AppError::Conflict`]. See [`edit_gag`].
+pub fn rename_gag(data_dir: &Path, recording: &str, id: &str, title: &str) -> AppResult<Gag> {
+    if title.trim().is_empty() {
+        return Err(AppError::Conflict("a running gag's title must not be empty".to_owned()));
+    }
+    edit_gag(data_dir, recording, id, |gag, _| {
+        gag.title = title.to_owned();
+        Ok(())
+    })
+}
+
+/// Adds record `record` as the last member of running gag `id`. A record that is not in the file
+/// is [`AppError::NotFound`]; one already in a gag (this one too) is [`AppError::Conflict`].
+pub fn add_gag_member(data_dir: &Path, recording: &str, id: &str, record: &str) -> AppResult<Gag> {
+    edit_gag(data_dir, recording, id, |gag, file| {
+        if !file.records.iter().any(|r| r.id == record) {
+            return Err(AppError::NotFound(format!("highlight {record} of {recording} is not on record (any more)")));
+        }
+        if let Some(holder) = file.gags.iter().find(|g| g.members.iter().any(|m| m == record)) {
+            return Err(AppError::Conflict(format!("highlight {record} is already in running gag {}", holder.id)));
+        }
+        gag.members.push(record.to_owned());
+        Ok(())
+    })
+}
+
+/// Takes `record` out of running gag `id`; the gag stays even with fewer than 2 members left.
+/// A record that is not a member is [`AppError::NotFound`].
+pub fn remove_gag_member(data_dir: &Path, recording: &str, id: &str, record: &str) -> AppResult<Gag> {
+    edit_gag(data_dir, recording, id, |gag, _| {
+        let at = gag
+            .members
+            .iter()
+            .position(|m| m == record)
+            .ok_or_else(|| AppError::NotFound(format!("highlight {record} is not in running gag {id}")))?;
+        gag.members.remove(at);
+        Ok(())
+    })
+}
+
+/// Deletes running gag `id`: only the grouping goes, its members stay as they are. The count of
+/// gags ever made stays, so the id is not handed out again.
+pub fn delete_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<()> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    stored.gags.remove(index);
+    let made = file.gags_made.max(file.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0));
+    stored.extra.insert("gagsMade".to_owned(), to_raw(&made)?);
+    write_atomic(&path, &stored.render())
+}
+
+/// Ignores the members of running gag `id` that are still suggested, in one write, and returns
+/// them as written (in member order). Kept and ignored members are left as they are.
+pub fn ignore_rest_of_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<Vec<HighlightRecord>> {
+    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+    let mut changed = Vec::new();
+    for member in &file.gags[index].members {
+        let Some(at) = file.records.iter().position(|r| &r.id == member && r.status == Status::Suggested) else {
+            continue;
+        };
+        let mut fields: Fields = serde_json::from_str(stored.records[at].get()).map_err(|e| parse_error(&path, e))?;
+        fields.set("status", &Status::Ignored)?;
+        stored.records[at] = fields.render()?;
+        changed.push(HighlightRecord { status: Status::Ignored, ..file.records[at].clone() });
+    }
+    if !changed.is_empty() {
+        write_atomic(&path, &stored.render())?;
+    }
+    Ok(changed)
 }
 
 /// Whether any segment of `a` overlaps any segment of `b` by the rule below.
