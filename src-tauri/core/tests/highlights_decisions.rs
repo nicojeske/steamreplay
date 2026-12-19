@@ -1,7 +1,7 @@
 //! A person's decisions on a recording's records, through `highlights::ignore` and `restore`.
 
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::highlights::{self, ClipRequest, HighlightRecord, Status, Segment, Suggestion, TitledSegments};
+use steamreplay_core::highlights::{self, ClipRequest, HighlightRecord, Segment, Status, Suggestion, TitledSegments};
 
 const ID: &str = "clip_1";
 const AT: &str = "2026-10-16T10:00:00+02:00";
@@ -226,7 +226,10 @@ fn un_approving_deletes_the_clip_and_keeps_the_saved_range_and_title() {
     let ignored = highlights::unapprove(dir.path(), ID, &added[0].id).unwrap();
 
     assert_eq!(ignored, HighlightRecord { status: Status::Ignored, clip: None, ..kept });
-    assert_eq!((ignored.segments.as_slice(), ignored.title.as_str()), (&[Segment { start_s: 95.0, end_s: 128.0 }][..], "Gespeichert"));
+    assert_eq!(
+        (ignored.segments.as_slice(), ignored.title.as_str()),
+        (&[Segment { start_s: 95.0, end_s: 128.0 }][..], "Gespeichert")
+    );
     assert_eq!(listed(dir.path(), &added[0].id), ignored);
     assert!(!std::path::Path::new(&clip).exists());
     assert!(!on_disk(dir.path()).contains("\"clip\""));
@@ -246,7 +249,10 @@ fn approving_again_with_a_new_range_replaces_the_clip() {
 
     assert_eq!(again.clip, first.clip);
     assert_eq!(clip_text(&again), "90..140 Zwei");
-    assert_eq!((again.status, again.start_s(), again.end_s(), again.title.as_str()), (Status::Kept, 90.0, 140.0, "Zwei"));
+    assert_eq!(
+        (again.status, again.start_s(), again.end_s(), again.title.as_str()),
+        (Status::Kept, 90.0, 140.0, "Zwei")
+    );
     let clips = std::fs::read_dir(dir.path().join("highlights").join("clips")).unwrap().count();
     assert_eq!(clips, 1);
 }
@@ -414,8 +420,7 @@ fn decisions_keep_other_records_runs_and_unknown_fields_as_they_were() {
     assert_eq!(on_disk_json(), with_h2(approved));
 
     highlights::unapprove(dir.path(), ID, "h2").unwrap();
-    let unapproved =
-        serde_json::json!({"status": "ignored", "segments": [{"startS": 99.0, "endS": 125.5}], "title": "Neu", "people": ["Nico"]});
+    let unapproved = serde_json::json!({"status": "ignored", "segments": [{"startS": 99.0, "endS": 125.5}], "title": "Neu", "people": ["Nico"]});
     assert_eq!(on_disk_json(), with_h2(unapproved));
 
     highlights::restore(dir.path(), ID, "h2", Some(&titled(100.5, 120.0, "Titel"))).unwrap();

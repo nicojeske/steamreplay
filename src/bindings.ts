@@ -180,9 +180,8 @@ export const commands = {
 	 *  approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
 	 */
 	restoreHighlight: (recording: string, highlight: string, putBack: {
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+	/**  Seconds from the recording's start, in time order. */
+	segments: Segment[],
 	title: string,
 } | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
 	/**
@@ -194,7 +193,7 @@ export const commands = {
 	 */
 	publishHighlight: (recording: string, highlight: string, approve: {
 	expected: Status,
-	saved: TitledRange,
+	saved: TitledSegments,
 	people: string[],
 } | null, upload: {
 	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
@@ -208,13 +207,12 @@ export const commands = {
 	 *  approve) and deletes its clip. The restored record, or null when nothing changed. A restored record
 	 *  with a link is still on Fireshare.
 	 */
-	undoHighlightApprove: (recording: string, highlight: string, before: TitledRange) => typedError<{
+	undoHighlightApprove: (recording: string, highlight: string, before: TitledSegments) => typedError<{
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	segments: Segment[],
 	kind: Kind,
 	title: string,
 	reason: string,
@@ -332,7 +330,7 @@ export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "f
  */
 export type ApproveRequest = {
 	expected: Status,
-	saved: TitledRange,
+	saved: TitledSegments,
 	people: string[],
 };
 
@@ -626,9 +624,8 @@ export type HighlightRecord_Deserialize = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	segments: Segment[],
 	kind: Kind,
 	title: string,
 	reason: string,
@@ -650,9 +647,8 @@ export type HighlightRecord_Serialize = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	segments: Segment[],
 	kind: Kind,
 	title: string,
 	reason: string,
@@ -898,6 +894,12 @@ export type RootCheck = {
 /**  Flat `[min, max, rms]*` as sent to the frontend. */
 export type Samples = number[];
 
+/**  One continuous range of a recording, in seconds from its start. */
+export type Segment = {
+	startS: number,
+	endS: number,
+};
+
 export type SessionDetail = {
 	summary: SessionSummary,
 	mpd: MpdInfo | null,
@@ -1019,13 +1021,12 @@ export type Tag = {
 };
 
 /**
- *  A range and title a person saves on a record: the selection and title confirmed on approve,
- *  or the ones a record had before, put back by Undo.
+ *  The segments and title a person saves on a record: the selection and title confirmed on
+ *  approve, or the ones a record had before, put back by Undo.
  */
-export type TitledRange = {
-	/**  Seconds from the recording's start. */
-	startS: number,
-	endS: number,
+export type TitledSegments = {
+	/**  Seconds from the recording's start, in time order. */
+	segments: Segment[],
 	title: string,
 };
 

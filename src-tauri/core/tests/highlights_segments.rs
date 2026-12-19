@@ -89,7 +89,11 @@ fn a_decision_on_a_version_1_record_writes_version_2() {
     let dir = tempfile::tempdir().unwrap();
     write_file(
         dir.path(),
-        &format!(r#"{{"version":1,"records":[{},{}],"runs":[]}}"#, v1_record("h1", "10", "40"), v1_record("h2", "50", "60")),
+        &format!(
+            r#"{{"version":1,"records":[{},{}],"runs":[]}}"#,
+            v1_record("h1", "10", "40"),
+            v1_record("h2", "50", "60")
+        ),
     );
 
     highlights::ignore(dir.path(), ID, "h1").unwrap();
@@ -104,10 +108,7 @@ fn a_decision_on_a_version_1_record_writes_version_2() {
 #[test]
 fn one_and_three_segment_records_round_trip() {
     let dir = tempfile::tempdir().unwrap();
-    let batch = [
-        suggestion(&[(100.0, 130.5)]),
-        suggestion(&[(1000.0, 1030.0), (1100.0, 1120.0), (1150.0, 1160.5)]),
-    ];
+    let batch = [suggestion(&[(100.0, 130.5)]), suggestion(&[(1000.0, 1030.0), (1100.0, 1120.0), (1150.0, 1160.5)])];
 
     let added = add(dir.path(), &batch).added;
 
@@ -169,7 +170,11 @@ fn every_broken_limit_is_refused_with_a_message_naming_it() {
         ("overlapping", item(json!([{"startS": 0, "endS": 20}, {"startS": 10, "endS": 30}])), "overlap"),
         ("touching", item(json!([{"startS": 0, "endS": 20}, {"startS": 20, "endS": 30}])), "touch"),
         ("end before start", item(json!([{"startS": 20, "endS": 10}])), "endS must be after startS"),
-        ("past the recording", item(json!([{"startS": 0, "endS": 10}, {"startS": 3500, "endS": 3601}])), "past the end"),
+        (
+            "past the recording",
+            item(json!([{"startS": 0, "endS": 10}, {"startS": 3500, "endS": 3601}])),
+            "past the end",
+        ),
         ("negative", item(json!([{"startS": -1, "endS": 10}])), "negative"),
     ];
     for (name, value, expected) in cases {
@@ -230,14 +235,25 @@ fn any_segment_of_a_new_item_overlapping_any_segment_of_an_earlier_batch_item_dr
 fn approving_saves_every_segment_and_hands_them_to_the_exporter() {
     let dir = tempfile::tempdir().unwrap();
     let id = add(dir.path(), &[suggestion(&[(100.0, 130.0), (150.0, 170.0)])]).added.remove(0).id;
-    let saved = TitledSegments { segments: vec![seg(101.0, 129.0), seg(150.5, 175.0), seg(200.0, 210.0)], title: "Feed".into() };
+    let saved = TitledSegments {
+        segments: vec![seg(101.0, 129.0), seg(150.5, 175.0), seg(200.0, 210.0)],
+        title: "Feed".into(),
+    };
     let mut asked = Vec::new();
 
-    let kept = highlights::approve(dir.path(), ID, &id, Status::Suggested, &saved, &[], |req: &ClipRequest| -> AppResult<()> {
-        asked = req.segments.to_vec();
-        std::fs::write(req.out, "clip").unwrap();
-        Ok(())
-    })
+    let kept = highlights::approve(
+        dir.path(),
+        ID,
+        &id,
+        Status::Suggested,
+        &saved,
+        &[],
+        |req: &ClipRequest| -> AppResult<()> {
+            asked = req.segments.to_vec();
+            std::fs::write(req.out, "clip").unwrap();
+            Ok(())
+        },
+    )
     .unwrap();
 
     assert_eq!(asked, saved.segments);

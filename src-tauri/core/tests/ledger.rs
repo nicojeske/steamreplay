@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use steamreplay_core::error::AppError;
-use steamreplay_core::highlights::{self, ClipRequest, Status, Segment, Suggestion, TitledSegments};
+use steamreplay_core::highlights::{self, ClipRequest, Segment, Status, Suggestion, TitledSegments};
 use steamreplay_core::ledger::{self, ExportModeKind, ExportedClip, RECENT_LIMIT, UploadKind, UploadedClip};
 
 const BG: &str = "115461900/bg/bg_1445790_20261015_210120";

@@ -244,8 +244,14 @@ fn overlap_inside_the_batch_drops_the_later_item_and_names_the_batch_index() {
     let starts: Vec<f64> =
         out["added"].as_array().unwrap().iter().map(|r| r["segments"][0]["startS"].as_f64().unwrap()).collect();
     assert_eq!(starts, [0.0, 41.0]);
-    assert_eq!(out["dropped"][0], json!({"index": 1, "segments": [{"startS": 10.0, "endS": 50.0}], "overlaps": {"batchIndex": 0}}));
-    assert_eq!(out["dropped"][1], json!({"index": 3, "segments": [{"startS": 42.0, "endS": 49.0}], "overlaps": {"batchIndex": 2}}));
+    assert_eq!(
+        out["dropped"][0],
+        json!({"index": 1, "segments": [{"startS": 10.0, "endS": 50.0}], "overlaps": {"batchIndex": 0}})
+    );
+    assert_eq!(
+        out["dropped"][1],
+        json!({"index": 3, "segments": [{"startS": 42.0, "endS": 49.0}], "overlaps": {"batchIndex": 2}})
+    );
 }
 
 #[test]
@@ -489,7 +495,7 @@ fn a_suggestion_with_segments_is_stored_and_echoed_with_them() {
     let t = TestEnv::with_recordings();
     let two = segmented(json!([{"startS": "11:28", "endS": "11:58"}, {"startS": "12:17", "endS": 770}]));
     let out = suggest(&t, MAIN_ID, &[two, suggestion(10.0, 40.0)]).ok();
-        assert_eq!(count_added(&out), 2);
+    assert_eq!(count_added(&out), 2);
     let segments = json!([{"startS": 688.0, "endS": 718.0}, {"startS": 737.0, "endS": 770.0}]);
     assert_eq!(out["added"][0]["segments"], segments);
     let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();

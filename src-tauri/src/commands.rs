@@ -517,7 +517,7 @@ pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult
 pub async fn restore_highlight(
     recording: String,
     highlight: String,
-    put_back: Option<highlights::TitledRange>,
+    put_back: Option<highlights::TitledSegments>,
 ) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::restore(&dir, &recording, &highlight, put_back.as_ref())).await
@@ -529,7 +529,7 @@ pub async fn restore_highlight(
 #[serde(rename_all = "camelCase")]
 pub struct ApproveRequest {
     pub expected: highlights::Status,
-    pub saved: highlights::TitledRange,
+    pub saved: highlights::TitledSegments,
     pub people: Vec<String>,
 }
 
@@ -621,7 +621,7 @@ pub async fn undo_highlight_approve(
     publishing: State<'_, Publishing>,
     recording: String,
     highlight: String,
-    before: highlights::TitledRange,
+    before: highlights::TitledSegments,
 ) -> AppResult<Option<highlights::HighlightRecord>> {
     let dir = app_dirs::data_dir()?;
     publishing.undo(&dir, &recording, &highlight, &before).await

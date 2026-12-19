@@ -865,18 +865,17 @@ pub fn approve(
     let out = clip_path(data_dir, recording, id);
     let dir = out.parent().expect("a clip path has a folder");
     std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
-    let decided = export(&ClipRequest { out: &out, segments: &saved.segments, title: &saved.title })
-        .and_then(|()| {
-            let clip = ClipChange::Set(out.to_string_lossy().into_owned());
-            decide(
-                data_dir,
-                recording,
-                id,
-                check,
-                Some(Status::Kept),
-                &RecordEdit { saved: Some(saved), clip, people: Some(people), fireshare_url: None },
-            )
-        });
+    let decided = export(&ClipRequest { out: &out, segments: &saved.segments, title: &saved.title }).and_then(|()| {
+        let clip = ClipChange::Set(out.to_string_lossy().into_owned());
+        decide(
+            data_dir,
+            recording,
+            id,
+            check,
+            Some(Status::Kept),
+            &RecordEdit { saved: Some(saved), clip, people: Some(people), fireshare_url: None },
+        )
+    });
     if decided.is_err() {
         let _ = std::fs::remove_file(&out);
     }
