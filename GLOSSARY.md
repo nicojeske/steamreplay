@@ -25,12 +25,20 @@ A point in a recording's timeline that Steam itself stores, such as a game event
 _Avoid_: Bookmark, event
 
 **Highlight**:
-A stretch of a recording that a person chose as worth keeping, directly or by approving a suggestion, with its kind, its reason and its own clip. The unit a recap is built from.
+One to three **Segments** of a recording that a person chose as worth keeping, directly or by approving a **Suggestion**, with its kind, its reason and its own **Clip**. The unit a **Recap** is built from.
 _Avoid_: Best moment, pick, clip
 
 **Suggestion**:
-A stretch of a recording that Claude proposes as a highlight, with its kind, title and reason, but no clip. A person approves it, which saves it as a highlight, or ignores it, which keeps it on record so Claude doesn't suggest it again. Un-approving a highlight ignores it again and drops its clip.
+One to three **Segments** of a recording that Claude proposes as a **Highlight**, with its kind, title and reason, but no clip. A person approves it, which saves it as a highlight, or ignores it, which keeps it on record so Claude doesn't suggest it again. Un-approving a highlight ignores it again and drops its clip.
 _Avoid_: Proposed highlight, pick, candidate, rejected highlight
+
+**Segment**:
+One continuous range of a recording within a **Suggestion** or **Highlight**, such as the setup, the payoff or the reaction of one joke. A record's segments are in time order, apart from each other, and the last ends at most 3 minutes after the first starts; its **Clip** plays them back to back, joined with a short crossfade.
+_Avoid_: Part, cut, range (for a stored segment)
+
+**Running gag**:
+A joke that recurs within one recording, grouping at least two of its **Suggestions** or **Highlights** that lie more than 3 minutes apart, with a title and a reason. It has no status of its own, and a record belongs to at most one running gag.
+_Avoid_: Story, callback, thread
 
 **Gather run**:
 One pass in which Claude reads a whole recording and suggests moments from it. A recording counts as gathered once a run over it has finished, even if it suggested nothing.
@@ -57,7 +65,7 @@ The Transcript Fireshare keeps for a clip SteamReplay uploaded: its speech split
 _Avoid_: Transcript (on its own), subtitles
 
 **Recap**:
-A video assembled from several highlights, possibly from several recordings.
+A video assembled from several highlights, possibly from several recordings. A gag video is the Recap of one **Running gag**, made from its kept members' **Clips**.
 _Avoid_: Montage, compilation, highlight reel
 
 **Label**:
