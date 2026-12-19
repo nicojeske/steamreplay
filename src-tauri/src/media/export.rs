@@ -279,7 +279,6 @@ pub struct JoinPart {
 
 impl JoinPart {
     /// `duration_s` seconds from `start_s` of one file with both picture and sound.
-    #[cfg_attr(not(test), expect(dead_code, reason = "made for the gag video, which joins highlight clips"))]
     pub fn of_file(file: &Path, start_s: f64, duration_s: f64) -> Self {
         Self {
             video: file.to_owned(),
@@ -613,6 +612,19 @@ async fn start_time(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken
     let out = ffmpeg::run(cmd, None, None, cancel).await?;
     let text = String::from_utf8_lossy(&out);
     text.trim().parse().map_err(|_| AppError::Ffmpeg(format!("no start time for {}: {text}", file.display())))
+}
+
+/// The length of `file` in seconds, as ffprobe reads it from the container.
+pub async fn file_duration(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken) -> AppResult<f64> {
+    let mut cmd = ffmpeg::ffprobe_command(paths);
+    cmd.args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(file);
+    let out = ffmpeg::run(cmd, None, None, cancel).await?;
+    let text = String::from_utf8_lossy(&out);
+    text.trim()
+        .parse()
+        .ok()
+        .filter(|d: &f64| *d > 0.0)
+        .ok_or_else(|| AppError::Ffmpeg(format!("no duration for {}: {text}", file.display())))
 }
 
 /// `progress` for a step that makes up `len` of the whole, starting at `from`.

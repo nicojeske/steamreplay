@@ -249,12 +249,20 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
 /// where a part is shorter than that), re-encoded with the Original preset, the hardware encoder
 /// falling back to software. Progress through `job` covers the joined length; a failed or
 /// cancelled join leaves no output file.
-#[cfg_attr(not(test), expect(dead_code, reason = "made for the gag video, which joins highlight clips"))]
 pub async fn join(deps: &Deps, parts: &[JoinPart], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
     let opts = export::ORIGINAL_OPTS;
     let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
     let enc = Encoding { choice, fallback, opts, src: None };
     export::join(&deps.paths, parts, &enc, title, out, job.progress.clone(), &job.cancel).await
+}
+
+/// The gag video (ADR 0005): the whole of each of `clips`, in the order given, joined as [`join`] says.
+pub async fn join_clips(deps: &Deps, clips: &[PathBuf], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
+    let mut parts = Vec::with_capacity(clips.len());
+    for clip in clips {
+        parts.push(JoinPart::of_file(clip, 0.0, export::file_duration(&deps.paths, clip, &job.cancel).await?));
+    }
+    join(deps, &parts, title, out, job).await
 }
 
 /// The export of a Highlight's clip (ADR 0002): the segments [`steamreplay_core::highlights::approve`]
@@ -952,6 +960,31 @@ mod tests {
                 let filmed = filmed_at(&paths, &out, t + 0.01).await;
                 assert!((filmed - filmed.round()).abs() <= 1.0 / FPS + 1e-6, "beep at {t} s filmed at {filmed} s");
             }
+        }
+
+        #[tokio::test]
+        async fn joining_whole_clip_files_crossfades_each_join() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let deps = real_deps(paths.clone()).await;
+            // Three clips of 4 s each, as a gag with three kept members has.
+            let mut clips = Vec::new();
+            for n in 1..=3 {
+                let clip = root.path().join(format!("h{n}.mp4"));
+                let mut args = film();
+                args.extend(
+                    ["-t", "4", "-c:v", "libx264", "-crf", "5", "-c:a", "aac", "-y", clip.to_str().unwrap()]
+                        .map(str::to_owned),
+                );
+                run(&paths, &args.iter().map(String::as_str).collect::<Vec<_>>()).await;
+                clips.push(clip);
+            }
+            let out = root.path().join("gag/video.mp4");
+            let done = join_clips(&deps, &clips, "Gag", &out, &job(root.path())).await.unwrap();
+            assert_eq!((done.encoder.as_str(), done.fell_back), ("libx265", false));
+            // Two crossfades of 0.3 s: 12 s less 0.6 s.
+            let got = duration(&paths, &out).await;
+            assert!((got - 11.4).abs() <= 2.0 / FPS, "{got} s long, want 11.4 s");
         }
     }
 

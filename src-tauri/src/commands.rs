@@ -15,9 +15,10 @@ use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
     ReviewStates, SpeakerList, TranscriptSpeaker, UploadMeta,
 };
+use crate::jobs::gag_video::{GagVideo, Make};
 use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
 use crate::jobs::queue::{self, QueueExport, QueueJob};
-use crate::jobs::{self, ClipExporter, JobEvent, JobPhase};
+use crate::jobs::{self, ClipExporter, ClipJoiner, JobEvent, JobPhase};
 use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{ExportPrefs, ExportRequest, Snap};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
@@ -655,6 +656,62 @@ pub async fn publish_highlight(
     // A job that could not start failed in its first step; the command itself never fails.
     Ok(match setup.await {
         Ok((ctx, publish)) => entry.publish(&ctx, publish).await,
+        Err(e) => JobEvent::stopped(phase, e, None),
+    })
+}
+
+/// Makes the video of running gag `gag` of `recording` and/or uploads it, as one job run as
+/// `job_id`. With `make`, joins the clips of its kept members (crossfade, Original preset) into
+/// `<data dir>/highlights/clips/<recording>.<gag>.mp4`, replacing an earlier video, and stores it on
+/// the gag; a missing clip fails the job naming it, with no partial video. With `upload` and Fireshare
+/// connected, uploads the video the gag has then, titled like the gag and tagged with everyone on
+/// its kept members, and stores the link on the gag. Without `make` it starts at the upload. Progress
+/// comes down `events`; returns the end event (never an error).
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+#[specta::specta]
+pub async fn publish_gag_video(
+    app: AppHandle,
+    state: State<'_, MediaState>,
+    preview: State<'_, PreviewState>,
+    recording: String,
+    gag: String,
+    make: bool,
+    upload: Option<HighlightUpload>,
+    job_id: String,
+    events: Channel<JobEvent>,
+) -> AppResult<JobEvent> {
+    let job = state.start_job(&job_id);
+    let phase = if make { JobPhase::Export } else { JobPhase::Upload };
+    let setup = async {
+        let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
+        let game =
+            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game) });
+        let make = if make {
+            let detail = {
+                let (app, id) = (app.clone(), recording.clone());
+                blocking(move || session(&app, &id)).await
+            };
+            // The video is made from the clips, so the recording may be gone; its machine's encoders
+            // and GPU family still come from it when it is there.
+            let deps = match detail {
+                Ok(detail) => clip_deps(&app, &state, &preview, &detail, true).await?,
+                Err(_) => {
+                    let paths = ffmpeg_paths(&app, &state).await?;
+                    let caps = capabilities(&state, &paths).await;
+                    clip_export::Deps { paths, caps, backend: Backend::Software }
+                }
+            };
+            Some(Make { joiner: Arc::new(ClipJoiner { deps }) })
+        } else {
+            None
+        };
+        let ctx = job_ctx(&job, &job_id, fireshare, events)?;
+        Ok((ctx, GagVideo { recording: recording.clone(), gag: gag.clone(), make, upload: game }))
+    };
+    // A job that could not start failed in its first step; the command itself never fails.
+    Ok(match setup.await {
+        Ok((ctx, job)) => jobs::gag_video::run(&ctx, job).await,
         Err(e) => JobEvent::stopped(phase, e, None),
     })
 }

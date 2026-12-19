@@ -35,7 +35,8 @@ fn with_gag(dir: &Path) -> String {
 fn keep(dir: &Path, id: &str, people: &[&str], bytes: &[u8]) {
     // The records start 200 s apart, h1 at 100 s.
     let start_s = 200.0 * id[1..].parse::<f64>().unwrap() - 100.0;
-    let saved = TitledSegments { segments: vec![Segment { start_s, end_s: start_s + 20.0 }], title: format!("Clip {id}") };
+    let saved =
+        TitledSegments { segments: vec![Segment { start_s, end_s: start_s + 20.0 }], title: format!("Clip {id}") };
     let people: Vec<String> = people.iter().map(|p| (*p).to_owned()).collect();
     highlights::approve(dir, ID, id, Status::Suggested, &saved, &people, |clip| {
         std::fs::write(clip.out, bytes).map_err(|e| AppError::io(clip.out.display(), e))
@@ -133,13 +134,13 @@ fn a_video_made_from_the_current_kept_members_is_not_stale_until_they_change() {
 
     // Another member kept: the video lacks it.
     keep(dir.path(), "h4", &[], b"4");
-    assert_eq!(stale(dir.path()), [gag.clone()]);
+    assert_eq!(stale(dir.path()), std::slice::from_ref(&gag));
     make(dir.path(), &gag);
     assert!(stale(dir.path()).is_empty());
 
     // A member un-kept: the video has a clip that is gone.
     highlights::unapprove(dir.path(), ID, "h4").unwrap();
-    assert_eq!(stale(dir.path()), [gag.clone()]);
+    assert_eq!(stale(dir.path()), std::slice::from_ref(&gag));
     make(dir.path(), &gag);
     assert!(stale(dir.path()).is_empty());
 
@@ -150,7 +151,7 @@ fn a_video_made_from_the_current_kept_members_is_not_stale_until_they_change() {
     touch(&video, 1_000);
     assert!(stale(dir.path()).is_empty());
     touch(&highlights::clip_path(dir.path(), ID, "h1"), 2_000);
-    assert_eq!(stale(dir.path()), [gag.clone()]);
+    assert_eq!(stale(dir.path()), std::slice::from_ref(&gag));
     touch(&video, 3_000);
     assert!(stale(dir.path()).is_empty());
 
@@ -167,7 +168,10 @@ fn making_the_video_again_drops_the_link_of_the_one_it_replaces() {
     keep(dir.path(), "h3", &[], b"3");
     make(dir.path(), &gag);
     highlights::record_gag_upload(dir.path(), ID, &gag, "http://fireshare/w/abc").unwrap();
-    assert_eq!(highlights::list(dir.path(), ID).unwrap().gags[0].fireshare_url.as_deref(), Some("http://fireshare/w/abc"));
+    assert_eq!(
+        highlights::list(dir.path(), ID).unwrap().gags[0].fireshare_url.as_deref(),
+        Some("http://fireshare/w/abc")
+    );
     make(dir.path(), &gag);
     assert_eq!(highlights::list(dir.path(), ID).unwrap().gags[0].fireshare_url, None);
 }

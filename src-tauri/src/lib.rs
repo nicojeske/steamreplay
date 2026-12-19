@@ -56,6 +56,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::ignore_rest_of_gag,
             commands::restore_highlight,
             commands::publish_highlight,
+            commands::publish_gag_video,
             commands::undo_highlight_approve,
             commands::unapprove_highlight,
             commands::get_export_dir_override,
