@@ -346,7 +346,9 @@ pub fn join_args(
     for (i, p) in parts.iter().enumerate() {
         let (v, a, d) = (at(&p.video), at(&p.audio), p.duration_s);
         let (vs, as_) = (p.video_start_s, p.audio_start_s);
-        graph.push(format!("[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS[v{i}]"));
+        // One timebase for every part: xfade refuses inputs whose timebases differ, as clips made
+        // at different times can have.
+        graph.push(format!("[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS,settb=AVTB[v{i}]"));
         graph.push(format!("[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS[a{i}]"));
     }
     let (mut v, mut a) = ("v0".to_owned(), "a0".to_owned());

@@ -963,19 +963,22 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn joining_whole_clip_files_crossfades_each_join() {
+        async fn joining_whole_clip_files_crossfades_each_join_whatever_their_timebases() {
             let Some(paths) = ffmpeg_or_skip() else { return };
             let root = tempfile::tempdir().unwrap();
             let deps = real_deps(paths.clone()).await;
             // Three clips of 4 s each, as a gag with three kept members has.
+            // Clips made at different times can have different timebases (found with real clips,
+            // whose video tracks ran in 1/15360 and 1/60000): xfade refuses to join those as they are.
             let mut clips = Vec::new();
-            for n in 1..=3 {
+            for (n, timescale) in [(1, "15360"), (2, "60000"), (3, "15360")] {
                 let clip = root.path().join(format!("h{n}.mp4"));
                 let mut args = film();
                 args.extend(
-                    ["-t", "4", "-c:v", "libx264", "-crf", "5", "-c:a", "aac", "-y", clip.to_str().unwrap()]
+                    ["-t", "4", "-c:v", "libx264", "-crf", "5", "-video_track_timescale", timescale, "-c:a", "aac"]
                         .map(str::to_owned),
                 );
+                args.extend(["-y".to_owned(), clip.to_str().unwrap().to_owned()]);
                 run(&paths, &args.iter().map(String::as_str).collect::<Vec<_>>()).await;
                 clips.push(clip);
             }
