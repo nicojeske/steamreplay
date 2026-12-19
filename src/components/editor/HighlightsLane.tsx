@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { HighlightRecord } from "../../bindings";
+import { highlightedGag } from "../../lib/gagList";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
 import { selectHighlight, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
@@ -16,6 +17,9 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
   const [width, setWidth] = useState(0);
   const records = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.records : null));
   const selectedId = useHighlights((s) => s.selectedId);
+  const gags = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.gags : null));
+  const gagId = useHighlights((s) => s.selectedGagId);
+  const gagMembers = highlightedGag(gags ?? [], selectedId, gagId)?.members;
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -54,6 +58,12 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
         ctx.lineWidth = selected ? 3 : 1.5;
         if (r.status === "kept") ctx.fillRect(x0, 3, x1 - x0, HEIGHT - 6);
         ctx.strokeRect(x0 + 0.75, 3.75, x1 - x0 - 1.5, HEIGHT - 7.5);
+        // The members of the selected running gag get a second, outer outline.
+        if (gagMembers?.includes(r.id)) {
+          ctx.strokeStyle = cs.getPropertyValue("--text").trim() || color;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x0 - 1.25, 0.75, x1 - x0 + 2.5, HEIGHT - 1.5);
+        }
       }
     };
     draw();
@@ -69,7 +79,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
       unsubscribeTheme();
       cancelAnimationFrame(frame);
     };
-  }, [records, selectedId, width]);
+  }, [records, selectedId, gagMembers, width]);
 
   const pick = (e: React.PointerEvent<HTMLDivElement>): HighlightRecord | null => {
     if (!records) return null;

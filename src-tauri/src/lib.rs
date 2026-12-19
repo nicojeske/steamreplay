@@ -52,6 +52,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::add_gag_member,
             commands::remove_gag_member,
             commands::delete_gag,
+            commands::restore_gag,
             commands::ignore_rest_of_gag,
             commands::restore_highlight,
             commands::publish_highlight,

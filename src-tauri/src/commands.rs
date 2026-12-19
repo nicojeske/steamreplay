@@ -542,6 +542,14 @@ pub async fn delete_gag(recording: String, gag: String) -> AppResult<()> {
     blocking(move || highlights::delete_gag(&dir, &recording, &gag)).await
 }
 
+/// Puts a deleted running gag back as it was: Undo of a delete. An id or a member taken meanwhile is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_gag(recording: String, gag: highlights::Gag) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::restore_gag(&dir, &recording, &gag)).await
+}
+
 /// Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written.
 #[tauri::command]
 #[specta::specta]

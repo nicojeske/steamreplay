@@ -183,6 +183,8 @@ export const commands = {
 	removeGagMember: (recording: string, gag: string, highlight: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("remove_gag_member", { recording, gag, highlight })),
 	/**  Deletes running gag `gag`: only the grouping, its members stay as they are. */
 	deleteGag: (recording: string, gag: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_gag", { recording, gag })),
+	/**  Puts a deleted running gag back as it was: Undo of a delete. An id or a member taken meanwhile is `conflict`. */
+	restoreGag: (recording: string, gag: Gag_Deserialize) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("restore_gag", { recording, gag })),
 	/**  Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written. */
 	ignoreRestOfGag: (recording: string, gag: string) => typedError<HighlightRecord_Serialize[], AppError>(__TAURI_INVOKE("ignore_rest_of_gag", { recording, gag })),
 	/**
