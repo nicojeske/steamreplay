@@ -539,6 +539,35 @@ mod tests {
             assert!(call.contains("title=Ace!"), "{call}");
         }
 
+        /// The call log of `ffmpeg` with the temp folder written as `<root>`.
+        fn calls_in(ffmpeg: &Path, root: &Path) -> Vec<String> {
+            calls(ffmpeg).iter().map(|c| c.replace(&root.display().to_string(), "<root>")).collect()
+        }
+
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
+        #[tokio::test]
+        async fn a_one_segment_highlight_clip_runs_ffmpeg_exactly_as_before_segments() {
+            let root = tempfile::tempdir().unwrap();
+            let ffmpeg = working(root.path(), "unused");
+            let detail = recording(root.path());
+            let deps = deps(ffmpeg.clone(), "hevc_nvenc libx265");
+            let out = root.path().join("clip.mp4");
+            let segments = [Segment { start_s: 1.5, end_s: 7.2 }];
+            let req = highlight_request(&ClipRequest { out: &out, segments: &segments, title: "Ace" });
+            export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+            // The arguments of the release before segments (v0.7.2), recorded from it.
+            assert_eq!(
+                calls_in(&ffmpeg, root.path()),
+                [
+                    "-hide_banner -nostdin -v error -progress pipe:2 -stats_period 0.5 -hwaccel cuda \
+                     -i <root>/job/v.mp4 -i <root>/job/a.mp4 -ss 1.500000 -t 5.700000 -map 0:v:0 -map 1:a:0 \
+                     -vf scale=out_range=tv,format=yuv420p -c:v hevc_nvenc -rc vbr -cq 22 -b:v 0 -preset p5 \
+                     -tag:v hvc1 -color_range tv -c:a aac -b:a 160k -movflags +faststart -metadata title=Ace \
+                     -f mp4 -y <root>/clip.part.mp4"
+                ]
+            );
+        }
+
         #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn a_failed_approve_export_leaves_the_highlight_unchanged() {
