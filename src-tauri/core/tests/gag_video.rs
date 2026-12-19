@@ -129,7 +129,8 @@ fn a_video_made_from_the_current_kept_members_is_not_stale_until_they_change() {
     keep(dir.path(), "h3", &[], b"3");
     make(dir.path(), &gag);
     let listed = &highlights::list(dir.path(), ID).unwrap().gags[0];
-    assert_eq!(listed.video.as_deref(), Some(highlights::clip_path(dir.path(), ID, &gag).to_str().unwrap()));
+    let file_name = highlights::clip_path(dir.path(), ID, &gag).file_name().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(listed.video.as_deref(), Some(file_name.as_str()));
     assert!(stale(dir.path()).is_empty());
 
     // Another member kept: the video lacks it.
@@ -202,4 +203,22 @@ fn a_gag_without_a_video_file_has_nothing_to_upload() {
     make(dir.path(), &gag);
     std::fs::remove_file(highlights::clip_path(dir.path(), ID, &gag)).unwrap();
     assert!(matches!(gag_video::upload_details(dir.path(), ID, &gag), Err(AppError::Conflict(_))));
+}
+
+#[test]
+fn a_video_stored_as_a_full_path_by_an_earlier_version_is_found_by_its_file_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let gag = with_gag(dir.path());
+    keep(dir.path(), "h1", &[], b"1");
+    keep(dir.path(), "h3", &[], b"3");
+    make(dir.path(), &gag);
+    let file_name = highlights::clip_path(dir.path(), ID, &gag).file_name().unwrap().to_str().unwrap().to_owned();
+    let path = highlights::path(dir.path(), ID);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let old =
+        text.replace(&format!("\"video\": \"{file_name}\""), &format!("\"video\": \"/elsewhere/clips/{file_name}\""));
+    assert_ne!(text, old, "the stored name was not found");
+    std::fs::write(&path, old).unwrap();
+    assert!(stale(dir.path()).is_empty());
+    assert_eq!(gag_video::upload_details(dir.path(), ID, &gag).unwrap().video.file_name().unwrap(), file_name.as_str());
 }

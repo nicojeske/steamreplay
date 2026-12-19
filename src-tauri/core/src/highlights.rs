@@ -108,7 +108,7 @@ pub struct Gag {
     /// The model that found it.
     pub model: String,
     pub created_at: String,
-    /// The gag video, once made: the path of the file.
+    /// The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<String>,
     /// The kept members the video was made from, in time order. Compared with the kept members of
@@ -215,7 +215,7 @@ pub fn list(data_dir: &Path, id: &str) -> AppResult<Listing> {
         records: file.records_by_time(),
         counts: file.counts(),
         gags: file.gags.clone(),
-        stale_gag_videos: crate::gag_video::stale_videos(&file),
+        stale_gag_videos: crate::gag_video::stale_videos(data_dir, id, &file),
         gathered: file.is_gathered(),
     })
 }
@@ -915,6 +915,13 @@ pub fn clip_path(data_dir: &Path, recording: &str, id: &str) -> PathBuf {
     data_dir.join("highlights").join("clips").join(format!("{}.{}.mp4", file_stem(recording), file_stem(id)))
 }
 
+/// Where the video of `gag` is: its file name in the `clips` folder. Only the file name of
+/// `video` counts, so a full path stored by an earlier version still finds the file.
+pub fn gag_video_path(data_dir: &Path, recording: &str, gag: &Gag) -> Option<PathBuf> {
+    let name = Path::new(gag.video.as_deref()?).file_name()?;
+    Some(clip_path(data_dir, recording, "").with_file_name(name))
+}
+
 /// What a decision does to the record's `clip`.
 enum ClipChange {
     Keep,
@@ -1180,7 +1187,7 @@ fn edit_gag(
     Ok(after)
 }
 
-/// Records that gag `id`'s video is the file `video`, made from the kept `members`, replacing an
+/// Records that gag `id`'s video is the file `video` (its file name is stored), made from the kept `members`, replacing an
 /// earlier one. The link of the earlier video's upload goes, since it is another video. Changes
 /// nothing else; see [`find_gag`] for errors.
 pub fn record_gag_video(
@@ -1192,7 +1199,11 @@ pub fn record_gag_video(
 ) -> AppResult<Gag> {
     let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
     let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
-    let video = video.to_string_lossy().into_owned();
+    let video = video
+        .file_name()
+        .ok_or_else(|| AppError::Conflict(format!("{} is not a file", video.display())))?
+        .to_string_lossy()
+        .into_owned();
     fields.set("video", &video)?;
     fields.set("videoMembers", &members)?;
     fields.remove("fireshareUrl");

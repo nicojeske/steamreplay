@@ -240,7 +240,7 @@ mod tests {
             [(["h1", "h2", "h3"].map(|id| clip(data.path(), id)).to_vec(), "Nico vs. Claw".to_owned(), out.clone())]
         );
         let gag = the_gag(data.path());
-        assert_eq!(gag.video.as_deref(), Some(out.to_str().unwrap()));
+        assert_eq!(gag.video.as_deref(), Some(out.file_name().unwrap().to_str().unwrap()));
         assert_eq!(gag.video_members, ["h1", "h2", "h3"]);
         assert_eq!(std::fs::read(out).unwrap(), b"video");
         assert!(highlights::list(data.path(), RECORDING).unwrap().stale_gag_videos.is_empty());
