@@ -1,11 +1,12 @@
 import { create } from "zustand";
+import type { ListSort } from "../lib/gagList";
 
 export type Theme = "system" | "dark" | "light";
 export type InspectorTab = "moments" | "highlights" | "export" | "info";
 export type KindFilter = "all" | "background" | "clip";
 export type MomentsFilter = "all" | "loud" | "markers";
 export type MomentsSort = "rank" | "time";
-export type HighlightsSort = "time" | "rank";
+export type HighlightsSort = ListSort;
 
 /** Layout and view preferences of this machine. Kept in `localStorage`; the defaults must work without it. */
 type Prefs = {

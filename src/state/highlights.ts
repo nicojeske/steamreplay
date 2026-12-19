@@ -3,6 +3,7 @@ import { create } from "zustand";
 import {
   commands,
   type Game,
+  type Gag,
   type HighlightRecord,
   type HighlightUpload,
   type Listing,
@@ -42,6 +43,8 @@ type Store = {
   state: HighlightsState;
   /** The suggestion the dev last selected. Cleared when a recording is opened. */
   selectedId: string | null;
+  /** The running gag the dev last clicked on its header; null when they selected a record instead. */
+  selectedGagId: string | null;
   /** The record whose title row is open for approving. */
   approvingId: string | null;
   /** Approvals whose clip is still exporting or uploading. They outlive the open recording. */
@@ -54,6 +57,7 @@ export const useHighlights = create<Store>((set, get) => ({
   id: null,
   state: { kind: "loading" },
   selectedId: null,
+  selectedGagId: null,
   approvingId: null,
   inFlight: [],
   load: async (id) => {
@@ -62,6 +66,7 @@ export const useHighlights = create<Store>((set, get) => ({
         id,
         state: { kind: "loading" },
         selectedId: null,
+        selectedGagId: null,
         approvingId: null,
       });
     let state: HighlightsState;
@@ -136,7 +141,7 @@ const isInFlight = (recording: string, id: string) =>
  */
 export function useLoadHighlights(id: string) {
   useEffect(() => {
-    useHighlights.setState({ selectedId: null, approvingId: null });
+    useHighlights.setState({ selectedId: null, selectedGagId: null, approvingId: null });
     const load = () => void useHighlights.getState().load(id);
     load();
     window.addEventListener("focus", load);
@@ -177,7 +182,7 @@ export function suggestionOwnsSelection(): boolean {
 /** Makes the suggestion the in/out selection, seeks to its start and plays. */
 export function selectHighlight(r: HighlightRecord) {
   const view = useView.getState();
-  useHighlights.setState({ selectedId: r.id, approvingId: null });
+  useHighlights.setState({ selectedId: r.id, selectedGagId: null, approvingId: null });
   const { startS, endS } = outerBounds(r);
   view.setSelection(startS, endS);
   view.seek(startS);
@@ -600,4 +605,76 @@ export function fireshareRowState(
 /** True while `r` is the suggestion the dev selected. */
 export function useIsSelected(r: HighlightRecord): boolean {
   return useHighlights((s) => s.selectedId === r.id);
+}
+
+// ---- Running gags ----
+
+/** Selects running gag `gag`: its members are marked on the timeline lane. The selected record stays. */
+export function selectGag(gag: Gag) {
+  useHighlights.setState({ selectedGagId: gag.id });
+}
+
+/**
+ * Renames `gag` of the open recording to `title` (trimmed; a blank one changes nothing), then
+ * reads the file again.
+ */
+export async function renameGag(gag: Gag, title: string) {
+  const { id: recording } = useHighlights.getState();
+  const trimmed = title.trim();
+  if (!recording || !trimmed || trimmed === gag.title) return;
+  await decide(recording, commands.renameGag(recording, gag.id, trimmed));
+}
+
+/** Takes `record` out of `gag`; the record itself stays as it is. */
+export async function takeOutOfGag(gag: Gag, record: HighlightRecord) {
+  const { id: recording } = useHighlights.getState();
+  if (recording) await decide(recording, commands.removeGagMember(recording, gag.id, record.id));
+}
+
+/** Adds `record`, which is in no running gag, to `gag`. */
+export async function addToGag(gag: Gag, record: HighlightRecord) {
+  const { id: recording } = useHighlights.getState();
+  if (recording) await decide(recording, commands.addGagMember(recording, gag.id, record.id));
+}
+
+/**
+ * Ignores the members of `gag` that are still pending, and offers Undo, which makes them pending
+ * again. If the selected suggestion was one of them, goes on to the next pending one.
+ */
+export async function ignoreRestOfGag(gag: Gag) {
+  const { id: recording } = useHighlights.getState();
+  if (!recording) return;
+  const ignored = await decide(recording, commands.ignoreRestOfGag(recording, gag.id));
+  if (!ignored) return;
+  if (ignored.length === 0) {
+    toast.info(`Nothing pending left in “${gag.title}”`);
+    return;
+  }
+  toast.success(`Ignored ${ignored.length} of “${gag.title}”`, [
+    {
+      label: "Undo",
+      run: () =>
+        void (async () => {
+          for (const r of ignored) await decide(recording, commands.restoreHighlight(recording, r.id, null));
+        })(),
+    },
+  ]);
+  const selected = selectedRecord();
+  if (selected && ignored.some((r) => r.id === selected.id)) moveOn(recording, selected);
+}
+
+/** Deletes `gag`, only the grouping: its members stay as they are. Undo puts it back as it was. */
+export async function deleteGag(gag: Gag) {
+  const { id: recording } = useHighlights.getState();
+  if (!recording) return;
+  let failed = false;
+  await decide(recording, commands.deleteGag(recording, gag.id), (e) => {
+    failed = true;
+    toast.error(e);
+  });
+  if (failed) return;
+  if (useHighlights.getState().selectedGagId === gag.id) useHighlights.setState({ selectedGagId: null });
+  toast.success(`Deleted running gag “${gag.title}”`, [
+    { label: "Undo", run: () => void decide(recording, commands.restoreGag(recording, gag)) },
+  ]);
 }

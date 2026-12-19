@@ -147,6 +147,34 @@ fn deleting_a_gag_removes_only_the_grouping() {
 }
 
 #[test]
+fn a_deleted_gag_comes_back_with_its_id_and_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = gathered(dir.path());
+    let made = create(dir.path(), &[draft("Claw", &[&ids[0], &ids[1]]), draft("Feed", &[&ids[2], &ids[3]])]).unwrap();
+    highlights::delete_gag(dir.path(), ID, "g1").unwrap();
+
+    let back = highlights::restore_gag(dir.path(), ID, &made[0]).unwrap();
+
+    assert_eq!(back, made[0]);
+    assert_eq!(gags(dir.path()), made);
+    // The id counter is untouched: the next new gag is still g3.
+    assert_eq!(create(dir.path(), &[draft("C", &[&ids[4], &ids[5]])]).unwrap()[0].id, "g3");
+}
+
+#[test]
+fn a_gag_cannot_come_back_over_its_id_or_onto_members_taken_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = gathered(dir.path());
+    let made = create(dir.path(), &[draft("Claw", &[&ids[0], &ids[1]])]).unwrap();
+    assert!(matches!(highlights::restore_gag(dir.path(), ID, &made[0]), Err(AppError::Conflict(_))));
+
+    highlights::delete_gag(dir.path(), ID, "g1").unwrap();
+    create(dir.path(), &[draft("Neu", &[&ids[1], &ids[2]])]).unwrap();
+    assert!(matches!(highlights::restore_gag(dir.path(), ID, &made[0]), Err(AppError::Conflict(_))));
+    assert_eq!(gags(dir.path()).len(), 1);
+}
+
+#[test]
 fn gag_ids_are_never_reused_even_when_the_last_gag_was_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let ids = gathered(dir.path());
