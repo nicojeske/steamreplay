@@ -50,7 +50,7 @@ Times are copied from the pages as written, `m:ss` or `h:mm:ss`; plain seconds w
 - **Range** (`startS`, `endS`): the setup, the payoff and the reaction, nothing else. A clip is watched start to finish, and dead talk around the payoff makes it worse.
   - Start 2–5 s before the line or event that sets the moment up, not before the laugh. Earlier only when the setup itself runs longer, such as a story being told.
   - End 2–5 s after the reaction peaks. When the talk turns to something else, the clip is over.
-  - Typically 10–30 s, at most about 60 s. Longer only for a story or a fight that builds up, and then every part of it must belong to the moment.
+  - Typically 10–30 s, at most about 60 s. Longer only for a story or a fight that builds up, and then every part of it must belong to the moment. Never longer than 3 minutes: the CLI rejects a range over 180 s, as it does segments spanning more.
   - Place both ends on line times from the page, not on round numbers. When unsure where it ends, use `scores` on the stretch.
   - Recall is about *whether* to suggest a moment, not about how long to make it: when unsure about the length, cut tighter.
 - **Segments**: when the setup sits well before the payoff, with dead talk between them, send one suggestion with `segments` instead of `startS`/`endS`: up to 3 ranges (setup, payoff, reaction), in time order, with gaps between them. The clip plays them back to back. Each segment follows the range rules above; the last ends at most 3 minutes after the first starts.
