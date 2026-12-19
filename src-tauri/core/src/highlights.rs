@@ -18,7 +18,12 @@ use crate::error::{AppError, AppResult};
 use crate::steam::recordings::file_stem;
 
 /// The file format version this build reads and writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+
+/// Most segments a record can have.
+pub const MAX_SEGMENTS: usize = 3;
+/// Most seconds from the first segment's start to the last segment's end.
+pub const MAX_SPAN_S: f64 = 180.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +43,16 @@ pub enum Status {
     Ignored,
 }
 
+/// One continuous range of a recording, in seconds from its start.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Segment {
+    #[specta(type = specta_typescript::Number)]
+    pub start_s: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub end_s: f64,
+}
+
 /// One suggested moment and what became of it. `id` is unique in its file and never reused or changed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -45,11 +60,8 @@ pub struct HighlightRecord {
     pub id: String,
     /// The recording id this record belongs to.
     pub recording: String,
-    /// Seconds from the recording's start.
-    #[specta(type = specta_typescript::Number)]
-    pub start_s: f64,
-    #[specta(type = specta_typescript::Number)]
-    pub end_s: f64,
+    /// 1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other.
+    pub segments: Vec<Segment>,
     pub kind: Kind,
     pub title: String,
     pub reason: String,
@@ -68,6 +80,18 @@ pub struct HighlightRecord {
     pub people: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fireshare_url: Option<String>,
+}
+
+impl HighlightRecord {
+    /// Where the first segment starts.
+    pub fn start_s(&self) -> f64 {
+        self.segments.first().map_or(0.0, |s| s.start_s)
+    }
+
+    /// Where the last segment ends.
+    pub fn end_s(&self) -> f64 {
+        self.segments.last().map_or(0.0, |s| s.end_s)
+    }
 }
 
 /// A finished gather run. A recording is gathered when it has at least one.
@@ -127,7 +151,7 @@ impl HighlightsFile {
     /// The records in time order (stable for equal start times).
     pub fn records_by_time(&self) -> Vec<HighlightRecord> {
         let mut records = self.records.clone();
-        records.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
+        records.sort_by(|a, b| a.start_s().total_cmp(&b.start_s()));
         records
     }
 }
@@ -178,7 +202,7 @@ fn parse_error(path: &Path, e: serde_json::Error) -> AppError {
 }
 
 fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
-    let value: serde_json::Value = serde_json::from_slice(data).map_err(|e| parse_error(path, e))?;
+    let mut value: serde_json::Value = serde_json::from_slice(data).map_err(|e| parse_error(path, e))?;
     if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
         && version > u64::from(VERSION)
     {
@@ -187,17 +211,26 @@ fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
             path.display()
         )));
     }
+    // Version 1 records have one range, `startS` and `endS`; it becomes their one segment.
+    if let Some(records) = value.get_mut("records").and_then(serde_json::Value::as_array_mut) {
+        for record in records.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+            if !record.contains_key("segments")
+                && let (Some(start_s), Some(end_s)) = (record.remove("startS"), record.remove("endS"))
+            {
+                record.insert("segments".to_owned(), serde_json::json!([{"startS": start_s, "endS": end_s}]));
+            }
+        }
+    }
     serde_json::from_value(value).map_err(|e| parse_error(path, e))
 }
 
 // ---- Writing ----
 
-/// One suggestion as Claude sends it: a cut range in seconds from the recording's start.
+/// One suggestion as Claude sends it: one to three ranges in seconds from the recording's start.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
-    pub start_s: f64,
-    pub end_s: f64,
+    pub segments: Vec<Segment>,
     pub kind: Kind,
     pub title: String,
     pub reason: String,
@@ -207,22 +240,76 @@ pub struct Suggestion {
     pub rank: u8,
 }
 
+/// A time is seconds as a number, or a string `parse_time` reads (`"754"`, `"12:34"`, `"1:02:03"`).
+/// `label` prefixes the field in messages.
+fn time_field(object: &serde_json::Map<String, serde_json::Value>, field: &str, label: &str) -> Result<f64, String> {
+    let not_a_time = || format!("{label}{field} must be a number or a time like 12:34");
+    match object.get(field) {
+        Some(serde_json::Value::String(text)) => {
+            crate::context::parse_time(text).map_err(|e| format!("{label}{field}: {e}"))
+        }
+        Some(v) => v.as_f64().ok_or_else(not_a_time),
+        None => Err(not_a_time()),
+    }
+}
+
+/// One range of `object` (`startS`, `endS`) within a recording of `duration_s`; `label` prefixes
+/// the field names in messages.
+fn range_of(
+    object: &serde_json::Map<String, serde_json::Value>,
+    label: &str,
+    duration_s: f64,
+) -> Result<Segment, String> {
+    let start_s = time_field(object, "startS", label)?;
+    let end_s = time_field(object, "endS", label)?;
+    if start_s < 0.0 {
+        return Err(format!("{label}startS must not be negative (got {start_s})"));
+    }
+    if end_s <= start_s {
+        return Err(format!("{label}endS must be after startS (got {start_s} to {end_s})"));
+    }
+    if end_s > duration_s {
+        return Err(format!("{label}endS is past the end of the recording ({end_s} > {duration_s})"));
+    }
+    Ok(Segment { start_s, end_s })
+}
+
+/// Checks the limits of a record's segments: 1 to [`MAX_SEGMENTS`], in time order, neither
+/// overlapping nor touching (touching ranges are one segment), the last ending at most
+/// [`MAX_SPAN_S`] after the first starts. The error names the broken limit.
+fn check_segments(segments: &[Segment]) -> Result<(), String> {
+    if segments.is_empty() {
+        return Err("segments needs at least one segment".to_owned());
+    }
+    if segments.len() > MAX_SEGMENTS {
+        return Err(format!("segments: at most {MAX_SEGMENTS} segments are allowed (got {})", segments.len()));
+    }
+    for (i, pair) in segments.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        let n = i + 1;
+        if b.start_s < a.start_s {
+            return Err(format!("segments[{n}] is not in time order: it starts before segments[{i}]"));
+        }
+        if b.start_s < a.end_s {
+            return Err(format!("segments[{i}] and segments[{n}] overlap"));
+        }
+        if b.start_s == a.end_s {
+            return Err(format!("segments[{i}] and segments[{n}] touch: touching ranges are one segment"));
+        }
+    }
+    let span = segments[segments.len() - 1].end_s - segments[0].start_s;
+    if span > MAX_SPAN_S {
+        return Err(format!("segments span {span} s from the first start to the last end, at most {MAX_SPAN_S} s"));
+    }
+    Ok(())
+}
+
 impl Suggestion {
-    /// Reads and checks one suggestion for a recording of `duration_s` seconds. The error names
-    /// the offending field.
+    /// Reads and checks one suggestion for a recording of `duration_s` seconds: its range as
+    /// `startS` and `endS`, or as `segments` (a list of such ranges). The error names the
+    /// offending field or limit.
     pub fn from_json(value: &serde_json::Value, duration_s: f64) -> Result<Self, String> {
         let object = value.as_object().ok_or("must be an object")?;
-        // A time is seconds as a number, or a string `parse_time` reads (`"754"`, `"12:34"`, `"1:02:03"`).
-        let time = |field: &str| -> Result<f64, String> {
-            let not_a_time = || format!("{field} must be a number or a time like 12:34");
-            match object.get(field) {
-                Some(serde_json::Value::String(text)) => {
-                    crate::context::parse_time(text).map_err(|e| format!("{field}: {e}"))
-                }
-                Some(v) => v.as_f64().ok_or_else(not_a_time),
-                None => Err(not_a_time()),
-            }
-        };
         let text = |field: &str| -> Result<String, String> {
             let text =
                 object.get(field).and_then(serde_json::Value::as_str).ok_or_else(|| format!("{field} must be text"))?;
@@ -231,17 +318,29 @@ impl Suggestion {
             }
             Ok(text.to_owned())
         };
-        let start_s = time("startS")?;
-        let end_s = time("endS")?;
-        if start_s < 0.0 {
-            return Err(format!("startS must not be negative (got {start_s})"));
-        }
-        if end_s <= start_s {
-            return Err(format!("endS must be after startS (got {start_s} to {end_s})"));
-        }
-        if end_s > duration_s {
-            return Err(format!("endS is past the end of the recording ({end_s} > {duration_s})"));
-        }
+        let segments = match object.get("segments") {
+            Some(_) if object.contains_key("startS") || object.contains_key("endS") => {
+                return Err("give either startS and endS or segments, not both".to_owned());
+            }
+            Some(list) => {
+                let list = list.as_array().ok_or("segments must be a list of {startS, endS}")?;
+                let segments = list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let item = item.as_object().ok_or_else(|| format!("segments[{i}] must be an object"))?;
+                        range_of(item, &format!("segments[{i}]."), duration_s)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                check_segments(&segments)?;
+                segments
+            }
+            None => {
+                let segment = range_of(object, "", duration_s)?;
+                check_segments(&[segment])?;
+                vec![segment]
+            }
+        };
         let kind = object
             .get("kind")
             .and_then(|v| serde_json::from_value::<Kind>(v.clone()).ok())
@@ -254,7 +353,7 @@ impl Suggestion {
             None | Some(serde_json::Value::Null) => None,
             Some(v) => Some(v.as_str().ok_or("quote must be text")?.to_owned()),
         };
-        Ok(Self { start_s, end_s, kind, title: text("title")?, reason: text("reason")?, quote, rank })
+        Ok(Self { segments, kind, title: text("title")?, reason: text("reason")?, quote, rank })
     }
 }
 
@@ -345,7 +444,10 @@ impl Stored {
         let mut list = |key: &str| -> Result<Vec<Box<RawValue>>, serde_json::Error> {
             top.remove(key).map_or_else(|| Ok(Vec::new()), |raw| serde_json::from_str(raw.get()))
         };
-        let records = list("records")?;
+        let mut records = list("records")?;
+        for record in &mut records {
+            migrate_record(record)?;
+        }
         let runs = list("runs")?;
         Ok(Self { records, runs, extra: top })
     }
@@ -375,6 +477,24 @@ impl Stored {
         out.push_str("\n}\n");
         out
     }
+}
+
+/// Gives a version 1 record (`startS`, `endS`) its range as its one segment, where `startS` stood
+/// and with the times as written; every other record, and every other field, stays as it is.
+fn migrate_record(raw: &mut Box<RawValue>) -> Result<(), serde_json::Error> {
+    let mut fields: Fields = serde_json::from_str(raw.get())?;
+    let find = |fields: &Fields, key: &str| fields.0.iter().position(|(k, _)| k == key);
+    if find(&fields, "segments").is_some() {
+        return Ok(());
+    }
+    let (Some(start), Some(end)) = (find(&fields, "startS"), find(&fields, "endS")) else {
+        return Ok(());
+    };
+    let segments = format!(r#"[{{"startS":{},"endS":{}}}]"#, fields.0[start].1.get(), fields.0[end].1.get());
+    fields.0[start] = ("segments".to_owned(), RawValue::from_string(segments)?);
+    fields.0.remove(end);
+    *raw = fields.render().map_err(|e| serde::de::Error::custom(e.to_string()))?;
+    Ok(())
 }
 
 /// The id number of `h<number>` ids; other ids (hand-written files) don't take part in counting.
@@ -441,13 +561,13 @@ pub fn add_suggestions(
         let hit = file
             .records
             .iter()
-            .find(|r| overlaps_too_much(s.start_s, s.end_s, r.start_s, r.end_s))
+            .find(|r| segments_overlap(&s.segments, &r.segments))
             .map(|r| Overlap::Record(r.id.clone()))
             .or_else(|| {
                 added
                     .iter()
                     .zip(&added_at)
-                    .find(|(r, _)| overlaps_too_much(s.start_s, s.end_s, r.start_s, r.end_s))
+                    .find(|(r, _)| segments_overlap(&s.segments, &r.segments))
                     .map(|(_, &at)| Overlap::BatchIndex(at))
             });
         if let Some(overlaps) = hit {
@@ -459,8 +579,7 @@ pub fn add_suggestions(
         added.push(HighlightRecord {
             id,
             recording: recording.to_owned(),
-            start_s: s.start_s,
-            end_s: s.end_s,
+            segments: s.segments.clone(),
             kind: s.kind,
             title: s.title.clone(),
             reason: s.reason.clone(),
@@ -559,26 +678,23 @@ impl Fields {
     }
 }
 
-/// A range and title a person saves on a record: the selection and title confirmed on approve,
-/// or the ones a record had before, put back by Undo.
+/// The segments and title a person saves on a record: the selection and title confirmed on
+/// approve, or the ones a record had before, put back by Undo.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct TitledRange {
-    /// Seconds from the recording's start.
-    #[specta(type = specta_typescript::Number)]
-    pub start_s: f64,
-    #[specta(type = specta_typescript::Number)]
-    pub end_s: f64,
+pub struct TitledSegments {
+    /// Seconds from the recording's start, in time order.
+    pub segments: Vec<Segment>,
     pub title: String,
 }
 
-/// What [`approve`] asks its exporter for: the clip of `start_s..end_s` written to `out`.
+/// What [`approve`] asks its exporter for: the clip of `segments` written to `out`.
 #[derive(Debug)]
 pub struct ClipRequest<'a> {
     /// The clip file. Its folder exists; a file already there is to be replaced.
     pub out: &'a Path,
-    pub start_s: f64,
-    pub end_s: f64,
+    /// The ranges the clip is made of, in time order; at least one.
+    pub segments: &'a [Segment],
     /// The highlight's title, for the clip's metadata.
     pub title: &'a str,
 }
@@ -599,7 +715,7 @@ enum ClipChange {
 
 /// The fields a decision writes besides `status`.
 struct RecordEdit<'a> {
-    saved: Option<&'a TitledRange>,
+    saved: Option<&'a TitledSegments>,
     clip: ClipChange,
     /// The people to save (replacing the earlier ones); `None` keeps them.
     people: Option<&'a [String]>,
@@ -671,10 +787,9 @@ fn decide(
         after.fireshare_url = Some(url.to_owned());
     }
     if let Some(saved) = change.saved {
-        fields.set("startS", &saved.start_s)?;
-        fields.set("endS", &saved.end_s)?;
+        fields.set("segments", &saved.segments)?;
         fields.set("title", &saved.title)?;
-        (after.start_s, after.end_s, after.title) = (saved.start_s, saved.end_s, saved.title.clone());
+        (after.segments, after.title) = (saved.segments.clone(), saved.title.clone());
     }
     if let Some(people) = change.people {
         fields.set("people", &people)?;
@@ -719,7 +834,7 @@ fn status_name(status: Status) -> String {
 }
 
 /// Approves record `id`, a suggestion or an ignored one, into a kept highlight with `saved` as
-/// its range and title and `people` (Fireshare tag names, possibly none) as the people in it,
+/// its segments and title and `people` (Fireshare tag names, possibly none) as the people in it,
 /// replacing the earlier ones. `export` writes the clip (see [`ClipRequest`]); only when it
 /// succeeds does the record become `kept`, with `clip` naming the file. Kind, rank, reason,
 /// quote, model and creation time stay as they are. `expected` is the status the caller read: a
@@ -731,7 +846,7 @@ pub fn approve(
     recording: &str,
     id: &str,
     expected: Status,
-    saved: &TitledRange,
+    saved: &TitledSegments,
     people: &[String],
     export: impl FnOnce(&ClipRequest) -> AppResult<()>,
 ) -> AppResult<HighlightRecord> {
@@ -750,7 +865,7 @@ pub fn approve(
     let out = clip_path(data_dir, recording, id);
     let dir = out.parent().expect("a clip path has a folder");
     std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
-    let decided = export(&ClipRequest { out: &out, start_s: saved.start_s, end_s: saved.end_s, title: &saved.title })
+    let decided = export(&ClipRequest { out: &out, segments: &saved.segments, title: &saved.title })
         .and_then(|()| {
             let clip = ClipChange::Set(out.to_string_lossy().into_owned());
             decide(
@@ -790,7 +905,7 @@ pub fn restore(
     data_dir: &Path,
     recording: &str,
     id: &str,
-    put_back: Option<&TitledRange>,
+    put_back: Option<&TitledSegments>,
 ) -> AppResult<HighlightRecord> {
     let check = |r: &HighlightRecord| allow(r, "restored", &[Status::Ignored, Status::Kept]);
     decide(
@@ -809,6 +924,11 @@ pub fn restore(
 pub fn record_upload(data_dir: &Path, recording: &str, id: &str, url: &str) -> AppResult<HighlightRecord> {
     let edit = RecordEdit { fireshare_url: Some(url), ..NO_EDIT };
     decide(data_dir, recording, id, |_| Ok(()), None, &edit)
+}
+
+/// Whether any segment of `a` overlaps any segment of `b` by the rule below.
+fn segments_overlap(a: &[Segment], b: &[Segment]) -> bool {
+    a.iter().any(|x| b.iter().any(|y| overlaps_too_much(x.start_s, x.end_s, y.start_s, y.end_s)))
 }
 
 /// The overlap rule: the ranges' intersection is more than half of the shorter range.

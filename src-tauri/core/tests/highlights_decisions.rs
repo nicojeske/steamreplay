@@ -1,7 +1,7 @@
 //! A person's decisions on a recording's records, through `highlights::ignore` and `restore`.
 
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::highlights::{self, ClipRequest, HighlightRecord, Status, Suggestion, TitledRange};
+use steamreplay_core::highlights::{self, ClipRequest, HighlightRecord, Status, Segment, Suggestion, TitledSegments};
 
 const ID: &str = "clip_1";
 const AT: &str = "2026-10-16T10:00:00+02:00";
@@ -55,13 +55,14 @@ fn restoring_an_ignored_suggestion_returns_the_file_to_what_it_was() {
     assert_eq!(on_disk(dir.path()), before);
 }
 
-fn titled(start_s: f64, end_s: f64, title: &str) -> TitledRange {
-    TitledRange { start_s, end_s, title: title.to_owned() }
+fn titled(start_s: f64, end_s: f64, title: &str) -> TitledSegments {
+    TitledSegments { segments: vec![Segment { start_s, end_s }], title: title.to_owned() }
 }
 
 /// Writes a small clip that names its range, as the app's export would write the real one.
 fn exporter(req: &ClipRequest) -> AppResult<()> {
-    std::fs::write(req.out, format!("{}..{} {}", req.start_s, req.end_s, req.title)).unwrap();
+    let ranges: Vec<String> = req.segments.iter().map(|s| format!("{}..{}", s.start_s, s.end_s)).collect();
+    std::fs::write(req.out, format!("{} {}", ranges.join("+"), req.title)).unwrap();
     Ok(())
 }
 
@@ -95,8 +96,7 @@ fn approving_a_suggestion_keeps_it_with_the_saved_range_title_and_its_clip() {
         kept,
         HighlightRecord {
             status: Status::Kept,
-            start_s: 98.5,
-            end_s: 125.0,
+            segments: vec![Segment { start_s: 98.5, end_s: 125.0 }],
             title: "Mein Titel".into(),
             clip: Some(clip.clone()),
             ..before.clone()
@@ -132,8 +132,7 @@ fn approving_with_people_saves_them_on_the_kept_record_and_leaves_the_other_fiel
     let clip = kept.clip.clone().expect("a kept highlight has a clip");
     let expected = HighlightRecord {
         status: Status::Kept,
-        start_s: 98.5,
-        end_s: 125.0,
+        segments: vec![Segment { start_s: 98.5, end_s: 125.0 }],
         title: "Mein Titel".into(),
         clip: Some(clip),
         people: people.clone(),
@@ -227,7 +226,7 @@ fn un_approving_deletes_the_clip_and_keeps_the_saved_range_and_title() {
     let ignored = highlights::unapprove(dir.path(), ID, &added[0].id).unwrap();
 
     assert_eq!(ignored, HighlightRecord { status: Status::Ignored, clip: None, ..kept });
-    assert_eq!((ignored.start_s, ignored.end_s, ignored.title.as_str()), (95.0, 128.0, "Gespeichert"));
+    assert_eq!((ignored.segments.as_slice(), ignored.title.as_str()), (&[Segment { start_s: 95.0, end_s: 128.0 }][..], "Gespeichert"));
     assert_eq!(listed(dir.path(), &added[0].id), ignored);
     assert!(!std::path::Path::new(&clip).exists());
     assert!(!on_disk(dir.path()).contains("\"clip\""));
@@ -247,7 +246,7 @@ fn approving_again_with_a_new_range_replaces_the_clip() {
 
     assert_eq!(again.clip, first.clip);
     assert_eq!(clip_text(&again), "90..140 Zwei");
-    assert_eq!((again.status, again.start_s, again.end_s, again.title.as_str()), (Status::Kept, 90.0, 140.0, "Zwei"));
+    assert_eq!((again.status, again.start_s(), again.end_s(), again.title.as_str()), (Status::Kept, 90.0, 140.0, "Zwei"));
     let clips = std::fs::read_dir(dir.path().join("highlights").join("clips")).unwrap().count();
     assert_eq!(clips, 1);
 }
@@ -262,7 +261,7 @@ fn restoring_a_kept_highlight_deletes_its_clip_and_puts_back_the_range_and_title
         highlights::approve(dir.path(), ID, &r.id, Status::Suggested, &titled(95.0, 128.0, "Neu"), &[], exporter)
             .unwrap();
 
-    let earlier = titled(r.start_s, r.end_s, &r.title);
+    let earlier = TitledSegments { segments: r.segments.clone(), title: r.title.clone() };
     let restored = highlights::restore(dir.path(), ID, &r.id, Some(&earlier)).unwrap();
 
     assert_eq!(&restored, r);
@@ -279,7 +278,7 @@ fn write_file(dir: &std::path::Path, content: &str) {
 /// A record as another writer (a newer build, a hand edit) may have left it.
 fn record(id: &str, status: &str) -> serde_json::Value {
     serde_json::json!({
-        "id": id, "recording": ID, "startS": 100.50, "endS": 120.0, "kind": "hype", "title": "Titel",
+        "id": id, "recording": ID, "segments": [{"startS": 100.50, "endS": 120.0}], "kind": "hype", "title": "Titel",
         "reason": "Grund", "rank": 3, "status": status, "model": "opus", "createdAt": AT
     })
 }
@@ -295,7 +294,7 @@ fn a_decision_the_status_does_not_allow_is_a_conflict_and_changes_nothing() {
     let mut kept = record("h3", "kept");
     kept["clip"] = serde_json::json!("clips/h3.mp4");
     let file = serde_json::json!({
-        "version": 1, "records": [record("h1", "suggested"), record("h2", "ignored"), kept], "runs": []
+        "version": 2, "records": [record("h1", "suggested"), record("h2", "ignored"), kept], "runs": []
     });
     let content = serde_json::to_string_pretty(&file).unwrap();
     write_file(dir.path(), &content);
@@ -372,7 +371,7 @@ fn decisions_keep_other_records_runs_and_unknown_fields_as_they_were() {
     let mut target = record("h2", "suggested");
     target["laterField"] = serde_json::json!({"from": "a newer build"});
     let file = serde_json::json!({
-        "version": 1,
+        "version": 2,
         "records": [record("h1", "kept"), target, record("x-hand", "ignored")],
         "runs": [{"finishedAt": AT, "model": "opus", "suggestions": 3, "pages": 4}],
         "notes": "hand-written"
@@ -411,12 +410,12 @@ fn decisions_keep_other_records_runs_and_unknown_fields_as_they_were() {
         exporter,
     )
     .unwrap();
-    let approved = serde_json::json!({"status": "kept", "startS": 99.0, "endS": 125.5, "title": "Neu", "clip": kept.clip, "people": ["Nico"]});
+    let approved = serde_json::json!({"status": "kept", "segments": [{"startS": 99.0, "endS": 125.5}], "title": "Neu", "clip": kept.clip, "people": ["Nico"]});
     assert_eq!(on_disk_json(), with_h2(approved));
 
     highlights::unapprove(dir.path(), ID, "h2").unwrap();
     let unapproved =
-        serde_json::json!({"status": "ignored", "startS": 99.0, "endS": 125.5, "title": "Neu", "people": ["Nico"]});
+        serde_json::json!({"status": "ignored", "segments": [{"startS": 99.0, "endS": 125.5}], "title": "Neu", "people": ["Nico"]});
     assert_eq!(on_disk_json(), with_h2(unapproved));
 
     highlights::restore(dir.path(), ID, "h2", Some(&titled(100.5, 120.0, "Titel"))).unwrap();
@@ -432,7 +431,7 @@ fn decisions_keep_other_records_runs_and_unknown_fields_as_they_were() {
 
 #[test]
 fn a_broken_or_newer_file_is_refused_and_not_rewritten() {
-    let newer = serde_json::json!({"version": 2, "records": [record("h1", "suggested")], "runs": []}).to_string();
+    let newer = serde_json::json!({"version": 3, "records": [record("h1", "suggested")], "runs": []}).to_string();
     let range = titled(1.0, 2.0, "T");
     for content in ["{ not json", &newer] {
         let dir = tempfile::tempdir().unwrap();

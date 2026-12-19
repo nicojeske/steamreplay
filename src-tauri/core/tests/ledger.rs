@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use steamreplay_core::error::AppError;
-use steamreplay_core::highlights::{self, ClipRequest, Status, Suggestion, TitledRange};
+use steamreplay_core::highlights::{self, ClipRequest, Status, Segment, Suggestion, TitledSegments};
 use steamreplay_core::ledger::{self, ExportModeKind, ExportedClip, RECENT_LIMIT, UploadKind, UploadedClip};
 
 const BG: &str = "115461900/bg/bg_1445790_20261015_210120";
@@ -297,7 +297,10 @@ fn uploaded_lists_linked_highlights_and_exports_of_every_recording_with_file_exi
     // BG: a kept highlight with a link and its clip, one without a link, an ignored one that still has a link.
     let batch = [suggestion(100.0), suggestion(200.0), suggestion(300.0), suggestion(400.0)];
     let added = highlights::add_suggestions(data, BG, "opus", AT, &batch, true).unwrap().added;
-    let range = |s: f64, t: &str| TitledRange { start_s: s, end_s: s + 20.0, title: t.to_owned() };
+    let range = |s: f64, t: &str| TitledSegments {
+        segments: vec![Segment { start_s: s, end_s: s + 20.0 }],
+        title: t.to_owned(),
+    };
     let kept_linked =
         highlights::approve(data, BG, &added[0].id, Status::Suggested, &range(100.0, "Kept"), &[], exporter).unwrap();
     highlights::record_upload(data, BG, &added[0].id, &format!("{URL}hl1")).unwrap();
