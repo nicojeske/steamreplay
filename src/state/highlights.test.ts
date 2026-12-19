@@ -135,17 +135,46 @@ describe("selecting a record with segments", () => {
 
   beforeEach(() => {
     useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null });
-    useView.setState({ durationS: 1000 });
+    useView.setState({ durationS: 1000, skips: [] });
   });
 
-  it("selects its outer range until segments are handled in the editor", () => {
+  it("selects its outer range, plays from its first segment and skips the gaps", () => {
     selectHighlight(gag);
-    expect(useView.getState()).toMatchObject({ inS: 100, outS: 170 });
+    expect(useView.getState()).toMatchObject({ inS: 100, outS: 170, playheadS: 100, skips: [{ fromS: 130, toS: 150 }] });
   });
 
-  it("lets approving start from a selection inside the gap, as it overlaps the outer range", () => {
-    useView.getState().setSelection(135, 145);
-    expect(openApproveFor(gag)).toBe(true);
+  it("jumps over the gap when playback runs into it, then plays on past the last segment", () => {
+    const three = record({
+      segments: [
+        { startS: 100, endS: 110 },
+        { startS: 120, endS: 130 },
+        { startS: 140, endS: 150 },
+      ],
+    });
+    selectHighlight(three);
+    const view = () => useView.getState();
+    expect(view().skipGap(105, 109.9)).toBe(false);
+    expect(view().skipGap(109.9, 110.1)).toBe(true);
+    expect(view()).toMatchObject({ seekTarget: 120, skips: [{ fromS: 130, toS: 140 }] });
+    expect(view().skipGap(129.95, 130.2)).toBe(true);
+    expect(view()).toMatchObject({ seekTarget: 140, skips: [] });
+    expect(view().skipGap(149.9, 150.1)).toBe(false);
+  });
+
+  it("stops skipping once the dev seeks elsewhere", () => {
+    selectHighlight(gag);
+    useView.getState().seek(10);
+    expect(useView.getState().skipGap(129.9, 130.1)).toBe(false);
+  });
+
+  it("doesn't skip when a seek jumps past the gap's start", () => {
+    selectHighlight(gag);
+    expect(useView.getState().skipGap(120, 135)).toBe(false);
+  });
+
+  it("skips no gap for a single-range suggestion", () => {
+    selectHighlight(record({}));
+    expect(useView.getState()).toMatchObject({ inS: 10, outS: 20, skips: [] });
   });
 });
 

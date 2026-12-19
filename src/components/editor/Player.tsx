@@ -145,10 +145,16 @@ export function Player({ id, onInfo }: Props) {
           return;
         }
         const t = video.currentTime;
-        // Loop selection: wrap when playback runs over the out point (not when a seek jumps past it).
-        const { loop, inS, outS } = useView.getState();
         const prevT = lastT;
         lastT = t;
+        // A segmented suggestion plays its segments back to back.
+        if (useView.getState().skipGap(prevT, t)) {
+          lastT = useView.getState().seekTarget;
+          schedule();
+          return;
+        }
+        // Loop selection: wrap when playback runs over the out point (not when a seek jumps past it).
+        const { loop, inS, outS } = useView.getState();
         if (loop && inS !== null && outS !== null && prevT < outS && t >= outS && t - prevT < 1) {
           lastT = inS;
           useView.getState().seek(inS);

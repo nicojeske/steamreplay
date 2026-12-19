@@ -6,6 +6,7 @@ import {
   type HighlightRecord,
   type HighlightUpload,
   type Listing,
+  type Segment,
   type TitledSegments,
 } from "../bindings";
 import { errorMessage, unwrap, type Result } from "../lib/ipc";
@@ -14,7 +15,7 @@ import { adjacent, nextPending, outerBounds, pendingInTimeOrder } from "../lib/s
 import { isConfigured, useFireshare } from "./fireshare";
 import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
-import { reveal, useView } from "./view";
+import { reveal, useView, type Gap } from "./view";
 
 /** What the Highlights tab shows of the open recording. `loading` is only the first read of a recording. */
 export type HighlightsState =
@@ -174,6 +175,10 @@ export function suggestionOwnsSelection(): boolean {
   return r !== undefined && r.status !== "kept" && selectionOverlaps(r);
 }
 
+/** The gaps between `segments`, which playback of them skips. */
+const gapsBetween = (segments: readonly Segment[]): Gap[] =>
+  segments.slice(1).map((s, i) => ({ fromS: segments[i].endS, toS: s.startS }));
+
 /** Makes the suggestion the in/out selection, seeks to its start and plays. */
 export function selectHighlight(r: HighlightRecord) {
   const view = useView.getState();
@@ -181,6 +186,7 @@ export function selectHighlight(r: HighlightRecord) {
   const { startS, endS } = outerBounds(r);
   view.setSelection(startS, endS);
   view.seek(startS);
+  view.setSkips(gapsBetween(r.segments));
   reveal(startS);
   view.requestPlay();
 }
