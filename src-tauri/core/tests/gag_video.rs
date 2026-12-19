@@ -216,7 +216,7 @@ fn a_video_stored_as_a_full_path_by_an_earlier_version_is_found_by_its_file_name
     let path = highlights::path(dir.path(), ID);
     let text = std::fs::read_to_string(&path).unwrap();
     let old =
-        text.replace(&format!("\"video\": \"{file_name}\""), &format!("\"video\": \"/elsewhere/clips/{file_name}\""));
+        text.replace(&format!("\"video\":\"{file_name}\""), &format!("\"video\":\"/elsewhere/clips/{file_name}\""));
     assert_ne!(text, old, "the stored name was not found");
     std::fs::write(&path, old).unwrap();
     assert!(stale(dir.path()).is_empty());
