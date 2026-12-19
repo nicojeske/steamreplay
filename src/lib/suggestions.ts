@@ -1,6 +1,17 @@
 import type { HighlightRecord } from "../bindings";
 
-const byTime = (a: HighlightRecord, b: HighlightRecord) => a.startS - b.startS || a.endS - b.endS;
+/**
+ * A record's outer range: the first segment's start to the last segment's end. Everywhere the
+ * frontend treats a record as one range (selection, lane mark, list order) it reads it from here.
+ */
+export function outerBounds(r: HighlightRecord): { startS: number; endS: number } {
+  return { startS: r.segments[0].startS, endS: r.segments[r.segments.length - 1].endS };
+}
+
+const byTime = (a: HighlightRecord, b: HighlightRecord) => {
+  const [x, y] = [outerBounds(a), outerBounds(b)];
+  return x.startS - y.startS || x.endS - y.endS;
+};
 
 /** The suggestions the dev still sees (pending and kept), in time order. Ignored ones are left out. */
 export function inTimeOrder(records: readonly HighlightRecord[]): HighlightRecord[] {

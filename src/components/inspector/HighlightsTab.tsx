@@ -4,6 +4,7 @@ import { ExternalLink, Sparkles, TriangleAlert, Upload } from "lucide-react";
 import type { HighlightRecord, SessionDetail, Status } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
+import { outerBounds } from "../../lib/suggestions";
 import {
   fireshareRowState,
   ignoreSelected,
@@ -40,7 +41,8 @@ function arrange(records: HighlightRecord[], sort: HighlightsSort, showIgnored: 
     .filter((r) => showIgnored || r.status !== "ignored")
     .sort(
       (a, b) =>
-        STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || (sort === "rank" ? b.rank - a.rank : 0) || a.startS - b.startS,
+        STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || (sort === "rank" ? b.rank - a.rank : 0) ||
+        outerBounds(a).startS - outerBounds(b).startS,
     );
 }
 
@@ -124,6 +126,7 @@ function HighlightRow({ r, gameName }: { r: HighlightRecord; gameName: string })
     : r.status === "suggested"
       ? "pending"
       : r.status;
+  const bounds = outerBounds(r);
   const fireshare = fireshareRowState(r, connected);
   const link = fireshare && fireshare.kind !== "notOnFireshare" ? fireshare.url : null;
   const showActions = !inFlight && !approving && (r.status !== "suggested" || link !== null);
@@ -143,7 +146,7 @@ function HighlightRow({ r, gameName }: { r: HighlightRecord; gameName: string })
         <ReviewChip url={r.fireshareUrl} />
         <span className="spacer" />
         <span className="mono">
-          {formatTimecode(r.startS)}–{formatTimecode(r.endS)}
+          {formatTimecode(bounds.startS)}–{formatTimecode(bounds.endS)}
         </span>
       </div>
       {approving ? <ApproveRow r={r} gameName={gameName} /> : <div className="highlight-title">{r.title}</div>}
