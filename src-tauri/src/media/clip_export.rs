@@ -208,7 +208,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
     let (out, title, name) = output(detail, req)?;
     let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
     let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
-    let enc = Encoding { choice, fallback, opts, src };
+    let enc = Encoding { choice, fallback, opts, src, part_fps: None };
     let started = std::time::Instant::now();
     let done = export::export_joined(
         &deps.paths,
@@ -250,9 +250,20 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
 /// falling back to software. Progress through `job` covers the joined length; a failed or
 /// cancelled join leaves no output file.
 pub async fn join(deps: &Deps, parts: &[JoinPart], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
+    join_at(deps, parts, None, title, out, job).await
+}
+
+async fn join_at(
+    deps: &Deps,
+    parts: &[JoinPart],
+    part_fps: Option<u32>,
+    title: &str,
+    out: &Path,
+    job: &Job,
+) -> AppResult<Exported> {
     let opts = export::ORIGINAL_OPTS;
     let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
-    let enc = Encoding { choice, fallback, opts, src: None };
+    let enc = Encoding { choice, fallback, opts, src: None, part_fps };
     export::join(&deps.paths, parts, &enc, title, out, job.progress.clone(), &job.cancel).await
 }
 
@@ -262,7 +273,13 @@ pub async fn join_clips(deps: &Deps, clips: &[PathBuf], title: &str, out: &Path,
     for clip in clips {
         parts.push(JoinPart::of_file(clip, 0.0, export::file_duration(&deps.paths, clip, &job.cancel).await?));
     }
-    join(deps, &parts, title, out, job).await
+    // Clips made at different times can differ in frame rate and timebase, which the crossfade
+    // refuses: every part is brought to the rate of the first clip.
+    let fps = match clips.first() {
+        Some(first) => Some(export::file_fps(&deps.paths, first, &job.cancel).await?),
+        None => None,
+    };
+    join_at(deps, &parts, fps, title, out, job).await
 }
 
 /// The export of a Highlight's clip (ADR 0002): the segments [`steamreplay_core::highlights::approve`]
@@ -963,21 +980,22 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn joining_whole_clip_files_crossfades_each_join_whatever_their_timebases() {
+        async fn joining_whole_clip_files_crossfades_each_join_whatever_their_timebases_and_rates() {
             let Some(paths) = ffmpeg_or_skip() else { return };
             let root = tempfile::tempdir().unwrap();
             let deps = real_deps(paths.clone()).await;
             // Three clips of 4 s each, as a gag with three kept members has.
-            // Clips made at different times can have different timebases (found with real clips,
-            // whose video tracks ran in 1/15360 and 1/60000): xfade refuses to join those as they are.
+            // Clips made at different times can differ in timebase and frame rate (found with real clips,
+            // 1/15360 and 1/60000, 120 and 59.94 fps): xfade refuses to join those as they are.
             let mut clips = Vec::new();
-            for (n, timescale) in [(1, "15360"), (2, "60000"), (3, "15360")] {
+            for (n, timescale, rate) in [(1, "15360", "20"), (2, "60000", "25"), (3, "15360", "20")] {
                 let clip = root.path().join(format!("h{n}.mp4"));
                 let mut args = film();
                 args.extend(
-                    ["-t", "4", "-c:v", "libx264", "-crf", "5", "-video_track_timescale", timescale, "-c:a", "aac"]
+                    ["-t", "4", "-r", rate, "-c:v", "libx264", "-crf", "5", "-video_track_timescale", timescale]
                         .map(str::to_owned),
                 );
+                args.extend(["-c:a", "aac"].map(str::to_owned));
                 args.extend(["-y".to_owned(), clip.to_str().unwrap().to_owned()]);
                 run(&paths, &args.iter().map(String::as_str).collect::<Vec<_>>()).await;
                 clips.push(clip);

@@ -310,6 +310,9 @@ pub struct Encoding {
     pub fallback: Option<EncoderChoice>,
     pub opts: PreciseOpts,
     pub src: Option<(u32, u32)>,
+    /// The constant frame rate every part is brought to before they are joined, which `xfade`
+    /// needs them to share; `None` leaves them as they are (the parts of one recording share theirs).
+    pub part_fps: Option<u32>,
 }
 
 /// Everything after `ffmpeg_command(paths, true)` for `parts` cut exactly, joined in order with
@@ -319,6 +322,7 @@ pub fn join_args(
     choice: &EncoderChoice,
     opts: &PreciseOpts,
     src: Option<(u32, u32)>,
+    part_fps: Option<u32>,
     parts: &[JoinPart],
     title: &str,
     out: &Path,
@@ -348,7 +352,8 @@ pub fn join_args(
         let (vs, as_) = (p.video_start_s, p.audio_start_s);
         // One timebase for every part: xfade refuses inputs whose timebases differ, as clips made
         // at different times can have.
-        graph.push(format!("[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS,settb=AVTB[v{i}]"));
+        let fps = part_fps.map_or_else(String::new, |n| format!(",fps={n}"));
+        graph.push(format!("[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS{fps},settb=AVTB[v{i}]"));
         graph.push(format!("[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS[a{i}]"));
     }
     let (mut v, mut a) = ("v0".to_owned(), "a0".to_owned());
@@ -600,7 +605,7 @@ pub async fn join(
     let part = part_path(out);
     let _cleanup = Cleanup { job_dir: None, part: part.clone() };
     create_parent(out).await?;
-    let args = |c: &EncoderChoice| join_args(c, &enc.opts, enc.src, parts, title, &part);
+    let args = |c: &EncoderChoice| join_args(c, &enc.opts, enc.src, enc.part_fps, parts, title, &part);
     let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
         encode_with_fallback(paths, choices, args, joined_duration(parts), &part, progress.clone(), cancel).await?;
@@ -627,6 +632,20 @@ pub async fn file_duration(paths: &FfmpegPaths, file: &Path, cancel: &Cancellati
         .ok()
         .filter(|d: &f64| *d > 0.0)
         .ok_or_else(|| AppError::Ffmpeg(format!("no duration for {}: {text}", file.display())))
+}
+
+/// The average frame rate of the video of `file`, rounded to a whole number of frames per second.
+pub async fn file_fps(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken) -> AppResult<u32> {
+    let mut cmd = ffmpeg::ffprobe_command(paths);
+    cmd.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0"])
+        .arg(file);
+    let out = ffmpeg::run(cmd, None, None, cancel).await?;
+    let text = String::from_utf8_lossy(&out);
+    let (num, den) = text.trim().split_once('/').unwrap_or((text.trim(), "1"));
+    match (num.parse::<f64>(), den.parse::<f64>()) {
+        (Ok(n), Ok(d)) if n > 0.0 && d > 0.0 => Ok((n / d).round().max(1.0) as u32),
+        _ => Err(AppError::Ffmpeg(format!("no frame rate for {}: {text}", file.display()))),
+    }
 }
 
 /// `progress` for a step that makes up `len` of the whole, starting at `from`.
