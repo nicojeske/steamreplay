@@ -4,6 +4,9 @@ import type { ExportModeKind } from "../bindings";
 /** Smallest visible span when zooming in. */
 export const MIN_SPAN_S = 2;
 
+/** A stretch of the recording that playback jumps over, from `fromS` to `toS`. */
+export type Gap = { fromS: number; toS: number };
+
 type ViewState = {
   durationS: number;
   playheadS: number;
@@ -25,6 +28,11 @@ type ViewState = {
   outS: number | null;
   /** While playing, wrap from the out point back to the in point. */
   loop: boolean;
+  /**
+   * Gaps that playback jumps over, in time order: between the segments of the suggestion just
+   * selected. Any other seek clears them.
+   */
+  skips: readonly Gap[];
   /** Fast cuts at chunk boundaries (the timeline draws them), Precise on the exact frames. Kept across sessions. */
   exportMode: ExportModeKind;
   /** Bumped when the settings dialog closes; panels reload what it may have changed. */
@@ -37,8 +45,14 @@ type ViewState = {
   setDuration: (durationS: number) => void;
   /** Moves the playhead without moving the video (used by the video itself). */
   setPlayhead: (t: number) => void;
-  /** The user wants to go to `t`: moves the playhead and the video. */
+  /** The user wants to go to `t`: moves the playhead and the video, and clears the gaps to skip. */
   seek: (t: number) => void;
+  setSkips: (skips: readonly Gap[]) => void;
+  /**
+   * Playback ran from `prevT` to `t`: when that ran into a gap to skip, jumps to its end (keeping
+   * the gaps after it) and returns true.
+   */
+  skipGap: (prevT: number, t: number) => boolean;
   /** Sets the visible range, clamped to the session and to at least `MIN_SPAN_S`. */
   setView: (startS: number, endS: number) => void;
   selectSpike: (index: number | null) => void;
@@ -67,7 +81,13 @@ function clampView(start: number, end: number, duration: number): [number, numbe
 
 const clampTime = (t: number, duration: number) => Math.min(Math.max(t, 0), duration);
 
-export const useView = create<ViewState>((set) => ({
+/** What a seek to `t` changes. */
+function seekTo(t: number, st: ViewState) {
+  const target = clampTime(t, st.durationS);
+  return { playheadS: target, seekTarget: target, seekSeq: st.seekSeq + 1, follow: true };
+}
+
+export const useView = create<ViewState>((set, get) => ({
   durationS: 0,
   playheadS: 0,
   viewStartS: 0,
@@ -81,6 +101,7 @@ export const useView = create<ViewState>((set) => ({
   inS: null,
   outS: null,
   loop: false,
+  skips: [],
   exportMode: "fast",
   settingsSeq: 0,
   cacheSeq: 0,
@@ -96,6 +117,7 @@ export const useView = create<ViewState>((set) => ({
       inS: null,
       outS: null,
       loop: false,
+      skips: [],
     }),
   setDuration: (durationS) =>
     set((st) => {
@@ -105,11 +127,16 @@ export const useView = create<ViewState>((set) => ({
       return { durationS, viewStartS, viewEndS, playheadS: clampTime(st.playheadS, durationS), ...sel };
     }),
   setPlayhead: (t) => set((st) => ({ playheadS: clampTime(t, st.durationS) })),
-  seek: (t) =>
-    set((st) => {
-      const target = clampTime(t, st.durationS);
-      return { playheadS: target, seekTarget: target, seekSeq: st.seekSeq + 1, follow: true };
-    }),
+  seek: (t) => set((st) => ({ ...seekTo(t, st), skips: [] })),
+  setSkips: (skips) => set({ skips }),
+  skipGap: (prevT, t) => {
+    const st = get();
+    // Playback crossed the gap's start (not a seek that jumped past it).
+    const gap = st.skips.find((g) => prevT < g.fromS && t >= g.fromS && t < g.toS && t - prevT < 1);
+    if (!gap) return false;
+    set({ ...seekTo(gap.toS, st), skips: st.skips.filter((g) => g.fromS >= gap.toS) });
+    return true;
+  },
   setView: (startS, endS) =>
     set((st) => {
       const [viewStartS, viewEndS] = clampView(startS, endS, st.durationS);
