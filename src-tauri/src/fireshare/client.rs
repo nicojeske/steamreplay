@@ -203,7 +203,7 @@ impl Client {
 
     /// A client with tiny chunks and no retry delay, for the scripted-server tests.
     #[cfg(test)]
-    pub(super) fn for_test(base: &str) -> Self {
+    pub(crate) fn for_test(base: &str) -> Self {
         let mut c = Self::new(base, "fsk_test").unwrap();
         c.chunk_bytes = 4;
         c.retry_delays = vec![Duration::ZERO; 3];

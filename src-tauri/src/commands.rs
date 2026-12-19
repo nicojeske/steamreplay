@@ -554,7 +554,7 @@ pub async fn approve_highlight(
     };
     blocking(move || {
         highlights::approve(&dir, &recording, &highlight, expected, &saved, &people, |req| {
-            clip_export::export_highlight_clip(&deps, &detail, req, &job)
+            tauri::async_runtime::block_on(clip_export::export(&deps, &detail, &clip_export::highlight_request(req), &job)).map(|_| ())
         })
     })
     .await

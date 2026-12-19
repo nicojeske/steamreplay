@@ -1,5 +1,6 @@
 mod commands;
 mod fireshare;
+mod jobs;
 mod media;
 mod settings;
 
