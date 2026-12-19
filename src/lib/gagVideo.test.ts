@@ -40,4 +40,8 @@ describe("the gag video on a running gag's header", () => {
     const view = gagVideoView(gag({ video: "/data/clips/rec.g1.mp4" }), 3, true, true);
     expect(view).toMatchObject({ note: "stale", canMake: true });
   });
+
+  it("is not offered for upload while it is out of date", () => {
+    expect(gagVideoView(gag({ video: "/data/clips/rec.g1.mp4" }), 3, true, true).upload).toBeNull();
+  });
 });

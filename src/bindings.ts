@@ -654,7 +654,7 @@ export type Gag_Deserialize = {
 	/**  The model that found it. */
 	model: string,
 	createdAt: string,
-	/**  The gag video, once made: the path of the file. */
+	/**  The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]). */
 	video?: string | null,
 	/**
 	 *  The kept members the video was made from, in time order. Compared with the kept members of
@@ -678,7 +678,7 @@ export type Gag_Serialize = {
 	/**  The model that found it. */
 	model: string,
 	createdAt: string,
-	/**  The gag video, once made: the path of the file. */
+	/**  The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]). */
 	video?: string | null,
 	/**
 	 *  The kept members the video was made from, in time order. Compared with the kept members of

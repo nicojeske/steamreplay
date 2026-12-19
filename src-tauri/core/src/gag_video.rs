@@ -81,7 +81,7 @@ pub fn plan(data_dir: &Path, recording: &str, gag: &str) -> AppResult<Plan> {
 pub fn upload_details(data_dir: &Path, recording: &str, gag: &str) -> AppResult<UploadDetails> {
     let file = highlights::load(data_dir, recording)?;
     let found = find_gag(&file, recording, gag)?;
-    let video = match found.video.as_deref().map(PathBuf::from) {
+    let video = match highlights::gag_video_path(data_dir, recording, found) {
         Some(video) if video.is_file() => video,
         _ => return Err(AppError::Conflict(format!("“{}” has no video yet; make it first", found.title))),
     };
@@ -97,12 +97,12 @@ pub fn upload_details(data_dir: &Path, recording: &str, gag: &str) -> AppResult<
 /// The ids of the gags of `file` whose video is out of date: its kept members are not the ones it
 /// was made from, a member's clip is newer than it, or the file is gone. A gag without a video is
 /// not listed.
-pub fn stale_videos(file: &HighlightsFile) -> Vec<String> {
-    file.gags.iter().filter(|g| g.video.is_some() && is_stale(file, g)).map(|g| g.id.clone()).collect()
+pub fn stale_videos(data_dir: &Path, recording: &str, file: &HighlightsFile) -> Vec<String> {
+    file.gags.iter().filter(|g| is_stale(data_dir, recording, file, g)).map(|g| g.id.clone()).collect()
 }
 
-fn is_stale(file: &HighlightsFile, gag: &Gag) -> bool {
-    let Some(video) = &gag.video else { return false };
+fn is_stale(data_dir: &Path, recording: &str, file: &HighlightsFile, gag: &Gag) -> bool {
+    let Some(video) = highlights::gag_video_path(data_dir, recording, gag) else { return false };
     let Ok(made) = std::fs::metadata(video).and_then(|m| m.modified()) else { return true };
     let kept = kept_members(file, gag);
     if kept.iter().map(|r| r.id.as_str()).ne(gag.video_members.iter().map(String::as_str)) {

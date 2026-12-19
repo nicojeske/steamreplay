@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use super::encoders::{self, Capabilities, EncoderChoice, VideoCodec};
-use super::export::{self, Encoding, ExportMode, ExportModeKind, ExportResult, Exported, JoinPart, Plan, Snap};
+use super::export::{self, Encoding, ExportMode, ExportModeKind, ExportResult, Exported, JoinInput, Plan, Snap};
 use super::preview::Backend;
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{ClipRequest, Segment};
@@ -208,7 +208,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
     let (out, title, name) = output(detail, req)?;
     let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
     let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
-    let enc = Encoding { choice, fallback, opts, src, part_fps: None };
+    let enc = Encoding { choice, fallback, opts, src, input_fps: None };
     let started = std::time::Instant::now();
     let done = export::export_joined(
         &deps.paths,
@@ -244,38 +244,38 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
     Ok(Clip { result, name, mode: ExportModeKind::Precise })
 }
 
-/// Writes `parts` (each a range of a file) into `out` as one clip: each part cut exactly, joined
+/// Writes `inputs` (each a range of a file) into `out` as one clip: each input cut exactly, joined
 /// to the next in order with a crossfade of [`export::CROSSFADE_S`] in picture and sound (a cut
-/// where a part is shorter than that), re-encoded with the Original preset, the hardware encoder
+/// where an input is shorter than that), re-encoded with the Original preset, the hardware encoder
 /// falling back to software. Progress through `job` covers the joined length; a failed or
-/// cancelled join leaves no output file. `part_fps`: see [`Encoding::part_fps`].
+/// cancelled join leaves no output file. `input_fps`: see [`Encoding::input_fps`].
 async fn join(
     deps: &Deps,
-    parts: &[JoinPart],
-    part_fps: Option<u32>,
+    inputs: &[JoinInput],
+    input_fps: Option<u32>,
     title: &str,
     out: &Path,
     job: &Job,
 ) -> AppResult<Exported> {
     let opts = export::ORIGINAL_OPTS;
     let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
-    let enc = Encoding { choice, fallback, opts, src: None, part_fps };
-    export::join(&deps.paths, parts, &enc, title, out, job.progress.clone(), &job.cancel).await
+    let enc = Encoding { choice, fallback, opts, src: None, input_fps };
+    export::join(&deps.paths, inputs, &enc, title, out, job.progress.clone(), &job.cancel).await
 }
 
 /// The gag video (ADR 0005): the whole of each of `clips`, in the order given, joined as [`join`] says, at the first clip's frame rate.
 pub async fn join_clips(deps: &Deps, clips: &[PathBuf], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
-    let mut parts = Vec::with_capacity(clips.len());
+    let mut inputs = Vec::with_capacity(clips.len());
     for clip in clips {
-        parts.push(JoinPart::of_file(clip, 0.0, export::file_duration(&deps.paths, clip, &job.cancel).await?));
+        inputs.push(JoinInput::of_file(clip, 0.0, export::file_duration(&deps.paths, clip, &job.cancel).await?));
     }
     // Clips made at different times can differ in frame rate and timebase, which the crossfade
-    // refuses: every part is brought to the rate of the first clip.
+    // refuses: every input is brought to the rate of the first clip.
     let fps = match clips.first() {
         Some(first) => Some(export::file_fps(&deps.paths, first, &job.cancel).await?),
         None => None,
     };
-    join(deps, &parts, fps, title, out, job).await
+    join(deps, &inputs, fps, title, out, job).await
 }
 
 /// The export of a Highlight's clip (ADR 0002): the segments [`steamreplay_core::highlights::approve`]
@@ -960,9 +960,9 @@ mod tests {
             clip_file(&paths, &clips[0]).await;
             std::fs::copy(&clips[0], &clips[1]).unwrap();
             // 1–4 s of the first clip, then 17–21 s of the second.
-            let parts = [JoinPart::of_file(&clips[0], 1.0, 3.0), JoinPart::of_file(&clips[1], 17.0, 4.0)];
+            let inputs = [JoinInput::of_file(&clips[0], 1.0, 3.0), JoinInput::of_file(&clips[1], 17.0, 4.0)];
             let out = root.path().join("gag/video.mp4");
-            let done = join(&deps, &parts, None, "Gag", &out, &job(root.path())).await.unwrap();
+            let done = join(&deps, &inputs, None, "Gag", &out, &job(root.path())).await.unwrap();
             assert_eq!((done.encoder.as_str(), done.fell_back), ("libx265", false));
             let got = duration(&paths, &out).await;
             assert!((got - 6.7).abs() <= 1.0 / FPS, "{got} s long, want 6.7 s");
