@@ -604,6 +604,83 @@ mod tests {
             assert!(call.contains("title=Ace!"), "{call}");
         }
 
+        /// An ffmpeg (and ffprobe) for joined exports: it answers a start time of 0, then runs `body`.
+        fn joining(root: &Path, body: &str) -> PathBuf {
+            stub(root, &format!("case \" $* \" in *format=start_time*) echo 0.000000; exit 0;; esac\n{body}"))
+        }
+
+        /// The encodes `ffmpeg` ran, without the probes.
+        fn encodes(ffmpeg: &Path) -> Vec<String> {
+            calls(ffmpeg).into_iter().filter(|c| c.contains("-c:v")).collect()
+        }
+
+        /// A highlight of two segments, 1–3 s and 5–8 s: 4.7 s once joined.
+        const TWO: [Segment; 2] = [Segment { start_s: 1.0, end_s: 3.0 }, Segment { start_s: 5.0, end_s: 8.0 }];
+
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
+        #[tokio::test]
+        async fn a_joined_export_falls_back_to_the_software_encoder_when_the_hardware_one_fails() {
+            let root = tempfile::tempdir().unwrap();
+            let ffmpeg = joining(
+                root.path(),
+                "case \" $* \" in *\" hevc_nvenc \"*) echo 'no device' >&2; exit 1;; esac\necho clip > \"$last\"",
+            );
+            let detail = recording(root.path());
+            let deps = deps(ffmpeg.clone(), "hevc_nvenc libx265");
+            let out = root.path().join("clip.mp4");
+            let req = highlight_request(&ClipRequest { out: &out, segments: &TWO, title: "Ace" });
+            let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+            assert_eq!((clip.result.encoder.as_str(), clip.result.fell_back), ("libx265", true));
+            assert_eq!((clip.result.actual_in_s, clip.result.actual_out_s), (1.0, 8.0));
+            assert_eq!(std::fs::read_to_string(&out).unwrap(), "clip\n");
+            assert!(!root.path().join("job").exists());
+            let encodes = encodes(&ffmpeg);
+            assert_eq!(encodes.len(), 2, "{encodes:?}");
+            assert!(encodes[0].contains("-c:v hevc_nvenc") && encodes[1].contains("-c:v libx265"), "{encodes:?}");
+            assert!(encodes.iter().all(|c| c.contains("xfade=") && c.contains("acrossfade=")), "{encodes:?}");
+        }
+
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
+        #[tokio::test]
+        async fn a_failing_joined_export_leaves_no_clip_and_no_job_folder() {
+            let root = tempfile::tempdir().unwrap();
+            let ffmpeg = joining(root.path(), "echo partial > \"$last\"; echo 'broken' >&2; exit 1");
+            let detail = recording(root.path());
+            let deps = deps(ffmpeg, "hevc_nvenc libx265");
+            let out = root.path().join("out/clip.mp4");
+            let req = highlight_request(&ClipRequest { out: &out, segments: &TWO, title: "Ace" });
+            let err = export(&deps, &detail, &req, &job(root.path())).await.unwrap_err();
+            assert!(matches!(err, AppError::Ffmpeg(_)), "{err:?}");
+            assert!(files(&root.path().join("out")).is_empty(), "{:?}", files(&root.path().join("out")));
+            assert!(!root.path().join("job").exists());
+        }
+
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
+        #[tokio::test]
+        async fn a_joined_export_reports_progress_over_the_whole_joined_clip() {
+            let root = tempfile::tempdir().unwrap();
+            // Half of the 4.7 s joined clip written.
+            let ffmpeg = joining(root.path(), "echo out_time_us=2350000 >&2\necho clip > \"$last\"");
+            let detail = recording(root.path());
+            let deps = deps(ffmpeg, "libx265");
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let job = Job {
+                progress: {
+                    let seen = seen.clone();
+                    Arc::new(move |f| seen.lock().unwrap().push(f))
+                },
+                ..job(root.path())
+            };
+            let out = root.path().join("clip.mp4");
+            let req = highlight_request(&ClipRequest { out: &out, segments: &TWO, title: "Ace" });
+            export(&deps, &detail, &req, &job).await.unwrap();
+            let seen = seen.lock().unwrap();
+            // Snapshots fill the first half, the encode the second: half the encode is 0.75.
+            assert!(seen.iter().any(|f| (f - 0.75).abs() < 1e-9), "{seen:?}");
+            assert_eq!(seen.last(), Some(&1.0));
+            assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+        }
+
         /// The call log of `ffmpeg` with the temp folder written as `<root>`.
         fn calls_in(ffmpeg: &Path, root: &Path) -> Vec<String> {
             calls(ffmpeg).iter().map(|c| c.replace(&root.display().to_string(), "<root>")).collect()
@@ -679,34 +756,49 @@ mod tests {
             ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.unwrap()
         }
 
-        /// 30 s of footage in Steam's layout (ten 3 s chunks, H.264 + AAC) whose frames say when
-        /// they are: the luma is `16 + 6 × whole seconds`, the blue chroma `32 + 9 × frame within
-        /// the second`, all flat. The sound is a 50 ms beep at every whole second, silence between.
-        async fn footage(root: &Path, paths: &FfmpegPaths) -> SessionDetail {
-            let mut detail = recording(root);
-            let dir = detail.summary.dir.clone();
-            std::fs::remove_dir_all(&dir).unwrap();
-            std::fs::create_dir_all(&dir).unwrap();
+        /// The lavfi inputs of 30 s of footage whose frames say when they were filmed: the luma is
+        /// `16 + 6 × whole seconds`, the blue chroma `32 + 9 × frame within the second`, all flat.
+        /// The sound is a 50 ms beep at every whole second, silence between.
+        fn film() -> Vec<String> {
             let (w, h) = SIZE;
             let video = format!(
                 "color=c=black:s={w}x{h}:r={FPS}:d=30,format=yuv420p,\
                  geq=lum='16+6*floor(N/{FPS})':cb='32+9*mod(N,{FPS})':cr=128"
             );
-            let sound = "aevalsrc='0.5*sin(2*PI*1000*t)*lt(mod(t\\,1)\\,0.05)':s=48000:d=30";
+            let sound = "aevalsrc='0.5*sin(2*PI*1000*t)*lt(mod(t\\,1)\\,0.05)':s=48000:d=30".to_owned();
+            ["-f", "lavfi", "-i", &video, "-f", "lavfi", "-i", &sound].map(str::to_owned).to_vec()
+        }
+
+        /// [`film`] in Steam's layout: ten 3 s chunks, H.264 + AAC.
+        async fn footage(root: &Path, paths: &FfmpegPaths) -> SessionDetail {
+            let mut detail = recording(root);
+            let dir = detail.summary.dir.clone();
+            std::fs::remove_dir_all(&dir).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
             let mpd = dir.join("out.mpd");
+            let mut args = film();
             #[rustfmt::skip]
-            run(paths, &[
-                "-f", "lavfi", "-i", &video, "-f", "lavfi", "-i", sound,
+            args.extend([
                 "-c:v", "libx264", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-crf", "5", "-c:a", "aac",
                 "-f", "dash", "-seg_duration", "3", "-use_template", "1", "-use_timeline", "0",
                 "-init_seg_name", "init-stream$RepresentationID$.m4s",
                 "-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s",
                 mpd.to_str().unwrap(),
-            ]).await;
+            ].map(str::to_owned));
+            run(paths, &args.iter().map(String::as_str).collect::<Vec<_>>()).await;
             std::fs::remove_file(mpd).unwrap();
             detail.chunks = ChunkInventory { first: 1, last: 10, count: 10, missing: vec![] };
             detail.summary.duration_s = 30.0;
             detail
+        }
+
+        /// [`film`] as one mp4 file at `out`, as a highlight clip would be.
+        async fn clip_file(paths: &FfmpegPaths, out: &Path) {
+            let mut args = film();
+            args.extend(
+                ["-c:v", "libx264", "-crf", "5", "-c:a", "aac", "-y", out.to_str().unwrap()].map(str::to_owned),
+            );
+            run(paths, &args.iter().map(String::as_str).collect::<Vec<_>>()).await;
         }
 
         /// The Original preset on this machine's ffmpeg, software encoders only.
@@ -744,7 +836,7 @@ mod tests {
                 "-i", file.to_str().unwrap(), "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
             ]).await;
             let loud: Vec<bool> =
-                raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]).unsigned_abs() > 3000).collect();
+                raw.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b).unsigned_abs() > 3000).collect();
             let mut starts = Vec::new();
             let mut quiet_since = 0;
             for (i, &l) in loud.iter().enumerate() {
@@ -820,6 +912,46 @@ mod tests {
         #[tokio::test]
         async fn a_two_segment_highlight_clip_is_both_segments_joined_with_a_crossfade() {
             check_joined(&[Segment { start_s: 2.0, end_s: 5.0 }, Segment { start_s: 10.5, end_s: 14.0 }]).await;
+        }
+
+        #[tokio::test]
+        async fn a_segment_shorter_than_the_crossfade_is_cut_in_without_one() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let detail = footage(root.path(), &paths).await;
+            let deps = real_deps(paths.clone()).await;
+            let out = root.path().join("clip.mp4");
+            let segments = [Segment { start_s: 2.0, end_s: 2.2 }, Segment { start_s: 10.5, end_s: 12.5 }];
+            let req = highlight_request(&ClipRequest { out: &out, segments: &segments, title: "Ace" });
+            export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+            let got = duration(&paths, &out).await;
+            assert!((got - 2.2).abs() <= 1.0 / FPS, "{got} s long, want 2.2 s");
+            let filmed = filmed_at(&paths, &out, 0.3).await;
+            assert!((filmed - 10.6).abs() <= 1.0 / FPS + 1e-6, "filmed at {filmed} s, want 10.6 s");
+        }
+
+        #[tokio::test]
+        async fn joining_ranges_of_clip_files_makes_one_clip_with_crossfades() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let deps = real_deps(paths.clone()).await;
+            let clips = [root.path().join("h1.mp4"), root.path().join("h2.mp4")];
+            clip_file(&paths, &clips[0]).await;
+            std::fs::copy(&clips[0], &clips[1]).unwrap();
+            // 1–4 s of the first clip, then 17–21 s of the second.
+            let parts = [JoinPart::of_file(&clips[0], 1.0, 3.0), JoinPart::of_file(&clips[1], 17.0, 4.0)];
+            let out = root.path().join("gag/video.mp4");
+            let done = join(&deps, &parts, "Gag", &out, &job(root.path())).await.unwrap();
+            assert_eq!((done.encoder.as_str(), done.fell_back), ("libx265", false));
+            let got = duration(&paths, &out).await;
+            assert!((got - 6.7).abs() <= 1.0 / FPS, "{got} s long, want 6.7 s");
+            assert!((filmed_at(&paths, &out, 0.0).await - 1.0).abs() <= 1.0 / FPS + 1e-6);
+            let filmed = filmed_at(&paths, &out, 2.7 + 0.4).await;
+            assert!((filmed - 17.4).abs() <= 1.0 / FPS + 1e-6, "filmed at {filmed} s, want 17.4 s");
+            for t in beeps(&paths, &out).await.into_iter().filter(|&t| !(2.65..=3.05).contains(&t)) {
+                let filmed = filmed_at(&paths, &out, t + 0.01).await;
+                assert!((filmed - filmed.round()).abs() <= 1.0 / FPS + 1e-6, "beep at {t} s filmed at {filmed} s");
+            }
         }
     }
 

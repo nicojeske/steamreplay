@@ -279,6 +279,7 @@ pub struct JoinPart {
 
 impl JoinPart {
     /// `duration_s` seconds from `start_s` of one file with both picture and sound.
+    #[cfg_attr(not(test), expect(dead_code, reason = "made for the gag video, which joins highlight clips"))]
     pub fn of_file(file: &Path, start_s: f64, duration_s: f64) -> Self {
         Self {
             video: file.to_owned(),
