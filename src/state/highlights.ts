@@ -685,3 +685,17 @@ export function fireshareRowState(
 export function useIsSelected(r: HighlightRecord): boolean {
   return useHighlights((s) => s.selectedId === r.id);
 }
+
+/** The segments to show of `r` (see `shownSegments`), kept current while it is selected and trimmed. */
+export function useShownSegments(r: HighlightRecord): readonly Segment[] {
+  const selected = useHighlights((s) => s.selectedId === r.id);
+  useHighlights((s) => (selected ? s.draft : null));
+  useView((s) => (selected ? s.inS : null));
+  useView((s) => (selected ? s.outS : null));
+  return shownSegments(r);
+}
+
+/** The index of `r`'s segment that owns the in/out selection; null while none does (or `r` isn't selected). */
+export function useActiveSegment(r: HighlightRecord): number | null {
+  return useHighlights((s) => (s.selectedId === r.id && s.draft?.id === r.id ? s.draft.active : null));
+}

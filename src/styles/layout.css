@@ -634,6 +634,10 @@
 .highlight-rank { color: var(--accent); letter-spacing: 1px; }
 .highlight-title { margin-top: 2px; font-weight: 600; }
 .highlight-reason { margin-top: 2px; }
+.highlight-segments { text-align: right; }
+.highlight-segment { padding: 0 2px; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
+.highlight-segment:hover { background: var(--surface-3); }
+.highlight-segment[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .highlight-quote { margin: 4px 0 0; padding-left: 8px; border-left: 2px solid var(--border); font-style: italic; }
 .highlight.status-suggested { box-shadow: inset 2px 0 var(--accent); }
 .highlight.status-kept { box-shadow: inset 2px 0 var(--spike); }
