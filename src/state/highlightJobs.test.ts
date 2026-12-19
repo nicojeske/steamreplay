@@ -159,6 +159,17 @@ describe("approving a suggestion runs one publish job", () => {
     expect(mocks.publishHighlight.mock.calls[1].slice(0, 4)).toEqual(mocks.publishHighlight.mock.calls[0].slice(0, 4));
   });
 
+  it("does nothing on Retry of the approve when the record is not the suggestion it was", async () => {
+    approveWithUpload(2);
+    jobs[0].end({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "no encoder" }, path: null });
+    await flush();
+    // Meanwhile the record was approved some other way.
+    mocks.getHighlights.mockImplementation(() => ok({ records: [kept] }));
+    await useHighlights.getState().load("rec");
+    action("Could not save", "Retry");
+    expect(mocks.publishHighlight).toHaveBeenCalledTimes(1);
+  });
+
   it("offers Retry of the upload alone when the upload failed", async () => {
     approveWithUpload(2);
     jobs[0].send({ kind: "running", phase: "upload", fraction: 0 });

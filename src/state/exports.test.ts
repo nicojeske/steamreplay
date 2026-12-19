@@ -95,6 +95,16 @@ describe("the export queue runs each job as one job and shows its events", () =>
     expect(useExports.getState().recentSeq).toBeGreaterThan(0);
   });
 
+  it("reloads Recent only when a clip was written or a link attached", async () => {
+    enqueue();
+    runs[0].end({ kind: "cancelled" });
+    await flush();
+    enqueue();
+    runs[1].end({ kind: "failed", phase: "export", error: { kind: "io", message: "disk full" }, path: null });
+    await flush();
+    expect(useExports.getState().recentSeq).toBe(0);
+  });
+
   it("uploads a file alone, with the recording it came from", async () => {
     enqueue({ export: null, path: "/videos/old.mp4", recording: "rec", upload: meta, label: "Upload" });
     expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/old.mp4", recording: "rec", upload: meta });

@@ -207,7 +207,7 @@ fn removing_from_recent_hides_the_clip_there_but_keeps_it_in_its_recordings_list
 }
 
 #[test]
-fn a_removed_clip_makes_room_for_the_next_older_one() {
+fn removing_a_clip_from_recent_shrinks_the_list_instead_of_pulling_an_older_clip_in() {
     let dir = tempfile::tempdir().unwrap();
     for minute in 0..=RECENT_LIMIT as u32 {
         ledger::record(dir.path(), BG, &finished(&format!("c{minute}.mp4"), minute)).unwrap();
@@ -215,8 +215,8 @@ fn a_removed_clip_makes_room_for_the_next_older_one() {
     assert!(!paths(&ledger::recent(dir.path()).unwrap()).contains(&"c0.mp4".to_owned()));
     ledger::remove_from_recent(dir.path(), Path::new("c20.mp4")).unwrap();
     let recent = paths(&ledger::recent(dir.path()).unwrap());
-    assert_eq!(recent.len(), RECENT_LIMIT);
-    assert_eq!(recent.last().unwrap(), "c0.mp4");
+    assert_eq!(recent.len(), RECENT_LIMIT - 1);
+    assert!(!recent.contains(&"c0.mp4".to_owned()));
 }
 
 #[test]

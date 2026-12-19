@@ -583,6 +583,8 @@ pub async fn publish_highlight(
     events: Channel<JobEvent>,
 ) -> AppResult<JobEvent> {
     let job = state.start_job(&job_id);
+    // Registered before the setup, so that Undo reaches the job from the first moment.
+    let entry = publishing.enter(&recording, &highlight, job.token.clone());
     let phase = if approve.is_some() { JobPhase::Export } else { JobPhase::Upload };
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
@@ -604,7 +606,7 @@ pub async fn publish_highlight(
     };
     // A job that could not start failed in its first step; the command itself never fails.
     Ok(match setup.await {
-        Ok((ctx, publish)) => publishing.publish(&ctx, publish).await,
+        Ok((ctx, publish)) => entry.publish(&ctx, publish).await,
         Err(e) => JobEvent::stopped(phase, e, None),
     })
 }
@@ -1101,23 +1103,6 @@ pub async fn set_export_dir_override(app: AppHandle, path: Option<PathBuf>) -> A
         return Err(AppError::NotFound(format!("{} is not a folder", p.display())));
     }
     write_setting(&app, EXPORT_DIR_KEY, path.map(|p| p.to_string_lossy().into_owned()))
-}
-
-const LEGACY_RECENT_EXPORTS_KEY: &str = "recentExports";
-
-/// Imports the settings list `recentExports` of earlier versions into the Clip ledger on the first start
-/// with it, then removes the key. A failed import leaves the key for the next start; it is only logged.
-pub fn import_legacy_recent_exports(app: &AppHandle) {
-    let Some(legacy) = read_setting::<serde_json::Value>(app, LEGACY_RECENT_EXPORTS_KEY) else { return };
-    let imported = app_dirs::data_dir().and_then(|dir| ledger::import_recent_exports(&dir, &legacy));
-    match imported {
-        Ok(()) => {
-            if let Err(e) = write_setting::<serde_json::Value>(app, LEGACY_RECENT_EXPORTS_KEY, None) {
-                log::warn!("could not remove the imported recent exports from the settings: {e}");
-            }
-        }
-        Err(e) => log::warn!("could not import the recent exports into the Clip ledger: {e}"),
-    }
 }
 
 /// The newest 20 exported clips of all recordings, newest first, with whether each file still exists.

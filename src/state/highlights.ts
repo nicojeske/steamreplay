@@ -115,10 +115,14 @@ function endJob(jobId: string): InFlight | undefined {
   return entry;
 }
 
+/** The in-flight phase of a job phase: the clip exports (`saving`), or uploads (`uploading`). */
+const inFlightPhase = (phase: JobRunning["phase"]): InFlight["phase"] =>
+  phase === "export" ? "saving" : "uploading";
+
 /** Shows a `running` event of job `jobId` on its row. */
 const showRunning = (jobId: string) => (e: JobRunning) =>
   updateJob(jobId, {
-    phase: e.phase === "export" ? "saving" : "uploading",
+    phase: inFlightPhase(e.phase),
     fraction: e.fraction,
   });
 
@@ -439,7 +443,7 @@ function approve(
     (e) => {
       const entry = jobOf(jobId);
       // Straight from "saving…" to "uploading…": the record is kept now.
-      if (e.phase === "upload" && entry?.phase === "saving") {
+      if (inFlightPhase(e.phase) === "uploading" && entry?.phase === "saving") {
         if (!entry.undone) approved();
         void refresh(recording);
       }
@@ -463,12 +467,29 @@ function approve(
         [
           {
             label: "Retry",
-            run: () => approve(recording, r, saved, people, upload),
+            run: () => retryApprove(recording, r.id, saved, people, upload),
           },
         ],
       );
     } else if (upload) uploadFailed(recording, r.id, saved.title, upload.steamGame, end);
   });
+}
+
+/**
+ * Retry of an approve that failed to save: acts on the record as it is now, and only if it is still
+ * the pending record the approve started from (not approved, undone or in flight again meanwhile).
+ */
+function retryApprove(
+  recording: string,
+  id: string,
+  saved: TitledRange,
+  people: string[],
+  upload: HighlightUpload | null,
+) {
+  if (useHighlights.getState().id !== recording || isInFlight(recording, id)) return;
+  const now = currentRecords().find((x) => x.id === id);
+  if (!now || now.status === "kept") return;
+  approve(recording, now, saved, people, upload);
 }
 
 /** Shows why the upload of record `id` failed, with Retry of the upload. */
