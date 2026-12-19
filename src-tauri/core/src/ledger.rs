@@ -314,6 +314,11 @@ pub fn uploaded(data_dir: &Path) -> AppResult<Vec<UploadedClip>> {
     Ok(out)
 }
 
+/// Whether `clip_path` is the file of an uploaded Clip that exists on disk now.
+pub fn is_uploaded_on_disk(data_dir: &Path, clip_path: &Path) -> AppResult<bool> {
+    Ok(uploaded(data_dir)?.iter().any(|u| u.exists && u.clip_path.as_deref() == Some(clip_path)))
+}
+
 // --- The one-time import of the settings list `recentExports` --------------------------------------
 
 /// An entry of the settings list `recentExports` that earlier versions kept next to the export logs.

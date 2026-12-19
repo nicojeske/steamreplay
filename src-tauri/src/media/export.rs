@@ -78,7 +78,7 @@ pub struct ExportResult {
 }
 
 // The export mode, defined in core because the export log stores it.
-pub use steamreplay_core::exports::ExportModeKind;
+pub use steamreplay_core::ledger::ExportModeKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -101,55 +101,6 @@ pub struct PrecisePrefs {
 pub struct ExportPrefs {
     pub mode: Option<ExportModeKind>,
     pub precise: Option<PrecisePrefs>,
-}
-
-/// Recent exports kept in the settings store.
-pub const RECENT_EXPORTS: usize = 20;
-
-/// A finished export, for the "Recent exports" list.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RecentExport {
-    pub path: PathBuf,
-    pub game_name: String,
-    #[specta(type = specta_typescript::Number)]
-    pub in_s: f64,
-    #[specta(type = specta_typescript::Number)]
-    pub out_s: f64,
-    pub mode: ExportModeKind,
-    #[specta(type = specta_typescript::Number)]
-    pub size_bytes: u64,
-    /// RFC 3339 local time.
-    pub finished_at: String,
-    /// The share link once the file was uploaded to Fireshare (M10).
-    #[serde(default)]
-    pub fireshare_url: Option<String>,
-    /// The name the user gave the clip (M16), the suggested Fireshare title.
-    #[serde(default)]
-    pub name: Option<String>,
-    /// The recording it was exported from, to find its export log when the file is uploaded later.
-    /// Entries from before the export log have none.
-    #[serde(default)]
-    pub recording: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RecentEntry {
-    pub entry: RecentExport,
-    /// The file is still there (false also when its drive is not connected).
-    pub exists: bool,
-}
-
-/// Puts `entry` first, drops an older entry for the same file and keeps the newest
-/// [`RECENT_EXPORTS`].
-pub fn push_recent(list: Vec<RecentExport>, entry: RecentExport) -> Vec<RecentExport> {
-    let mut out = Vec::with_capacity(RECENT_EXPORTS);
-    let path = entry.path.clone();
-    out.push(entry);
-    out.extend(list.into_iter().filter(|e| e.path != path));
-    out.truncate(RECENT_EXPORTS);
-    out
 }
 
 /// The selection snapped to chunk boundaries.
@@ -851,42 +802,6 @@ mod tests {
         assert_eq!(serde_json::to_string(&precise).unwrap(), json);
         let prefs: ExportPrefs = serde_json::from_str(r#"{"mode":"precise","precise":null}"#).unwrap();
         assert_eq!(prefs.mode, Some(ExportModeKind::Precise));
-    }
-
-    #[test]
-    fn a_recent_export_from_before_the_recording_id_still_loads() {
-        let old =
-            r#"{"path":"a.mp4","gameName":"G","inS":1.0,"outS":2.0,"mode":"fast","sizeBytes":5,"finishedAt":"x"}"#;
-        let entry: RecentExport = serde_json::from_str(old).unwrap();
-        assert_eq!(entry.recording, None);
-    }
-
-    #[test]
-    fn recent_exports_newest_first_trimmed() {
-        let entry = |i: u32| RecentExport {
-            path: PathBuf::from(format!("clip{i}.mp4")),
-            game_name: "Game".into(),
-            in_s: 0.0,
-            out_s: 1.0,
-            mode: ExportModeKind::Fast,
-            size_bytes: 1,
-            finished_at: String::new(),
-            fireshare_url: None,
-            name: None,
-            recording: None,
-        };
-        let mut list = Vec::new();
-        for i in 0..25 {
-            list = push_recent(list, entry(i));
-        }
-        assert_eq!(list.len(), RECENT_EXPORTS);
-        assert_eq!(list[0], entry(24));
-        assert_eq!(list[19], entry(5));
-        // Exporting to the same file again moves it to the front instead of duplicating it.
-        let list = push_recent(list, entry(10));
-        assert_eq!(list.len(), RECENT_EXPORTS);
-        assert_eq!(list[0], entry(10));
-        assert_eq!(list.iter().filter(|e| e.path == entry(10).path).count(), 1);
     }
 
     /// A highlight clip starts and ends on the saved range (within a frame), not on chunk bounds.

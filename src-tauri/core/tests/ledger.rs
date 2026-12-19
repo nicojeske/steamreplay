@@ -388,6 +388,23 @@ fn a_broken_file_does_not_hide_the_other_recordings_uploads() {
     assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{ not json");
 }
 
+#[test]
+fn only_a_linked_clip_whose_file_exists_counts_as_an_uploaded_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let (shared, private, gone) = (data.join("shared.mp4"), data.join("private.mp4"), data.join("gone.mp4"));
+    for f in [&shared, &private] {
+        std::fs::write(f, b"x").unwrap();
+    }
+    ledger::record(data, BG, &exported(&shared, None, 1.0, Some("a"))).unwrap();
+    ledger::record(data, BG, &exported(&private, None, 2.0, None)).unwrap();
+    ledger::record(data, BG, &exported(&gone, None, 3.0, Some("b"))).unwrap();
+    assert!(ledger::is_uploaded_on_disk(data, &shared).unwrap());
+    assert!(!ledger::is_uploaded_on_disk(data, &private).unwrap());
+    assert!(!ledger::is_uploaded_on_disk(data, &gone).unwrap());
+    assert!(!ledger::is_uploaded_on_disk(data, &data.join("other.mp4")).unwrap());
+}
+
 // --- The one-time import of the settings list `recentExports` -----------------------------------
 
 fn legacy(path: &str, recording: Option<&str>, link: Option<&str>) -> serde_json::Value {

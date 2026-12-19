@@ -116,6 +116,7 @@ pub fn run() {
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             app.manage(commands::init_preview(app.handle())?);
             commands::clean_export_cache();
+            commands::import_legacy_recent_exports(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("replay", |ctx, request, responder| {
