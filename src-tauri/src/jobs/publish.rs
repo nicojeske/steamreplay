@@ -102,6 +102,7 @@ impl Publishing {
     }
 
     /// Runs `job` to its end and returns the end event (also the cancelled or failed one).
+    #[cfg(test)]
     pub async fn publish(&self, ctx: &Ctx, job: Publish) -> JobEvent {
         self.enter(&job.recording, &job.id, ctx.cancel.clone()).publish(ctx, job).await
     }

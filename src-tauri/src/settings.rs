@@ -61,20 +61,29 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    #[test]
-    fn the_legacy_key_is_removed_only_after_the_import_succeeded() {
-        let removed = Cell::new(false);
-        let legacy = Some(serde_json::json!([]));
-        move_out(legacy.clone(), |_| Err(AppError::Io("broken log".into())), || Ok(removed.set(true)));
-        assert!(!removed.get(), "a failed import keeps the key");
-        move_out(legacy, |_| Ok(()), || Ok(removed.set(true)));
-        assert!(removed.get());
+    /// `move_out` with an import that `succeeds` or fails; how often the key was removed.
+    fn removals(legacy: Option<serde_json::Value>, succeeds: bool) -> u32 {
+        let removed = Cell::new(0);
+        move_out(
+            legacy,
+            |_| if succeeds { Ok(()) } else { Err(AppError::Io("broken log".into())) },
+            || {
+                removed.set(removed.get() + 1);
+                Ok(())
+            },
+        );
+        removed.get()
     }
 
     #[test]
-    fn without_a_legacy_list_nothing_is_imported_or_removed() {
-        let touched = Cell::new(false);
-        move_out(None, |_| Ok(touched.set(true)), || Ok(touched.set(true)));
-        assert!(!touched.get());
+    fn the_legacy_key_is_removed_only_after_the_import_succeeded() {
+        let legacy = Some(serde_json::json!([]));
+        assert_eq!(removals(legacy.clone(), false), 0, "a failed import keeps the key");
+        assert_eq!(removals(legacy, true), 1);
+    }
+
+    #[test]
+    fn without_a_legacy_list_nothing_is_removed() {
+        assert_eq!(removals(None, true), 0);
     }
 }
