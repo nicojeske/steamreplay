@@ -18,7 +18,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 const reviewStates = vi.hoisted(() => ({ refreshReviewStates: vi.fn() }));
 vi.mock("./reviewStates", () => reviewStates);
 
-import { confirmApprove, uploadKept, useHighlights } from "./highlights";
+import { confirmApprove, selectHighlight, selectSegment, uploadKept, useHighlights } from "./highlights";
 import { useFireshare } from "./fireshare";
 import { useToasts } from "./toasts";
 import { useView } from "./view";
@@ -235,5 +235,50 @@ describe("Upload from a kept row", () => {
     await flush();
     expect(toastTexts()).toEqual(["Not uploading: the highlight is no longer kept"]);
     expect(inFlight()).toEqual([]);
+  });
+});
+
+describe("approving a suggestion with segments", () => {
+  const gag = record({
+    segments: [
+      { startS: 100, endS: 130 },
+      { startS: 150, endS: 170 },
+    ],
+  });
+
+  beforeEach(() => {
+    mocks.getHighlights.mockImplementation(() => ok({ records: [gag] }));
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [gag] } as never } });
+    useView.setState({ durationS: 1000 });
+  });
+
+  it("saves every segment, with the payoff as trimmed", () => {
+    selectHighlight(gag);
+    selectSegment(gag, 1);
+    useView.getState().setSelection(152, 165);
+    confirmApprove(gag, "Feed", null);
+    expect(mocks.publishHighlight.mock.calls[0][2]).toEqual({
+      expected: "suggested",
+      saved: {
+        segments: [
+          { startS: 100, endS: 130 },
+          { startS: 152, endS: 165 },
+        ],
+        title: "Feed",
+      },
+      people: [],
+    });
+  });
+
+  it("puts the earlier segments and title back on Undo", async () => {
+    mocks.undoHighlightApprove.mockReturnValue(ok({ ...gag }));
+    selectSegment(gag, 1);
+    useView.getState().setSelection(152, 165);
+    confirmApprove(gag, "Feed", null);
+    action("Saving", "Undo");
+    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { segments: gag.segments, title: "Titel" });
+    await flush();
+    expect(useHighlights.getState()).toMatchObject({ selectedId: "h1", draft: { segments: gag.segments, active: null } });
+    expect(useView.getState()).toMatchObject({ inS: 100, outS: 170, skips: [{ fromS: 130, toS: 150 }] });
   });
 });

@@ -365,9 +365,9 @@ async function undoApprove(
 
 /**
  * Opens the title row for approving `r` (a suggestion or an ignored record); the current in/out
- * selection is the range it will save. False when `r` is missing or kept, its clip is already
- * still saving or uploading, or there is no selection to save. A selection that doesn't overlap
- * `r` at all is refused with a hint and left as it is (true: the key was handled).
+ * selection sets the segment it owns (see `savedSegments`). False when `r` is missing or kept,
+ * its clip is already still saving or uploading, or there is no selection to save. A selection
+ * outside that segment is refused with a hint and left as it is (true: the key was handled).
  */
 export function openApproveFor(r: HighlightRecord | undefined): boolean {
   const { id: recording } = useHighlights.getState();
@@ -419,7 +419,8 @@ export function needsGame(
 }
 
 /**
- * Approves `r` with the current selection and `title` (blank: Claude's), then moves on at once
+ * Approves `r` with the segments the current selection makes of it (see `savedSegments`) and
+ * `title` (blank: Claude's), then moves on at once
  * while the clip exports and, with Fireshare connected (`fireshare` not null), uploads in the
  * background. The picked people and game are remembered for the next approval.
  */
@@ -429,15 +430,15 @@ export function confirmApprove(
   fireshare: FireshareChoice | null,
 ) {
   const { id: recording } = useHighlights.getState();
-  const { inS, outS } = useView.getState();
+  const segments = savedSegments(r);
   useHighlights.setState({ approvingId: null });
-  if (!recording || inS === null || outS === null) return;
+  if (!recording || !segments) return;
   const people = fireshare?.people ?? null;
   // People `null` (the tags did not load): the record keeps the people it has.
   approve(
     recording,
     r,
-    { segments: [{ startS: inS, endS: outS }], title: title.trim() || r.title },
+    { segments, title: title.trim() || r.title },
     people ?? r.people ?? [],
     fireshare && {
       steamGame: fireshare.gameName,
