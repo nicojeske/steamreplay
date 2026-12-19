@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { HighlightRecord } from "../../bindings";
+import { highlightedGag } from "../../lib/gagList";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
 import { selectHighlight, selectSegment, shownSegments, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
@@ -17,6 +18,9 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
   const records = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.records : null));
   const selectedId = useHighlights((s) => s.selectedId);
   const draft = useHighlights((s) => s.draft);
+  const gags = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.gags : null));
+  const gagId = useHighlights((s) => s.selectedGagId);
+  const gagMembers = highlightedGag(gags ?? [], selectedId, gagId)?.members;
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -61,6 +65,13 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
           if (r.status === "kept") ctx.fillRect(x0, 3, x1 - x0, HEIGHT - 6);
           ctx.strokeRect(x0 + 0.75, 3.75, x1 - x0 - 1.5, HEIGHT - 7.5);
         }
+        // The members of the selected running gag get a second, outer outline around the whole record.
+        if (gagMembers?.includes(r.id) && prevX1 !== null) {
+          const x0 = toX(segments[0].startS);
+          ctx.strokeStyle = cs.getPropertyValue("--text").trim() || color;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x0 - 1.25, 0.75, prevX1 - x0 + 2.5, HEIGHT - 1.5);
+        }
       }
     };
     draw();
@@ -76,7 +87,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
       unsubscribeTheme();
       cancelAnimationFrame(frame);
     };
-  }, [records, selectedId, draft, width]);
+  }, [records, selectedId, draft, gagMembers, width]);
 
   /** The record under the pointer, and the index of its segment there (null: in a gap of it). */
   const pick = (e: React.PointerEvent<HTMLDivElement>): { r: HighlightRecord; segment: number | null } | null => {

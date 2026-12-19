@@ -1218,6 +1218,32 @@ pub fn delete_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<()> {
     write_atomic(&path, &stored.render())
 }
 
+/// Puts `gag`, as it was, back among the file's gags: Undo of [`delete_gag`], in id order. The id
+/// being in use or a member being in another gag meanwhile is an [`AppError::Conflict`], and so is
+/// a member that is not a record; nothing is written then.
+pub fn restore_gag(data_dir: &Path, recording: &str, gag: &Gag) -> AppResult<Gag> {
+    let path = path(data_dir, recording);
+    let data = read(&path)?.ok_or_else(|| AppError::NotFound(format!("{recording} has no highlights")))?;
+    let file = parse(&path, &data)?;
+    let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    if file.gags.iter().any(|g| g.id == gag.id) {
+        return Err(AppError::Conflict(format!("running gag {} exists already", gag.id)));
+    }
+    for member in &gag.members {
+        if !file.records.iter().any(|r| &r.id == member) {
+            return Err(AppError::Conflict(format!("highlight {member} is not on record")));
+        }
+        if let Some(holder) = file.gags.iter().find(|g| g.members.contains(member)) {
+            return Err(AppError::Conflict(format!("highlight {member} is already in running gag {}", holder.id)));
+        }
+    }
+    let number = gag_number(&gag.id);
+    let at = file.gags.iter().position(|g| gag_number(&g.id) > number).unwrap_or(file.gags.len());
+    stored.gags.insert(at, to_raw(gag)?);
+    write_atomic(&path, &stored.render())?;
+    Ok(gag.clone())
+}
+
 /// Ignores the members of running gag `id` that are still suggested, in one write, and returns
 /// them as written (in member order). Kept and ignored members are left as they are.
 pub fn ignore_rest_of_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<Vec<HighlightRecord>> {
