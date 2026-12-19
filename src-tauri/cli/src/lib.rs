@@ -152,7 +152,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum HighlightsCommand {
-    /// Every record and run of a recording, records in time order.
+    /// Every record, run and running gag of a recording, records in time order.
     List {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]
@@ -160,11 +160,11 @@ enum HighlightsCommand {
         /// Keep only records created at or after this time (RFC 3339 with an offset, like `date -Iseconds`).
         #[arg(long)]
         since: Option<String>,
-        /// Print one plain-text line per record instead of JSON: `mm:ss–mm:ss | kind | rank | title`, in time order (`h:mm:ss` from an hour on). No records, no output.
+        /// Print plain text instead of JSON: one `mm:ss–mm:ss | kind | rank | title` line per record, in time order (`h:mm:ss` from an hour on), then one `gag | title | member ranges` line per running gag. Nothing recorded, no output.
         #[arg(long)]
         lines: bool,
     },
-    /// Adds suggestions, a JSON list on stdin, to a recording's highlights. Never changes or removes existing records.
+    /// Adds suggestions to a recording's highlights, from stdin: a JSON list, or with `--done` also `{"suggestions": [...], "gags": [{title, reason, members}]}` (running gags of at least 2 record ids). Never changes or removes existing records.
     Suggest {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]
@@ -172,7 +172,7 @@ enum HighlightsCommand {
         /// The model that found the suggestions.
         #[arg(long)]
         model: String,
-        /// Closes the gather run after this batch (an empty batch is allowed with it).
+        /// Closes the gather run after this batch (an empty batch is allowed with it) and creates the running gags, which only this call accepts.
         #[arg(long)]
         done: bool,
     },

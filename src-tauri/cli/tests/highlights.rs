@@ -23,7 +23,7 @@ fn record(id: &str, start_s: f64, status: &str) -> Value {
 fn list_without_a_highlights_file_is_empty() {
     let t = TestEnv::with_recordings();
     let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
-    assert_eq!(out, json!({"records": [], "runs": []}));
+    assert_eq!(out, json!({"records": [], "runs": [], "gags": []}));
 }
 
 #[test]
@@ -73,7 +73,7 @@ fn list_finds_every_recording_of_the_fake_tree() {
     let t = TestEnv::with_recordings();
     for id in [common::MAIN_ID, common::PRUNED_ID, common::EMPTY_ID, common::CLIP_ID] {
         let out = t.run(&["highlights", "list", "--recording", id]).ok();
-        assert_eq!(out, json!({"records": [], "runs": []}), "{id}");
+        assert_eq!(out, json!({"records": [], "runs": [], "gags": []}), "{id}");
     }
 }
 
@@ -281,4 +281,38 @@ fn list_lines_joins_the_segments_of_a_record_with_a_plus() {
     write_highlights(&t, MAIN_ID, &json!({"version": 2, "records": [feed, single], "runs": []}).to_string());
     let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--lines"]);
     assert_eq!(ran.stdout, "0:05–1:05 | funny | 5 | Erster\n1:11:28–1:11:58 + 1:12:17–1:12:48 | funny | 3 | Feed\n");
+}
+
+#[test]
+fn list_carries_gags_and_lines_print_one_per_gag_after_the_records() {
+    let t = TestEnv::with_recordings();
+    let stamp = "2026-10-16T10:00:00+02:00";
+    let gag = json!({
+        "id": "g1", "title": "Nico vs. Claw", "reason": "Kehrt wieder", "members": ["c", "a"],
+        "model": "opus", "createdAt": stamp
+    });
+    let mut setup = placed("b", 100.0, 130.0, "fail", 4, "Zwei Teile", stamp);
+    setup["segments"] = json!([{"startS": 100.0, "endS": 130.0}, {"startS": 150.0, "endS": 160.0}]);
+    let file = json!({
+        "version": 2,
+        "records": [
+            placed("c", 3599.9, 3605.0, "story", 2, "Spät", stamp),
+            placed("a", 5.0, 65.5, "funny", 5, "Erster", stamp),
+            setup,
+        ],
+        "runs": [],
+        "gags": [gag]
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+
+    let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(listed["gags"], file["gags"]);
+
+    let ran = t.run(&["highlights", "list", "--recording", MAIN_ID, "--lines"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert_eq!(
+        ran.stdout,
+        "0:05–1:05 | funny | 5 | Erster\n1:40–2:10 + 2:30–2:40 | fail | 4 | Zwei Teile\n59:59–1:00:05 | story | 2 | Spät\n\
+         gag | Nico vs. Claw | 0:05–1:05, 59:59–1:00:05\n"
+    );
 }

@@ -510,6 +510,46 @@ pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult
     blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
 }
 
+/// Renames running gag `gag` of `recording`. A gag that is gone is `notFound`; an empty title is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_gag(recording: String, gag: String, title: String) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::rename_gag(&dir, &recording, &gag, &title)).await
+}
+
+/// Adds record `highlight` to running gag `gag`. A record already in a gag is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_gag_member(recording: String, gag: String, highlight: String) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::add_gag_member(&dir, &recording, &gag, &highlight)).await
+}
+
+/// Takes record `highlight` out of running gag `gag`; the record itself is unchanged.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_gag_member(recording: String, gag: String, highlight: String) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::remove_gag_member(&dir, &recording, &gag, &highlight)).await
+}
+
+/// Deletes running gag `gag`: only the grouping, its members stay as they are.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_gag(recording: String, gag: String) -> AppResult<()> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::delete_gag(&dir, &recording, &gag)).await
+}
+
+/// Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignore_rest_of_gag(recording: String, gag: String) -> AppResult<Vec<highlights::HighlightRecord>> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || highlights::ignore_rest_of_gag(&dir, &recording, &gag)).await
+}
+
 /// Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
 /// approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
 #[tauri::command]

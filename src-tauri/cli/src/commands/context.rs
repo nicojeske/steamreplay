@@ -42,7 +42,7 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
     {
         return Err(CliError::Usage(format!("--page {n} is not a page of this recording (1 to {count})")));
     }
-    let records = highlights::load(&env.data_dir, &detail.summary.id)?.records;
+    let highlights::HighlightsFile { records, gags, .. } = highlights::load(&env.data_dir, &detail.summary.id)?;
     let work = Work::new(env, &settings, detail, threads)?;
     let (signals, transcript) = work.signals()?;
     let events = signals.events();
@@ -55,6 +55,7 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
         duration_s,
         words: transcript.segments.iter().flat_map(|s| &s.words).collect(),
         records: &records,
+        gags: &gags,
         events: &events,
     };
     let dir = context::dir(&env.cache_root.join(app::CONTEXT_DIR), &summary.id);

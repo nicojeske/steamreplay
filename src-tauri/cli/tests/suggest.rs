@@ -555,3 +555,108 @@ fn a_version_1_file_gets_a_suggestion_and_is_written_back_as_version_2() {
     assert_eq!(on_disk["records"][0]["segments"], json!([{"startS": 100.0, "endS": 140.0}]));
     assert!(on_disk["records"][0].get("startS").is_none());
 }
+
+// ---- Running gags ----
+
+fn gag(title: &str, members: &[&str]) -> Value {
+    json!({"title": title, "reason": "Kehrt wieder", "members": members})
+}
+
+/// Four records h1..h4 from an earlier page, no run closed.
+fn with_records(t: &TestEnv) {
+    suggest(
+        t,
+        MAIN_ID,
+        &[suggestion(10.0, 40.0), suggestion(100.0, 130.0), suggestion(300.0, 330.0), suggestion(400.0, 430.0)],
+    )
+    .ok();
+}
+
+fn gags_on_disk(t: &TestEnv) -> Value {
+    let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(file_path(t, MAIN_ID)).unwrap()).unwrap();
+    on_disk.get("gags").cloned().unwrap_or(Value::Null)
+}
+
+#[test]
+fn the_object_form_adds_suggestions_and_running_gags_and_the_reply_lists_the_gags() {
+    let t = TestEnv::with_recordings();
+    with_records(&t);
+    let input = json!({"suggestions": [suggestion(700.0, 730.0)], "gags": [gag("Claw", &["h1", "h3"])]});
+    let out = suggest_done(&t, MAIN_ID, &input.to_string()).ok();
+
+    assert_eq!(count_added(&out), 1);
+    assert_eq!(out["gags"], json!([{"id": "g1", "title": "Claw", "members": ["h1", "h3"]}]));
+    assert!(out["run"].is_object());
+    let stored = gags_on_disk(&t);
+    assert_eq!(stored[0]["id"], "g1");
+    assert_eq!(stored[0]["reason"], "Kehrt wieder");
+    assert_eq!(stored[0]["model"], MODEL);
+    let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(listed["gags"], stored);
+}
+
+#[test]
+fn the_object_form_may_leave_out_either_key() {
+    let t = TestEnv::with_recordings();
+    with_records(&t);
+    let out = suggest_done(&t, MAIN_ID, &json!({"gags": [gag("Claw", &["h1", "h2"])]}).to_string()).ok();
+    assert_eq!(out["gags"][0]["id"], "g1");
+    let t = TestEnv::with_recordings();
+    let out = suggest_done(&t, MAIN_ID, &json!({"suggestions": [suggestion(700.0, 730.0)]}).to_string()).ok();
+    assert_eq!(count_added(&out), 1);
+    assert!(out.get("gags").is_none(), "{out}");
+}
+
+#[test]
+fn a_bare_list_still_works_and_creates_no_gags() {
+    let t = TestEnv::with_recordings();
+    let out = suggest_done(&t, MAIN_ID, &serde_json::to_string(&[suggestion(10.0, 40.0)]).unwrap()).ok();
+    assert_eq!(count_added(&out), 1);
+    assert!(out.get("gags").is_none(), "{out}");
+    assert_eq!(gags_on_disk(&t), Value::Null);
+}
+
+#[test]
+fn running_gags_without_done_are_rejected_and_nothing_is_written() {
+    let t = TestEnv::with_recordings();
+    with_records(&t);
+    let before = std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap();
+    let input = json!({"suggestions": [suggestion(700.0, 730.0)], "gags": [gag("Claw", &["h1", "h2"])]});
+    let err = t
+        .run_with_stdin(&["highlights", "suggest", "--recording", MAIN_ID, "--model", MODEL], &input.to_string())
+        .err(1);
+    assert_eq!(err["kind"], "invalid");
+    assert!(err["message"].as_str().unwrap().contains("--done"), "{err}");
+    assert_eq!(std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap(), before);
+}
+
+#[test]
+fn a_bad_running_gag_rejects_the_call_naming_it_and_writes_nothing() {
+    let cases = [
+        ("at least 2", vec![gag("Allein", &["h1"])]),
+        ("h99", vec![gag("Fremd", &["h3", "h99"])]),
+        ("already in running gag g1", vec![gag("Doppelt", &["h1", "h3"])]),
+        ("already in a running gag of this call", vec![gag("A", &["h3", "h4"]), gag("B", &["h4", "h3"])]),
+    ];
+    for (problem, gags) in cases {
+        let t = TestEnv::with_recordings();
+        with_records(&t);
+        suggest_done(&t, MAIN_ID, &json!({"gags": [gag("Erste", &["h1", "h2"])]}).to_string()).ok();
+        let before = std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap();
+        let input = json!({"suggestions": [suggestion(700.0, 730.0)], "gags": gags});
+        let err = suggest_done(&t, MAIN_ID, &input.to_string()).err(1);
+        assert_eq!(err["kind"], "invalid", "{problem}");
+        let message = err["message"].as_str().unwrap();
+        assert!(message.contains("gags[") && message.contains(problem), "{problem}: {message}");
+        assert_eq!(std::fs::read_to_string(file_path(&t, MAIN_ID)).unwrap(), before, "{problem}");
+    }
+}
+
+#[test]
+fn the_object_form_names_a_bad_suggestion_and_an_unknown_field() {
+    let t = TestEnv::with_recordings();
+    let err = suggest_done(&t, MAIN_ID, &json!({"suggestions": [{"title": "x"}]}).to_string()).err(1);
+    assert!(err["message"].as_str().unwrap().contains("suggestions[0]"), "{err}");
+    let err = suggest_done(&t, MAIN_ID, &json!({"gag": []}).to_string()).err(1);
+    assert!(err["message"].as_str().unwrap().contains("gag"), "{err}");
+}

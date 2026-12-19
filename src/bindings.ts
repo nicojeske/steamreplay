@@ -175,6 +175,16 @@ export const commands = {
 	 *  status no longer allows it is `conflict`.
 	 */
 	ignoreHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
+	/**  Renames running gag `gag` of `recording`. A gag that is gone is `notFound`; an empty title is `conflict`. */
+	renameGag: (recording: string, gag: string, title: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("rename_gag", { recording, gag, title })),
+	/**  Adds record `highlight` to running gag `gag`. A record already in a gag is `conflict`. */
+	addGagMember: (recording: string, gag: string, highlight: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("add_gag_member", { recording, gag, highlight })),
+	/**  Takes record `highlight` out of running gag `gag`; the record itself is unchanged. */
+	removeGagMember: (recording: string, gag: string, highlight: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("remove_gag_member", { recording, gag, highlight })),
+	/**  Deletes running gag `gag`: only the grouping, its members stay as they are. */
+	deleteGag: (recording: string, gag: string) => typedError<null, AppError>(__TAURI_INVOKE("delete_gag", { recording, gag })),
+	/**  Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written. */
+	ignoreRestOfGag: (recording: string, gag: string) => typedError<HighlightRecord_Serialize[], AppError>(__TAURI_INVOKE("ignore_rest_of_gag", { recording, gag })),
 	/**
 	 *  Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
 	 *  approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
@@ -606,6 +616,51 @@ export type FolderRule = {
 	gameId: number,
 };
 
+/**
+ *  A running gag: at least two records of one recording about one recurring joke. It has no
+ *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
+ *  reused.
+ */
+export type Gag = Gag_Serialize | Gag_Deserialize;
+
+/**
+ *  A running gag: at least two records of one recording about one recurring joke. It has no
+ *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
+ *  reused.
+ */
+export type Gag_Deserialize = {
+	id: string,
+	title: string,
+	reason: string,
+	/**  Ids of records of the same recording; a record is in at most one gag. */
+	members: string[],
+	/**  The model that found it. */
+	model: string,
+	createdAt: string,
+	/**  The gag video, once made. */
+	video?: string | null,
+	fireshareUrl?: string | null,
+};
+
+/**
+ *  A running gag: at least two records of one recording about one recurring joke. It has no
+ *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
+ *  reused.
+ */
+export type Gag_Serialize = {
+	id: string,
+	title: string,
+	reason: string,
+	/**  Ids of records of the same recording; a record is in at most one gag. */
+	members: string[],
+	/**  The model that found it. */
+	model: string,
+	createdAt: string,
+	/**  The gag video, once made. */
+	video?: string | null,
+	fireshareUrl?: string | null,
+};
+
 export type Game = {
 	id: number,
 	name: string,
@@ -751,6 +806,7 @@ export type Listing_Deserialize = {
 	/**  In time order. */
 	records: HighlightRecord_Deserialize[],
 	counts: StatusCounts,
+	gags: Gag_Deserialize[],
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
 };
@@ -760,6 +816,7 @@ export type Listing_Serialize = {
 	/**  In time order. */
 	records: HighlightRecord_Serialize[],
 	counts: StatusCounts,
+	gags: Gag_Serialize[],
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
 };
