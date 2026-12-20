@@ -67,7 +67,7 @@ const DEFS = [
   { id: "pickerCancel", keys: "Esc", action: "In the approve picker: cancel", group: "Highlights", match: widgetKeys },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
   { id: "zoomOut", keys: "−", action: "Zoom out", group: "Timeline", match: symbol("-") },
-  { id: "zoomFit", keys: "0", action: "Show the whole recording", group: "Timeline", match: symbol("0") },
+  { id: "zoomFit", keys: "0", action: "Show the whole recording or Clip", group: "Timeline", match: symbol("0") },
   { id: "zoomSelection", keys: "Z", action: "Zoom to the selection", group: "Timeline", match: plain("z") },
   { id: "follow", keys: "F", action: "Follow the playhead on / off", group: "Timeline", match: plain("f") },
   { id: "library", keys: "Ctrl+B", action: "Show / hide the library", group: "General", match: ctrl("b") },

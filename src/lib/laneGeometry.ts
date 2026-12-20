@@ -1,0 +1,178 @@
+/**
+ * Lane geometry: the pure maths of a zoomable timeline lane, shared by the recording editor's
+ * timeline (`state/view.ts`) and the clip editor's Speakers lane. No React, no DOM.
+ *
+ * A view is the visible stretch `{start, end}` in seconds. It stays inside `ViewLimits`: no part
+ * past either end of the timeline, at least `minSpan` seconds on screen, at most the whole timeline.
+ * On a track `width` px wide a time `t` sits at `timeToPx(view, width, t)` px from its left edge.
+ *
+ * Follows Fireshare's laneView.js / laneLayout.js (e0b3d6d9), but with the recording timeline's
+ * follow (page at 90 %, land at 10 %) and reveal (centre), so both SteamReplay lanes behave alike.
+ */
+
+/** The visible stretch of a timeline, in seconds; `start < end`. */
+export type LaneView = { start: number; end: number };
+
+/** What a view must stay inside: the timeline's length and the smallest span on screen, in seconds. */
+export type ViewLimits = { duration: number; minSpan: number };
+
+export const spanOf = (view: LaneView) => view.end - view.start;
+
+/** Pulls a view into its limits, keeping its start where it can and growing to the right. */
+export function clampView(view: LaneView, { duration, minSpan }: ViewLimits): LaneView {
+  const span = Math.min(Math.max(view.end - view.start, minSpan), Math.max(duration, minSpan));
+  let start = view.start;
+  if (start + span > duration) start = duration - span;
+  if (start < 0) start = 0;
+  return { start, end: start + span };
+}
+
+/** The whole timeline. */
+export const fitView = (limits: ViewLimits) => clampView({ start: 0, end: limits.duration }, limits);
+
+/** Scales the span by `factor` (< 1 zooms in) so that `anchor` stays at the same place on screen. */
+export function zoomAround(view: LaneView, factor: number, anchor: number, limits: ViewLimits): LaneView {
+  const span = spanOf(view);
+  const rel = (anchor - view.start) / span;
+  const newSpan = span * factor;
+  const start = anchor - rel * newSpan;
+  return clampView({ start, end: start + newSpan }, limits);
+}
+
+/** Moves the view by `seconds` (negative: earlier), keeping the zoom. */
+export const panBy = (view: LaneView, seconds: number, limits: ViewLimits) =>
+  clampView({ start: view.start + seconds, end: view.end + seconds }, limits);
+
+/** A followed playhead pages the view once it passes this share of the span... */
+const FOLLOW_EDGE = 0.9;
+/** ...and lands this share of a span in from the left edge. */
+const FOLLOW_LEAD = 0.1;
+
+/**
+ * While playing: the same view (the same object) while `t` is in its first 90 %; otherwise the
+ * view that puts `t` 10 % in from the left edge (a page forward, or a jump after a seek).
+ */
+export function followView(view: LaneView, t: number, limits: ViewLimits): LaneView {
+  const span = spanOf(view);
+  if (t >= view.start && t <= view.start + span * FOLLOW_EDGE) return view;
+  const start = t - span * FOLLOW_LEAD;
+  return clampView({ start, end: start + span }, limits);
+}
+
+/** Brings `t` into view, centred and keeping the zoom; the same view (object) when `t` is visible. */
+export function revealView(view: LaneView, t: number, limits: ViewLimits): LaneView {
+  if (t >= view.start && t <= view.end) return view;
+  const half = spanOf(view) / 2;
+  return clampView({ start: t - half, end: t + half }, limits);
+}
+
+/** Where time `t` sits on a track `width` px wide that shows `view`, in px from its left edge. */
+export const timeToPx = (view: LaneView, width: number, t: number) => ((t - view.start) / spanOf(view)) * width;
+
+/** The time at `px` from the left edge of a track `width` px wide that shows `view`. */
+export const pxToTime = (view: LaneView, width: number, px: number) => view.start + (px / width) * spanOf(view);
+
+/** The Clip lane zooms in no further than this. */
+export const MAX_PX_PER_SECOND = 300;
+/** The Clip lane's smallest span before its track has a width. */
+const MIN_CLIP_SPAN_S = 1;
+
+/** A Clip lane's limits: the whole Clip at the most, MAX_PX_PER_SECOND on a track `width` px wide at the least. */
+export const limitsFor = (duration: number, width: number): ViewLimits => ({
+  duration,
+  minSpan: width > 0 ? width / MAX_PX_PER_SECOND : MIN_CLIP_SPAN_S,
+});
+
+/** Ruler steps in seconds; the first one that leaves enough room between labels wins. */
+const TICK_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+const MIN_TICK_GAP_PX = 80;
+
+/** The ruler step for a zoom of `pxPerSecond`: the smallest that keeps ticks `minGapPx` apart. */
+export const tickStep = (pxPerSecond: number, minGapPx = MIN_TICK_GAP_PX) =>
+  TICK_STEPS.find((s) => s * pxPerSecond >= minGapPx) ?? TICK_STEPS[TICK_STEPS.length - 1];
+
+/** Multiples of `step` in `[from, to]`, inside `0..duration`, rounded to the millisecond. */
+export function ticksBetween(from: number, to: number, step: number, duration: number): number[] {
+  const out: number[] = [];
+  for (let k = Math.max(0, Math.ceil(from / step - 1e-9)); k * step <= Math.min(to, duration) + 1e-9; k++)
+    out.push(Math.round(k * step * 1000) / 1000);
+  return out;
+}
+
+/** What a wheel event asks for: scale the span by `zoom` around the pointer, or pan by `pan` px. */
+export type WheelIntent = { zoom: number } | { pan: number };
+
+type WheelLike = Pick<WheelEvent, "deltaX" | "deltaY" | "deltaMode" | "shiftKey" | "ctrlKey" | "metaKey">;
+
+/** Px per line for a wheel that reports lines (`deltaMode` 1). */
+const LINE_PX = 16;
+const ZOOM_PER_PX = 0.0015;
+/** A trackpad pinch arrives as Ctrl+wheel with deltas of a few px: scaled by this, up to a mouse notch. */
+const PINCH_SCALE = 8;
+const MAX_PINCH_PX = 100;
+
+/**
+ * Plain wheel zooms (down: out); Ctrl/Cmd+wheel and a trackpad pinch do the same. Shift+wheel and a
+ * sideways swipe pan.
+ */
+export function wheelIntent(e: WheelLike): WheelIntent {
+  const delta = e.deltaMode === 1 ? e.deltaY * LINE_PX : e.deltaY;
+  if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return { pan: e.shiftKey ? delta || e.deltaX : e.deltaX };
+  const px = e.ctrlKey || e.metaKey ? Math.sign(delta) * Math.max(Math.abs(delta), Math.min(Math.abs(delta) * PINCH_SCALE, MAX_PINCH_PX)) : delta;
+  return { zoom: Math.exp(px * ZOOM_PER_PX) };
+}
+
+// --- vertical layout of the Clip lane: px from the track's top edge ---------------------------
+
+export const RULER_H = 18;
+export const ROW_H = 44;
+export const WORDS_H = 16;
+export const WAVE_H = 48;
+export const LAUGH_H = 14;
+const PAD = 4;
+/** Room for the track's horizontal scrollbar. */
+const SCROLLBAR = 16;
+/** The lane panel around the track: toolbar and its border, the body's padding, the track's border. */
+const LANE_CHROME = 60;
+/** Until the user drags the splitter, the lane takes at most this share of the editor. */
+const FIT_SHARE = 0.6;
+
+export type LaneLayout = {
+  rowCount: number;
+  rowTop: (i: number) => number;
+  /** Below the last Speaker row. */
+  rowsEnd: number;
+  /** The word ticks' row, when there is one. */
+  wordsY: number;
+  /** The waveform row, when there is one. */
+  waveY: number;
+  laughY: number;
+  /** The track itself. */
+  trackHeight: number;
+  /** The track and its scrollbar. */
+  height: number;
+};
+
+/**
+ * Top to bottom: the ruler, a row per Speaker, the word ticks and the waveform (when asked for),
+ * Laughter, padding and the scrollbar.
+ */
+export function laneLayout(rowCount: number, rows: { words?: boolean; wave?: boolean } = {}): LaneLayout {
+  const rowsEnd = RULER_H + rowCount * ROW_H;
+  const wordsY = rowsEnd;
+  const waveY = wordsY + (rows.words ? WORDS_H : 0);
+  const laughY = waveY + (rows.wave ? WAVE_H : 0);
+  const trackHeight = laughY + LAUGH_H + PAD;
+  return { rowCount, rowTop: (i) => RULER_H + i * ROW_H, rowsEnd, wordsY, waveY, laughY, trackHeight, height: trackHeight + SCROLLBAR };
+}
+
+/** The Speaker row at `y`: the first above the rows, `rowCount` (a new Speaker) anywhere below the last. */
+export function rowAtY(layout: LaneLayout, y: number): number {
+  if (y < RULER_H) return 0;
+  if (y >= layout.rowsEnd) return layout.rowCount;
+  return Math.floor((y - RULER_H) / ROW_H);
+}
+
+/** The lane panel's height before the user drags the splitter: every row fits, up to 60 % of the editor. */
+export const laneHeightFit = (layout: LaneLayout, editorHeight: number) =>
+  Math.min(layout.height + LANE_CHROME, Math.floor(editorHeight * FIT_SHARE));

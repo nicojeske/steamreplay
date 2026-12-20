@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ExportModeKind } from "../bindings";
+import { clampView as clampLaneView, fitView, followView, revealView, zoomAround, type LaneView } from "../lib/laneGeometry";
 
 /** Smallest visible span when zooming in. */
 export const MIN_SPAN_S = 2;
@@ -71,12 +72,21 @@ type ViewState = {
   bumpCache: () => void;
 };
 
+const limits = (duration: number) => ({ duration, minSpan: MIN_SPAN_S });
+
 function clampView(start: number, end: number, duration: number): [number, number] {
-  const span = Math.min(Math.max(end - start, MIN_SPAN_S), Math.max(duration, MIN_SPAN_S));
-  let s = start;
-  if (s + span > duration) s = duration - span;
-  if (s < 0) s = 0;
-  return [s, s + span];
+  const v = clampLaneView({ start, end }, limits(duration));
+  return [v.start, v.end];
+}
+
+/** The current view, for the lane-geometry functions. */
+function current(): LaneView {
+  const { viewStartS, viewEndS } = useView.getState();
+  return { start: viewStartS, end: viewEndS };
+}
+
+function show(v: LaneView) {
+  useView.getState().setView(v.start, v.end);
 }
 
 const clampTime = (t: number, duration: number) => Math.min(Math.max(t, 0), duration);
@@ -169,38 +179,31 @@ export function zoomToRange(startS: number, endS: number) {
 
 /** In follow mode, pages the view so the playhead stays visible (it moves to 10 % from the left). */
 export function followPlayhead() {
-  const { follow, playheadS, viewStartS, viewEndS, setView } = useView.getState();
+  const { follow, playheadS, durationS } = useView.getState();
   if (!follow) return;
-  const span = viewEndS - viewStartS;
-  if (playheadS < viewStartS || playheadS > viewStartS + span * 0.9) {
-    const start = playheadS - span * 0.1;
-    setView(start, start + span);
-  }
+  const v = current();
+  const next = followView(v, playheadS, limits(durationS));
+  if (next !== v) show(next);
 }
 
 /** Zooms by `factor` (< 1 zooms in) around the playhead, or the centre when the playhead is not visible. */
 export function zoomBy(factor: number) {
-  const { viewStartS, viewEndS, playheadS, setView } = useView.getState();
-  const span = viewEndS - viewStartS;
-  const anchor = playheadS >= viewStartS && playheadS <= viewEndS ? playheadS : viewStartS + span / 2;
-  const rel = (anchor - viewStartS) / span;
-  const newSpan = span * factor;
-  const start = anchor - rel * newSpan;
-  setView(start, start + newSpan);
+  const { playheadS, durationS } = useView.getState();
+  const v = current();
+  const anchor = playheadS >= v.start && playheadS <= v.end ? playheadS : (v.start + v.end) / 2;
+  show(zoomAround(v, factor, anchor, limits(durationS)));
 }
 
 /** Shows the whole session. */
 export function zoomFit() {
-  const { durationS, setView } = useView.getState();
-  setView(0, durationS);
+  show(fitView(limits(useView.getState().durationS)));
 }
 
 /** Pans so `t` is visible (centred), keeping the zoom. */
 export function reveal(t: number) {
-  const { viewStartS, viewEndS, setView } = useView.getState();
-  if (t >= viewStartS && t <= viewEndS) return;
-  const half = (viewEndS - viewStartS) / 2;
-  setView(t - half, t + half);
+  const v = current();
+  const next = revealView(v, t, limits(useView.getState().durationS));
+  if (next !== v) show(next);
 }
 
 /** Plays the selection from its in point, looping. */

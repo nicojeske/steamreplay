@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Gap, Marker, Spike } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
+import { tickStep } from "../../lib/laneGeometry";
 import { useHoverFrame } from "../../lib/hoverFrames";
 import { snapSelection } from "../../lib/selection";
 import type { WaveformTiles } from "../../lib/waveform";
@@ -25,8 +26,7 @@ const FLAGS_H = 16;
 const MAIN_TOP = OVERVIEW_H + RULER_H + FLAGS_H;
 /** The waveform gets the rest of the panel's height, but at least this much. */
 const MIN_MAIN_H = 60;
-/** Ruler steps in seconds; the first one that leaves enough room between labels wins. */
-const TICK_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+/** Least room between ruler labels. */
 const MIN_TICK_PX = 90;
 const DRAG_THRESHOLD_PX = 3;
 /** How close the pointer must be to a selection edge to grab it. */
@@ -133,7 +133,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
 
       // Ruler.
       const pxPerS = w / span;
-      const step = TICK_STEPS.find((s) => s * pxPerS >= MIN_TICK_PX) ?? 3600;
+      const step = tickStep(pxPerS, MIN_TICK_PX);
       const decimals = step < 1 ? 1 : 0;
       ctx.font = "11px ui-monospace, Consolas, monospace";
       ctx.textBaseline = "middle";
