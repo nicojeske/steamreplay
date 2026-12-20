@@ -37,8 +37,10 @@ export function createSpanPlayer(video: SpanVideo): SpanPlayer {
   video.addEventListener("seeking", onSeeking);
   return {
     play(a, b) {
-      span = { end: b, ownSeek: true };
-      video.currentTime = a;
+      // Setting the current time again may raise no `seeking`, so there is no own seek to wait for.
+      const seeks = video.currentTime !== a;
+      span = { end: b, ownSeek: seeks };
+      if (seeks) video.currentTime = a;
       void Promise.resolve(video.play()).catch(() => {});
     },
     tick(t) {
