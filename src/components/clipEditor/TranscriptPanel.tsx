@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LocateFixed } from "lucide-react";
-import { currentWordId, textOnBlur, type Turn, type Word } from "../../lib/correctionModel";
+import { overlapIndexes, textOnBlur, type Turn, type Word } from "../../lib/correctionModel";
 import { formatDuration } from "../../lib/format";
 import { Button } from "../ui/Button";
-import { useClipPlayback } from "./playback";
+import { useCurrentWordIds } from "./playback";
 import { speakerColor } from "./speakers";
 
 /** The turn menu's entry for a new Speaker; Speaker labels are never empty. */
@@ -27,11 +27,16 @@ type Props = {
 };
 
 /**
- * The turns as editable words. The only part of the editor that follows playback; scrolling it by
- * hand pauses that until "Follow playback".
+ * The turns as editable words. A line that overlaps an earlier one (Crosstalk) is indented and
+ * says whom it is "over". Every word being spoken is highlighted. The only part of the editor that
+ * follows playback (the earliest current word); scrolling it by hand pauses that until "Follow
+ * playback".
  */
 export function TranscriptPanel({ words, turns, nameOf, suggestionOf, selected, labels, editable, onSelectTurn, onMoveTurn, onSeek, onEdit }: Props) {
-  const currentId = useClipPlayback((s) => currentWordId(words, s.t));
+  const currentIds = useCurrentWordIds(words);
+  const current = useMemo(() => new Set(currentIds), [currentIds]);
+  const currentId = currentIds[0] ?? null;
+  const overIdx = useMemo(() => overlapIndexes(turns), [turns]);
   const boxRef = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
   const [editing, setEditing] = useState<string | null>(null);
@@ -64,8 +69,9 @@ export function TranscriptPanel({ words, turns, nameOf, suggestionOf, selected, 
       >
         {turns.map((tu, k) => {
           const suggestion = suggestionOf(tu.speaker);
+          const over = overIdx[k] >= 0 ? turns[overIdx[k]].speaker : null;
           return (
-            <div key={k} className="transcript-turn" style={{ borderColor: speakerColor(tu.speaker) }}>
+            <div key={k} className={`transcript-turn ${over !== null ? "over" : ""}`} style={{ borderColor: speakerColor(tu.speaker) }}>
               <div className="transcript-turn-head">
                 <select
                   className="select speaker-select turn-speaker"
@@ -86,6 +92,7 @@ export function TranscriptPanel({ words, turns, nameOf, suggestionOf, selected, 
                   ))}
                   <option value={NEW_SPEAKER}>New Speaker</option>
                 </select>
+                {over !== null && <span className="muted transcript-turn-over">· over {nameOf(over)}</span>}
                 <button type="button" className="link-button transcript-turn-seek" onClick={() => onSelectTurn(tu)} title="Select this turn and seek">
                   {suggestion && <span className="suggestion-chip">{suggestion}</span>}
                   <span className="mono faint">{formatDuration(tu.start, true)}</span>
@@ -106,7 +113,7 @@ export function TranscriptPanel({ words, turns, nameOf, suggestionOf, selected, 
                     <span
                       key={w.id}
                       data-wid={w.id}
-                      className={`transcript-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${w.id === currentId ? "current" : ""} ${selected.has(w.id) ? "selected" : ""}`}
+                      className={`transcript-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${current.has(w.id) ? "current" : ""} ${selected.has(w.id) ? "selected" : ""}`}
                       title={w.unsure ? "Scribe was unsure about this word" : w.touched ? "Corrected" : undefined}
                       onClick={() => {
                         setEditing(w.id);

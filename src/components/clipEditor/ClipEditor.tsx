@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, ExternalLink, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { buildTurns, editWord, moveBoundary, moveWords, speakerLabels, splitWords, type Turn } from "../../lib/correctionModel";
+import { buildTurns, clashMessage, editWord, moveBoundary, moveWords, speakerLabels, splitWords, type Clash, type Turn } from "../../lib/correctionModel";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
 import { openInFireshare } from "../../state/reviewQueue";
@@ -70,16 +70,22 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     seekClip(tu.start);
   }, []);
   const { apply } = ed;
+  /** A relabel refused because one Speaker's words would overlap: says which and where. */
+  const onClash = useCallback((c: Clash) => setFlash(clashMessage(c, nameOf)), [nameOf]);
   const onEdit = useCallback((id: string, text: string) => apply((d) => editWord(d, id, text)), [apply]);
   const onMoveTurn = useCallback(
     (tu: Turn, label: string | null) => {
       const ids = tu.words.map((w) => w.id);
-      apply((d) => (label === null ? splitWords(d, ids) : moveWords(d, ids, label)));
-      setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
+      if (apply((d) => (label === null ? splitWords(d, ids, onClash) : moveWords(d, ids, label, onClash)))) {
+        setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
+      }
     },
-    [apply, nameOf],
+    [apply, nameOf, onClash],
   );
-  const onBoundary = useCallback((before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at)), [apply]);
+  const onBoundary = useCallback(
+    (before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at, onClash)),
+    [apply, onClash],
+  );
 
   const reviewed = ed.review?.state === "reviewed";
   const editable = doc !== null && !ed.reviewBusy;
@@ -89,7 +95,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     void ed.flushed().finally(() => closeClipEditor(entry.videoId));
   }, [ed, entry.videoId]);
 
-  useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, reviewed, editable, close });
+  useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close });
 
   return (
     <div className="editor clip-editor">
@@ -162,6 +168,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 nameOf={nameOf}
                 personName={personName}
                 apply={apply}
+                onClash={onClash}
               />
               <p className="faint transcript-hint">
                 Click a word to edit it. Enter saves, an empty word is deleted, extra words are inserted after it. Esc cancels. A turn's Speaker menu moves the

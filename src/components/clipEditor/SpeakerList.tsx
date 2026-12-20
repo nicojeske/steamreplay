@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Check, Sparkles, UserRoundPlus } from "lucide-react";
 import type { Person } from "../../bindings";
-import { acceptAll, addSpeaker, mergeSpeakers, setPerson, suggestionFor, type Doc, type Suggestion } from "../../lib/correctionModel";
+import { acceptAll, addSpeaker, mergeSpeakers, setPerson, suggestionFor, type Doc, type OnClash, type Suggestion } from "../../lib/correctionModel";
 import { Button, IconButton } from "../ui/Button";
 import { Kbd } from "../ui/misc";
 import { percent, speakerColor, speakerNumberName } from "./speakers";
@@ -17,6 +17,8 @@ type Props = {
   personName: (id: number) => string;
   /** Every change is an edit like any other: undoable and stored. */
   apply: (op: (doc: Doc) => Doc) => void;
+  /** Flashes why a Merge was refused (the two Speakers' words overlap). */
+  onClash: OnClash;
 };
 
 /**
@@ -30,7 +32,7 @@ const leave = (e: ChangeEvent<HTMLSelectElement>) => e.currentTarget.blur();
  * names it ("Speaker n" while anonymous), Fireshare's suggestion with Accept (or why there is none)
  * and Merge… (asks which Person stays); Accept all and Add Speaker above.
  */
-export function SpeakerList({ doc, labels, persons, suggestions, isAddedInEditor, nameOf, personName, apply }: Props) {
+export function SpeakerList({ doc, labels, persons, suggestions, isAddedInEditor, nameOf, personName, apply, onClash }: Props) {
   const pending = labels.filter((l) => suggestionFor(doc, suggestions, l)).length;
   return (
     <section className="speaker-list" aria-label="Speakers">
@@ -70,6 +72,7 @@ export function SpeakerList({ doc, labels, persons, suggestions, isAddedInEditor
           nameOf={nameOf}
           personName={personName}
           apply={apply}
+          onClash={onClash}
         />
       ))}
     </section>
@@ -87,9 +90,10 @@ type RowProps = {
   nameOf: (label: string) => string;
   personName: (id: number) => string;
   apply: Props["apply"];
+  onClash: OnClash;
 };
 
-function SpeakerRow({ doc, label, index, labels, persons, suggestion, addedInEditor, nameOf, personName, apply }: RowProps) {
+function SpeakerRow({ doc, label, index, labels, persons, suggestion, addedInEditor, nameOf, personName, apply, onClash }: RowProps) {
   /** The Speaker this one is about to be merged into, and the Person that stays. */
   const [merge, setMerge] = useState<{ into: string; keep: number | null } | null>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
@@ -205,7 +209,7 @@ function SpeakerRow({ doc, label, index, labels, persons, suggestion, addedInEdi
             size="sm"
             variant="primary"
             onClick={() => {
-              apply((d) => mergeSpeakers(d, label, merge.into, merge.keep));
+              apply((d) => mergeSpeakers(d, label, merge.into, merge.keep, onClash));
               setMerge(null);
             }}
           >
