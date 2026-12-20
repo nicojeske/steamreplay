@@ -1313,6 +1313,39 @@ pub async fn set_fireshare_last_people(app: AppHandle, people: Vec<String>) -> A
     fireshare::config::set_last_people(&app, people)
 }
 
+/// A Person Fireshare's Voice Profiles guessed in a line of a Recording transcript: the Person's
+/// tag on Fireshare and their name when the guess was fetched.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GuessedPerson {
+    pub tag_id: u32,
+    pub name: String,
+}
+
+/// The people whose Speaker guesses fall inside `ranges` (the Segments an approve would save) of
+/// recording `id`, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
+/// means nobody. The approve picker starts with them ticked.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_guessed_people(
+    app: AppHandle,
+    id: String,
+    ranges: Vec<highlights::Segment>,
+) -> AppResult<Vec<GuessedPerson>> {
+    blocking(move || {
+        let detail = session(&app, &id)?;
+        let ranges: Vec<(f64, f64)> = ranges.iter().map(|s| (s.start_s, s.end_s)).collect();
+        let (first, last) = (detail.chunks.first, detail.chunks.last);
+        let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &id, first, last, &ranges);
+        // A tag id Fireshare's `Tag` can't hold can't be offered either.
+        Ok(people
+            .into_iter()
+            .filter_map(|p| Some(GuessedPerson { tag_id: u32::try_from(p.tag_id).ok()?, name: p.name }))
+            .collect())
+    })
+    .await
+}
+
 /// Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link.
 #[tauri::command]
 #[specta::specta]
