@@ -425,6 +425,54 @@ pub async fn extract(
     Ok((bins, gaps(&runs, inv, segment_s)))
 }
 
+/// Length of a media file in seconds per ffprobe, or `None` if it can't tell.
+async fn probe_duration(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken) -> AppResult<Option<f64>> {
+    let mut cmd = ffmpeg::ffprobe_command(paths);
+    cmd.args(["-show_entries", "format=duration", "-of", "csv=p=0"]).arg(file);
+    match ffmpeg::run(cmd, None, None, cancel).await {
+        Ok(out) => Ok(String::from_utf8_lossy(&out).trim().parse().ok().filter(|d: &f64| *d > 0.0)),
+        Err(AppError::Cancelled) => Err(AppError::Cancelled),
+        Err(e) => {
+            log::warn!("probing the length of {}: {e}", file.display());
+            Ok(None)
+        }
+    }
+}
+
+/// Decodes the first audio track of one media file (a Clip) into level-0 bins from its start.
+/// Errors when the file has no decodable audio.
+pub async fn extract_file(
+    paths: &FfmpegPaths,
+    file: &Path,
+    on_progress: ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<Vec<Bin>> {
+    let duration = probe_duration(paths, file, cancel).await?;
+    let mut cmd = ffmpeg::ffmpeg_command(paths, duration.is_some());
+    cmd.arg("-i")
+        .arg(file)
+        .args(["-map", "0:a:0", "-vn", "-ac", "1", "-ar"])
+        .arg(SAMPLE_RATE.to_string())
+        .args(["-f", "f32le", "pipe:1"]);
+    let mut child = ffmpeg::spawn(&mut cmd)?;
+    let reader = tokio::spawn(read_into::<Binner>(child.stdout.take().expect("stdout is piped")));
+    let stderr = ffmpeg::collect_stderr(
+        child.stderr.take().expect("stderr is piped"),
+        duration.map(|d| (d, on_progress.clone())),
+    );
+    let status = ffmpeg::wait_or_kill(&mut child, cancel).await?;
+    let bins = reader
+        .await
+        .map_err(|e| AppError::Io(format!("reader task: {e}")))?
+        .map_err(|e| AppError::Ffmpeg(format!("reading ffmpeg output: {e}")))?;
+    ffmpeg::check_exit(status, stderr, "audio decode").await?;
+    if bins.is_empty() {
+        return Err(AppError::Ffmpeg(format!("{} has no audio", file.display())));
+    }
+    on_progress(1.0);
+    Ok(bins)
+}
+
 /// All audio of the inventory as mono samples at `rate`, starting at video time 0, placed
 /// exactly like [`extract`]. For the M14 experiment dump (models want 16 or 32 kHz).
 #[cfg(test)]

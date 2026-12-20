@@ -761,6 +761,7 @@
 .sl-handle.start { left: 0; }
 .sl-handle.end { right: 0; }
 .sl-handle:hover { background: color-mix(in srgb, var(--text) 25%, transparent); }
+.sl-wave { position: absolute; pointer-events: none; }
 .sl-laugh { position: absolute; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--surface-3) 0 4px, var(--border-strong) 4px 8px); }
 .sl-selection { position: absolute; z-index: 2; border-right: 1px solid var(--selection); border-left: 1px solid var(--selection); background: color-mix(in srgb, var(--selection) 18%, transparent); pointer-events: none; }
 .sl-playhead { position: absolute; top: 0; z-index: 4; width: 2px; margin-left: -1px; background: var(--playhead); pointer-events: none; }

@@ -18,6 +18,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_diagnostics,
             commands::analyze_audio,
             commands::get_waveform,
+            commands::analyze_clip_audio,
+            commands::get_clip_waveform,
             commands::get_spikes,
             commands::analyze_laughter,
             commands::get_laughs,
