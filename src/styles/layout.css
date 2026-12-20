@@ -692,9 +692,22 @@
 .transcript-word:hover { background: var(--surface-hover); }
 .transcript-word.unsure { background: var(--warn-soft); text-decoration: underline wavy var(--warn); text-underline-offset: 3px; }
 .transcript-word.edited { box-shadow: inset 0 -2px var(--accent); }
+/* Typed in this editor and not placed by anyone yet. */
+.transcript-word.added { outline: 1px dashed var(--warn); outline-offset: 0; }
 .transcript-word.selected { background: color-mix(in srgb, var(--selection) 22%, transparent); }
 .transcript-word.current { background: color-mix(in srgb, var(--playhead) 28%, transparent); }
 .transcript-word-input { height: 22px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: var(--surface-2); color: var(--text); font: inherit; outline: none; }
+.line-menu { display: inline-flex; padding: 2px; border: 0; border-radius: 3px; background: none; color: var(--muted); cursor: pointer; opacity: 0; }
+.transcript-turn:hover .line-menu, .line-menu:focus-visible, .line-menu[data-state="open"] { opacity: 1; }
+.line-menu:hover { background: var(--surface-hover); color: var(--text); }
+.add-line-bar { display: flex; align-items: center; justify-content: center; width: 100%; height: 10px; padding: 0; border: 0; border-top: 1px dashed var(--accent); background: none; color: var(--accent); font: inherit; font-size: 10px; cursor: pointer; opacity: 0; transition: opacity 0.1s; }
+.add-line-bar:hover, .add-line-bar:focus-visible { height: 16px; opacity: 1; }
+.add-line-row { display: flex; align-items: center; gap: 6px; padding: 4px 0 4px 8px; border-left: 3px solid var(--accent); font-size: var(--text-xs); }
+.add-line-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; outline: none; }
+.add-line-key { padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 3px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.add-line-key:hover { background: var(--surface-hover); }
+.add-line-speaker { font-weight: 600; }
+.add-line-text { flex: 1; min-width: 0; height: 22px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: var(--surface-2); color: var(--text); font: inherit; font-size: var(--text-md); outline: none; }
 .transcript-note { margin: var(--space-2) 0 0; font-size: var(--text-xs); }
 .transcript-follow { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); box-shadow: var(--shadow-2); }
 .suggestion-chip { padding: 0 5px; border: 1px dashed var(--muted); border-radius: 9px; color: var(--muted); font-size: 10.5px; font-style: italic; line-height: 15px; white-space: nowrap; }
@@ -735,6 +748,7 @@
 .sl-word { position: absolute; border-radius: 1px; opacity: 0.7; pointer-events: none; }
 .sl-word.unsure { opacity: 1; }
 .sl-word.edited { opacity: 1; outline: 1px solid var(--accent); }
+.sl-word.added { outline: 1px dashed var(--warn); }
 .sl-word.selected { opacity: 1; box-shadow: 0 0 0 1.5px var(--selection); }
 .sl-word.current { opacity: 1; box-shadow: 0 0 0 1.5px var(--playhead); }
 .sl-wave { position: absolute; pointer-events: none; }

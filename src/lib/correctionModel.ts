@@ -85,6 +85,8 @@ const roundS = (t: number) => Math.round(t * 1000) / 1000;
 export const DEFAULT_WORD_S = 0.3;
 /** An added word never gets shorter. */
 const MIN_WORD_S = 0.02;
+/** An inserted line's words are never shorter than this. */
+const LINE_WORD_S = 0.2;
 /** A gap under this is no room: the edited word's own span is shared instead. */
 const MIN_GAP_S = 0.1;
 
@@ -272,6 +274,26 @@ export function deleteWords(doc: Doc, ids: readonly string[]): Doc {
   const gone = new Set(ids);
   const words = doc.words.filter((w) => !gone.has(w.id));
   return words.length === doc.words.length ? doc : { ...doc, words };
+}
+
+/**
+ * A new line of Speaker `label`, for words Scribe missed. The words of `text` share the span
+ * `from`..`to` (the end of the line above to the start of the line below; the Clip's edges at the
+ * ends) evenly, each at least 0.2 s, so a span too small runs past `to` over other Speakers. The
+ * line never overlaps the Speaker's own words: when it does not fit where it would go, it moves
+ * later to the first free stretch of theirs it fits. The words are `added`. Empty text returns the
+ * same doc.
+ */
+export function insertLine(doc: Doc, label: string, text: string, from: number, to: number): Doc {
+  const parts = wordsOf(text);
+  if (parts.length === 0) return doc;
+  const each = Math.max(LINE_WORD_S, (to - from) / parts.length);
+  const total = each * parts.length;
+  // The last stretch has no end, so one always fits.
+  const gap = speakerGaps(doc.words, label, Infinity).find((g) => Math.max(from, g.lo) + total <= g.hi) as Gap;
+  const start = Math.max(from, gap.lo);
+  const added = parts.map((t, k) => newWord(doc, k, t, roundS(start + k * each), roundS(start + (k + 1) * each), label));
+  return withLabel({ ...doc, words: sortByStart([...doc.words, ...added]), seq: doc.seq + added.length }, label);
 }
 
 /** The trailing number of a Speaker label (`speaker_2` is 2); -1 for a label without one. */
@@ -464,19 +486,46 @@ export const overlapIndexes = (turns: readonly Turn[]): number[] =>
     return -1;
   });
 
-/** Session undo: the docs before each edit made since the editor opened. Nothing is kept server-side; an undo is saved like any edit. */
-export type Session = { doc: Doc; history: Doc[] };
+/**
+ * Session undo/redo: the docs before each edit made since the editor opened (`history`), and the docs
+ * an undo took away (`future`, cleared by any new edit). Nothing is kept server-side; an undo or redo
+ * is saved like any edit. `merge` is the key and time of the last keyed edit (ported from Fireshare
+ * e0b3d6d9, spec #73 merge).
+ */
+export type Session = { doc: Doc; history: Doc[]; future: Doc[]; merge?: { key: string; at: number } };
 
-export const startSession = (doc: Doc): Session => ({ doc, history: [] });
+export const startSession = (doc: Doc): Session => ({ doc, history: [], future: [] });
 
-/** The session after an edit produced `next` (no step when the edit changed nothing). */
-export const record = (session: Session, next: Doc): Session =>
-  next === session.doc ? session : { doc: next, history: [...session.history, session.doc] };
+/** Edits with the same merge key closer together than this are one undo step (nudges by key repeat). */
+const MERGE_MS = 1000;
+
+/**
+ * The session after an edit produced `next` (no step when the edit changed nothing). With a
+ * `mergeKey`, an edit with the same key within a second of the last keyed one joins its step. `at` is
+ * the time of the edit (injectable for tests).
+ */
+export const record = (session: Session, next: Doc, mergeKey?: string, at: number = Date.now()): Session => {
+  if (next === session.doc) return session;
+  const merge = mergeKey === undefined ? undefined : { key: mergeKey, at };
+  const m = session.merge;
+  if (merge && m && m.key === merge.key && merge.at - m.at <= MERGE_MS && session.history.length)
+    return { ...session, doc: next, future: [], merge };
+  return { doc: next, history: [...session.history, session.doc], future: [], ...(merge ? { merge } : {}) };
+};
 
 export const canUndo = (session: Session) => session.history.length > 0;
 
 export const undo = (session: Session): Session =>
-  canUndo(session) ? { doc: session.history[session.history.length - 1], history: session.history.slice(0, -1) } : session;
+  canUndo(session)
+    ? { doc: session.history[session.history.length - 1], history: session.history.slice(0, -1), future: [...session.future, session.doc] }
+    : session;
+
+export const canRedo = (session: Session) => session.future.length > 0;
+
+export const redo = (session: Session): Session =>
+  canRedo(session)
+    ? { doc: session.future[session.future.length - 1], history: [...session.history, session.doc], future: session.future.slice(0, -1) }
+    : session;
 
 /** A word stops being current this long after it ended (silence). */
 const HIGHLIGHT_GRACE_S = 1;

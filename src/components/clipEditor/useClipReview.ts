@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, type ClipContext, type ClipReview, type Person } from "../../bindings";
 import { createAutosaver, type Autosaver, type SaveState } from "../../lib/correctionAutosave";
 import {
+  canRedo,
   canUndo,
   fromTranscript,
   isAddedInEditor,
   record,
+  redo,
   saveRoute,
   startSession,
   suggestionsOf,
@@ -29,7 +31,7 @@ const messageOf = (e: unknown) => (e instanceof IpcError ? e.message : errorMess
 
 /**
  * Editor state for one clip on Fireshare: loads its Clip Context and the Persons, keeps the session
- * (doc + undo) and stores every edit. On a clip with no Correction, naming Speakers goes through
+ * (doc + undo/redo) and stores every edit. On a clip with no Correction, naming Speakers goes through
  * the Speaker route; the first word or Speaker-label edit starts a Correction, and from then on
  * every edit autosaves as the whole Correction. A reset refusal reloads the clip and sets `notice`.
  * Mount it keyed by the clip.
@@ -183,10 +185,10 @@ export function useClipReview(videoId: string) {
    * (e.g. refused for a Crosstalk clash).
    */
   const apply = useCallback(
-    (op: (doc: Doc) => Doc): boolean => {
+    (op: (doc: Doc) => Doc, mergeKey?: string): boolean => {
       const s = sessionRef.current;
       if (!s) return false;
-      const next = record(s, op(s.doc));
+      const next = record(s, op(s.doc), mergeKey);
       if (next === s) return false;
       commit(next, s.doc);
       return true;
@@ -197,6 +199,11 @@ export function useClipReview(videoId: string) {
   const undoLast = useCallback(() => {
     const s = sessionRef.current;
     if (s && canUndo(s)) commit(undo(s), s.doc);
+  }, [commit]);
+
+  const redoLast = useCallback(() => {
+    const s = sessionRef.current;
+    if (s && canRedo(s)) commit(redo(s), s.doc);
   }, [commit]);
 
   /** Sends a waiting edit now; resolves with the autosave's state once everything is stored (or refused). */
@@ -268,6 +275,7 @@ export function useClipReview(videoId: string) {
     loadError,
     doc: session?.doc ?? null,
     canUndo: session !== null && canUndo(session),
+    canRedo: session !== null && canRedo(session),
     save,
     notice,
     dismissNotice: () => setNotice(null),
@@ -276,6 +284,7 @@ export function useClipReview(videoId: string) {
     reviewError,
     apply,
     undo: undoLast,
+    redo: redoLast,
     flushed,
     setReviewed,
     revert,

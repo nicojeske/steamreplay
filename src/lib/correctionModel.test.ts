@@ -8,12 +8,14 @@ import {
   acceptAll,
   addSpeaker,
   buildTurns,
+  canRedo,
   canUndo,
   clashMessage,
   currentWordIds,
   deleteWords,
   editWord,
   firstClash,
+  insertLine,
   freeGap,
   fromTranscript,
   isAddedInEditor,
@@ -23,6 +25,7 @@ import {
   nextLabel,
   overlapIndexes,
   record,
+  redo,
   saveRoute,
   setPerson,
   speakerLabels,
@@ -610,6 +613,61 @@ describe("deleteWords", () => {
   });
 });
 
+describe("insertLine", () => {
+  // speaker_0: 0-1 and 5-6; speaker_1: 2-3
+  const base = (): Doc => ({ ...cdoc(cw("a", "speaker_0", 0, 1), cw("b", "speaker_0", 5, 6), cw("c", "speaker_1", 2, 3)), seq: 3 });
+  const added = (d: Doc) => d.words.filter((w) => w.added);
+  const span = (w: Word) => [w.start, w.end];
+
+  it("spreads the words over a roomy gap, marked added and touched, in start order", () => {
+    const d = insertLine(base(), "speaker_2", "hey you there", 1, 4);
+    expect(added(d).map((w) => w.text)).toEqual(["hey", "you", "there"]);
+    expect(added(d).map(span)).toEqual([[1, 2], [2, 3], [3, 4]]);
+    expect(added(d).every((w) => w.speaker === "speaker_2" && w.touched && w.logprob === null && !w.unsure)).toBe(true);
+    expect(d.words.map((w) => w.start)).toEqual([...d.words.map((w) => w.start)].sort((x, y) => x - y));
+    expect(new Set(d.words.map((w) => w.id)).size).toBe(d.words.length);
+    expect(d.seq).toBe(6);
+  });
+
+  it("gives each word at least 0.2 s when the gap is too small, running over other Speakers", () => {
+    const d = insertLine(base(), "speaker_2", "a b c", 2, 2.1);
+    expect(added(d).map(span)).toEqual([[2, 2.2], [2.2, 2.4], [2.4, 2.6]]);
+    expect(firstClash(d.words)).toBe(null);
+  });
+
+  it("never overlaps the chosen Speaker's own words: a line that does not fit moves later to a gap that does", () => {
+    const tight = insertLine(base(), "speaker_0", "x y", 0.9, 1);
+    expect(firstClash(tight.words)).toBe(null);
+    expect(added(tight)[0].start).toBeGreaterThanOrEqual(1);
+    // 4 words at 1.025 s each do not fit between 1 and 5 once squeezed: they go after the last word
+    const long = insertLine(base(), "speaker_0", "x y z w", 1, 5.1);
+    expect(firstClash(long.words)).toBe(null);
+    expect(added(long)[0].start).toBeGreaterThanOrEqual(6);
+  });
+
+  it("works before the first line and after the last, up to the clip's edges", () => {
+    expect(added(insertLine(base(), "speaker_1", "start", 0, 0.5)).map(span)).toEqual([[0, 0.5]]);
+    expect(added(insertLine(base(), "speaker_1", "end", 6, 8)).map(span)).toEqual([[6, 8]]);
+  });
+
+  it("remembers a new Speaker's label, so deleting its line never lets the label be used again", () => {
+    const d = base();
+    const withNew = insertLine(d, nextLabel(d), "hi", 1, 2);
+    expect(nextLabel(deleteWords(withNew, added(withNew).map((w) => w.id)))).toBe("speaker_3");
+  });
+
+  it("returns the same doc for empty text", () => {
+    const d = base();
+    expect(insertLine(d, "speaker_1", "   ", 1, 2)).toBe(d);
+  });
+
+  it("is one session step", () => {
+    const d = base();
+    const s = record(startSession(d), insertLine(d, "speaker_1", "a b", 1, 2));
+    expect(undo(s).doc).toBe(d);
+  });
+});
+
 describe("currentWordIds during Crosstalk", () => {
   const d = talkingOver();
   it("lists every word being spoken at the playhead, earliest first", () => {
@@ -631,5 +689,57 @@ describe("freeGap", () => {
   it("is null inside one of the Speaker's words, and skips ignored ids", () => {
     expect(freeGap(d.words, "speaker_0", 3.5, 10)).toBe(null);
     expect(freeGap(d.words, "speaker_0", 3.5, 10, ["a3"])).toEqual({ lo: 2, hi: 10 });
+  });
+});
+
+describe("session redo", () => {
+  it("gives back the doc an undo took away, step by step", () => {
+    let s = startSession(doc);
+    s = record(s, editWord(s.doc, "w1", "world"));
+    s = record(s, editWord(s.doc, "w2", ""));
+    const edited = s.doc;
+    s = undo(undo(s));
+    expect(canRedo(s)).toBe(true);
+    s = redo(s);
+    expect(texts(s.doc)).toEqual(["hello", "world", "hi"]);
+    s = redo(s);
+    expect(s.doc).toBe(edited);
+    expect(canRedo(s)).toBe(false);
+    expect(canUndo(s)).toBe(true);
+  });
+  it("is cleared by a new edit after an undo", () => {
+    let s = record(startSession(doc), editWord(doc, "w1", "world"));
+    s = undo(s);
+    s = record(s, editWord(s.doc, "w2", "yo"));
+    expect(canRedo(s)).toBe(false);
+  });
+  it("changes nothing with an empty stack", () => {
+    const s = record(startSession(doc), editWord(doc, "w1", "world"));
+    expect(redo(s)).toBe(s);
+  });
+});
+
+describe("record with a merge key", () => {
+  const edits = (s0: ReturnType<typeof startSession>, steps: [string, number][]) =>
+    steps.reduce((s, [key, at], i) => record(s, editWord(s.doc, "w1", `v${i}`), key, at), s0);
+  it("makes one undo step of repeats of the same key within a second", () => {
+    let s = edits(startSession(doc), [["nudge:w1", 0], ["nudge:w1", 400], ["nudge:w1", 1300]]);
+    expect(texts(s.doc)[1]).toBe("v2");
+    s = undo(s);
+    expect(toSave(s.doc)).toEqual(toSave(doc));
+    expect(canUndo(s)).toBe(false);
+  });
+  it("makes separate steps for another key or after a pause", () => {
+    const s = edits(startSession(doc), [["a", 0], ["b", 100], ["b", 2000]]);
+    expect(s.history).toHaveLength(3);
+  });
+  it("starts a new step with a plain record after a merged one, and a merge clears redo", () => {
+    let s = edits(startSession(doc), [["a", 0], ["a", 10]]);
+    s = record(s, editWord(s.doc, "w2", "x"));
+    s = record(s, editWord(s.doc, "w2", "y"), "a", 20);
+    expect(s.history).toHaveLength(3);
+    s = undo(s);
+    s = record(s, editWord(s.doc, "w2", "z"), "a", 30);
+    expect(canRedo(s)).toBe(false);
   });
 });

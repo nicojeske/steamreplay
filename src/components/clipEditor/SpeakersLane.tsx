@@ -249,7 +249,7 @@ export function SpeakersLane({
           {words.map((w) => (
             <div
               key={w.id}
-              className={`sl-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${selected.has(w.id) ? "selected" : ""} ${current.has(w.id) ? "current" : ""}`}
+              className={`sl-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${w.added ? "added" : ""} ${selected.has(w.id) ? "selected" : ""} ${current.has(w.id) ? "current" : ""}`}
               title={`${w.text} (${w.start.toFixed(2)}–${w.end.toFixed(2)} s)${w.unsure ? " · unsure" : ""}`}
               style={{
                 left: pct(w.start),
