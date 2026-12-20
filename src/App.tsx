@@ -4,6 +4,7 @@ import { Check, FolderSearch, MousePointerClick, X } from "lucide-react";
 import { commands, type DiscoveryInfo, type SessionDetail, type SessionSummary } from "./bindings";
 import { unwrap } from "./lib/ipc";
 import { SHORTCUTS, useShortcut } from "./lib/shortcuts";
+import { openShortcuts, useShortcutsOverlay } from "./state/shortcutsOverlay";
 import { checkForUpdate, type Update } from "./lib/updater";
 import { toast } from "./state/toasts";
 import { LIMITS, useUi } from "./state/ui";
@@ -34,7 +35,7 @@ export default function App() {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutsOpen = useShortcutsOverlay((s) => s.open);
   const [update, setUpdate] = useState<Update | null>(null);
   const libraryCollapsed = useUi((s) => s.libraryCollapsed);
   const libraryWidth = useUi((s) => s.libraryWidth);
@@ -120,7 +121,7 @@ export default function App() {
 
   useReviewStatesLoading();
 
-  useShortcut("shortcuts", () => setShortcutsOpen(true));
+  useShortcut("shortcuts", () => openShortcuts());
   useShortcut("settings", () => setSettingsOpen(true));
   useShortcut("library", () => useUi.getState().set({ libraryCollapsed: !useUi.getState().libraryCollapsed }));
 
@@ -140,7 +141,7 @@ export default function App() {
           loading={loading || sessions === null}
           onRefresh={refresh}
           onSettings={() => setSettingsOpen(true)}
-          onShortcuts={() => setShortcutsOpen(true)}
+          onShortcuts={() => openShortcuts()}
         />
 
         <div className={`workspace ${libraryCollapsed || noRecordings ? "no-library" : ""}`}>
@@ -198,12 +199,12 @@ export default function App() {
           onChanged={refresh}
           onShowShortcuts={() => {
             closeSettings();
-            setShortcutsOpen(true);
+            openShortcuts();
           }}
           onUpdate={setUpdate}
         />
         <UploadDialog />
-        <ShortcutsOverlay open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <ShortcutsOverlay open={shortcutsOpen} onClose={() => useShortcutsOverlay.getState().set(false)} />
         <Toasts>{update && <UpdatePrompt update={update} onLater={() => setUpdate(null)} />}</Toasts>
       </div>
     </Tooltip.Provider>

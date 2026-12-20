@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { Check, ExternalLink, Redo2, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
+import { Check, CircleHelp, ExternalLink, Redo2, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
 import {
   buildTurns,
   clashMessage,
+  defaultSpan,
   deleteWords,
   drawWord,
   editWord,
   idsRange,
   insertAfter,
+  insertAfterSpan,
   insertLine,
   moveBoundary,
   moveGroup,
@@ -31,22 +33,24 @@ import {
   type Turn,
   type Word,
 } from "../../lib/correctionModel";
-import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
+import { laneHeightFit, laneLayout, menuEntries, type MenuAction, type MenuItem, type MenuTarget } from "../../lib/laneGeometry";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
+import { openShortcuts } from "../../state/shortcutsOverlay";
 import { openInFireshare } from "../../state/reviewQueue";
 import { LIMITS, useUi } from "../../state/ui";
 import { Button, IconButton } from "../ui/Button";
-import { Badge, Callout, EmptyState, Kbd, Spinner } from "../ui/misc";
+import { Badge, Callout, EmptyState, Spinner } from "../ui/misc";
 import { Modal } from "../ui/Modal";
 import { Splitter } from "../ui/Splitter";
 import { Tip } from "../ui/Tooltip";
 import { ClipStage } from "./ClipStage";
+import { LaneContextMenu, type LaneMenu } from "./LaneContextMenu";
 import { LaneViewButtons } from "./LaneViewButtons";
 import { playSpan, seekClip, useClipPlayback } from "./playback";
 import { SpeakerList } from "./SpeakerList";
 import { personNames, speakerName, suggestionText } from "./speakers";
-import { SpeakersLane, type LaneField } from "./SpeakersLane";
+import { SpeakersLane, type LaneField, type LaneMenuRequest } from "./SpeakersLane";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
 import { useClipSource } from "./useClipSource";
@@ -95,6 +99,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const nameOf = useCallback((l: string) => (doc ? speakerName(doc, personName, l) : l), [doc, personName]);
   const suggestionOf = useCallback((l: string) => (doc ? suggestionText(doc, ed.suggestions, l) : null), [doc, ed.suggestions]);
   const laughter = useMemo(() => ed.ctx?.laughter ?? [], [ed.ctx]);
+  const editable = doc !== null && !ed.reviewBusy;
   const duration = Math.max(1, videoDuration, ed.ctx?.duration ?? 0, ...words.map((w) => w.end), ...laughter.map((l) => l.end));
   const selected = useMemo(() => selectedIds(words, picked), [words, picked]);
   // A selection of words that are gone (an undo, a delete) is none; a time range may be empty.
@@ -126,15 +131,17 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     [apply],
   );
   const onDeleteLine = useCallback((ids: string[]) => void apply((d) => deleteWords(d, ids)), [apply]);
-  const onMoveTurn = useCallback(
-    (tu: Turn, label: string | null) => {
-      const ids = tu.words.map((w) => w.id);
+  // Words `ids` to Speaker `label` (`null`: a new one), as one undo step; says what moved, or why not.
+  const moveIds = useCallback(
+    (ids: string[], label: string | null) => {
+      if (label !== null && !words.some((w) => ids.includes(w.id) && w.speaker !== label)) return setFlash(`Already ${nameOf(label)}`);
       if (apply((d) => (label === null ? splitWords(d, ids, onClash) : moveWords(d, ids, label, onClash)))) {
         setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
       }
     },
-    [apply, nameOf, onClash],
+    [apply, words, nameOf, onClash],
   );
+  const onMoveTurn = useCallback((tu: Turn, label: string | null) => moveIds(tu.words.map((w) => w.id), label), [moveIds]);
   // Retimes word `id` (MOVE: `t` is the new start; START / END: the new edge), clamped, as one undo
   // step. The word becomes the selection and its new span plays once (the drop audition). A drop that
   // changes nothing selects the word and seeks, like a click.
@@ -230,6 +237,46 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     },
     [field, doc, words, apply, duration],
   );
+  // The lane's right-click menu: the words it acts on (the selection; a word outside it is selected
+  // first), what it landed on, the row's Speaker and the time.
+  const [menu, setMenu] = useState<{ x: number; y: number; target: MenuTarget; ids: string[]; label: string; t: number } | null>(null);
+  const onLaneMenu = useCallback(
+    (r: LaneMenuRequest) => {
+      const ids = r.word ? (selected.has(r.word.id) ? [...selected] : [r.word.id]) : [];
+      if (r.word && !selected.has(r.word.id)) selectWord(r.word);
+      setMenu({ x: r.x, y: r.y, target: r.target, ids, label: r.label, t: r.t });
+    },
+    [selected, selectWord],
+  );
+  const laneMenu: LaneMenu | null = useMemo(() => {
+    if (!menu || !doc) return null;
+    const blocked = (label: string | null) => {
+      let clash = false;
+      if (label !== null) moveWords(doc, menu.ids, label, () => (clash = true));
+      return clash;
+    };
+    return { x: menu.x, y: menu.y, entries: menuEntries({ target: menu.target, count: menu.ids.length, labels, nameOf, editable, blocked }) };
+  }, [menu, doc, labels, nameOf, editable]);
+  const runMenu = (id: MenuAction, item?: MenuItem) => {
+    if (!menu || !doc) return;
+    const { ids } = menu;
+    if (id === "edit") editWordOnLane(ids[0]);
+    else if (id === "delete") deleteSelection(ids);
+    else if (id === "move" && item) moveIds(ids, item.speaker);
+    else if (id === "insert") {
+      const after = words.find((w) => w.id === ids[0]);
+      const sp = after ? insertAfterSpan(doc, after.id) : null;
+      if (after && sp) setField({ kind: "draw", label: after.speaker, ...sp, after: after.id });
+      else setFlash("No room there for a word");
+    } else if (id === "play") {
+      const picked = words.filter((w) => ids.includes(w.id));
+      if (picked.length) playSpan(Math.min(...picked.map((w) => w.start)), Math.max(...picked.map((w) => w.end)));
+    } else if (id === "add") {
+      const sp = defaultSpan(words, menu.label, menu.t, duration);
+      if (sp) setField({ kind: "draw", label: menu.label, ...sp });
+      else setFlash("No room there for a word");
+    }
+  };
   const onBoundary = useCallback(
     (before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at, onClash)),
     [apply, onClash],
@@ -240,8 +287,6 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { wave: waveform !== null }), editorHeight)));
 
   const reviewed = ed.review?.state === "reviewed";
-  const editable = doc !== null && !ed.reviewBusy;
-
   /** Stores the last edit, then leaves. */
   const close = useCallback(() => {
     void ed.flushed().finally(() => closeClipEditor(entry.videoId));
@@ -340,10 +385,6 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 apply={apply}
                 onClash={onClash}
               />
-              <p className="faint transcript-hint">
-                Click a word to edit it. Enter saves, an empty word is deleted, extra words are inserted after it. Tab goes to the next word, Esc cancels. A
-                turn's Speaker menu moves the whole turn.
-              </p>
               <TranscriptPanel
                 words={words}
                 turns={turns}
@@ -383,10 +424,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           {/* What a key did, or why it did nothing; here, so the review bar never reflows. */}
           {flash && <span className="review-flash">{flash}</span>}
           <span className="spacer" />
-          <span className="toolbar-text faint hide-narrow">
-            <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a word to move it, its edge to retime · drag on a row to draw a word · double-click or <Kbd>Enter</Kbd> to edit · <Kbd>Del</Kbd> delete · <Kbd>Shift</Kbd>+drag / click to select · <Kbd>Alt+←/→</Kbd> nudge · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> seek to unsure word ·{" "}
-            <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>Ctrl+Shift+Z</Kbd> redo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
-          </span>
+          <IconButton label="Keyboard shortcuts" shortcut="shortcuts" size="sm" icon={<CircleHelp size={16} />} onClick={openShortcuts} />
         </div>
         <div className="timeline-body sl-body">
           {doc && (
@@ -407,6 +445,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
               onMoveWords={onMoveWords}
               onDraw={onDraw}
               onEditWord={editWordOnLane}
+              onContextMenu={onLaneMenu}
               field={editable ? field : null}
               onFieldDone={onFieldDone}
               editable={editable}
@@ -419,6 +458,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           )}
         </div>
       </section>
+      <LaneContextMenu menu={laneMenu} onClose={() => setMenu(null)} onPick={runMenu} />
       <Modal open={confirmRevert} onClose={() => setConfirmRevert(false)} title="Revert to Scribe?" className="confirm-modal">
         <p>This deletes the correction, every edit and Speaker name in it, and reopens the clip for review. Scribe's transcript is loaded again.</p>
         <div className="modal-actions">
