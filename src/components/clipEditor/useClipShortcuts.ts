@@ -1,4 +1,4 @@
-import { moveWords, splitWords, unsureWord, type Word } from "../../lib/correctionModel";
+import { moveWords, splitWords, unsureWord, type OnClash, type Word } from "../../lib/correctionModel";
 import { useShortcut } from "../../lib/shortcuts";
 import { seekClip, toggleClip, useClipPlayback } from "./playback";
 import type { Range } from "./SpeakersLane";
@@ -19,13 +19,15 @@ type Args = {
   setRange: (r: Range | null) => void;
   /** Says what a key did, or why it did nothing. */
   setFlash: (message: string) => void;
+  /** Flashes why a relabel was refused (one Speaker's words would overlap). */
+  onClash: OnClash;
   reviewed: boolean;
   editable: boolean;
   close: () => void;
 };
 
 /** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, undo, review, Esc. */
-export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, reviewed, editable, close }: Args) {
+export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close }: Args) {
   const { apply } = ed;
   const jump = (dir: 1 | -1) => {
     // Step from the selected word, not only the playhead.
@@ -48,8 +50,7 @@ export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, ran
       if (!selected.size) return setFlash("Select words on the Speakers lane first");
       const moving = words.filter((w) => selected.has(w.id) && w.speaker !== label).length;
       if (!moving) return setFlash(`Already ${nameOf(label)}`);
-      apply((d) => moveWords(d, [...selected], label));
-      setFlash(`${moving} word(s) → ${nameOf(label)}`);
+      if (apply((d) => moveWords(d, [...selected], label, onClash))) setFlash(`${moving} word(s) → ${nameOf(label)}`);
     },
     editable,
   );
@@ -57,8 +58,7 @@ export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, ran
     "splitSpeaker",
     () => {
       if (!selected.size) return setFlash("Select words on the Speakers lane first");
-      apply((d) => splitWords(d, [...selected]));
-      setFlash(`Split ${selected.size} word(s) into a new Speaker`);
+      if (apply((d) => splitWords(d, [...selected], onClash))) setFlash(`Split ${selected.size} word(s) into a new Speaker`);
     },
     editable,
   );

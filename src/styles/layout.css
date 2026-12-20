@@ -682,6 +682,9 @@
 .transcript-scroll { flex: 1; overflow-y: auto; padding-right: 6px; outline: none; }
 .transcript-turn { margin-bottom: 8px; padding-left: 8px; border-left: 2px solid; }
 .transcript-turn-head { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); }
+/* Crosstalk: a line that overlaps an earlier one. */
+.transcript-turn.over { margin-left: 24px; }
+.transcript-turn-over { white-space: nowrap; }
 .transcript-turn-head .turn-speaker { max-width: 160px; height: 26px; line-height: normal; color: var(--text); font-weight: 600; }
 .transcript-turn-seek { display: inline-flex; align-items: center; gap: 6px; }
 .transcript-words { display: flex; flex-wrap: wrap; gap: 0 3px; font-size: var(--text-md); line-height: 1.65; }
@@ -730,6 +733,7 @@
 .sl-word.unsure { opacity: 1; }
 .sl-word.edited { opacity: 1; outline: 1px solid var(--accent); }
 .sl-word.selected { opacity: 1; box-shadow: 0 0 0 1.5px var(--selection); }
+.sl-word.current { opacity: 1; box-shadow: 0 0 0 1.5px var(--playhead); }
 .sl-laugh { position: absolute; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--surface-3) 0 4px, var(--border-strong) 4px 8px); }
 .sl-selection { position: absolute; z-index: 2; border-right: 1px solid var(--selection); border-left: 1px solid var(--selection); background: color-mix(in srgb, var(--selection) 18%, transparent); pointer-events: none; }
 .sl-playhead { position: absolute; top: 0; z-index: 4; width: 2px; margin-left: -1px; background: var(--playhead); pointer-events: none; }

@@ -1,0 +1,370 @@
+[
+ {
+  "name": "pause over 2 s splits a Speaker's turn",
+  "words": [
+   {
+    "text": "a",
+    "start": 0,
+    "end": 1,
+    "speaker": "A"
+   },
+   {
+    "text": "b",
+    "start": 1,
+    "end": 1.5,
+    "speaker": "A"
+   },
+   {
+    "text": "c",
+    "start": 3.6,
+    "end": 4,
+    "speaker": "A"
+   }
+  ],
+  "turns": [
+   {
+    "speaker": "A",
+    "start": 0,
+    "end": 1.5,
+    "text": "a b"
+   },
+   {
+    "speaker": "A",
+    "start": 3.6,
+    "end": 4,
+    "text": "c"
+   }
+  ]
+ },
+ {
+  "name": "pause of exactly 2 s keeps the turn",
+  "words": [
+   {
+    "text": "a",
+    "start": 0,
+    "end": 1,
+    "speaker": "A"
+   },
+   {
+    "text": "b",
+    "start": 3,
+    "end": 4,
+    "speaker": "A"
+   }
+  ],
+  "turns": [
+   {
+    "speaker": "A",
+    "start": 0,
+    "end": 4,
+    "text": "a b"
+   }
+  ]
+ },
+ {
+  "name": "interjection overlapping a word keeps the turn whole",
+  "words": [
+   {
+    "text": "a",
+    "start": 0,
+    "end": 1,
+    "speaker": "A"
+   },
+   {
+    "text": "b",
+    "start": 1,
+    "end": 2,
+    "speaker": "A"
+   },
+   {
+    "text": "x",
+    "start": 1.2,
+    "end": 1.6,
+    "speaker": "B"
+   },
+   {
+    "text": "c",
+    "start": 2.5,
+    "end": 3,
+    "speaker": "A"
+   }
+  ],
+  "turns": [
+   {
+    "speaker": "A",
+    "start": 0,
+    "end": 3,
+    "text": "a b c"
+   },
+   {
+    "speaker": "B",
+    "start": 1.2,
+    "end": 1.6,
+    "text": "x"
+   }
+  ]
+ },
+ {
+  "name": "interjection wholly in a pause splits the turn",
+  "words": [
+   {
+    "text": "a",
+    "start": 0,
+    "end": 1,
+    "speaker": "A"
+   },
+   {
+    "text": "x",
+    "start": 1.2,
+    "end": 1.8,
+    "speaker": "B"
+   },
+   {
+    "text": "c",
+    "start": 3,
+    "end": 4,
+    "speaker": "A"
+   }
+  ],
+  "turns": [
+   {
+    "speaker": "A",
+    "start": 0,
+    "end": 1,
+    "text": "a"
+   },
+   {
+    "speaker": "B",
+    "start": 1.2,
+    "end": 1.8,
+    "text": "x"
+   },
+   {
+    "speaker": "A",
+    "start": 3,
+    "end": 4,
+    "text": "c"
+   }
+  ]
+ },
+ {
+  "name": "interjection touching both ends of the pause splits",
+  "words": [
+   {
+    "text": "a",
+    "start": 0,
+    "end": 1,
+    "speaker": "A"
+   },
+   {
+    "text": "x",
+    "start": 1,
+    "end": 2,
+    "speaker": "B"
+   },
+   {
+    "text": "c",
+    "start": 2,
+    "end": 3,
+    "speaker": "A"
+   }
+  ],
+  "turns": [
+   {
+    "speaker": "A",
+    "start": 0,
+    "end": 1,
+    "text": "a"
+   },
+   {
+    "speaker": "B",
+    "start": 1,
+    "end": 2,
+    "text": "x"
+   },
+   {
+    "speaker": "A",
+    "start": 2,
+    "end": 3,
+    "text": "c"
+   }
+  ]
+ },
+ {
+  "name": "interjection starting before the turn ends does not split",
+  "words": [
+   {
+    "text": "a",
+    "start": 0,
+    "end": 1,
+    "speaker": "A"
+   },
+   {
+    "text": "x",
+    "start": 0.8,
+    "end": 1.5,
+    "speaker": "B"
+   },
+   {
+    "text": "c",
+    "start": 2,
+    "end": 3,
+    "speaker": "A"
+   }
+  ],
+  "turns": [
+   {
+    "speaker": "A",
+    "start": 0,
+    "end": 3,
+    "text": "a c"
+   },
+   {
+    "speaker": "B",
+    "start": 0.8,
+    "end": 1.5,
+    "text": "x"
+   }
+  ]
+ },
+ {
+  "name": "interjection ending after the next word starts does not split",
+  "words": [
+   {
+    "text": "a",
+    "start": 0,
+    "end": 1,
+    "speaker": "A"
+   },
+   {
+    "text": "x",
+    "start": 1.2,
+    "end": 2.5,
+    "speaker": "B"
+   },
+   {
+    "text": "c",
+    "start": 2,
+    "end": 3,
+    "speaker": "A"
+   }
+  ],
+  "turns": [
+   {
+    "speaker": "A",
+    "start": 0,
+    "end": 3,
+    "text": "a c"
+   },
+   {
+    "speaker": "B",
+    "start": 1.2,
+    "end": 2.5,
+    "text": "x"
+   }
+  ]
+ },
+ {
+  "name": "two Speakers talking together stay two turns, ordered by start",
+  "words": [
+   {
+    "text": "a",
+    "start": 0,
+    "end": 1,
+    "speaker": "A"
+   },
+   {
+    "text": "x",
+    "start": 0.5,
+    "end": 1.5,
+    "speaker": "B"
+   },
+   {
+    "text": "b",
+    "start": 1,
+    "end": 2,
+    "speaker": "A"
+   },
+   {
+    "text": "y",
+    "start": 1.5,
+    "end": 2.5,
+    "speaker": "B"
+   }
+  ],
+  "turns": [
+   {
+    "speaker": "A",
+    "start": 0,
+    "end": 2,
+    "text": "a b"
+   },
+   {
+    "speaker": "B",
+    "start": 0.5,
+    "end": 2.5,
+    "text": "x y"
+   }
+  ]
+ },
+ {
+  "name": "quick back-and-forth without overlap alternates",
+  "words": [
+   {
+    "text": "a",
+    "start": 0,
+    "end": 1,
+    "speaker": "A"
+   },
+   {
+    "text": "b",
+    "start": 1.2,
+    "end": 2,
+    "speaker": "B"
+   },
+   {
+    "text": "c",
+    "start": 2.2,
+    "end": 3,
+    "speaker": "A"
+   },
+   {
+    "text": "d",
+    "start": 3.2,
+    "end": 4,
+    "speaker": "B"
+   }
+  ],
+  "turns": [
+   {
+    "speaker": "A",
+    "start": 0,
+    "end": 1,
+    "text": "a"
+   },
+   {
+    "speaker": "B",
+    "start": 1.2,
+    "end": 2,
+    "text": "b"
+   },
+   {
+    "speaker": "A",
+    "start": 2.2,
+    "end": 3,
+    "text": "c"
+   },
+   {
+    "speaker": "B",
+    "start": 3.2,
+    "end": 4,
+    "text": "d"
+   }
+  ]
+ },
+ {
+  "name": "no words, no turns",
+  "words": [],
+  "turns": []
+ }
+]

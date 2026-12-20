@@ -68,6 +68,10 @@ _Avoid_: Export history, recent exports list
 The Transcript Fireshare keeps for a clip SteamReplay uploaded: its speech split into turns by Speaker, which a person corrects and marks reviewed. Its Correction and Review state are Fireshare's terms.
 _Avoid_: Transcript (on its own), subtitles
 
+**Crosstalk**:
+Words of two different Speakers overlapping in time, where people talk over each other. One Speaker's own words never overlap. Fireshare's term; see nicojeske/fireshare `docs/adr/0001-crosstalk-in-corrections.md`.
+_Avoid_: Overlap (on its own), interruption
+
 **Recap**:
 A video assembled from several highlights, possibly from several recordings. A gag video is the Recap of one **Running gag**, made from its kept members' **Clips**.
 _Avoid_: Montage, compilation, highlight reel
