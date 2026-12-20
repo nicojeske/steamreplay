@@ -3,6 +3,7 @@ import {
   clampView,
   fitView,
   followView,
+  gestureFor,
   laneHeightFit,
   laneLayout,
   limitsFor,
@@ -16,6 +17,8 @@ import {
   tickStep,
   timeToPx,
   wheelIntent,
+  wordsInRect,
+  zoneAt,
   zoomAround,
   type ViewLimits,
 } from "./laneGeometry";
@@ -252,5 +255,66 @@ describe("wheelIntent", () => {
   });
   it("pans with a sideways swipe", () => {
     expect(wheel({ deltaX: -30, deltaY: 4 })).toEqual({ pan: -30 });
+  });
+});
+
+// Ported from Fireshare's laneLayout.test.js (e0b3d6d9) "zoneAt" / "wordsInRect" / "gestureFor".
+describe("zoneAt", () => {
+  const l = laneLayout(2, { wave: true });
+  it("names what lies at a y below the track's top", () => {
+    expect(zoneAt(l, 5)).toEqual({ zone: "ruler" });
+    expect(zoneAt(l, 18)).toEqual({ zone: "row", row: 0 });
+    expect(zoneAt(l, 61)).toEqual({ zone: "row", row: 0 });
+    expect(zoneAt(l, 62)).toEqual({ zone: "row", row: 1 });
+    expect(zoneAt(l, l.waveY + 1)).toEqual({ zone: "wave" });
+    expect(zoneAt(l, l.laughY + 1)).toEqual({ zone: "laugh" });
+  });
+  it("has no waveform zone when the lane has no waveform row", () => {
+    const bare = laneLayout(2);
+    expect(zoneAt(bare, bare.rowsEnd + 1)).toEqual({ zone: "laugh" });
+  });
+});
+
+describe("wordsInRect (a Shift+drag rectangle)", () => {
+  const labels = ["speaker_0", "speaker_1"];
+  const l = laneLayout(2);
+  const words = [
+    { id: "a", speaker: "speaker_0", start: 0, end: 1 },
+    { id: "b", speaker: "speaker_0", start: 2, end: 3 },
+    { id: "c", speaker: "speaker_1", start: 0.5, end: 1.5 },
+    { id: "d", speaker: "speaker_1", start: 4, end: 5 },
+  ];
+  const ids = (r: { a: number; b: number; y0: number; y1: number }) => wordsInRect(words, labels, l, r).sort();
+  it("takes the blocks the rectangle touches in time and rows", () => {
+    expect(ids({ a: 0.9, b: 2.1, y0: 20, y1: 100 })).toEqual(["a", "b", "c"]);
+  });
+  it("takes only the rows it spans", () => {
+    expect(ids({ a: 0, b: 6, y0: 70, y1: 80 })).toEqual(["c", "d"]);
+  });
+  it("counts a touching edge and takes the rectangle in any corner order", () => {
+    expect(ids({ a: 1, b: 0.9, y0: 70, y1: 50 })).toEqual(["a", "c"]);
+  });
+  it("selects nothing from a rectangle on the ruler, or words of no row", () => {
+    expect(ids({ a: 0, b: 9, y0: 0, y1: 10 })).toEqual([]);
+    expect(wordsInRect([{ id: "x", speaker: "speaker_9", start: 0, end: 1 }], labels, l, { a: 0, b: 1, y0: 0, y1: 200 })).toEqual([]);
+  });
+});
+
+describe("gestureFor", () => {
+  const base = { zone: "row", shift: false } as const;
+  it("routes a pointer-down to its gesture", () => {
+    expect(gestureFor({ ...base, boundary: true })).toBe("boundary");
+    expect(gestureFor({ ...base, onWord: true, handle: true })).toBe("handle");
+    expect(gestureFor({ ...base, onWord: true })).toBe("word");
+    expect(gestureFor({ ...base, onWord: true, shift: true })).toBe("toggle");
+    expect(gestureFor({ ...base, onTurn: true })).toBe("turn");
+    expect(gestureFor({ ...base })).toBe("row-empty");
+    expect(gestureFor({ ...base, shift: true })).toBe("marquee");
+    expect(gestureFor({ ...base, onTurn: true, shift: true })).toBe("marquee");
+  });
+  it("selects a time range from the ruler, the waveform and Laughter", () => {
+    expect(gestureFor({ zone: "ruler", shift: false })).toBe("range");
+    expect(gestureFor({ zone: "wave", shift: false })).toBe("range");
+    expect(gestureFor({ zone: "laugh", shift: true })).toBe("range");
   });
 });

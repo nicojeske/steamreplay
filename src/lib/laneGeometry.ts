@@ -169,6 +169,59 @@ export function rowAtY(layout: LaneLayout, y: number): number {
   return Math.floor((y - RULER_H) / ROW_H);
 }
 
+/** What lies at a y of the track: the ruler, a Speaker row, the waveform or Laughter (and below). */
+export type LaneZone = { zone: "ruler" } | { zone: "row"; row: number } | { zone: "wave" } | { zone: "laugh" };
+
+export function zoneAt(layout: LaneLayout, y: number): LaneZone {
+  if (y < RULER_H) return { zone: "ruler" };
+  if (y < layout.rowsEnd) return { zone: "row", row: Math.floor((y - RULER_H) / ROW_H) };
+  if (y < layout.laughY) return { zone: "wave" };
+  return { zone: "laugh" };
+}
+
+/**
+ * Ids of the word blocks a Shift+drag rectangle touches: `a`..`b` seconds and `y0`..`y1` track px,
+ * each in any order. A block touches when it overlaps in time (a shared edge counts) and lies in a
+ * row the rectangle spans.
+ */
+export function wordsInRect(
+  words: readonly { id: string; speaker: string; start: number; end: number }[],
+  labels: readonly string[],
+  layout: LaneLayout,
+  rect: { a: number; b: number; y0: number; y1: number },
+): string[] {
+  const t0 = Math.min(rect.a, rect.b);
+  const t1 = Math.max(rect.a, rect.b);
+  const y0 = Math.min(rect.y0, rect.y1);
+  const y1 = Math.max(rect.y0, rect.y1);
+  return words
+    .filter((w) => {
+      const r = labels.indexOf(w.speaker);
+      if (r < 0 || w.end < t0 || w.start > t1) return false;
+      const top = layout.rowTop(r);
+      return top < y1 && top + ROW_H > y0;
+    })
+    .map((w) => w.id);
+}
+
+/**
+ * What a pointer-down on the track starts:
+ * - `boundary`: drag a turn boundary; `handle`: retime a word's edge;
+ * - `word`: a click selects the word, a drag moves it (and the selection it is in);
+ * - `toggle`: Shift+click adds or removes the word; `marquee`: Shift+drag selects with a rectangle;
+ * - `turn` / `row-empty`: a drag draws a word, a click selects the turn / seeks;
+ * - `range`: a drag in the ruler, the waveform or Laughter selects a time range, a click seeks.
+ */
+export type Gesture = "boundary" | "handle" | "word" | "toggle" | "marquee" | "turn" | "row-empty" | "range";
+
+export function gestureFor(hit: { zone: LaneZone["zone"]; shift: boolean; boundary?: boolean; onWord?: boolean; handle?: boolean; onTurn?: boolean }): Gesture {
+  if (hit.boundary) return "boundary";
+  if (hit.onWord) return hit.handle ? "handle" : hit.shift ? "toggle" : "word";
+  if (hit.zone !== "row") return "range";
+  if (hit.shift) return "marquee";
+  return hit.onTurn ? "turn" : "row-empty";
+}
+
 /** The lane panel's height before the user drags the splitter: every row fits, up to 60 % of the editor. */
 export const laneHeightFit = (layout: LaneLayout, editorHeight: number) =>
   Math.min(layout.height + LANE_CHROME, Math.floor(editorHeight * FIT_SHARE));

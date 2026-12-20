@@ -225,6 +225,74 @@ function withExtras(doc: Doc, i: number, edited: Word, extra: readonly string[])
   return withInserted(doc, i, first, added, floorAdded(added, shareSpan ? first.end : w.end));
 }
 
+/** The id the next word an op adds to `doc` gets (a drawn word, the first typed extra). */
+export const nextWordId = (doc: Doc): string => `n${doc.seq}`;
+
+/**
+ * "Insert word after" word `id`: the typed `text` becomes new words after it, timed like typed
+ * extras (`editWord`); the word itself keeps its text. Empty text or an unknown word returns the
+ * same doc.
+ */
+export function insertAfter(doc: Doc, id: string, text: string): Doc {
+  const i = doc.words.findIndex((w) => w.id === id);
+  const extra = wordsOf(text);
+  return i < 0 || extra.length === 0 ? doc : withExtras(doc, i, doc.words[i], extra);
+}
+
+/** Where the word "Insert word after" `id` adds will land, for its field to sit on before anything is typed; null for an unknown word. */
+export function insertAfterSpan(doc: Doc, id: string): Span | null {
+  const added = insertAfter(doc, id, "x").words.find((w) => w.id === nextWordId(doc));
+  return added ? { start: added.start, end: added.end } : null;
+}
+
+/** A word's span on the lane, in seconds. */
+export type Span = { start: number; end: number };
+
+/** A span `t0`..`t1` (any order) clamped into `gap`; null when under the minimum word length (20 ms). */
+function clampSpan(gap: Gap, t0: number, t1: number): Span | null {
+  const start = roundS(Math.max(gap.lo, Math.min(t0, t1)));
+  const end = roundS(Math.min(gap.hi, Math.max(t0, t1)));
+  return end - start >= MIN_WORD_S ? { start, end } : null;
+}
+
+/**
+ * The span a drag from `t0` to `t1` draws for Speaker `label`: ordered, then clamped to the free gap
+ * of the Speaker's own row around `t0` (Crosstalk with other Speakers is fine). null when `t0` is
+ * inside one of the Speaker's words, or the span is under 20 ms (a click).
+ */
+export function drawSpan(words: readonly Word[], label: string, t0: number, t1: number, duration: number): Span | null {
+  const gap = freeGap(words, label, t0, duration);
+  return gap && clampSpan(gap, t0, t1);
+}
+
+/**
+ * The span of a default-length word (0.3 s) for Speaker `label` at second `at`: starts at `at`
+ * (pulled back when the gap ends sooner), clamped to the Speaker's free gap. null when `at` is inside
+ * one of its words or the gap is too small.
+ */
+export function defaultSpan(words: readonly Word[], label: string, at: number, duration: number): Span | null {
+  const gap = freeGap(words, label, at, duration);
+  if (!gap) return null;
+  const len = Math.min(DEFAULT_WORD_S, gap.hi - gap.lo);
+  const start = Math.min(at, gap.hi - len);
+  return clampSpan(gap, start, start + len);
+}
+
+/**
+ * A word drawn on Speaker `label`'s row over `start`..`end` (clamped as `drawSpan` says), with the
+ * typed `text`. Nothing is added for an empty text, so a draw left empty leaves the doc as it was.
+ * The first word of the text takes the span; extra words are inserted after it like typed extras.
+ * The word is `added` until someone places it. Draw and text are one op, hence one undo step.
+ */
+export function drawWord(doc: Doc, label: string, start: number, end: number, duration: number, text: string): Doc {
+  const parts = wordsOf(text);
+  const span = drawSpan(doc.words, label, start, end, duration);
+  if (parts.length === 0 || !span) return doc;
+  const w = newWord(doc, 0, parts[0], span.start, span.end, label);
+  const drawn = { ...doc, words: sortByStart([...doc.words, w]), seq: doc.seq + 1 };
+  return parts.length > 1 ? editWord(drawn, w.id, parts.join(" ")) : drawn;
+}
+
 /**
  * Added words never get shorter than `MIN_WORD_S`: each starts no earlier than the word before it
  * ends (`prevEnd` for the first) and is stretched to the minimum if the even split left it shorter.
@@ -584,6 +652,46 @@ export function acceptAll(doc: Doc, suggestions: Record<string, Suggestion>): Do
 }
 
 const mid = (w: Word) => (w.start + w.end) / 2;
+
+/**
+ * The editor's selection: a time range `a`..`b` (seconds, `a <= b`) on the lane. With `id` it is one
+ * word, with `ids` exactly those words; otherwise the words whose middle lies in it.
+ */
+export type Range = { a: number; b: number; id?: string; ids?: readonly string[] };
+
+/** The selection of one word. It names the word, so a zero-length neighbour on its edge is not part of it. */
+export const wordRange = (w: Pick<Word, "id" | "start" | "end">): Range => ({ a: w.start, b: w.end, id: w.id });
+
+/** Ids of the selected words: those a `wordRange` or `idsRange` names (still there), else those whose middle lies in the range. */
+export function selectedIds(words: readonly Word[], range: Range | null): Set<string> {
+  if (!range) return new Set();
+  const { ids, id } = range;
+  if (ids) return new Set(words.filter((w) => ids.includes(w.id)).map((w) => w.id));
+  if (id !== undefined) return new Set(words.filter((w) => w.id === id).map((w) => w.id));
+  return new Set(words.filter((w) => mid(w) >= range.a && mid(w) <= range.b).map((w) => w.id));
+}
+
+/** A selection of exactly the words `ids` (a rectangle, Shift+clicks, a turn), spanning their times; null when none is there. */
+export function idsRange(words: readonly Word[], ids: readonly string[]): Range | null {
+  const ws = words.filter((w) => ids.includes(w.id));
+  if (ws.length === 0) return null;
+  return { a: Math.min(...ws.map((w) => w.start)), b: Math.max(...ws.map((w) => w.end)), ids: ws.map((w) => w.id) };
+}
+
+/** Shift+click: the selection with word `w` added, or taken out when it is in it already; null when that empties it. */
+export function toggleWord(words: readonly Word[], range: Range | null, w: Word): Range | null {
+  const ids = selectedIds(words, range);
+  if (ids.has(w.id)) ids.delete(w.id);
+  else ids.add(w.id);
+  return idsRange(words, [...ids]);
+}
+
+/**
+ * The words a drag across the Transcript panel from word index `i` to `j` selects: those between, of
+ * the Speaker the drag started on (another Speaker's Crosstalk words in between are not part of it).
+ */
+export const speakerSpan = (words: readonly Word[], i: number, j: number): Word[] =>
+  words.slice(Math.min(i, j), Math.max(i, j) + 1).filter((w) => w.speaker === words[i].speaker);
 
 /**
  * A dragged boundary between neighbouring turns `before` and `after` (from `buildTurns`) dropped at
