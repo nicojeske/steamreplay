@@ -12,12 +12,18 @@ import {
   canUndo,
   clashMessage,
   currentWordIds,
+  defaultSpan,
   deleteWords,
+  drawSpan,
+  drawWord,
   editWord,
   firstClash,
   insertLine,
   freeGap,
   fromTranscript,
+  idsRange,
+  insertAfter,
+  insertAfterSpan,
   isAddedInEditor,
   mergeSpeakers,
   moveBoundary,
@@ -25,6 +31,7 @@ import {
   moveWord,
   moveWords,
   nextLabel,
+  nextWordId,
   overlapIndexes,
   planGroupMove,
   planRetime,
@@ -32,19 +39,23 @@ import {
   record,
   redo,
   saveRoute,
+  selectedIds,
   setEdge,
   setPerson,
   speakerLabels,
+  speakerSpan,
   splitWords,
   textOnBlur,
   startSession,
   suggestionFor,
   suggestionsOf,
+  toggleWord,
   toSave,
   trimSelfOverlaps,
   turnBoundaries,
   undo,
   unsureWord,
+  wordRange,
   type Clash,
   type Doc,
   type Turn,
@@ -925,6 +936,17 @@ describe("moveGroup", () => {
   });
 });
 
+describe("a drag dropped below the last Speaker row", () => {
+  it("gives the words a new Speaker (nextLabel), kept in time, whose label is never used again", () => {
+    const d = groupDoc();
+    const label = nextLabel(d);
+    const next = moveGroup(d, ["a", "b"], 0, label, 20);
+    expect(pos(next, "a")).toEqual([1, 2, label]);
+    expect(speakerLabels(next)).toContain(label);
+    expect(nextLabel(moveGroup(next, ["a", "b"], 0, "s0", 20))).not.toBe(label);
+  });
+});
+
 describe("planGroupMove", () => {
   it("gives the clamped shift, or null when there is no room", () => {
     const d = groupDoc();
@@ -972,5 +994,138 @@ describe("a run of nudges", () => {
     expect(pos(s.doc, "a")).toEqual([1.1, 2.1, "s0"]);
     expect(pos(s.doc, "b")).toEqual([3.1, 4.1, "s0"]);
     expect(s.history).toHaveLength(1);
+  });
+});
+
+// Drawing words (Fireshare e0b3d6d9 "drawing words" / "defaultSpan"): a drag on empty space in a
+// Speaker row. speaker_0: 0-1, 1-2 and 3-4; speaker_1: 0.5-1.5.
+describe("drawing words", () => {
+  const d = talkingOver();
+  it("clamps the drawn span to the Speaker's own free gap, in either drag direction", () => {
+    expect(drawSpan(d.words, "speaker_0", 2.2, 5, 10)).toEqual({ start: 2.2, end: 3 });
+    expect(drawSpan(d.words, "speaker_0", 2.8, 2.1, 10)).toEqual({ start: 2.1, end: 2.8 });
+    expect(drawSpan(d.words, "speaker_0", 4.5, 99, 10)).toEqual({ start: 4.5, end: 10 });
+  });
+  it("allows Crosstalk: other Speakers' words do not limit the span", () => {
+    expect(drawSpan(d.words, "speaker_1", 1.6, 3.5, 10)).toEqual({ start: 1.6, end: 3.5 });
+    const next = drawWord(d, "speaker_1", 1.6, 2.5, 10, "yeah");
+    expect(firstClash(next.words)).toBe(null);
+    expect(next.words.find((w) => w.text === "yeah")).toMatchObject({ start: 1.6, end: 2.5, speaker: "speaker_1", added: true, touched: true, unsure: false });
+  });
+  it("refuses a span that starts inside one of the Speaker's words", () => {
+    expect(drawSpan(d.words, "speaker_0", 3.5, 5, 10)).toBe(null);
+  });
+  it("takes a drag under 20 ms for a click: no span", () => {
+    expect(drawSpan(d.words, "speaker_0", 2.2, 2.215, 10)).toBe(null);
+    expect(drawSpan(d.words, "speaker_0", 2.2, 2.22, 10)).toEqual({ start: 2.2, end: 2.22 });
+  });
+  it("gives the new word the next id and keeps the words sorted", () => {
+    const id = nextWordId(d);
+    const next = drawWord(d, "speaker_0", 2.2, 2.6, 10, "um");
+    expect(next.words.map((w) => w.id)).toContain(id);
+    expect(next.words.map((w) => w.start)).toEqual([...next.words.map((w) => w.start)].sort((a, b) => a - b));
+    expect(next.seq).toBe(d.seq + 1);
+  });
+  it("leaves the doc unchanged when the text is empty, so a draw left empty is no edit", () => {
+    expect(drawWord(d, "speaker_0", 2.2, 2.6, 10, "")).toBe(d);
+    expect(drawWord(d, "speaker_0", 2.2, 2.6, 10, "   ")).toBe(d);
+    expect(record(startSession(d), drawWord(d, "speaker_0", 2.2, 2.6, 10, "")).history).toHaveLength(0);
+  });
+  it("puts extra typed words after the drawn one, never as Crosstalk", () => {
+    const next = drawWord(d, "speaker_0", 2.2, 2.6, 10, "um yes right");
+    expect(next.words.filter((w) => w.added).map((w) => w.text)).toEqual(["um", "yes", "right"]);
+    expect(firstClash(next.words)).toBe(null);
+  });
+  it("draw plus typing is one undo step", () => {
+    const s = record(startSession(d), drawWord(d, "speaker_0", 2.2, 2.6, 10, "um"));
+    expect(undo(s).doc).toBe(d);
+  });
+});
+
+describe("defaultSpan", () => {
+  const d = talkingOver();
+  it("is 0.3 s from the point, inside the Speaker's free gap", () => {
+    expect(defaultSpan(d.words, "speaker_0", 2.2, 10)).toEqual({ start: 2.2, end: 2.5 });
+    expect(defaultSpan(d.words, "speaker_0", 2.9, 10)).toEqual({ start: 2.7, end: 3 });
+    expect(defaultSpan(d.words, "speaker_1", 0.7, 10)).toBe(null); // inside speaker_1's own word
+  });
+});
+
+describe('insertAfter ("Insert word after", the right-click menu)', () => {
+  const d = cdoc(cw("a1", "speaker_0", 0, 1), cw("a2", "speaker_0", 3, 4));
+  it("adds the typed word after it with typed-extras timing, marked added, in one step", () => {
+    const e = insertAfter(d, "a1", "neu");
+    expect(e.words.find((x) => x.text === "neu")).toMatchObject({ speaker: "speaker_0", start: 1, end: 3, added: true });
+    expect(e.words.map((x) => x.text)).toEqual(["a1", "neu", "a2"]);
+    expect(at(e, "a1")).toBe(at(d, "a1"));
+    expect(undo(record(startSession(d), e)).doc).toBe(d);
+  });
+  it("shares a tight gap's word span like a typed extra", () => {
+    const tight = cdoc(cw("a1", "speaker_0", 0, 1), cw("a2", "speaker_0", 1.05, 2));
+    const e = insertAfter(tight, "a1", "x");
+    expect(at(e, "a1")).toMatchObject({ start: 0, end: 0.5 });
+    expect(e.words.find((w) => w.text === "x")).toMatchObject({ start: 0.5, end: 1 });
+  });
+  it("leaves the doc as it was for an empty text or an unknown word", () => {
+    expect(insertAfter(d, "a1", "  ")).toBe(d);
+    expect(insertAfter(d, "nope", "x")).toBe(d);
+  });
+  it("shows where the word will land before anything is typed", () => {
+    expect(insertAfterSpan(d, "a1")).toEqual({ start: 1, end: 3 });
+    expect(insertAfterSpan(d, "nope")).toBe(null);
+  });
+});
+
+// Selection by word ids (Fireshare e0b3d6d9 "selectedIds" / "selection by ids" / "speakerSpan").
+describe("selectedIds", () => {
+  // z is zero-length, on the edge between a and b
+  const words = [cw("a", "s0", 0, 1), cw("z", "s0", 1, 1), cw("b", "s0", 1, 2)];
+  it("takes the words whose middle lies in a dragged time range", () => {
+    expect([...selectedIds(words, { a: 0, b: 1.2 })]).toEqual(["a", "z"]);
+    expect([...selectedIds(words, null)]).toEqual([]);
+  });
+  it("selects exactly the clicked word, even next to a zero-length one", () => {
+    for (const w of words) expect([...selectedIds(words, wordRange(w))]).toEqual([w.id]);
+  });
+  it("selects nothing for a word that is gone", () => {
+    expect([...selectedIds(words.slice(0, 1), wordRange(words[2]))]).toEqual([]);
+  });
+});
+
+describe("selection by ids", () => {
+  const words = [cw("a", "s0", 0, 1), cw("b", "s1", 1, 2), cw("c", "s0", 2, 3)];
+  it("idsRange selects exactly those words, whatever lies in between, spanning their times", () => {
+    const r = idsRange(words, ["a", "c"]);
+    expect([...selectedIds(words, r)]).toEqual(["a", "c"]);
+    expect(r).toMatchObject({ a: 0, b: 3 });
+  });
+  it("an empty list is no selection", () => {
+    expect(idsRange(words, [])).toBe(null);
+  });
+  it("toggleWord adds a word to the selection and removes it again", () => {
+    const two = toggleWord(words, wordRange(words[0]), words[2]);
+    expect([...selectedIds(words, two)]).toEqual(["a", "c"]);
+    const back = toggleWord(words, two, words[0]);
+    expect([...selectedIds(words, back)]).toEqual(["c"]);
+    expect(toggleWord(words, back, words[2])).toBe(null);
+  });
+  it("toggleWord on a time range starts from the words in it", () => {
+    expect([...selectedIds(words, toggleWord(words, { a: 0, b: 2 }, words[1]))]).toEqual(["a"]);
+  });
+  it("deleting a selection removes exactly its words as one undo step", () => {
+    const d = cdoc(...words);
+    const ids = [...selectedIds(d.words, idsRange(d.words, ["a", "c"]))];
+    const s = record(startSession(d), deleteWords(d, ids));
+    expect(s.doc.words.map((w) => w.id)).toEqual(["b"]);
+    expect(undo(s).doc).toBe(d);
+  });
+});
+
+describe("speakerSpan (a drag across words selects one Speaker)", () => {
+  const d = cdoc(cw("a1", "speaker_0", 0, 1), cw("b1", "speaker_1", 1.1, 1.4), cw("a2", "speaker_0", 1.5, 2), cw("a3", "speaker_0", 2, 3));
+  it("keeps only the words of the Speaker the drag started on, between the two ends", () => {
+    expect(speakerSpan(d.words, 0, 2).map((w) => w.id)).toEqual(["a1", "a2"]);
+    expect(speakerSpan(d.words, 3, 1).map((w) => w.id)).toEqual(["a2", "a3"]);
+    expect(speakerSpan(d.words, 1, 1).map((w) => w.id)).toEqual(["b1"]);
   });
 });

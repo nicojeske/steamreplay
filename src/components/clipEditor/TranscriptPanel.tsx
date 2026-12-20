@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { DropdownMenu } from "radix-ui";
 import { LocateFixed, MoreHorizontal, Play, Trash2 } from "lucide-react";
-import { overlapIndexes, textOnBlur, type Turn, type Word } from "../../lib/correctionModel";
+import { overlapIndexes, type Turn, type Word } from "../../lib/correctionModel";
 import { formatDuration } from "../../lib/format";
 import { Button } from "../ui/Button";
 import { useCurrentWordIds } from "./playback";
 import { AddLineBar, AddLineRow } from "./AddLine";
 import { speakerColor } from "./speakers";
+import { WordField } from "./WordField";
 
 /** The turn menu's entry for a new Speaker; Speaker labels are never empty. */
 const NEW_SPEAKER = "";
@@ -64,6 +65,8 @@ export function TranscriptPanel({
   const current = useMemo(() => new Set(currentIds), [currentIds]);
   const currentId = currentIds[0] ?? null;
   const overIdx = useMemo(() => overlapIndexes(turns), [turns]);
+  /** The words as the panel lists them, line by line: Tab in a word's field goes to the next. */
+  const inPanelOrder = useMemo(() => turns.flatMap((tu) => tu.words), [turns]);
   const boxRef = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
   const [editing, setEditing] = useState<string | null>(null);
@@ -153,12 +156,15 @@ export function TranscriptPanel({
                 <div className="transcript-words">
                   {tu.words.map((w) =>
                     editing === w.id ? (
-                      <WordInput
+                      <WordField
                         key={w.id}
-                        word={w}
-                        onDone={(text) => {
-                          setEditing(null);
+                        text={w.text}
+                        onDone={(text, step) => {
+                          // The neighbour is picked before the edit, so words a save inserts are skipped.
+                          const to = step ? inPanelOrder[inPanelOrder.indexOf(w) + step] : undefined;
+                          setEditing(to?.id ?? null);
                           if (text !== null) onEdit(w.id, text);
+                          if (to) onSeek(to.start);
                         }}
                       />
                     ) : (
@@ -222,36 +228,5 @@ function LineMenu({ editable, onPlay, onDelete }: { editable: boolean; onPlay: (
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
-  );
-}
-
-/** Enter saves; Esc cancels; leaving the field saves what was typed if it changed. `onDone` runs once. */
-function WordInput({ word, onDone }: { word: Word; onDone: (text: string | null) => void }) {
-  const done = useRef(false);
-  const finish = (text: string | null) => {
-    // Enter unmounts the field, which can blur it again.
-    if (done.current) return;
-    done.current = true;
-    onDone(text);
-  };
-  return (
-    <input
-      autoFocus
-      className="transcript-word-input"
-      defaultValue={word.text}
-      aria-label="Edit word"
-      style={{ width: `${Math.max(4, word.text.length + 2)}ch` }}
-      onFocus={(e) => e.currentTarget.select()}
-      onBlur={(e) => finish(textOnBlur(word.text, e.currentTarget.value))}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          finish(e.currentTarget.value);
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          finish(null);
-        }
-      }}
-    />
   );
 }

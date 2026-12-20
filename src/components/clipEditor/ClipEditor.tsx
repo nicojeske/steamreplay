@@ -5,18 +5,28 @@ import {
   buildTurns,
   clashMessage,
   deleteWords,
+  drawWord,
   editWord,
+  idsRange,
+  insertAfter,
   insertLine,
   moveBoundary,
+  moveGroup,
   moveWord,
   moveWords,
   nextLabel,
+  nextWordId,
+  planGroupMove,
   planRetime,
   RETIME,
+  selectedIds,
   setEdge,
   speakerLabels,
   splitWords,
+  toggleWord,
+  wordRange,
   type Clash,
+  type Range,
   type RetimeMode,
   type Turn,
   type Word,
@@ -36,12 +46,13 @@ import { LaneViewButtons } from "./LaneViewButtons";
 import { playSpan, seekClip, useClipPlayback } from "./playback";
 import { SpeakerList } from "./SpeakerList";
 import { personNames, speakerName, suggestionText } from "./speakers";
-import { SpeakersLane, type Range } from "./SpeakersLane";
+import { SpeakersLane, type LaneField } from "./SpeakersLane";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
 import { useClipSource } from "./useClipSource";
 import { useClipWaveform } from "./useClipWaveform";
 import { useClipShortcuts } from "./useClipShortcuts";
+import type { FieldStep } from "./WordField";
 
 /** How long a short message ("No more unsure words that way") shows. */
 const FLASH_MS = 2200;
@@ -60,7 +71,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const { source, onUnplayable } = useClipSource(entry.clipPath);
   const waveform = useClipWaveform(entry.clipPath);
   const src = source.kind === "ready" ? source.src : null;
-  const [range, setRange] = useState<Range | null>(null);
+  const [picked, setRange] = useState<Range | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
   const inspectorWidth = useUi((s) => s.inspectorWidth);
@@ -85,19 +96,24 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const suggestionOf = useCallback((l: string) => (doc ? suggestionText(doc, ed.suggestions, l) : null), [doc, ed.suggestions]);
   const laughter = useMemo(() => ed.ctx?.laughter ?? [], [ed.ctx]);
   const duration = Math.max(1, videoDuration, ed.ctx?.duration ?? 0, ...words.map((w) => w.end), ...laughter.map((l) => l.end));
-  const selected = useMemo(() => {
-    if (!range) return new Set<string>();
-    return new Set(words.filter((w) => (w.start + w.end) / 2 >= range.a && (w.start + w.end) / 2 <= range.b).map((w) => w.id));
-  }, [words, range]);
+  const selected = useMemo(() => selectedIds(words, picked), [words, picked]);
+  // A selection of words that are gone (an undo, a delete) is none; a time range may be empty.
+  const range = picked && (picked.id !== undefined || picked.ids) && !selected.size ? null : picked;
 
-  const selectTurn = useCallback((tu: Turn) => {
-    setRange({ a: tu.start, b: tu.end });
-    seekClip(tu.start);
-  }, []);
+  // The turn's own words, never another Speaker's Crosstalk.
+  const selectTurn = useCallback(
+    (tu: Turn) => {
+      setRange(idsRange(words, tu.words.map((w) => w.id)));
+      seekClip(tu.start);
+    },
+    [words],
+  );
   const selectWord = useCallback((w: Word) => {
-    setRange({ a: w.start, b: w.end });
+    setRange(wordRange(w));
     seekClip(w.start);
   }, []);
+  const toggleSelected = useCallback((w: Word) => setRange((r) => toggleWord(words, r, w)), [words]);
+  const selectIds = useCallback((ids: string[]) => setRange(idsRange(words, ids)), [words]);
   const { apply } = ed;
   /** A relabel refused because one Speaker's words would overlap: says which and where. */
   const onClash = useCallback((c: Clash) => setFlash(clashMessage(c, nameOf)), [nameOf]);
@@ -131,10 +147,88 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
         return;
       }
       if (!apply((d) => (mode === RETIME.MOVE ? moveWord(d, id, t, duration) : setEdge(d, id, mode, t, duration)))) return;
-      setRange({ a: change.start, b: change.end });
+      setRange(wordRange(change));
       playSpan(change.start, change.end);
     },
     [apply, words, duration, selectWord],
+  );
+  // A block dragged freely: words `ids` move by `dt` seconds and, with `row`, to that Speaker row (one
+  // past the last: a new Speaker), clamped together, as one undo step. A refused drop flashes why. The
+  // moved words become the selection and their new span plays once; a drop that changes nothing
+  // selects a single word and seeks, like a click.
+  const onMoveWords = useCallback(
+    (ids: string[], dt: number, row: number | null) => {
+      if (!doc) return;
+      const label = row === null ? null : (labels[row] ?? nextLabel(doc));
+      let refused = false;
+      const noRoom = () => {
+        refused = true;
+        setFlash(`No room there for ${ids.length === 1 ? "that word" : "those words"}`);
+      };
+      const clash = (c: Clash) => {
+        refused = true;
+        onClash(c);
+      };
+      const shift = planGroupMove(words, ids, dt, label, duration);
+      if (!apply((d) => moveGroup(d, ids, dt, label, duration, { onClash: clash, onNoRoom: noRoom }))) {
+        const one = ids.length === 1 ? words.find((u) => u.id === ids[0]) : undefined;
+        if (!refused && one) selectWord(one);
+        return;
+      }
+      const moved = words.filter((u) => ids.includes(u.id)).map((u) => ({ ...u, start: u.start + (shift ?? 0), end: u.end + (shift ?? 0) }));
+      const a = Math.min(...moved.map((u) => u.start));
+      const b = Math.max(...moved.map((u) => u.end));
+      setRange(moved.length === 1 ? wordRange(moved[0]) : { a, b, ids: moved.map((u) => u.id) });
+      const relabelled = label !== null && moved.some((u) => u.speaker !== label);
+      if (relabelled) setFlash(`${moved.length} word(s) → ${nameOf(label)}`);
+      playSpan(a, b);
+    },
+    [doc, labels, words, duration, apply, onClash, selectWord, nameOf],
+  );
+  // Delete / Backspace (and #119's menu): the words go as one undo step.
+  const deleteSelection = useCallback(
+    (ids: string[]) => {
+      if (!apply((d) => deleteWords(d, ids))) return;
+      setFlash(`${ids.length} word(s) deleted`);
+      setRange(null);
+    },
+    [apply],
+  );
+
+  // The lane's floating text field: on a word (double-click, Enter), or on a word being drawn or
+  // inserted after another, which only enters the doc when its text is saved: one left empty changes
+  // nothing, and draw or insert plus typing are one undo step.
+  const [field, setField] = useState<LaneField | null>(null);
+  const editWordOnLane = useCallback((id: string) => setField({ kind: "word", id }), []);
+  const onDraw = useCallback((label: string, start: number, end: number) => setField({ kind: "draw", label, start, end }), []);
+  const onFieldDone = useCallback(
+    (text: string | null, step: FieldStep) => {
+      const f = field;
+      setField(null);
+      if (!f || !doc) return;
+      // The neighbour is picked before the edit, so words a save inserts are skipped.
+      const i = f.kind === "word" ? words.findIndex((u) => u.id === f.id) : -1;
+      const to = !step
+        ? undefined
+        : f.kind === "word"
+          ? words[i + step]
+          : step > 0
+            ? words.find((u) => u.start > f.start)
+            : [...words].reverse().find((u) => u.start < f.start);
+      if (text !== null) {
+        if (f.kind === "word") apply((d) => editWord(d, f.id, text));
+        else {
+          const id = nextWordId(doc);
+          const added = apply((d) => (f.after !== undefined ? insertAfter(d, f.after, text) : drawWord(d, f.label, f.start, f.end, duration, text)));
+          if (added) setRange(wordRange({ id, start: f.start, end: f.end }));
+        }
+      }
+      if (to) {
+        setField({ kind: "word", id: to.id });
+        seekClip(to.start);
+      }
+    },
+    [field, doc, words, apply, duration],
   );
   const onBoundary = useCallback(
     (before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at, onClash)),
@@ -153,7 +247,24 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     void ed.flushed().finally(() => closeClipEditor(entry.videoId));
   }, [ed, entry.videoId]);
 
-  useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close, duration });
+  useClipShortcuts({
+    ed,
+    src,
+    words,
+    labels,
+    nameOf,
+    selected,
+    range,
+    setRange,
+    setFlash,
+    onClash,
+    reviewed,
+    editable,
+    close,
+    duration,
+    editWord: editWordOnLane,
+    deleteSelection,
+  });
 
   return (
     <div className="editor clip-editor" ref={rootRef} style={{ "--timeline-h": `${laneHeight}px` } as CSSProperties}>
@@ -230,8 +341,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 onClash={onClash}
               />
               <p className="faint transcript-hint">
-                Click a word to edit it. Enter saves, an empty word is deleted, extra words are inserted after it. Esc cancels. A turn's Speaker menu moves the
-                whole turn.
+                Click a word to edit it. Enter saves, an empty word is deleted, extra words are inserted after it. Tab goes to the next word, Esc cancels. A
+                turn's Speaker menu moves the whole turn.
               </p>
               <TranscriptPanel
                 words={words}
@@ -268,12 +379,12 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
         <div className="timeline-toolbar">
           <LaneViewButtons />
           <span className="toolbar-text muted">Speakers lane</span>
-          <span className="toolbar-text faint">{selected.size ? `${selected.size} word(s) selected` : "Drag to select words"}</span>
+          <span className="toolbar-text faint">{selected.size ? `${selected.size} word(s) selected` : "Drag on the ruler to select words"}</span>
           {/* What a key did, or why it did nothing; here, so the review bar never reflows. */}
           {flash && <span className="review-flash">{flash}</span>}
           <span className="spacer" />
           <span className="toolbar-text faint hide-narrow">
-            <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a word's edge to retime · <Kbd>Alt+←/→</Kbd> nudge · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> seek to unsure word ·{" "}
+            <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a word to move it, its edge to retime · drag on a row to draw a word · double-click or <Kbd>Enter</Kbd> to edit · <Kbd>Del</Kbd> delete · <Kbd>Shift</Kbd>+drag / click to select · <Kbd>Alt+←/→</Kbd> nudge · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> seek to unsure word ·{" "}
             <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>Ctrl+Shift+Z</Kbd> redo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
           </span>
         </div>
@@ -290,7 +401,15 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
               onRange={setRange}
               onSelectTurn={selectTurn}
               onSelectWord={selectWord}
+              onToggleWord={toggleSelected}
+              onSelectIds={selectIds}
               onRetime={onRetime}
+              onMoveWords={onMoveWords}
+              onDraw={onDraw}
+              onEditWord={editWordOnLane}
+              field={editable ? field : null}
+              onFieldDone={onFieldDone}
+              editable={editable}
               onSeek={seekClip}
               onBoundary={onBoundary}
               duration={duration}

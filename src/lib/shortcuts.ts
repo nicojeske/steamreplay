@@ -20,6 +20,8 @@ const redoKeys: Match = (e) => {
 /** Alt+← or Alt+→, Shift allowed; with `withCtrl` only Alt+Ctrl+←/→, else only without Ctrl. Never Cmd. */
 const altArrow = (withCtrl: boolean): Match => (e) =>
   e.altKey && !e.metaKey && e.ctrlKey === withCtrl && (e.key === "ArrowLeft" || e.key === "ArrowRight");
+/** Delete or Backspace, without Ctrl/Alt/Cmd. */
+const deleteKeys: Match = (e) => !mods(e) && (e.key === "Delete" || e.key === "Backspace");
 /** Ignores Shift: `?` and `+` need it on some layouts. */
 const symbol = (...keys: string[]): Match => (e) => !mods(e) && keys.includes(e.key);
 
@@ -46,8 +48,10 @@ const DEFS = [
   { id: "redoEdit", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo the edit an undo took back (saved like any edit)", group: "Clip editor", match: inClipEditor(redoKeys) },
   { id: "nudgeWords", keys: "Alt+← / Alt+→", action: "Nudge the selected words 10 ms (with Shift 50 ms); a run of nudges is one undo step", group: "Clip editor", match: inClipEditor(altArrow(false)) },
   { id: "nudgeWordEnd", keys: "Alt+Ctrl+← / Alt+Ctrl+→", action: "Nudge only the end of the one selected word (with Shift 50 ms)", group: "Clip editor", match: inClipEditor(altArrow(true)) },
+  { id: "editSelectedWord", keys: "Enter", action: "Edit the one selected word's text on the lane", group: "Clip editor", match: inClipEditor(plain("enter")) },
+  { id: "deleteWords", keys: "Delete / Backspace", action: "Delete the selected words (one undo step)", group: "Clip editor", match: inClipEditor(deleteKeys) },
   { id: "clipEscape", keys: "Esc", action: "Clear the selection; with none, close the editor", group: "Clip editor", match: inClipEditor(plain("escape")) },
-  { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it)", group: "Clip editor", match: widgetKeys },
+  { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it); Tab / Shift+Tab: the next / previous word; Esc cancels", group: "Clip editor", match: widgetKeys },
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
   { id: "pause", keys: "K", action: "Pause", group: "Playback", match: plain("k") },
   { id: "playForward", keys: "L", action: "Play; again for faster (1×, 2×, 4×)", group: "Playback", match: plain("l") },
