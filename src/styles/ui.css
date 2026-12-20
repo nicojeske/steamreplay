@@ -467,3 +467,7 @@
 .review-awaiting { background: var(--warn-soft); color: var(--warn); }
 .review-reviewed { background: var(--surface-3); color: var(--success); }
 .review-failed { background: var(--danger-soft); color: var(--danger); }
+
+/* A zero-size anchor the lane's right-click menu opens at. */
+.lane-menu-anchor { position: fixed; width: 0; height: 0; pointer-events: none; }
+.menu-keys { margin-left: auto; padding-left: 16px; }

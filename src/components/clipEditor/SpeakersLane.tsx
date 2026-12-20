@@ -7,6 +7,7 @@ import {
   gestureFor,
   LAUGH_H,
   laneLayout,
+  menuTargetFor,
   pxToTime,
   ROW_H,
   rowAtY,
@@ -18,6 +19,7 @@ import {
   wordsInRect,
   zoneAt,
   type Gesture,
+  type MenuTarget,
 } from "../../lib/laneGeometry";
 import type { WaveformTiles } from "../../lib/waveform";
 import { Kbd } from "../ui/misc";
@@ -44,9 +46,12 @@ const NEW_SPEAKER_COLOR = "var(--faint)";
 
 /**
  * The lane's floating text field: on word `id`, or on a word being drawn (or, with `after`, inserted
- * after that word by #119's menu) over `start`..`end` of Speaker `label`, not in the doc yet.
+ * after that word by the right-click menu) over `start`..`end` of Speaker `label`, not in the doc yet.
  */
 export type LaneField = { kind: "word"; id: string } | { kind: "draw"; label: string; start: number; end: number; after?: string };
+
+/** A right-click the lane wants a menu for: client `x`/`y`, what it landed on, the word under it, the row's Speaker and the time. */
+export type LaneMenuRequest = { x: number; y: number; target: MenuTarget; word?: Word; label: string; t: number };
 
 /** A pointer gesture once pressed: `move` runs once the pointer travelled past `DRAG_PX`, `up` on release (or a cancel). */
 type Drag = { move: (ev: PointerEvent) => void; up: (ev: PointerEvent, moved: boolean) => void };
@@ -76,6 +81,8 @@ type Props = {
   onDraw: (label: string, start: number, end: number) => void;
   /** A double-click on word `id`: edit its text in the floating field. */
   onEditWord: (id: string) => void;
+  /** A right-click on a word or on empty row space (the browser's own menu never opens on the lane). */
+  onContextMenu: (request: LaneMenuRequest) => void;
   /** The floating text field, anchored above its block; `null`: none. */
   field: LaneField | null;
   onFieldDone: (text: string | null, step: FieldStep) => void;
@@ -103,6 +110,7 @@ type Props = {
  *   space clears the selection, and both seek;
  * - Shift+drag on the rows selects the blocks a rectangle touches;
  * - a drag on the ruler, the waveform or Laughter selects a time range, a click there seeks;
+ * - a right-click on a block or on empty row space opens the lane's menu (`onContextMenu`);
  * - the line between two consecutive turns of different Speakers that do not overlap moves words across it.
  *
  * The labels column stays put while the track scrolls sideways. The wheel zooms around the pointer
@@ -129,6 +137,7 @@ export function SpeakersLane({
   onMoveWords,
   onDraw,
   onEditWord,
+  onContextMenu,
   field,
   onFieldDone,
   editable,
@@ -399,6 +408,17 @@ export function SpeakersLane({
     if (id !== undefined && editable) onEditWord(id);
   };
 
+  const onContextMenuAt = (e: ReactMouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const y = trackY(e.clientY);
+    const zone = zoneAt(layout, y);
+    const wordId = (e.target as HTMLElement).closest<HTMLElement>("[data-word]")?.dataset.word;
+    const word = wordId === undefined ? undefined : words.find((w) => w.id === wordId);
+    const target = menuTargetFor({ zone: zone.zone, onWord: word !== undefined });
+    if (!target) return;
+    onContextMenu({ x: e.clientX, y: e.clientY, target, word, label: labels[rowAtY(layout, y)], t: timeAt(e.clientX) });
+  };
+
   /** The block the floating field sits over: the word being edited, or the span being drawn (no text yet). */
   const fieldBlock = !field
     ? null
@@ -441,6 +461,7 @@ export function SpeakersLane({
       <div className="sl-scroller" ref={scrollerRef} onScroll={onScroll}>
         <div className="sl-track" ref={trackRef} style={{ height, width: `${span > 0 ? (duration / span) * 100 : 100}%` }} onPointerDown={onPointerDown}
           onDoubleClick={onDoubleClick}
+          onContextMenu={onContextMenuAt}
         >
           {rulerTicks.map((s) => (
             <div key={s} className="sl-tick" style={{ left: pct(s), height }}>
@@ -547,6 +568,7 @@ export function SpeakersLane({
               className="sl-field"
               onPointerDown={(e) => e.stopPropagation()}
               onDoubleClick={(e) => e.stopPropagation()}
+              onContextMenu={(e) => e.stopPropagation()}
               style={{ left: `min(${pct(fieldBlock.start)}, calc(100% - ${FIELD_W}px))`, top: Math.max(0, layout.rowTop(rowOf(fieldBlock.speaker)) + BLOCK_INSET - 26) }}
             >
               {/* A new element per target, so Tab onto the next word starts a fresh field. */}

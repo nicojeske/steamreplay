@@ -222,6 +222,48 @@ export function gestureFor(hit: { zone: LaneZone["zone"]; shift: boolean; bounda
   return hit.onTurn ? "turn" : "row-empty";
 }
 
+/** What a right-click on the track lands on: a word block, empty space on a Speaker row, or nothing (no menu). */
+export type MenuTarget = "word" | "empty";
+
+export const menuTargetFor = ({ zone, onWord }: { zone: LaneZone["zone"]; onWord: boolean }): MenuTarget | null =>
+  zone !== "row" ? null : onWord ? "word" : "empty";
+
+export type MenuAction = "edit" | "delete" | "move" | "insert" | "play" | "add";
+/** A Speaker in the Move to Speaker submenu; `speaker` is its label, `null` a new Speaker. */
+export type MenuItem = { id: string; label: string; key: string; speaker: string | null; disabled: boolean };
+export type MenuEntry = { id: MenuAction; label: string; key: string; disabled: boolean; submenu?: MenuItem[] };
+
+/**
+ * What the right-click menu offers, as data. `count` is the words it acts on (the selection; a word
+ * right-clicked outside it is selected first). `key` is the key or gesture that does the same. Entries
+ * that cannot apply stay in the list, disabled: Edit text and Insert word after need exactly one word,
+ * editing needs an editable lane, and `blocked(label)` says moving the words to that Speaker (`null`:
+ * a new one) would make its words overlap.
+ */
+export function menuEntries(args: {
+  target: MenuTarget;
+  count: number;
+  labels: readonly string[];
+  nameOf: (label: string) => string;
+  editable: boolean;
+  blocked: (label: string | null) => boolean;
+}): MenuEntry[] {
+  const { target, count, labels, nameOf, editable, blocked } = args;
+  if (target === "empty") return [{ id: "add", label: "Add word here", key: "Drag", disabled: !editable }];
+  const one = count === 1;
+  const speakers: MenuItem[] = [
+    ...labels.map((l, i) => ({ id: l, label: nameOf(l), key: i < 9 ? String(i + 1) : "", speaker: l as string | null })),
+    { id: "new", label: "New Speaker", key: "N", speaker: null },
+  ].map((it) => ({ ...it, disabled: !editable || blocked(it.speaker) }));
+  return [
+    { id: "edit", label: "Edit text", key: "Enter", disabled: !editable || !one },
+    { id: "delete", label: "Delete", key: "Del", disabled: !editable },
+    { id: "move", label: "Move to Speaker", key: "1–9 / N", disabled: !editable, submenu: speakers },
+    { id: "insert", label: "Insert word after", key: "", disabled: !editable || !one },
+    { id: "play", label: "Play these words", key: "", disabled: false },
+  ];
+}
+
 /** The lane panel's height before the user drags the splitter: every row fits, up to 60 % of the editor. */
 export const laneHeightFit = (layout: LaneLayout, editorHeight: number) =>
   Math.min(layout.height + LANE_CHROME, Math.floor(editorHeight * FIT_SHARE));

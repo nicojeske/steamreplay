@@ -7,6 +7,8 @@ import {
   laneHeightFit,
   laneLayout,
   limitsFor,
+  menuEntries,
+  menuTargetFor,
   MAX_PX_PER_SECOND,
   panBy,
   pxToTime,
@@ -316,5 +318,68 @@ describe("gestureFor", () => {
     expect(gestureFor({ zone: "ruler", shift: false })).toBe("range");
     expect(gestureFor({ zone: "wave", shift: false })).toBe("range");
     expect(gestureFor({ zone: "laugh", shift: true })).toBe("range");
+  });
+});
+
+describe("menuTargetFor", () => {
+  it("is word on a block, empty on a Speaker row, nothing elsewhere", () => {
+    expect(menuTargetFor({ zone: "row", onWord: true })).toBe("word");
+    expect(menuTargetFor({ zone: "row", onWord: false })).toBe("empty");
+    expect(menuTargetFor({ zone: "ruler", onWord: false })).toBeNull();
+    expect(menuTargetFor({ zone: "wave", onWord: false })).toBeNull();
+    expect(menuTargetFor({ zone: "laugh", onWord: false })).toBeNull();
+  });
+});
+
+describe("menuEntries", () => {
+  const labels = ["a", "b"];
+  const nameOf = (l: string) => ({ a: "Ann", b: "Bob" })[l] ?? l;
+  const base = { labels, nameOf, editable: true, blocked: () => false };
+  const rows = (e: ReturnType<typeof menuEntries>) => e.map((x) => [x.id, x.label, x.key, x.disabled]);
+
+  it("lists the five word actions with their keys, all enabled, for one word", () => {
+    expect(rows(menuEntries({ ...base, target: "word", count: 1 }))).toEqual([
+      ["edit", "Edit text", "Enter", false],
+      ["delete", "Delete", "Del", false],
+      ["move", "Move to Speaker", "1–9 / N", false],
+      ["insert", "Insert word after", "", false],
+      ["play", "Play these words", "", false],
+    ]);
+  });
+
+  it("disables Edit text and Insert word after for several words", () => {
+    const e = menuEntries({ ...base, target: "word", count: 3 });
+    expect(e.filter((x) => x.disabled).map((x) => x.id)).toEqual(["edit", "insert"]);
+  });
+
+  it("lists every Speaker with its number key, then New Speaker with N", () => {
+    const move = menuEntries({ ...base, target: "word", count: 1 }).find((x) => x.id === "move");
+    expect(move?.submenu).toEqual([
+      { id: "a", label: "Ann", key: "1", speaker: "a", disabled: false },
+      { id: "b", label: "Bob", key: "2", speaker: "b", disabled: false },
+      { id: "new", label: "New Speaker", key: "N", speaker: null, disabled: false },
+    ]);
+  });
+
+  it("gives a tenth Speaker no key", () => {
+    const many = Array.from({ length: 10 }, (_, i) => `s${i}`);
+    const move = menuEntries({ ...base, labels: many, target: "word", count: 1 }).find((x) => x.id === "move");
+    expect(move?.submenu?.[8].key).toBe("9");
+    expect(move?.submenu?.[9].key).toBe("");
+  });
+
+  it("disables a Speaker the words would clash on", () => {
+    const move = menuEntries({ ...base, blocked: (l) => l === "b", target: "word", count: 2 }).find((x) => x.id === "move");
+    expect(move?.submenu?.map((i) => [i.id, i.disabled])).toEqual([["a", false], ["b", true], ["new", false]]);
+  });
+
+  it("offers only Add word here on empty row space", () => {
+    expect(rows(menuEntries({ ...base, target: "empty", count: 0 }))).toEqual([["add", "Add word here", "Drag", false]]);
+  });
+
+  it("disables everything that edits when the lane is read-only, but not playing", () => {
+    const e = menuEntries({ ...base, editable: false, target: "word", count: 1 });
+    expect(e.filter((x) => !x.disabled).map((x) => x.id)).toEqual(["play"]);
+    expect(menuEntries({ ...base, editable: false, target: "empty", count: 0 })[0].disabled).toBe(true);
   });
 });
