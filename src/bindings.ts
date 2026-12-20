@@ -20,6 +20,13 @@ export const commands = {
 	/**  Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin`. */
 	getWaveform: (id: string, level: number, startBin: number, count: number) => typedError<Samples, AppError>(__TAURI_INVOKE("get_waveform", { id, level, startBin, count })),
 	/**
+	 *  Decodes the audio of an uploaded Clip's file (or loads it from the cache) and returns the
+	 *  waveform layout. Like `analyze_audio`: `job_id` can be passed to `cancel_job`.
+	 */
+	analyzeClipAudio: (path: string, jobId: string, progress: Channel<Progress>) => typedError<WaveformMeta, AppError>(__TAURI_INVOKE("analyze_clip_audio", { path, jobId, progress })),
+	/**  Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin` of a Clip's waveform. */
+	getClipWaveform: (path: string, level: number, startBin: number, count: number) => typedError<Samples, AppError>(__TAURI_INVOKE("get_clip_waveform", { path, level, startBin, count })),
+	/**
 	 *  Loud regions, best first. `params` defaults to [`SpikeParams::default`] and is clamped.
 	 *  The curves are cached per analysis, so only window changes recompute them.
 	 */
