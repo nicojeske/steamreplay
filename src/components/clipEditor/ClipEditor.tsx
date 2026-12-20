@@ -21,6 +21,7 @@ import { SpeakersLane, type Range } from "./SpeakersLane";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
 import { useClipSource } from "./useClipSource";
+import { useClipWaveform } from "./useClipWaveform";
 import { useClipShortcuts } from "./useClipShortcuts";
 
 /** How long a short message ("No more unsure words that way") shows. */
@@ -38,6 +39,7 @@ const REVIEW_LABEL = { awaiting_review: "Awaiting review", reviewed: "Reviewed",
 export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const ed = useClipReview(entry.videoId);
   const { source, onUnplayable } = useClipSource(entry.clipPath);
+  const waveform = useClipWaveform(entry.clipPath);
   const src = source.kind === "ready" ? source.src : null;
   const [range, setRange] = useState<Range | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -101,7 +103,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
 
   // The lane's own height, apart from the recording timeline's: until the user drags it, every row fits.
   const laneMax = Math.min(LIMITS.clipLaneHeight[1], Math.round(editorHeight * 0.8));
-  const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { words: true }), editorHeight)));
+  const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { words: true, wave: waveform !== null }), editorHeight)));
 
   const reviewed = ed.review?.state === "reviewed";
   const editable = doc !== null && !ed.reviewBusy;
@@ -251,6 +253,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
               onBoundary={onBoundary}
               duration={duration}
               laughter={laughter}
+              waveform={waveform}
             />
           )}
         </div>

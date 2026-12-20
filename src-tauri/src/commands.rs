@@ -253,6 +253,76 @@ pub async fn get_waveform(
     loaded(&app, &state, &id).await?.pyramid.slice(level.into(), start_bin as usize, count as usize)
 }
 
+/// The waveform of an uploaded Clip's file: the loaded one, the disk cache, or (`decode`) a fresh
+/// decode. Keyed in memory by the cache file name, so a replaced file is decoded again.
+async fn clip_analysis(
+    app: &AppHandle,
+    state: &MediaState,
+    path: &Path,
+    decode: Option<(&str, ffmpeg::ProgressFn)>,
+) -> AppResult<Arc<Analysis>> {
+    check_uploaded_clip(path).await?;
+    let cache_dir = waveform_cache_dir()?;
+    let key = {
+        let (dir, p) = (cache_dir.clone(), path.to_owned());
+        blocking(move || {
+            media::clip_cache_file(&dir, &p).ok_or_else(|| AppError::NotFound(format!("cannot read {}", p.display())))
+        })
+        .await?
+    };
+    let key = key.to_string_lossy().into_owned();
+    if let Some(a) = state.get(&key, None) {
+        return Ok(a);
+    }
+    let cached = {
+        let (dir, p) = (cache_dir.clone(), path.to_owned());
+        blocking(move || Ok(media::load_cached_clip(&dir, &p))).await?
+    };
+    let analysis = match (cached, decode) {
+        (Some(a), _) => a,
+        (None, None) => return Err(AppError::NotFound(format!("{} has not been analysed yet", path.display()))),
+        (None, Some((job_id, on_progress))) => {
+            let paths = ffmpeg_paths(app, state).await?;
+            let job = state.start_job(job_id);
+            media::analyze_clip(&paths, &cache_dir, path, on_progress, &job.token).await?
+        }
+    };
+    let analysis = Arc::new(analysis);
+    state.put(&key, analysis.clone());
+    Ok(analysis)
+}
+
+/// Decodes the audio of an uploaded Clip's file (or loads it from the cache) and returns the
+/// waveform layout. Like `analyze_audio`: `job_id` can be passed to `cancel_job`.
+#[tauri::command]
+#[specta::specta]
+pub async fn analyze_clip_audio(
+    app: AppHandle,
+    state: State<'_, MediaState>,
+    path: PathBuf,
+    job_id: String,
+    progress: Channel<Progress>,
+) -> AppResult<WaveformMeta> {
+    let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
+        let _ = progress.send(Progress { fraction });
+    });
+    Ok(clip_analysis(&app, &state, &path, Some((&job_id, on_progress))).await?.meta())
+}
+
+/// Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin` of a Clip's waveform.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_clip_waveform(
+    app: AppHandle,
+    state: State<'_, MediaState>,
+    path: PathBuf,
+    level: u8,
+    start_bin: u32,
+    count: u32,
+) -> AppResult<Samples> {
+    clip_analysis(&app, &state, &path, None).await?.pyramid.slice(level.into(), start_bin as usize, count as usize)
+}
+
 /// Loud regions, best first. `params` defaults to [`SpikeParams::default`] and is clamped.
 /// The curves are cached per analysis, so only window changes recompute them.
 #[tauri::command]

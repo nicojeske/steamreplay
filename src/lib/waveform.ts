@@ -6,20 +6,41 @@ export const TILE_BINS = 4096;
 
 export type Summary = { min: number; max: number; rms: number };
 
+/** Reads `count` bins of `level` from `start` as flat `[min, max, rms]*`. */
+export type FetchBins = (level: number, start: number, count: number) => Promise<number[]>;
+
+/** The waveform of a Recording, analysed with `analyzeAudio`. */
+export function recordingTiles(sessionId: string, meta: WaveformMeta): WaveformTiles {
+  return new WaveformTiles(sessionId, meta, (level, start, count) =>
+    unwrap(commands.getWaveform(sessionId, level, start, count)),
+  );
+}
+
+/** The waveform of a Clip's file, analysed with `analyzeClipAudio`. */
+export function clipTiles(path: string, meta: WaveformMeta): WaveformTiles {
+  return new WaveformTiles(`clip:${path}`, meta, (level, start, count) =>
+    unwrap(commands.getClipWaveform(path, level, start, count)),
+  );
+}
+
 /**
  * Fetches waveform bins on demand and caches them as tiles. Drawing asks for ranges with
- * `summarize`; missing tiles are requested and a coarser loaded level is used meanwhile.
+ * `summarize`; missing tiles are requested and a coarser loaded level is used meanwhile. The source
+ * (a Recording or a Clip) is whatever `fetch` reads.
  */
 export class WaveformTiles {
   private tiles = new Map<string, Float32Array>();
   private pending = new Set<string>();
   private listeners = new Set<() => void>();
-  readonly sessionId: string;
+  /** Names the source: a Recording's session id, or `clip:<path>`. */
+  readonly key: string;
   readonly meta: WaveformMeta;
+  private readonly fetch: FetchBins;
 
-  constructor(sessionId: string, meta: WaveformMeta) {
-    this.sessionId = sessionId;
+  constructor(key: string, meta: WaveformMeta, fetch: FetchBins) {
+    this.key = key;
     this.meta = meta;
+    this.fetch = fetch;
     // The top level is small (< 2000 bins) and drives the overview strip.
     this.request(this.topLevel, 0);
   }
@@ -50,7 +71,7 @@ export class WaveformTiles {
     const key = `${level}:${tile}`;
     if (this.tiles.has(key) || this.pending.has(key)) return;
     this.pending.add(key);
-    unwrap(commands.getWaveform(this.sessionId, level, tile * TILE_BINS, TILE_BINS))
+    this.fetch(level, tile * TILE_BINS, TILE_BINS)
       .then((data) => {
         this.tiles.set(key, Float32Array.from(data));
         this.listeners.forEach((fn) => fn());
