@@ -737,6 +737,7 @@
 .sl-word.edited { opacity: 1; outline: 1px solid var(--accent); }
 .sl-word.selected { opacity: 1; box-shadow: 0 0 0 1.5px var(--selection); }
 .sl-word.current { opacity: 1; box-shadow: 0 0 0 1.5px var(--playhead); }
+.sl-wave { position: absolute; pointer-events: none; }
 .sl-laugh { position: absolute; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--surface-3) 0 4px, var(--border-strong) 4px 8px); }
 .sl-selection { position: absolute; z-index: 2; border-right: 1px solid var(--selection); border-left: 1px solid var(--selection); background: color-mix(in srgb, var(--selection) 18%, transparent); pointer-events: none; }
 .sl-playhead { position: absolute; top: 0; z-index: 4; width: 2px; margin-left: -1px; background: var(--playhead); pointer-events: none; }

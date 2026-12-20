@@ -3,8 +3,10 @@ import { Laugh } from "lucide-react";
 import type { Laughter } from "../../bindings";
 import { turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
 import { formatDuration } from "../../lib/format";
-import { LAUGH_H, laneLayout, pxToTime, ROW_H, RULER_H, ticksBetween, tickStep, wheelIntent, WORDS_H } from "../../lib/laneGeometry";
+import { LAUGH_H, laneLayout, pxToTime, ROW_H, RULER_H, ticksBetween, tickStep, WAVE_H, wheelIntent, WORDS_H } from "../../lib/laneGeometry";
+import type { WaveformTiles } from "../../lib/waveform";
 import { Kbd } from "../ui/misc";
+import { ClipWaveformRow } from "./ClipWaveformRow";
 import { laneFollowTick, lanePlaying, panLane, resetLane, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
 import { useClipPlayback, useCurrentWordIds } from "./playback";
 import { speakerColor } from "./speakers";
@@ -32,6 +34,8 @@ type Props = {
   onBoundary: (before: Turn, after: Turn, at: number) => void;
   duration: number;
   laughter: readonly Laughter[];
+  /** The Clip's waveform, a row under the words; `null` leaves the row out. */
+  waveform: WaveformTiles | null;
 };
 
 /**
@@ -45,6 +49,9 @@ type Props = {
  * (Ctrl/Cmd+wheel and a pinch too), Shift+wheel, a sideways swipe and the scrollbar pan, and the view
  * follows playback (`laneView.ts`). Positions are percentages of the track, which is as wide as
  * the zoom makes the whole Clip.
+ *
+ * With a waveform, its row sits between the words and Laughter (`laneLayout`'s `waveY`). It takes
+ * no gestures of its own: dragging on it selects a range, clicking seeks.
  */
 export function SpeakersLane({
   words,
@@ -60,6 +67,7 @@ export function SpeakersLane({
   onBoundary,
   duration,
   laughter,
+  waveform,
 }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -72,7 +80,7 @@ export function SpeakersLane({
   const [drag, setDrag] = useState<{ i: number; t: number } | null>(null);
   const pct = (s: number) => `${(s / duration) * 100}%`;
   const rowOf = (label: string) => labels.indexOf(label);
-  const layout = laneLayout(labels.length, { words: true });
+  const layout = laneLayout(labels.length, { words: true, wave: waveform !== null });
   const ticksY = layout.wordsY;
   const height = layout.trackHeight;
   const step = tickStep(pxPerSecond || 1);
@@ -201,6 +209,11 @@ export function SpeakersLane({
         <div className="sl-label faint" style={{ height: TICKS }}>
           Words
         </div>
+        {waveform && (
+          <div className="sl-label faint" style={{ height: WAVE_H }}>
+            Audio
+          </div>
+        )}
         <div className="sl-label faint" style={{ height: LAUGH }}>
           <Laugh size={11} aria-hidden /> Laughter
         </div>
@@ -247,12 +260,13 @@ export function SpeakersLane({
               }}
             />
           ))}
+          {waveform && <ClipWaveformRow tiles={waveform} top={layout.waveY} height={WAVE_H} duration={duration} />}
           {laughter.map((l, k) => (
             <div
               key={k}
               className="sl-laugh"
               title="Laughter (not editable)"
-              style={{ left: pct(l.start), width: `max(2px, ${pct(l.end - l.start)})`, top: ticksY + TICKS + 2, height: LAUGH - 4 }}
+              style={{ left: pct(l.start), width: `max(2px, ${pct(l.end - l.start)})`, top: layout.laughY + 2, height: LAUGH - 4 }}
             />
           ))}
           {boundaries.map(({ i, a, b, at }) => {
