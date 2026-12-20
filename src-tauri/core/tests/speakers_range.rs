@@ -3,12 +3,15 @@
 
 use std::path::Path;
 
-use steamreplay_core::app::{SPEAKERS_CACHE_DIR, TRANSCRIPT_CACHE_DIR};
+use steamreplay_core::app::TRANSCRIPT_CACHE_DIR;
 use steamreplay_core::speakers::{self, GuessedLine, Guesses, Person};
+use steamreplay_core::steam::recordings::ChunkInventory;
 use steamreplay_core::transcript::{self, Segment, Transcript, Word};
 
 const ID: &str = "115461900/bg/bg_1445790_20261015_210120";
-const CHUNKS: (u32, u32) = (1, 4);
+fn chunks() -> ChunkInventory {
+    ChunkInventory { first: 1, last: 4, ..Default::default() }
+}
 
 fn person(id: i64, name: &str) -> Person {
     Person { person_id: id, tag_id: id + 100, name: name.to_owned(), score: 0.6 }
@@ -30,18 +33,16 @@ fn transcript(model_word: &str) -> Transcript {
 
 /// Places the transcript and, when given, its Speaker guesses under `root`.
 fn place(root: &Path, t: &Transcript, guesses: Option<&[GuessedLine]>) {
-    let (first, last) = CHUNKS;
-    let path = transcript::cache_path(&root.join(TRANSCRIPT_CACHE_DIR), ID, first, last);
+    let path = transcript::cache_path(&root.join(TRANSCRIPT_CACHE_DIR), ID, chunks().first, chunks().last);
     transcript::save(&path, t).unwrap();
     if let Some(lines) = guesses {
-        let path = speakers::cache_path(&root.join(SPEAKERS_CACHE_DIR), ID, first, last);
+        let path = speakers::cache_for(root, ID, &chunks());
         speakers::save(&path, t, &Guesses { lines: lines.to_vec() }).unwrap();
     }
 }
 
 fn names(root: &Path, ranges: &[(f64, f64)]) -> Vec<String> {
-    let (first, last) = CHUNKS;
-    speakers::people_in(root, ID, first, last, ranges).into_iter().map(|p| p.name).collect()
+    speakers::people_in(root, ID, &chunks(), ranges).into_iter().map(|p| p.name).collect()
 }
 
 #[test]
@@ -93,7 +94,7 @@ fn lines_without_a_guess_name_nobody() {
 fn people_keep_their_tag_so_the_picker_can_match_it() {
     let dir = tempfile::tempdir().unwrap();
     place(dir.path(), &transcript("a"), Some(&[line(10.0, 14.0, Some(person(7, "Nico")))]));
-    let found = speakers::people_in(dir.path(), ID, CHUNKS.0, CHUNKS.1, &[(0.0, 60.0)]);
+    let found = speakers::people_in(dir.path(), ID, &chunks(), &[(0.0, 60.0)]);
     assert_eq!(found.iter().map(|p| p.tag_id).collect::<Vec<_>>(), [107]);
 }
 
@@ -114,12 +115,11 @@ fn no_transcript_means_no_people() {
 fn guesses_made_from_another_transcript_are_ignored() {
     let dir = tempfile::tempdir().unwrap();
     let old = transcript("a");
-    let (first, last) = CHUNKS;
-    let path = speakers::cache_path(&dir.path().join(SPEAKERS_CACHE_DIR), ID, first, last);
+    let path = speakers::cache_for(dir.path(), ID, &chunks());
     speakers::save(&path, &old, &Guesses { lines: vec![line(10.0, 14.0, Some(person(1, "Nico")))] }).unwrap();
     // The transcript was made again with other words.
     transcript::save(
-        &transcript::cache_path(&dir.path().join(TRANSCRIPT_CACHE_DIR), ID, first, last),
+        &transcript::cache_path(&dir.path().join(TRANSCRIPT_CACHE_DIR), ID, chunks().first, chunks().last),
         &transcript("b"),
     )
     .unwrap();

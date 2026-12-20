@@ -545,13 +545,7 @@ fn place_guesses(t: &TestEnv, lines: &[(f64, f64, Option<&str>)]) {
             })
             .collect(),
     };
-    let dir = t.env.cache_root.join(app::SPEAKERS_CACHE_DIR);
-    speakers::save(
-        &speakers::cache_path(&dir, MAIN_ID, detail.chunks.first, detail.chunks.last),
-        &transcript,
-        &guesses,
-    )
-    .unwrap();
+    speakers::save(&speakers::cache_for(&t.env.cache_root, MAIN_ID, &detail.chunks), &transcript, &guesses).unwrap();
 }
 
 const GUESS_WORDS: &[(f64, &str)] = &[(100.0, "a"), (101.0, "b"), (103.0, "c"), (105.5, "d")];
@@ -593,4 +587,20 @@ fn without_a_cache_the_pages_are_byte_identical_to_before() {
     let page = read(&r["pages"].as_array().unwrap()[0]);
     assert!(!page.contains("voice guesses"), "{page}");
     assert_eq!(said_and_records(&page), ["[1:40] a b c", "[1:45] d"], "{page}");
+}
+
+#[test]
+fn a_cache_that_names_no_line_leaves_the_pages_byte_identical_to_before() {
+    let plain = TestEnv::with_recordings();
+    plain.place_words(MAIN_ID, GUESS_WORDS);
+    plain.place_quiet(MAIN_ID);
+    let r = plain.run(&["context", "--recording", MAIN_ID]).ok();
+    let before = read(&r["pages"].as_array().unwrap()[0]);
+
+    let t = TestEnv::with_recordings();
+    t.place_words(MAIN_ID, GUESS_WORDS);
+    t.place_quiet(MAIN_ID);
+    place_guesses(&t, &[(100.0, 103.5, None), (105.5, 106.0, None)]);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(read(&r["pages"].as_array().unwrap()[0]), before);
 }

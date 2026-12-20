@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Connection, Excerpt, GuessedLine, Person, Skip};
-use crate::error::{AppError, AppResult};
+use super::{Connection, Excerpt, GuessedLine, Person, Skip, Window};
+use crate::error::{AppError, AppResult, error_chain};
 
 const ROUTE: &str = "/api/voices/identify";
 
@@ -54,27 +54,27 @@ impl Client {
             .timeout(timeout)
             .user_agent(concat!("SteamReplay/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|e| AppError::Fireshare(format!("could not set up HTTP: {}", chain(&e))))?;
+            .map_err(|e| AppError::Fireshare(format!("could not set up HTTP: {}", error_chain(&e))))?;
         Ok(Self { url: conn.url.trim().trim_end_matches('/').to_owned(), token: conn.token.0.clone(), http })
     }
 
-    /// Who speaks in each of `excerpts`, whose audio (with padding) is in `windows`: `(first
-    /// sample, samples)` at `rate`, one per excerpt.
+    /// Who speaks in each of `excerpts`, whose audio (with padding) is in `windows`, one
+    /// per excerpt, at `rate`.
     pub(super) async fn identify(
         &self,
         excerpts: &[Excerpt],
-        windows: &[(i64, Vec<f32>)],
+        windows: &[Window],
         rate: u32,
     ) -> AppResult<Result<Vec<GuessedLine>, Skip>> {
         let mut out = Vec::with_capacity(excerpts.len());
         let mut offset = 0usize;
-        for (e, (from, samples)) in excerpts.iter().zip(windows) {
-            let start = offset as f64 + (e.start_s * f64::from(rate)).round() - *from as f64;
+        for (e, w) in excerpts.iter().zip(windows) {
+            let start = offset as f64 + (e.start_s * f64::from(rate)).round() - w.first as f64;
             let start_s = round3(start / f64::from(rate));
             out.push(ExcerptOut { id: id_of(e), start_s, end_s: round3(start_s + e.end_s - e.start_s) });
-            offset += samples.len();
+            offset += w.samples.len();
         }
-        let wav = wav(windows.iter().flat_map(|(_, s)| s), offset, rate);
+        let wav = wav(windows.iter().flat_map(|w| &w.samples), offset, rate);
         let json = serde_json::to_string(&out).expect("excerpts serialise");
         let audio = reqwest::multipart::Part::bytes(wav)
             .file_name("excerpts.wav")
@@ -84,12 +84,12 @@ impl Client {
         let sent = self.http.post(format!("{}{ROUTE}", self.url)).bearer_auth(&self.token).multipart(form).send().await;
         let resp = match sent {
             Ok(r) => r,
-            Err(e) => return Ok(Err(Skip::Unreachable(chain(&e)))),
+            Err(e) => return Ok(Err(Skip::Unreachable(error_chain(&e)))),
         };
         let status = resp.status().as_u16();
         let body = match resp.text().await {
             Ok(b) => b,
-            Err(e) => return Ok(Err(Skip::Unreachable(chain(&e)))),
+            Err(e) => return Ok(Err(Skip::Unreachable(error_chain(&e)))),
         };
         let skip = match status {
             200..=299 => None,
@@ -145,18 +145,6 @@ fn wav<'a>(samples: impl Iterator<Item = &'a f32>, count: usize, rate: u32) -> V
     out.extend(data_len.to_le_bytes());
     for s in samples {
         out.extend(((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
-    }
-    out
-}
-
-/// An error with its sources, so "error sending request" says why.
-fn chain(e: &dyn std::error::Error) -> String {
-    let mut out = e.to_string();
-    let mut source = e.source();
-    while let Some(s) = source {
-        out.push_str(": ");
-        out.push_str(&s.to_string());
-        source = s.source();
     }
     out
 }

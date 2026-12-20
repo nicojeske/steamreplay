@@ -91,6 +91,18 @@ fn analyze_fetches_speaker_guesses_once_and_reports_them_cached_the_second_time(
 }
 
 #[test]
+fn cached_guesses_are_reported_cached_when_fireshare_is_no_longer_connected() {
+    let fake = FakeFireshare::start(vec![Reply::Answer]);
+    let Some((t, id)) = speech_env(&fake.url, &lines(&[10.0], 3.5)) else { return };
+    assert_eq!(analyze(&t, &id, &[])["cached"], json!(false));
+    t.set_setting("fireshareUrl", json!(null));
+    t.set_setting("fireshareToken", json!(null));
+    let s = analyze(&t, &id, &[]);
+    assert_eq!((s["cached"].clone(), s["lines"].clone()), (json!(true), json!(1)), "{s}");
+    assert_eq!(fake.requests().len(), 1);
+}
+
+#[test]
 fn the_refetch_flag_fetches_the_guesses_again() {
     let fake = FakeFireshare::start(vec![Reply::Answer, Reply::Nobody]);
     let Some((t, id)) = speech_env(&fake.url, &lines(&[10.0, 30.0], 3.5)) else { return };
