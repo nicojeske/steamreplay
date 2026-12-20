@@ -718,11 +718,14 @@
 
 /* Speakers lane */
 .sl-body { overflow-y: auto; }
-.sl { display: flex; gap: 8px; min-height: 0; user-select: none; }
-.sl-labels { flex: none; width: 190px; display: flex; flex-direction: column; }
+/* minmax(0, 1fr): a zoomed track scrolls inside its column instead of widening the editor. */
+.sl { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: start; gap: 8px; min-height: 0; user-select: none; }
+.sl-labels { display: flex; flex-direction: column; min-width: 0; }
+.sl-scroller { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
 .sl-label { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-xs); white-space: nowrap; }
 .sl-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; }
-.sl-track { position: relative; flex: 1; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); cursor: crosshair; touch-action: none; }
+/* flow-root: a first row's top margin must not collapse through the track's top edge. */
+.sl-track { position: relative; display: flow-root; min-width: 100%; cursor: crosshair; touch-action: none; }
 .sl-tick { position: absolute; top: 0; border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent); pointer-events: none; }
 .sl-tick span { position: absolute; top: 2px; left: 3px; color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
 .sl-row { position: absolute; left: 0; right: 0; border-top: 1px solid var(--border); pointer-events: none; }
