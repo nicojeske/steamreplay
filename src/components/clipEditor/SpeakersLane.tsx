@@ -515,14 +515,20 @@ export function SpeakersLane({
             const ra = rowOf(a.speaker);
             const rb = rowOf(b.speaker);
             const dragging = drag?.i === i;
+            const top = Math.min(ra, rb);
+            // The line crosses the rows between the two Speakers, but only grips in their own rows
+            // take the pointer, so it never covers another Speaker's words.
             return (
               <div
                 key={`b${i}`}
-                data-boundary={i}
                 className={`sl-boundary ${dragging ? "dragging" : ""}`}
                 title="Drag to move words across this turn boundary"
-                style={{ left: pct(dragging ? drag.t : at), top: RULER_H + Math.min(ra, rb) * ROW_H + 3, height: (Math.abs(ra - rb) + 1) * ROW_H - 6 }}
-              />
+                style={{ left: pct(dragging ? drag.t : at), top: RULER_H + top * ROW_H + 3, height: (Math.abs(ra - rb) + 1) * ROW_H - 6 }}
+              >
+                {[ra, rb].map((r) => (
+                  <span key={r} data-boundary={i} className="sl-boundary-grip" style={{ top: (r - top) * ROW_H, height: ROW_H - 6 }} />
+                ))}
+              </div>
             );
           })}
           {range && range.id === undefined && !range.ids && (

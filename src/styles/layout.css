@@ -778,7 +778,8 @@
 .sl-laugh { position: absolute; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--surface-3) 0 4px, var(--border-strong) 4px 8px); }
 .sl-selection { position: absolute; z-index: 2; border-right: 1px solid var(--selection); border-left: 1px solid var(--selection); background: color-mix(in srgb, var(--selection) 18%, transparent); pointer-events: none; }
 .sl-playhead { position: absolute; top: 0; z-index: 4; width: 2px; margin-left: -1px; background: var(--playhead); pointer-events: none; }
-.sl-boundary { position: absolute; z-index: 3; width: 8px; margin-left: -4px; cursor: ew-resize; }
+.sl-boundary { position: absolute; z-index: 3; width: 8px; margin-left: -4px; pointer-events: none; }
+.sl-boundary-grip { position: absolute; left: 0; right: 0; cursor: ew-resize; pointer-events: auto; }
 .sl-boundary::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px; background: var(--text); opacity: 0.35; }
 .sl-boundary:hover::after,
 .sl-boundary.dragging::after { background: var(--selection); opacity: 1; }
