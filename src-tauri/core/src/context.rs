@@ -69,6 +69,9 @@ pub const LINE_PAUSE_S: f64 = 2.0;
 /// pause to split on, and a line shows only its start time: short lines let the reader place a
 /// punchline to within a few seconds and cut a highlight tight around it.
 pub const LINE_SPAN_S: f64 = 10.0;
+/// Bumped whenever [`line_groups`] groups the same words differently: Speaker guesses cached for
+/// lines of another grouping no longer match the pages' lines.
+pub const LINE_GROUPING_VERSION: u32 = 1;
 /// What a marked (non-transcript) line starts with after its time stamp.
 pub const MARK: char = '~';
 
@@ -317,7 +320,11 @@ fn lines(rec: &Recording) -> Vec<Line> {
     lines
 }
 
-fn transcript_lines(words: &[&Word]) -> Vec<Line> {
+/// The transcript's lines: `words` (in any order) sorted by start and grouped, a new line after a
+/// pause over [`LINE_PAUSE_S`] from one word's start to the next or once the line spans
+/// [`LINE_SPAN_S`]. Every line has at least one word. The pages and the Speaker guesses
+/// ([`crate::speakers`]) both group with this, so a guess belongs to exactly one page line.
+pub fn line_groups<'a>(words: &[&'a Word]) -> Vec<Vec<&'a Word>> {
     let mut words = words.to_vec();
     words.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
     let mut groups: Vec<Vec<&Word>> = Vec::new();
@@ -333,6 +340,10 @@ fn transcript_lines(words: &[&Word]) -> Vec<Line> {
         }
     }
     groups
+}
+
+fn transcript_lines(words: &[&Word]) -> Vec<Line> {
+    line_groups(words)
         .into_iter()
         .map(|g| {
             let text = one_line(&g.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "));
