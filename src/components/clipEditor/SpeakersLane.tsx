@@ -149,6 +149,8 @@ export function SpeakersLane({
   const [drawing, setDrawing] = useState<(Span & { label: string }) | null>(null);
   /** A Shift+drag rectangle: seconds `a`..`b`, track px `y0`..`y1`. */
   const [marquee, setMarquee] = useState<{ a: number; b: number; y0: number; y1: number } | null>(null);
+  /** The word the last press landed on. A double-click's own target is the track, which captured the pointer on the press. */
+  const pressedWord = useRef<string | undefined>(undefined);
   const pct = (s: number) => `${(s / duration) * 100}%`;
   const rowOf = (label: string) => labels.indexOf(label);
   const layout = laneLayout(labels.length, { wave: waveform !== null });
@@ -352,6 +354,7 @@ export function SpeakersLane({
     const boundary = el.dataset.boundary;
     const turn = el.closest<HTMLElement>("[data-turn]")?.dataset.turn;
     const wordId = el.closest<HTMLElement>("[data-word]")?.dataset.word;
+    pressedWord.current = wordId;
     const word = wordId === undefined ? undefined : words.find((w) => w.id === wordId);
     const handle = word ? (el.dataset.handle as RetimeMode | undefined) : undefined;
     const y0 = trackY(yc);
@@ -388,8 +391,8 @@ export function SpeakersLane({
     target.addEventListener("pointercancel", up);
   };
 
-  const onDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
-    const id = (e.target as HTMLElement).closest<HTMLElement>("[data-word]")?.dataset.word;
+  const onDoubleClick = () => {
+    const id = pressedWord.current;
     if (id !== undefined && editable) onEditWord(id);
   };
 
