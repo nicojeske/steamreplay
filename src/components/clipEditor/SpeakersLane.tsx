@@ -1,20 +1,21 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Laugh } from "lucide-react";
 import type { Laughter } from "../../bindings";
 import type { Turn, Word } from "../../lib/correctionModel";
 import { formatDuration } from "../../lib/format";
+import { LAUGH_H, laneLayout, pxToTime, ROW_H, RULER_H, ticksBetween, tickStep, wheelIntent, WORDS_H } from "../../lib/laneGeometry";
 import { Kbd } from "../ui/misc";
+import { laneFollowTick, lanePlaying, panLane, resetLane, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
 import { useClipPlayback } from "./playback";
 import { speakerColor } from "./speakers";
 
 /** A selected time range on the lane, in seconds of the clip; `a <= b`. */
 export type Range = { a: number; b: number };
 
-const RULER = 18;
-const ROW = 26;
-const TICKS = 16;
-const LAUGH = 14;
-const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+const RULER = RULER_H;
+const ROW = ROW_H;
+const TICKS = WORDS_H;
+const LAUGH = LAUGH_H;
 
 type Props = {
   words: readonly Word[];
@@ -37,7 +38,12 @@ type Props = {
  * The Speakers lane: a row per Speaker (numbered for 1–9) with turn bars over word ticks, unsure
  * words marked, laughter read-only. Dragging selects a range; clicking a turn selects it and seeks;
  * clicking elsewhere clears the selection and seeks; dragging the line between two turns of
- * different Speakers moves words across it. It does not follow playback.
+ * different Speakers moves words across it.
+ *
+ * The labels column stays put while the track scrolls sideways. The wheel zooms around the pointer
+ * (Ctrl/Cmd+wheel and a pinch too), Shift+wheel, a sideways swipe and the scrollbar pan, and the view
+ * follows playback (`laneView.ts`). Positions are percentages of the track, which is as wide as
+ * the zoom makes the whole Clip.
  */
 export function SpeakersLane({
   words,
@@ -55,14 +61,74 @@ export function SpeakersLane({
   laughter,
 }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const viewStart = useClipLaneView((s) => s.start);
+  const viewEnd = useClipLaneView((s) => s.end);
+  const viewWidth = useClipLaneView((s) => s.width);
+  const span = viewEnd - viewStart;
+  const pxPerSecond = span > 0 ? viewWidth / span : 0;
   /** A boundary being dragged: its index and where it is now. */
   const [drag, setDrag] = useState<{ i: number; t: number } | null>(null);
   const pct = (s: number) => `${(s / duration) * 100}%`;
   const rowOf = (label: string) => labels.indexOf(label);
-  const ticksY = RULER + labels.length * ROW;
-  const height = ticksY + TICKS + LAUGH + 4;
-  const step = TICK_STEPS.find((s) => duration / s <= 16) ?? TICK_STEPS[TICK_STEPS.length - 1];
-  const rulerTicks = Array.from({ length: Math.floor(duration / step) + 1 }, (_, k) => k * step);
+  const layout = laneLayout(labels.length, { words: true });
+  const ticksY = layout.wordsY;
+  const height = layout.trackHeight;
+  const step = tickStep(pxPerSecond || 1);
+  // The visible stretch and a span either side, so a scroll shows ticks before the view catches up.
+  const rulerTicks = span > 0 ? ticksBetween(viewStart - span, viewEnd + span, step, duration) : [];
+  const tickText = (s: number) => formatDuration(s, true) + (step < 1 ? (s % 1).toFixed(1).slice(1) : "");
+
+  // A new lane shows the whole Clip; then the view follows the Clip's duration and the track's width.
+  useLayoutEffect(() => resetLane(), []);
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const measure = () => setLaneSize(duration, el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [duration]);
+
+  // The scroller shows the view's start; a scroll the view did not ask for is a manual pan.
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    if (el && pxPerSecond > 0) el.scrollLeft = viewStart * pxPerSecond;
+  }, [viewStart, pxPerSecond]);
+  const onScroll = () => {
+    const el = scrollerRef.current;
+    const { start, end, width } = useClipLaneView.getState();
+    if (!el || end <= start || width <= 0) return;
+    const pps = width / (end - start);
+    if (Math.abs(el.scrollLeft - start * pps) >= 1.5) scrollLaneTo(el.scrollLeft / pps);
+  };
+
+  // Wheel and trackpad; a native listener, as it must not be passive.
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const { start, end, width } = useClipLaneView.getState();
+      if (end <= start || width <= 0) return;
+      const intent = wheelIntent(e);
+      if ("pan" in intent) panLane((intent.pan * (end - start)) / width);
+      else zoomLaneAround(intent.zoom, pxToTime({ start, end }, width, e.clientX - el.getBoundingClientRect().left - el.clientLeft));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // Playing resumes following, and the view pages along with the playhead.
+  useEffect(
+    () =>
+      useClipPlayback.subscribe((s, prev) => {
+        if (s.playing && !prev.playing) lanePlaying();
+        if (s.playing && s.t !== prev.t) laneFollowTick(s.t);
+      }),
+    [],
+  );
 
   const boundaries = turns.slice(0, -1).flatMap((a, i) => {
     const b = turns[i + 1];
@@ -140,71 +206,73 @@ export function SpeakersLane({
           <Laugh size={11} aria-hidden /> Laughter
         </div>
       </div>
-      <div className="sl-track" ref={trackRef} style={{ height }} onPointerDown={onPointerDown}>
-        {rulerTicks.map((s) => (
-          <div key={s} className="sl-tick" style={{ left: pct(s), height }}>
-            <span>{formatDuration(s, true)}</span>
-          </div>
-        ))}
-        {labels.map((l, i) => (
-          <div key={l} className="sl-row" style={{ top: RULER + i * ROW, height: ROW }} />
-        ))}
-        {turns.map((tu, k) => {
-          const w = Math.max(0.12, tu.end - tu.start);
-          return (
+      <div className="sl-scroller" ref={scrollerRef} onScroll={onScroll}>
+        <div className="sl-track" ref={trackRef} style={{ height, width: `${span > 0 ? (duration / span) * 100 : 100}%` }} onPointerDown={onPointerDown}>
+          {rulerTicks.map((s) => (
+            <div key={s} className="sl-tick" style={{ left: pct(s), height }}>
+              <span>{tickText(s)}</span>
+            </div>
+          ))}
+          {labels.map((l, i) => (
+            <div key={l} className="sl-row" style={{ top: RULER + i * ROW, height: ROW }} />
+          ))}
+          {turns.map((tu, k) => {
+            const w = Math.max(0.12, tu.end - tu.start);
+            return (
+              <div
+                key={k}
+                data-turn={k}
+                className="sl-turn"
+                title={`${nameOf(tu.speaker)} · ${tu.words.map((x) => x.text).join(" ")}`}
+                style={{ left: pct(tu.start), width: pct(w), top: RULER + rowOf(tu.speaker) * ROW + 4, height: ROW - 8, background: speakerColor(tu.speaker) }}
+              >
+                {tu.words
+                  .filter((x) => x.unsure)
+                  .map((x) => (
+                    <span key={x.id} className="sl-unsure" style={{ left: `${((x.start - tu.start) / w) * 100}%` }} />
+                  ))}
+              </div>
+            );
+          })}
+          {words.map((w) => (
+            <div
+              key={w.id}
+              className={`sl-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${selected.has(w.id) ? "selected" : ""}`}
+              title={`${w.text} (${w.start.toFixed(2)}–${w.end.toFixed(2)} s)${w.unsure ? " · unsure" : ""}`}
+              style={{
+                left: pct(w.start),
+                width: `max(2px, ${pct(w.end - w.start)})`,
+                top: ticksY + 3,
+                height: TICKS - 6,
+                background: w.unsure ? "var(--warn)" : speakerColor(w.speaker),
+              }}
+            />
+          ))}
+          {laughter.map((l, k) => (
             <div
               key={k}
-              data-turn={k}
-              className="sl-turn"
-              title={`${nameOf(tu.speaker)} · ${tu.words.map((x) => x.text).join(" ")}`}
-              style={{ left: pct(tu.start), width: pct(w), top: RULER + rowOf(tu.speaker) * ROW + 4, height: ROW - 8, background: speakerColor(tu.speaker) }}
-            >
-              {tu.words
-                .filter((x) => x.unsure)
-                .map((x) => (
-                  <span key={x.id} className="sl-unsure" style={{ left: `${((x.start - tu.start) / w) * 100}%` }} />
-                ))}
-            </div>
-          );
-        })}
-        {words.map((w) => (
-          <div
-            key={w.id}
-            className={`sl-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${selected.has(w.id) ? "selected" : ""}`}
-            title={`${w.text} (${w.start.toFixed(2)}–${w.end.toFixed(2)} s)${w.unsure ? " · unsure" : ""}`}
-            style={{
-              left: pct(w.start),
-              width: `max(2px, ${pct(w.end - w.start)})`,
-              top: ticksY + 3,
-              height: TICKS - 6,
-              background: w.unsure ? "var(--warn)" : speakerColor(w.speaker),
-            }}
-          />
-        ))}
-        {laughter.map((l, k) => (
-          <div
-            key={k}
-            className="sl-laugh"
-            title="Laughter (not editable)"
-            style={{ left: pct(l.start), width: `max(2px, ${pct(l.end - l.start)})`, top: ticksY + TICKS + 2, height: LAUGH - 4 }}
-          />
-        ))}
-        {boundaries.map(({ i, a, b, at }) => {
-          const ra = rowOf(a.speaker);
-          const rb = rowOf(b.speaker);
-          const dragging = drag?.i === i;
-          return (
-            <div
-              key={`b${i}`}
-              data-boundary={i}
-              className={`sl-boundary ${dragging ? "dragging" : ""}`}
-              title="Drag to move words across this turn boundary"
-              style={{ left: pct(dragging ? drag.t : at), top: RULER + Math.min(ra, rb) * ROW + 3, height: (Math.abs(ra - rb) + 1) * ROW - 6 }}
+              className="sl-laugh"
+              title="Laughter (not editable)"
+              style={{ left: pct(l.start), width: `max(2px, ${pct(l.end - l.start)})`, top: ticksY + TICKS + 2, height: LAUGH - 4 }}
             />
-          );
-        })}
-        {range && <div className="sl-selection" style={{ left: pct(range.a), width: pct(range.b - range.a), top: RULER, height: height - RULER }} />}
-        <Playhead duration={duration} height={height} />
+          ))}
+          {boundaries.map(({ i, a, b, at }) => {
+            const ra = rowOf(a.speaker);
+            const rb = rowOf(b.speaker);
+            const dragging = drag?.i === i;
+            return (
+              <div
+                key={`b${i}`}
+                data-boundary={i}
+                className={`sl-boundary ${dragging ? "dragging" : ""}`}
+                title="Drag to move words across this turn boundary"
+                style={{ left: pct(dragging ? drag.t : at), top: RULER + Math.min(ra, rb) * ROW + 3, height: (Math.abs(ra - rb) + 1) * ROW - 6 }}
+              />
+            );
+          })}
+          {range && <div className="sl-selection" style={{ left: pct(range.a), width: pct(range.b - range.a), top: RULER, height: height - RULER }} />}
+          <Playhead duration={duration} height={height} />
+        </div>
       </div>
     </div>
   );
