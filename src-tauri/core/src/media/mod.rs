@@ -284,7 +284,12 @@ pub fn clip_cache_file(cache_dir: &Path, clip: &Path) -> Option<PathBuf> {
 
 /// Loads a Clip's waveform from the disk cache. Blocking.
 pub fn load_cached_clip(cache_dir: &Path, clip: &Path) -> Option<Analysis> {
-    let level0 = pyramid::load(&clip_cache_file(cache_dir, clip)?)?;
+    load_clip_cache_file(&clip_cache_file(cache_dir, clip)?)
+}
+
+/// Loads a Clip's waveform from its cache file (`clip_cache_file`). Blocking.
+pub fn load_clip_cache_file(cache_file: &Path) -> Option<Analysis> {
+    let level0 = pyramid::load(cache_file)?;
     Some(Analysis::new(Pyramid::build(level0), Vec::new(), 0, 0))
 }
 

@@ -21,7 +21,7 @@ const limits = () => limitsFor(get().duration, get().width);
 const current = (): LaneView => ({ start: get().start, end: get().end });
 
 function show(next: LaneView, manual = false) {
-  useClipLaneView.setState(manual ? { start: next.start, end: next.end, follow: false } : { start: next.start, end: next.end });
+  useClipLaneView.setState({ start: next.start, end: next.end, ...(manual && { follow: false }) });
 }
 
 /** A new Clip: the whole of it, following. */

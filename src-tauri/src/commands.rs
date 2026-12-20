@@ -270,14 +270,11 @@ async fn clip_analysis(
         })
         .await?
     };
-    let key = key.to_string_lossy().into_owned();
-    if let Some(a) = state.get(&key, None) {
+    let key_str = key.to_string_lossy().into_owned();
+    if let Some(a) = state.get(&key_str, None) {
         return Ok(a);
     }
-    let cached = {
-        let (dir, p) = (cache_dir.clone(), path.to_owned());
-        blocking(move || Ok(media::load_cached_clip(&dir, &p))).await?
-    };
+    let cached = blocking(move || Ok(media::load_clip_cache_file(&key))).await?;
     let analysis = match (cached, decode) {
         (Some(a), _) => a,
         (None, None) => return Err(AppError::NotFound(format!("{} has not been analysed yet", path.display()))),
@@ -288,7 +285,7 @@ async fn clip_analysis(
         }
     };
     let analysis = Arc::new(analysis);
-    state.put(&key, analysis.clone());
+    state.put(&key_str, analysis.clone());
     Ok(analysis)
 }
 
