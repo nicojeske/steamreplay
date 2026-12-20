@@ -22,12 +22,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::app::Secret;
+pub use crate::app::Connection;
 use crate::context;
 use crate::error::{AppError, AppResult};
 use crate::media::audio::{self, Block};
 use crate::media::{self, ffmpeg, pyramid};
-use crate::steam::recordings::SessionDetail;
+use crate::steam::recordings::{ChunkInventory, SessionDetail};
 use crate::transcript::{self, Transcript, Word};
 
 /// A line spanning less than this, from its first word's start to its last word's end, is not
@@ -45,13 +45,6 @@ const RATE: u32 = 16_000;
 const PAD_S: f64 = 0.1;
 /// Version of the cache file's layout.
 const CACHE_VERSION: u32 = 1;
-
-/// Where the Fireshare server is and the API token to call it with.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Connection {
-    pub url: String,
-    pub token: Secret,
-}
 
 /// The Person Fireshare's Voice Profiles match best to a line, from the 0.35 cutoff up. The name
 /// is the Person's name at fetch time.
@@ -174,9 +167,11 @@ fn batches(excerpts: &[Excerpt]) -> Vec<&[Excerpt]> {
     out
 }
 
-/// The cache file of recording `session_id` with chunks `first..=last` in the `speakers` folder.
-pub fn cache_path(dir: &Path, session_id: &str, first: u32, last: u32) -> PathBuf {
-    dir.join(format!("{}-{first}-{last}.json", pyramid::cache_stem(session_id)))
+/// The Speaker guesses cache file of recording `session_id` with `chunks`, under `cache_root`.
+pub fn cache_for(cache_root: &Path, session_id: &str, chunks: &ChunkInventory) -> PathBuf {
+    let (first, last) = (chunks.first, chunks.last);
+    let stem = pyramid::cache_stem(session_id);
+    cache_root.join(crate::app::SPEAKERS_CACHE_DIR).join(format!("{stem}-{first}-{last}.json"))
 }
 
 /// What the guesses were made from: a transcript or grouping that differs makes them invalid.
@@ -228,14 +223,17 @@ pub fn load(path: &Path, transcript: &Transcript) -> Option<Guesses> {
     }
 }
 
-/// The people guessed in `ranges` (start and end seconds) of recording `session_id` with chunks
-/// `first..=last`, each once, in the order of their first line. A guessed line counts when it
+/// The people guessed in `ranges` (start and end seconds) of recording `session_id` with `chunks`, each once, in the order of their first line. A guessed line counts when it
 /// overlaps a range (touching an end doesn't). Reads the Recording transcript and Speaker guesses
 /// caches under `cache_root` and never calls Fireshare: without a valid cache, nobody.
-pub fn people_in(cache_root: &Path, session_id: &str, first: u32, last: u32, ranges: &[(f64, f64)]) -> Vec<Person> {
-    let transcript_path =
-        transcript::cache_path(&cache_root.join(crate::app::TRANSCRIPT_CACHE_DIR), session_id, first, last);
-    let guesses_path = cache_path(&cache_root.join(crate::app::SPEAKERS_CACHE_DIR), session_id, first, last);
+pub fn people_in(cache_root: &Path, session_id: &str, chunks: &ChunkInventory, ranges: &[(f64, f64)]) -> Vec<Person> {
+    let transcript_path = transcript::cache_path(
+        &cache_root.join(crate::app::TRANSCRIPT_CACHE_DIR),
+        session_id,
+        chunks.first,
+        chunks.last,
+    );
+    let guesses_path = cache_for(cache_root, session_id, chunks);
     let Some(guesses) = transcript::load(&transcript_path).and_then(|t| load(&guesses_path, &t)) else {
         return Vec::new();
     };
@@ -260,7 +258,7 @@ pub fn save(path: &Path, transcript: &Transcript, guesses: &Guesses) -> AppResul
 }
 
 /// Asks Fireshare who speaks in each line of `transcript`, the Recording transcript of `detail`,
-/// and caches the answer at `cache_path` (see [`cache_path`]) once every batch is answered.
+/// and caches the answer at `cache_path` (see [`cache_for`]) once every batch is answered.
 /// Audio is decoded with the ffmpeg in `ffmpeg_dir` or the usual places. Each request may take
 /// `timeout`.
 ///
@@ -328,8 +326,13 @@ pub async fn fetch(
 /// decoded audio passes.
 struct Pending<'a> {
     excerpts: &'a [Excerpt],
-    /// `(first sample, samples)` per excerpt.
-    windows: Vec<(i64, Vec<f32>)>,
+    windows: Vec<Window>,
+}
+
+/// One excerpt's audio, padded: `samples` start at sample `first` from video time 0.
+struct Window {
+    first: i64,
+    samples: Vec<f32>,
 }
 
 impl<'a> Pending<'a> {
@@ -339,7 +342,7 @@ impl<'a> Pending<'a> {
             .iter()
             .map(|e| {
                 let (from, to) = (at(e.start_s - PAD_S), at(e.end_s + PAD_S));
-                (from, vec![0.0; (to - from).max(0) as usize])
+                Window { first: from, samples: vec![0.0; (to - from).max(0) as usize] }
             })
             .collect();
         Self { excerpts, windows }
@@ -347,17 +350,17 @@ impl<'a> Pending<'a> {
 
     /// The sample after the batch's last window.
     fn end(&self) -> i64 {
-        self.windows.iter().map(|(from, s)| from + s.len() as i64).max().unwrap_or(0)
+        self.windows.iter().map(|w| w.first + w.samples.len() as i64).max().unwrap_or(0)
     }
 
     /// Copies `samples`, which start at sample `at`, into the windows they overlap.
     fn fill(&mut self, at: i64, samples: &[f32]) {
         let end = at + samples.len() as i64;
-        for (from, window) in &mut self.windows {
-            let lo = at.max(*from);
-            let hi = end.min(*from + window.len() as i64);
+        for w in &mut self.windows {
+            let lo = at.max(w.first);
+            let hi = end.min(w.first + w.samples.len() as i64);
             if lo < hi {
-                window[(lo - *from) as usize..(hi - *from) as usize]
+                w.samples[(lo - w.first) as usize..(hi - w.first) as usize]
                     .copy_from_slice(&samples[(lo - at) as usize..(hi - at) as usize]);
             }
         }

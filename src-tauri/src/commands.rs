@@ -1335,8 +1335,7 @@ pub async fn get_guessed_people(
     blocking(move || {
         let detail = session(&app, &id)?;
         let ranges: Vec<(f64, f64)> = ranges.iter().map(|s| (s.start_s, s.end_s)).collect();
-        let (first, last) = (detail.chunks.first, detail.chunks.last);
-        let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &id, first, last, &ranges);
+        let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &id, &detail.chunks, &ranges);
         // A tag id Fireshare's `Tag` can't hold can't be offered either.
         Ok(people
             .into_iter()

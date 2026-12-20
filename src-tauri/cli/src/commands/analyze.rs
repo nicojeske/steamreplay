@@ -181,13 +181,18 @@ impl Work<'_> {
         refetch: bool,
     ) -> Result<Cached<Result<Guesses, Skip>>, AppError> {
         let detail = &self.detail;
-        let dir = self.env.cache_root.join(app::SPEAKERS_CACHE_DIR);
-        let path = speakers::cache_path(&dir, &detail.summary.id, detail.chunks.first, detail.chunks.last);
+        let path = speakers::cache_for(&self.env.cache_root, &detail.summary.id, &detail.chunks);
         let load = || if refetch { None } else { speakers::load(&path, transcript).map(Ok) };
-        let conn = settings.fireshare();
+        let Some(conn) = settings.fireshare() else {
+            // Nothing can be made, so no lock to wait for: valid guesses, or the skip.
+            return Ok(match load() {
+                Some(value) => Cached { cached: true, value },
+                None => Cached { cached: false, value: Err(Skip::NotConnected) },
+            });
+        };
         let fetch = || {
             self.runtime.block_on(speakers::fetch(
-                conn.as_ref(),
+                Some(&conn),
                 self.env.fireshare_timeout,
                 detail,
                 transcript,
@@ -196,13 +201,6 @@ impl Work<'_> {
                 &CancellationToken::new(),
             ))
         };
-        if conn.is_none() {
-            // Nothing will be made, so no lock to wait for: valid guesses, or the skip.
-            return Ok(match load() {
-                Some(value) => Cached { cached: true, value },
-                None => Cached { cached: false, value: fetch()? },
-            });
-        }
         self.load_or_make(load, fetch)
     }
 

@@ -91,7 +91,7 @@ pub const LEGEND: &[&str] = &[
     "- [time] ~no footage 1:20: the recording is missing here; nothing to find inside.",
 ];
 
-/// Added to the legend of pages that show Speaker guesses.
+/// Added to the legend of pages when at least one line is named by a Speaker guess.
 pub const GUESS_LEGEND: &str = "- [time] Name: text: Names before a line's text (Nico: …) are voice guesses from Fireshare; they can be wrong and are often missing.";
 
 /// The legend under the overview's header, one entry per line.
@@ -200,7 +200,7 @@ pub fn pages(rec: &Recording) -> Vec<Page> {
             number: i + 1,
             from_s,
             to_s,
-            text: header(rec, rec.guesses.is_some(), i + 1, total, from_s, to_s),
+            text: header(rec, i + 1, total, from_s, to_s),
             lines: 0,
         })
         .collect();
@@ -300,7 +300,7 @@ struct Line {
     text: String,
 }
 
-fn header(rec: &Recording, guessed: bool, number: usize, total: usize, from_s: f64, to_s: f64) -> String {
+fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) -> String {
     let mut text = format!(
         "Recording {}\nGame: {}\nPage {number} of {total}: {}–{}\n\n",
         rec.id,
@@ -312,7 +312,7 @@ fn header(rec: &Recording, guessed: bool, number: usize, total: usize, from_s: f
         text.push_str(entry);
         text.push('\n');
     }
-    if guessed {
+    if rec.guesses.is_some_and(|g| g.named() > 0) {
         text.push_str(GUESS_LEGEND);
         text.push('\n');
     }

@@ -48,11 +48,10 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
     let (signals, transcript) = work.signals()?;
     let events = signals.events();
     // Cached guesses only: `context` never calls Fireshare.
-    let guesses = {
-        let dir = env.cache_root.join(app::SPEAKERS_CACHE_DIR);
-        let chunks = &work.detail.chunks;
-        speakers::load(&speakers::cache_path(&dir, &work.detail.summary.id, chunks.first, chunks.last), &transcript)
-    };
+    let guesses = speakers::load(
+        &speakers::cache_for(&env.cache_root, &work.detail.summary.id, &work.detail.chunks),
+        &transcript,
+    );
     let summary = &work.detail.summary;
     let rec = Recording {
         id: &summary.id,

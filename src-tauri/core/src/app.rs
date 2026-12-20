@@ -124,12 +124,19 @@ impl Settings {
     }
 }
 
+/// Where the Fireshare server is and the API token to call it with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connection {
+    pub url: String,
+    pub token: Secret,
+}
+
 impl Settings {
     /// The Fireshare connection, when both the URL and the token are set.
-    pub fn fireshare(&self) -> Option<crate::speakers::Connection> {
+    pub fn fireshare(&self) -> Option<Connection> {
         let url = self.fireshare_url.clone()?;
         let token = self.fireshare_token.clone()?;
-        Some(crate::speakers::Connection { url, token })
+        Some(Connection { url, token })
     }
 }
 

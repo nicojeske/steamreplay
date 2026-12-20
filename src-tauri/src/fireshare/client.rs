@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
 use super::{FireshareOptions, FolderRule, Game, Tag, UploadMeta, UploadResult, hash};
-use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult, error_chain};
 use steamreplay_core::media::ffmpeg::ProgressFn;
 
 /// Chunk size of an upload. Small enough for a reverse proxy's default body limit.
@@ -161,18 +161,6 @@ fn new_check_sum(video_id: &str) -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     format!("sr{video_id}{:08x}", nanos ^ seq.wrapping_mul(0x9E37_79B9))
-}
-
-/// The error and its causes, e.g. "error sending request: connection refused".
-pub(super) fn error_chain(e: &dyn std::error::Error) -> String {
-    let mut out = e.to_string();
-    let mut source = e.source();
-    while let Some(s) = source {
-        out.push_str(": ");
-        out.push_str(&s.to_string());
-        source = s.source();
-    }
-    out
 }
 
 /// The HTTP client for all calls to Fireshare.

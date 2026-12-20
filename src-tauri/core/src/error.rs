@@ -1,6 +1,18 @@
 use serde::Serialize;
 use specta::Type;
 
+/// The error and its causes, e.g. "error sending request: connection refused".
+pub fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut source = e.source();
+    while let Some(s) = source {
+        out.push_str(": ");
+        out.push_str(&s.to_string());
+        source = s.source();
+    }
+    out
+}
+
 /// The single error type returned by every command.
 /// Serialises to `{ kind, message }` for the frontend.
 #[derive(Debug, Clone, thiserror::Error)]
