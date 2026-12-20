@@ -10,5 +10,6 @@ pub mod highlights;
 pub mod ledger;
 pub mod media;
 pub mod signals;
+pub mod speakers;
 pub mod steam;
 pub mod transcript;

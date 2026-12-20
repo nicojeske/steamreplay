@@ -116,3 +116,26 @@ fn info_reports_the_last_commit_that_changed_the_cli_sources() {
     assert_eq!(expected.len(), 40, "git log printed {expected:?}");
     assert_eq!(info["builtFrom"], expected);
 }
+
+#[test]
+fn info_reports_fireshare_as_connected_with_a_url_and_a_token_and_never_prints_the_token() {
+    let t = TestEnv::new();
+    t.set_setting("fireshareUrl", serde_json::json!("https://clips.example.com"));
+    t.set_setting("fireshareToken", serde_json::json!("fsk_secret_token"));
+    let ran = t.run(&["info"]);
+    assert!(!ran.stdout.contains("fsk_secret_token"), "{}", ran.stdout);
+    let info = ran.ok();
+    assert_eq!(info["fireshare"], serde_json::json!({"url": "https://clips.example.com", "connected": true}));
+}
+
+#[test]
+fn info_reports_fireshare_as_not_connected_without_a_token_or_a_url() {
+    let t = TestEnv::new();
+    assert_eq!(t.run(&["info"]).ok()["fireshare"], serde_json::json!({"url": null, "connected": false}));
+    t.set_setting("fireshareUrl", serde_json::json!("https://clips.example.com"));
+    t.set_setting("fireshareToken", serde_json::json!(""));
+    assert_eq!(
+        t.run(&["info"]).ok()["fireshare"],
+        serde_json::json!({"url": "https://clips.example.com", "connected": false})
+    );
+}
