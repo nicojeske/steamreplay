@@ -1,4 +1,4 @@
-import { moveGroup, moveWord, planGroupMove, planRetime, RETIME, setEdge, wordRange, type Doc, type Range, type Word } from "../../lib/correctionModel";
+import { moveGroup, moveWord, planGroupMove, planRetime, RETIME, setEdge, shiftedRange, wordRange, type Doc, type Range, type Word } from "../../lib/correctionModel";
 
 /** One Alt+arrow press: `dir` −1 is ←; `big` is Shift; `endOnly` is Ctrl (the end of one word). */
 export type NudgeKey = { dir: 1 | -1; big: boolean; endOnly: boolean };
@@ -6,8 +6,6 @@ export type NudgeKey = { dir: 1 | -1; big: boolean; endOnly: boolean };
 /** A nudge's step in seconds: 10 ms, 50 ms with Shift. */
 const STEP_S = 0.01;
 const BIG_STEP_S = 0.05;
-
-const ms = (t: number) => Math.round(t * 1000) / 1000;
 
 /**
  * What one Alt+arrow press does to the selected words `ids` (as Fireshare's editor keys do): one
@@ -39,10 +37,9 @@ export function nudge(
   }
   const shift = planGroupMove(words, ids, d, null, duration);
   if (!shift) return null;
-  const moved = words.filter((u) => ids.includes(u.id));
   return {
     op: (doc) => moveGroup(doc, ids, d, null, duration),
     mergeKey: `nudge:${[...ids].sort().join(",")}`,
-    range: { a: ms(Math.min(...moved.map((u) => u.start)) + shift), b: ms(Math.max(...moved.map((u) => u.end)) + shift), ids: moved.map((u) => u.id) },
+    range: shiftedRange(words, ids, shift),
   };
 }

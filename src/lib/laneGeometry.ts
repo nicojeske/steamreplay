@@ -91,11 +91,14 @@ const MIN_TICK_GAP_PX = 80;
 export const tickStep = (pxPerSecond: number, minGapPx = MIN_TICK_GAP_PX) =>
   TICK_STEPS.find((s) => s * pxPerSecond >= minGapPx) ?? TICK_STEPS[TICK_STEPS.length - 1];
 
+/** Seconds rounded to the millisecond. */
+export const roundS = (t: number) => Math.round(t * 1000) / 1000;
+
 /** Multiples of `step` in `[from, to]`, inside `0..duration`, rounded to the millisecond. */
 export function ticksBetween(from: number, to: number, step: number, duration: number): number[] {
   const out: number[] = [];
   for (let k = Math.max(0, Math.ceil(from / step - 1e-9)); k * step <= Math.min(to, duration) + 1e-9; k++)
-    out.push(Math.round(k * step * 1000) / 1000);
+    out.push(roundS(k * step));
   return out;
 }
 

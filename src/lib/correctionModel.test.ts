@@ -43,7 +43,9 @@ import {
   setEdge,
   setPerson,
   speakerLabels,
+  neighbourWord,
   speakerSpan,
+  spanOf,
   splitWords,
   textOnBlur,
   startSession,
@@ -56,6 +58,7 @@ import {
   undo,
   unsureWord,
   wordRange,
+  wouldClash,
   type Clash,
   type Doc,
   type Turn,
@@ -320,6 +323,42 @@ describe("moveWords", () => {
   });
   it("changes nothing when the words already belong to the Speaker", () => {
     expect(moveWords(doc, ["w0", "w1"], "speaker_0")).toBe(doc);
+  });
+});
+
+describe("wouldClash", () => {
+  // speaker_1 talks over speaker_0 at 0.4-0.8.
+  const crosstalk = fromTranscript({ ...transcript, words: [...transcript.words, { text: "mm", start: 0.4, end: 0.8, speaker: "speaker_1", logprob: -0.1, unsure: false }] });
+  it("is true when the move would make the Speaker's words overlap", () => {
+    expect(wouldClash(crosstalk, ["w3"], "speaker_0")).toBe(true);
+  });
+  it("is false when there is room, or the words already belong to the Speaker", () => {
+    expect(wouldClash(doc, ["w2"], "speaker_0")).toBe(false);
+    expect(wouldClash(crosstalk, ["w0"], "speaker_0")).toBe(false);
+  });
+  it("leaves the doc alone", () => {
+    const before = JSON.stringify(crosstalk);
+    wouldClash(crosstalk, ["w3"], "speaker_0");
+    expect(JSON.stringify(crosstalk)).toBe(before);
+  });
+});
+
+describe("spanOf", () => {
+  it("covers the earliest start to the latest end", () => {
+    expect(spanOf(doc.words)).toEqual({ start: 0, end: 3.4 });
+  });
+});
+
+describe("neighbourWord", () => {
+  it("steps by id along the list, and is null at the ends", () => {
+    expect(neighbourWord(doc.words, "w1", 1)?.id).toBe("w2");
+    expect(neighbourWord(doc.words, "w1", -1)?.id).toBe("w0");
+    expect(neighbourWord(doc.words, "w2", 1)).toBeNull();
+  });
+  it("finds the first word after, or the last before, a time", () => {
+    expect(neighbourWord(doc.words, 0.6, 1)?.id).toBe("w2");
+    expect(neighbourWord(doc.words, 0.6, -1)?.id).toBe("w0");
+    expect(neighbourWord(doc.words, 0, -1)).toBeNull();
   });
 });
 
