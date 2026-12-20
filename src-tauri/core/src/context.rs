@@ -56,6 +56,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{AppError, AppResult};
 use crate::highlights::{Gag, HighlightRecord, Kind, Status};
 use crate::signals::{BIN_S, Event, Signal, Signals};
+use crate::speakers::Guesses;
 use crate::steam::recordings::file_stem;
 use crate::transcript::Word;
 
@@ -90,6 +91,9 @@ pub const LEGEND: &[&str] = &[
     "- [time] ~no footage 1:20: the recording is missing here; nothing to find inside.",
 ];
 
+/// Added to the legend of pages that show Speaker guesses.
+pub const GUESS_LEGEND: &str = "- [time] Name: text: Names before a line's text (Nico: …) are voice guesses from Fireshare; they can be wrong and are often missing.";
+
 /// The legend under the overview's header, one entry per line.
 pub const OVERVIEW_LEGEND: &[&str] = &[
     "Legend:",
@@ -119,6 +123,8 @@ pub struct Recording<'a> {
     pub gags: &'a [Gag],
     /// The recording's events, in any order.
     pub events: &'a [Event],
+    /// The cached Speaker guesses, if any: a guessed line reads `[12:34] Name: text`.
+    pub guesses: Option<&'a Guesses>,
 }
 
 /// One page's range and text. `number` counts from 1.
@@ -194,7 +200,7 @@ pub fn pages(rec: &Recording) -> Vec<Page> {
             number: i + 1,
             from_s,
             to_s,
-            text: header(rec, i + 1, total, from_s, to_s),
+            text: header(rec, rec.guesses.is_some(), i + 1, total, from_s, to_s),
             lines: 0,
         })
         .collect();
@@ -294,7 +300,7 @@ struct Line {
     text: String,
 }
 
-fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) -> String {
+fn header(rec: &Recording, guessed: bool, number: usize, total: usize, from_s: f64, to_s: f64) -> String {
     let mut text = format!(
         "Recording {}\nGame: {}\nPage {number} of {total}: {}–{}\n\n",
         rec.id,
@@ -306,13 +312,17 @@ fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) 
         text.push_str(entry);
         text.push('\n');
     }
+    if guessed {
+        text.push_str(GUESS_LEGEND);
+        text.push('\n');
+    }
     text.push('\n');
     text
 }
 
 /// All of the recording's timed lines, in page order.
 fn lines(rec: &Recording) -> Vec<Line> {
-    let mut lines = transcript_lines(&rec.words);
+    let mut lines = transcript_lines(&rec.words, rec.guesses);
     lines.extend(rec.records.iter().map(record_line));
     lines.extend(gag_lines(rec));
     lines.extend(rec.events.iter().map(event_line));
@@ -342,14 +352,16 @@ pub fn line_groups<'a>(words: &[&'a Word]) -> Vec<Vec<&'a Word>> {
     groups
 }
 
-fn transcript_lines(words: &[&Word]) -> Vec<Line> {
+fn transcript_lines(words: &[&Word], guesses: Option<&Guesses>) -> Vec<Line> {
     line_groups(words)
         .into_iter()
         .map(|g| {
             let text = one_line(&g.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "));
             // A transcript line never starts with the mark.
             let text = text.trim_start_matches(MARK).trim_start();
-            Line { at_s: g[0].start_s, marked: false, text: format!("[{}] {text}", format_time(g[0].start_s)) }
+            let name = guesses.and_then(|gs| gs.at(g[0].start_s)).map(|p| format!("{}: ", one_line(&p.name)));
+            let name = name.as_deref().unwrap_or("");
+            Line { at_s: g[0].start_s, marked: false, text: format!("[{}] {name}{text}", format_time(g[0].start_s)) }
         })
         .collect()
 }
