@@ -13,28 +13,28 @@ const right = { dir: 1, big: false, endOnly: false } as const;
 
 describe("nudge (Alt+←/→ in the clip editor)", () => {
   it("says what to do when nothing, or not exactly one word for its end, is selected", () => {
-    expect(nudge(doc.words, [], null, right, 10)).toEqual({ flash: "Select words to nudge them" });
-    expect(nudge(doc.words, ["a", "b"], { a: 1, b: 4 }, { ...right, endOnly: true }, 10)).toEqual({ flash: "Select exactly one word to nudge its end" });
+    expect(nudge(doc.words, [], right, 10)).toEqual({ flash: "Select words to nudge them" });
+    expect(nudge(doc.words, ["a", "b"], { ...right, endOnly: true }, 10)).toEqual({ flash: "Select exactly one word to nudge its end" });
   });
   it("moves one word 10 ms, 50 ms with Shift, keyed per word so a run merges, and selects its new span", () => {
-    const n = nudge(doc.words, ["a"], { a: 1, b: 2 }, right, 10);
+    const n = nudge(doc.words, ["a"], right, 10);
     if (!n || "flash" in n) throw new Error("expected a nudge");
     expect(span(n.op(doc), "a")).toEqual([1.01, 2.01]);
     expect(n.mergeKey).toBe("nudge:a:move");
-    expect(n.range).toEqual({ a: 1.01, b: 2.01 });
-    const big = nudge(doc.words, ["a"], null, { dir: -1, big: true, endOnly: false }, 10);
+    expect(n.range).toEqual({ a: 1.01, b: 2.01, id: "a" });
+    const big = nudge(doc.words, ["a"], { dir: -1, big: true, endOnly: false }, 10);
     if (!big || "flash" in big) throw new Error("expected a nudge");
     expect(span(big.op(doc), "a")).toEqual([0.95, 1.95]);
   });
   it("with Ctrl moves only the end of the one selected word", () => {
-    const n = nudge(doc.words, ["a"], { a: 1, b: 2 }, { dir: -1, big: false, endOnly: true }, 10);
+    const n = nudge(doc.words, ["a"], { dir: -1, big: false, endOnly: true }, 10);
     if (!n || "flash" in n) throw new Error("expected a nudge");
     expect(span(n.op(doc), "a")).toEqual([1, 1.99]);
     expect(n.mergeKey).toBe("nudge:a:end");
-    expect(n.range).toEqual({ a: 1, b: 1.99 });
+    expect(n.range).toEqual({ a: 1, b: 1.99, id: "a" });
   });
-  it("moves several selected words together, keyed by the sorted ids, and shifts the selection along", () => {
-    const n = nudge(doc.words, ["b", "a"], { a: 0.9, b: 4.1 }, { dir: 1, big: true, endOnly: false }, 10);
+  it("moves several selected words together, keyed by the sorted ids, and selects exactly them at their new times", () => {
+    const n = nudge(doc.words, ["b", "a"], { dir: 1, big: true, endOnly: false }, 10);
     if (!n || "flash" in n) throw new Error("expected a nudge");
     const next = n.op(doc);
     expect([span(next, "a"), span(next, "b")]).toEqual([
@@ -43,10 +43,10 @@ describe("nudge (Alt+←/→ in the clip editor)", () => {
     ]);
     expect(span(next, "c")).toEqual([2, 3]);
     expect(n.mergeKey).toBe("nudge:a,b");
-    expect(n.range).toEqual({ a: 0.95, b: 4.15 });
+    expect(n.range).toEqual({ a: 1.05, b: 4.05, ids: ["a", "b"] });
   });
   it("is null when the word is already against its limit", () => {
-    expect(nudge([w("z", "s0", 9, 10)], ["z"], null, { dir: 1, big: false, endOnly: false }, 10)).toBe(null);
-    expect(nudge([w("z", "s0", 0, 1)], ["z"], null, { dir: -1, big: false, endOnly: false }, 10)).toBe(null);
+    expect(nudge([w("z", "s0", 9, 10)], ["z"], { dir: 1, big: false, endOnly: false }, 10)).toBe(null);
+    expect(nudge([w("z", "s0", 0, 1)], ["z"], { dir: -1, big: false, endOnly: false }, 10)).toBe(null);
   });
 });

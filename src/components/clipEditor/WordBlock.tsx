@@ -27,18 +27,22 @@ type Props = {
   current: boolean;
   /** Its edge is being dragged: shows the live times instead of the text. */
   retiming: boolean;
+  /** Being dragged with its body: drawn above the others. */
+  moving: boolean;
+  /** Being dragged where there is no room for it: outlined red, and the drop changes nothing. */
+  blocked: boolean;
 };
 
 /**
  * One word in its Speaker's row of the Speakers lane. Marks: `added` (typed, not placed yet) is
  * dashed, unsure has an amber underline, a current word (being spoken) glows, a selected one is
- * outlined. The pointer handling is the lane's: the block carries `data-word`, its edge handles
+ * outlined, one dragged where there is no room is outlined red. The pointer handling is the lane's: the block carries `data-word`, its edge handles
  * `data-handle` (a `RETIME` edge) as well.
  */
 export const WordBlock = memo(function WordBlock(p: Props) {
   const hw = Math.min(HANDLE_PX, p.px / 3);
   const tip = `${p.text} (${p.start.toFixed(2)}–${p.end.toFixed(2)} s)${p.unsure ? " · unsure" : ""}`;
-  const classes = ["sl-block", p.unsure && "unsure", p.added && "added", p.selected && "selected", p.current && "current", p.retiming && "retiming"];
+  const classes = ["sl-block", p.unsure && "unsure", p.added && "added", p.selected && "selected", p.current && "current", p.retiming && "retiming", p.moving && "moving", p.blocked && "blocked"];
   return (
     <div
       data-word={p.id}

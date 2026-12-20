@@ -1,5 +1,4 @@
-import { moveGroup, moveWord, planGroupMove, planRetime, RETIME, setEdge, type Doc, type Word } from "../../lib/correctionModel";
-import type { Range } from "./SpeakersLane";
+import { moveGroup, moveWord, planGroupMove, planRetime, RETIME, setEdge, wordRange, type Doc, type Range, type Word } from "../../lib/correctionModel";
 
 /** One Alt+arrow press: `dir` −1 is ←; `big` is Shift; `endOnly` is Ctrl (the end of one word). */
 export type NudgeKey = { dir: 1 | -1; big: boolean; endOnly: boolean };
@@ -14,13 +13,12 @@ const ms = (t: number) => Math.round(t * 1000) / 1000;
  * What one Alt+arrow press does to the selected words `ids` (as Fireshare's editor keys do): one
  * word moves, or with `endOnly` only its end; several move together, clamped as a group. `op` is the
  * edit for `ed.apply`, `mergeKey` makes a run of presses one undo step, `range` is the selection
- * after it. A `flash` says why the press did nothing; null: the words are already against their
+ * after it (exactly those words). A `flash` says why the press did nothing; null: the words are already against their
  * limit.
  */
 export function nudge(
   words: readonly Word[],
   ids: readonly string[],
-  range: Range | null,
   key: NudgeKey,
   duration: number,
 ): { flash: string } | { op: (doc: Doc) => Doc; mergeKey: string; range: Range } | null {
@@ -36,16 +34,15 @@ export function nudge(
     return {
       op: (doc) => (mode === RETIME.END ? setEdge(doc, one.id, mode, t, duration) : moveWord(doc, one.id, t, duration)),
       mergeKey: `nudge:${one.id}:${mode}`,
-      range: { a: change.start, b: change.end },
+      range: wordRange(change),
     };
   }
   const shift = planGroupMove(words, ids, d, null, duration);
   if (!shift) return null;
   const moved = words.filter((u) => ids.includes(u.id));
-  const from = range ?? { a: Math.min(...moved.map((u) => u.start)), b: Math.max(...moved.map((u) => u.end)) };
   return {
     op: (doc) => moveGroup(doc, ids, d, null, duration),
     mergeKey: `nudge:${[...ids].sort().join(",")}`,
-    range: { a: ms(from.a + shift), b: ms(from.b + shift) },
+    range: { a: ms(Math.min(...moved.map((u) => u.start)) + shift), b: ms(Math.max(...moved.map((u) => u.end)) + shift), ids: moved.map((u) => u.id) },
   };
 }
