@@ -228,6 +228,28 @@ pub fn load(path: &Path, transcript: &Transcript) -> Option<Guesses> {
     }
 }
 
+/// The people guessed in `ranges` (start and end seconds) of recording `session_id` with chunks
+/// `first..=last`, each once, in the order of their first line. A guessed line counts when it
+/// overlaps a range (touching an end doesn't). Reads the Recording transcript and Speaker guesses
+/// caches under `cache_root` and never calls Fireshare: without a valid cache, nobody.
+pub fn people_in(cache_root: &Path, session_id: &str, first: u32, last: u32, ranges: &[(f64, f64)]) -> Vec<Person> {
+    let transcript_path =
+        transcript::cache_path(&cache_root.join(crate::app::TRANSCRIPT_CACHE_DIR), session_id, first, last);
+    let guesses_path = cache_path(&cache_root.join(crate::app::SPEAKERS_CACHE_DIR), session_id, first, last);
+    let Some(guesses) = transcript::load(&transcript_path).and_then(|t| load(&guesses_path, &t)) else {
+        return Vec::new();
+    };
+    let mut people: Vec<Person> = Vec::new();
+    for line in &guesses.lines {
+        let Some(guess) = &line.guess else { continue };
+        let inside = ranges.iter().any(|&(from, to)| line.start_s < to && line.end_s > from);
+        if inside && !people.iter().any(|p| p.person_id == guess.person_id) {
+            people.push(guess.clone());
+        }
+    }
+    people
+}
+
 /// Caches `guesses` as made from `transcript`. Writes atomically (temp file + rename) and removes
 /// stale files of the same recording. [`fetch`] calls it; tests place caches with it.
 pub fn save(path: &Path, transcript: &Transcript, guesses: &Guesses) -> AppResult<()> {

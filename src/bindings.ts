@@ -302,6 +302,12 @@ export const commands = {
 	 */
 	getFireshareLastPeople: () => typedError<string[], AppError>(__TAURI_INVOKE("get_fireshare_last_people")),
 	setFireshareLastPeople: (people: string[]) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_last_people", { people })),
+	/**
+	 *  The people whose Speaker guesses fall inside `ranges` (the Segments an approve would save) of
+	 *  recording `id`, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
+	 *  means nobody. The approve picker starts with them ticked.
+	 */
+	getGuessedPeople: (id: string, ranges: Segment[]) => typedError<GuessedPerson[], AppError>(__TAURI_INVOKE("get_guessed_people", { id, ranges })),
 	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
 	listUploadedClips: () => typedError<UploadedClip[], AppError>(__TAURI_INVOKE("list_uploaded_clips")),
 	/**
@@ -696,6 +702,15 @@ export type Game = {
 export type Gap = {
 	startS: number,
 	endS: number,
+};
+
+/**
+ *  A Person Fireshare's Voice Profiles guessed in a line of a Recording transcript: the Person's
+ *  tag on Fireshare and their name when the guess was fetched.
+ */
+export type GuessedPerson = {
+	tagId: number,
+	name: string,
 };
 
 /**  One suggested moment and what became of it. `id` is unique in its file and never reused or changed. */
