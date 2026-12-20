@@ -20,6 +20,7 @@ A person sweeps your suggestions in the app and keeps or ignores each one. Ignor
   - `~shout` and `~crash` are weak on this footage; hype mostly shows in `~loud` and in what is said.
   - A `~marker usermarker` is set by a player after the moment happened: look before it.
 - Every earlier record on the pages (suggested, kept or ignored) is already decided. Don't suggest those moments again. Similar moments elsewhere are new: suggest them as you would any other.
+- Some transcript lines carry a name, `[1:40] Nico: a b c`. These are voice guesses from Fireshare: they can be wrong and are often missing, and a line without a name says nothing about who spoke. Use names to tell who set up and who landed a joke, and to name people in titles and reasons. Never build a suggestion on a name alone: a moment must stand on what is said, signals and frames.
 - The voice chat is German. Read jokes, slang and quotes in German.
 
 ## Steps

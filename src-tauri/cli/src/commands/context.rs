@@ -5,6 +5,7 @@ use steamreplay_core::app::{self, Settings};
 use steamreplay_core::context::{self, Recording};
 use steamreplay_core::highlights;
 use steamreplay_core::media;
+use steamreplay_core::speakers;
 
 use super::{Work, ensure_chunks, find_detail, threads_or_default};
 use crate::{CliError, CliResult, Env};
@@ -46,6 +47,11 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
     let work = Work::new(env, &settings, detail, threads)?;
     let (signals, transcript) = work.signals()?;
     let events = signals.events();
+    // Cached guesses only: `context` never calls Fireshare.
+    let guesses = speakers::load(
+        &speakers::cache_for(&env.cache_root, &work.detail.summary.id, &work.detail.chunks),
+        &transcript,
+    );
     let summary = &work.detail.summary;
     let rec = Recording {
         id: &summary.id,
@@ -57,6 +63,7 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
         records: &records,
         gags: &gags,
         events: &events,
+        guesses: guesses.as_ref(),
     };
     let dir = context::dir(&env.cache_root.join(app::CONTEXT_DIR), &summary.id);
     context::remove_stale_pages(&dir, count);

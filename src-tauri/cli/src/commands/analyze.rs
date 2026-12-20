@@ -9,6 +9,7 @@ use steamreplay_core::media::Analysis;
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::media::laughter::{self, SoundCurves, model::Model, sounds};
 use steamreplay_core::signals::{Signals, Sources};
+use steamreplay_core::speakers::{self, Guesses, Skip};
 use steamreplay_core::transcript::{Transcript, Word};
 use tokio_util::sync::CancellationToken;
 
@@ -28,6 +29,27 @@ struct Steps {
     waveform: Step,
     sounds: Step,
     transcript: TranscriptStep,
+    speakers: SpeakersStep,
+}
+
+/// `{cached, seconds, lines, named}`, or `{skipped, message}` when Fireshare isn't connected or
+/// doesn't answer.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SpeakersStep {
+    #[serde(rename_all = "camelCase")]
+    Fetched {
+        cached: bool,
+        seconds: f64,
+        /// Lines sent (lines of at least 1.5 s).
+        lines: usize,
+        /// Lines with a Speaker guess.
+        named: usize,
+    },
+    Skipped {
+        skipped: &'static str,
+        message: String,
+    },
 }
 
 #[derive(Serialize)]
@@ -45,10 +67,12 @@ struct Step {
     seconds: f64,
 }
 
-/// The warm-up: waveform, sounds (laughter, shout and crash from one pass), then transcript, each skipped when its cache is valid. Caches
-/// are the app's own files, so the app opens a warmed-up recording instantly. A failing step ends
-/// the call with its name in front of the message; earlier steps keep their caches.
-pub fn analyze(env: &Env, recording: &str, threads: Option<usize>) -> CliResult<Analyzed> {
+/// The warm-up: waveform, sounds (laughter, shout and crash from one pass), transcript, then
+/// Speaker guesses, each skipped when its cache is valid (`refetch_speakers`: the guesses are
+/// fetched anyway). Caches are the app's own files, so the app opens a warmed-up recording
+/// instantly. A failing step ends the call with its name in front of the message; earlier steps
+/// keep their caches. Fireshare not answering skips the `speakers` step but never fails the call.
+pub fn analyze(env: &Env, recording: &str, threads: Option<usize>, refetch_speakers: bool) -> CliResult<Analyzed> {
     let threads = threads_or_default(threads)?;
     let settings = Settings::read(&env.data_dir)?;
     let detail = find_detail(env, &settings, recording)?;
@@ -63,10 +87,23 @@ pub fn analyze(env: &Env, recording: &str, threads: Option<usize>) -> CliResult<
         words: made.word_count(),
         speech_s: made.speech_s,
     };
+    let (timed, fetched) = step("speakers", || work.speakers(&settings, &made, refetch_speakers))?;
+    let speakers = match fetched {
+        Ok(g) => SpeakersStep::Fetched {
+            cached: timed.cached,
+            seconds: timed.seconds,
+            lines: g.lines.len(),
+            named: g.named(),
+        },
+        Err(skip) => {
+            log::warn!("speakers: skipped, {}", skip.message());
+            SpeakersStep::Skipped { skipped: skip.reason(), message: skip.message() }
+        }
+    };
     Ok(Analyzed {
         recording: work.detail.summary.id.clone(),
         duration_s: media::duration_s(&work.detail),
-        steps: Steps { waveform, sounds, transcript },
+        steps: Steps { waveform, sounds, transcript, speakers },
     })
 }
 
@@ -133,6 +170,38 @@ impl Work<'_> {
             sounds::save(&sounds_path, &(&curves).into())?;
             Ok(curves)
         })
+    }
+
+    /// The Speaker guesses for `transcript`, from the cache or fetched from Fireshare now (also
+    /// when `refetch`), or why they couldn't be fetched.
+    fn speakers(
+        &self,
+        settings: &Settings,
+        transcript: &Transcript,
+        refetch: bool,
+    ) -> Result<Cached<Result<Guesses, Skip>>, AppError> {
+        let detail = &self.detail;
+        let path = speakers::cache_for(&self.env.cache_root, &detail.summary.id, &detail.chunks);
+        let load = || if refetch { None } else { speakers::load(&path, transcript).map(Ok) };
+        let Some(conn) = settings.fireshare() else {
+            // Nothing can be made, so no lock to wait for: valid guesses, or the skip.
+            return Ok(match load() {
+                Some(value) => Cached { cached: true, value },
+                None => Cached { cached: false, value: Err(Skip::NotConnected) },
+            });
+        };
+        let fetch = || {
+            self.runtime.block_on(speakers::fetch(
+                Some(&conn),
+                self.env.fireshare_timeout,
+                detail,
+                transcript,
+                self.ffmpeg_dir.as_deref(),
+                &path,
+                &CancellationToken::new(),
+            ))
+        };
+        self.load_or_make(load, fetch)
     }
 
     /// The recording's signals and transcript, each cache made first when missing (in `analyze`'s

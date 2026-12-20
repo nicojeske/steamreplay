@@ -6,19 +6,22 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from "react";
-import type { Game, HighlightRecord, Tag } from "../../bindings";
+import type { Game, GuessedPerson, HighlightRecord, Segment, Tag } from "../../bindings";
 import { commands } from "../../bindings";
 import { errorMessage, unwrap } from "../../lib/ipc";
+import { initialPeople } from "../../lib/approvePeople";
 import {
   cancelApprove,
   confirmApprove,
   needsGame,
+  savedSegments,
+  useHighlights,
 } from "../../state/highlights";
 import { guessGame, isConfigured, useFireshare } from "../../state/fireshare";
 
 /**
- * The server's tags and games, the people of the last approval and the Fireshare game remembered
- * for the Steam game, loaded in the background.
+ * The server's tags and games, the people of the last approval, the people guessed in the range
+ * being approved and the Fireshare game remembered for the Steam game, loaded in the background.
  */
 type PickerOptions =
   | { status: "loading" }
@@ -28,10 +31,20 @@ type PickerOptions =
       tags: Tag[];
       games: Game[];
       last: string[];
+      guessed: GuessedPerson[];
       remembered: number | null;
     };
 
-function usePickerOptions(connected: boolean, gameName: string): PickerOptions {
+/**
+ * `recording` is the open recording and `ranges` what approving would save, as they are when the
+ * picker opens (the dev can't change the selection while it is open).
+ */
+function usePickerOptions(
+  connected: boolean,
+  gameName: string,
+  recording: string | null,
+  ranges: Segment[],
+): PickerOptions {
   const loadOptions = useFireshare((s) => s.loadOptions);
   const [options, setOptions] = useState<PickerOptions>({ status: "loading" });
   useEffect(() => {
@@ -40,15 +53,22 @@ function usePickerOptions(connected: boolean, gameName: string): PickerOptions {
     Promise.all([
       loadOptions(),
       unwrap(commands.getFireshareLastPeople()).catch((): string[] => []),
+      // The cache only, never Fireshare; without it the last people stand.
+      recording
+        ? unwrap(commands.getGuessedPeople(recording, ranges)).catch(
+            (): GuessedPerson[] => [],
+          )
+        : [],
       unwrap(commands.getFireshareGame(gameName)).catch(() => null),
     ]).then(
-      ([o, last, remembered]) =>
+      ([o, last, guessed, remembered]) =>
         current &&
         setOptions({
           status: "ready",
           tags: o.tags,
           games: o.games,
           last,
+          guessed,
           remembered,
         }),
       (e: unknown) =>
@@ -57,13 +77,14 @@ function usePickerOptions(connected: boolean, gameName: string): PickerOptions {
     return () => {
       current = false;
     };
-  }, [connected, loadOptions, gameName]);
+  }, [connected, loadOptions, gameName, recording, ranges]);
   return options;
 }
 
 /**
  * The approve picker of a row: the title (pre-filled with Claude's and focused), then, with
- * Fireshare connected, the people, and the Fireshare game when none is remembered for the
+ * Fireshare connected, the people (starting with those guessed in the range being approved, else
+ * those of the last approval), and the Fireshare game when none is remembered for the
  * recording's Steam game (`gameName`). Without Fireshare it is only the title row and Enter approves.
  *
  * Title: Tab or Enter moves on, Esc cancels. People: `1`-`9` toggle the first nine tags, the rest
@@ -80,10 +101,12 @@ export function ApproveRow({
   gameName: string;
 }) {
   const connected = useFireshare((s) => isConfigured(s.config));
-  const options = usePickerOptions(connected, gameName);
+  const [recording] = useState(() => useHighlights.getState().id);
+  const [ranges] = useState(() => savedSegments(r) ?? []);
+  const options = usePickerOptions(connected, gameName, recording, ranges);
   const [title, setTitle] = useState(r.title);
   const [step, setStep] = useState<"title" | "people" | "game">("title");
-  /** `null`: nothing toggled yet, so the remembered people stand. */
+  /** `null`: nothing toggled yet, so the starting people stand. */
   const [picked, setPicked] = useState<string[] | null>(null);
   /** `undefined`: not picked yet, so the guess by name stands. */
   const [game, setGame] = useState<number | null | undefined>(undefined);
@@ -99,16 +122,15 @@ export function ApproveRow({
   const chosenGame = game === undefined ? guessed : game;
 
   const tags = options.status === "ready" ? options.tags : [];
-  const remembered = useMemo(
+  /** The people guessed in the range, else those of the last approval. */
+  const starting = useMemo(
     () =>
       options.status === "ready"
-        ? options.tags
-            .filter((t) => options.last.includes(t.name))
-            .map((t) => t.name)
+        ? initialPeople(options.tags, options.guessed, options.last)
         : [],
     [options],
   );
-  const selected = picked ?? remembered;
+  const selected = picked ?? starting;
 
   useEffect(() => {
     if (step === "people") peopleRef.current?.focus();
@@ -117,7 +139,7 @@ export function ApproveRow({
 
   const toggle = (name: string) =>
     setPicked((current) => {
-      const now = current ?? remembered;
+      const now = current ?? starting;
       return now.includes(name)
         ? now.filter((n) => n !== name)
         : [...now, name];

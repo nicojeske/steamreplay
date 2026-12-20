@@ -526,3 +526,81 @@ fn running_gags_show_on_the_page_of_their_first_member_and_in_the_overview() {
     let overview = std::fs::read_to_string(r["overview"].as_str().unwrap()).unwrap();
     assert!(overview.lines().any(|l| l == line), "{overview}");
 }
+
+/// Places a Speaker guess cache for MAIN_ID's placed transcript: `(line start, line end, name)`.
+fn place_guesses(t: &TestEnv, lines: &[(f64, f64, Option<&str>)]) {
+    use steamreplay_core::speakers::{GuessedLine, Guesses, Person};
+    use steamreplay_core::{app, speakers, transcript};
+    let detail = t.detail(MAIN_ID);
+    let tdir = t.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
+    let transcript =
+        transcript::load(&transcript::cache_path(&tdir, MAIN_ID, detail.chunks.first, detail.chunks.last)).unwrap();
+    let guesses = Guesses {
+        lines: lines
+            .iter()
+            .map(|&(start_s, end_s, name)| GuessedLine {
+                start_s,
+                end_s,
+                guess: name.map(|n| Person { person_id: 1, tag_id: 10, name: n.into(), score: 0.5 }),
+            })
+            .collect(),
+    };
+    speakers::save(&speakers::cache_for(&t.env.cache_root, MAIN_ID, &detail.chunks), &transcript, &guesses).unwrap();
+}
+
+const GUESS_WORDS: &[(f64, &str)] = &[(100.0, "a"), (101.0, "b"), (103.0, "c"), (105.5, "d")];
+
+#[test]
+fn context_names_guessed_lines_and_leaves_the_rest_and_the_overview_as_they_are() {
+    let plain = TestEnv::with_recordings();
+    plain.place_words(MAIN_ID, GUESS_WORDS);
+    plain.place_quiet(MAIN_ID);
+    let r = plain.run(&["context", "--recording", MAIN_ID]).ok();
+    let before = read(&r["pages"].as_array().unwrap()[0]);
+    let overview_before = std::fs::read_to_string(r["overview"].as_str().unwrap()).unwrap();
+
+    let t = TestEnv::with_recordings();
+    t.place_words(MAIN_ID, GUESS_WORDS);
+    t.place_quiet(MAIN_ID);
+    place_guesses(&t, &[(100.0, 103.5, Some("Nico")), (105.5, 106.0, None)]);
+    // Fireshare is never called: its address refuses connections, and the run still works.
+    t.set_setting("fireshareUrl", json!(common::fireshare::refusing_url()));
+    t.set_setting("fireshareToken", json!(common::fireshare::TOKEN));
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    let after = read(&r["pages"].as_array().unwrap()[0]);
+    assert_eq!(said_and_records(&after), ["[1:40] Nico: a b c", "[1:45] d"], "{after}");
+    let sentence = "Names before a line's text (Nico: …) are voice guesses from Fireshare; they can be wrong and are often missing.";
+    assert!(after.contains(sentence), "{after}");
+    // Apart from the sentence and the name, the page is today's page, event lines included.
+    let stripped: String = after.lines().filter(|l| !l.contains("voice guesses")).map(|l| format!("{l}\n")).collect();
+    assert_eq!(stripped.replace("Nico: ", ""), before);
+    let overview = std::fs::read_to_string(r["overview"].as_str().unwrap()).unwrap();
+    assert_eq!(overview, overview_before);
+}
+
+#[test]
+fn without_a_cache_the_pages_are_byte_identical_to_before() {
+    let t = TestEnv::with_recordings();
+    t.place_words(MAIN_ID, GUESS_WORDS);
+    t.place_quiet(MAIN_ID);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    let page = read(&r["pages"].as_array().unwrap()[0]);
+    assert!(!page.contains("voice guesses"), "{page}");
+    assert_eq!(said_and_records(&page), ["[1:40] a b c", "[1:45] d"], "{page}");
+}
+
+#[test]
+fn a_cache_that_names_no_line_leaves_the_pages_byte_identical_to_before() {
+    let plain = TestEnv::with_recordings();
+    plain.place_words(MAIN_ID, GUESS_WORDS);
+    plain.place_quiet(MAIN_ID);
+    let r = plain.run(&["context", "--recording", MAIN_ID]).ok();
+    let before = read(&r["pages"].as_array().unwrap()[0]);
+
+    let t = TestEnv::with_recordings();
+    t.place_words(MAIN_ID, GUESS_WORDS);
+    t.place_quiet(MAIN_ID);
+    place_guesses(&t, &[(100.0, 103.5, None), (105.5, 106.0, None)]);
+    let r = t.run(&["context", "--recording", MAIN_ID]).ok();
+    assert_eq!(read(&r["pages"].as_array().unwrap()[0]), before);
+}
