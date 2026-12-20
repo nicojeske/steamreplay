@@ -33,6 +33,9 @@ pub const EXPORT_CACHE_DIR: &str = "export";
 pub const FRAMES_CACHE_DIR: &str = "frames";
 /// Not cleared by the app's "clear cache": transcripts are expensive to make.
 pub const TRANSCRIPT_CACHE_DIR: &str = "transcript";
+/// Speaker guesses the CLI fetched from Fireshare (see [`crate::speakers`]). Not cleared by the
+/// app's "clear cache": the app's approve picker reads them.
+pub const SPEAKERS_CACHE_DIR: &str = "speakers";
 /// Context pages the CLI writes for Claude to read (see [`crate::context`]); rewritten on every call.
 pub const CONTEXT_DIR: &str = "context";
 /// Lock files the CLI holds while it makes a recording's caches (see [`cache_lock_path`]).

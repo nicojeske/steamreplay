@@ -28,6 +28,9 @@ sha1_smol = { version = "1.0.1", features = ["std"] }
 bytes = "1.12.1"
 tract-onnx = "0.23.9"
 realfft = "3.5.0"
+# The Speaker-guess lookup on Fireshare (`speakers`). Same versions and TLS as the app's client.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "multipart", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 # Speech recognition runtime: onnxruntime with its prebuilt CPU binaries, downloaded at build time.
 # Only the CLI turns this on, so the app's build links no onnxruntime.
