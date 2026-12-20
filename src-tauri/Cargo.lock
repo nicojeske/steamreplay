@@ -4580,6 +4580,8 @@ dependencies = [
  "quick-xml 0.38.4",
  "realfft",
  "regex",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha1_smol",

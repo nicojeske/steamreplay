@@ -20,6 +20,10 @@ _Avoid_: Dossier, chunk, excerpt
 The machine-written text of what was said in a recording's voice chat, with times, read by gather runs.
 _Avoid_: Transcript (on its own), subtitles, captions
 
+**Speaker guess**:
+The Person whose Voice Profile best matches one line of a **Recording transcript**, if the score reaches the cutoff. Fireshare makes it from a short excerpt of the recording's audio. It is a guess: nobody confirms or corrects it.
+_Avoid_: Speaker (that is Fireshare's per-clip voice in a **Clip transcript**), voice match, diarization
+
 **Marker**:
 A point in a recording's timeline that Steam itself stores, such as a game event or a user bookmark.
 _Avoid_: Bookmark, event

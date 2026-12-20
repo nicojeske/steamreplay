@@ -39,6 +39,8 @@ pub struct Env {
     pub steam_candidates: Vec<PathBuf>,
     /// The current local time.
     pub now: DateTime<FixedOffset>,
+    /// How long one Speaker-guess request to Fireshare may take.
+    pub fireshare_timeout: std::time::Duration,
 }
 
 impl Env {
@@ -49,6 +51,7 @@ impl Env {
             cache_root: app::cache_root()?,
             steam_candidates: locate::candidate_roots(),
             now: millis(chrono::Local::now().fixed_offset()),
+            fireshare_timeout: steamreplay_core::speakers::DEFAULT_TIMEOUT,
         })
     }
 }
@@ -77,7 +80,7 @@ enum Command {
     Info,
     /// The recordings the app would show, newest first, with their gathered state.
     Recordings(commands::RecordingsArgs),
-    /// Warms a recording up: caches its waveform, sounds (laughter, shout, crash) and transcript, skipping what is cached.
+    /// Warms a recording up: caches its waveform, sounds (laughter, shout, crash), transcript and Speaker guesses from Fireshare, skipping what is cached.
     Analyze {
         /// The recording id, as `recordings` prints it.
         #[arg(long)]
@@ -85,6 +88,9 @@ enum Command {
         /// Worker threads for the laughter model and the transcription (default: cores minus 2, at most 8).
         #[arg(long)]
         threads: Option<usize>,
+        /// Fetch the Speaker guesses from Fireshare again, ignoring the cached ones (other steps keep their caches).
+        #[arg(long)]
+        refetch_speakers: bool,
     },
     /// A recording's transcript (words with times), made and cached when missing; optionally only the part overlapping a range.
     Transcript {
@@ -191,7 +197,9 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
     let result = match cli.command {
         Command::Info => commands::info(env).map(|r| json(&r)),
         Command::Recordings(args) => commands::recordings(env, &args).map(|r| json(&r)),
-        Command::Analyze { recording, threads } => commands::analyze(env, &recording, threads).map(|r| json(&r)),
+        Command::Analyze { recording, threads, refetch_speakers } => {
+            commands::analyze(env, &recording, threads, refetch_speakers).map(|r| json(&r))
+        }
         Command::Transcript { recording, from, to, threads } => {
             commands::transcript(env, &recording, from, to, threads).map(|r| json(&r))
         }

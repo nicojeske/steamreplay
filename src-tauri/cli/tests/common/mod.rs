@@ -7,6 +7,8 @@
 //! needs up front are written with core's types by [`TestEnv::place_records`].
 #![allow(dead_code)]
 
+pub mod fireshare;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -65,6 +67,7 @@ impl TestEnv {
             cache_root: dir.path().join("cache"),
             steam_candidates: Vec::new(),
             now: DateTime::parse_from_rfc3339(NOW).unwrap(),
+            fireshare_timeout: std::time::Duration::from_secs(20),
         };
         Self { dir, env }
     }
@@ -439,4 +442,63 @@ pub fn build_recordings_tree(root: &Path) {
         fixture("timeline_147850020260912_225333.json"),
     )
     .unwrap();
+}
+
+/// Length of [`speech_recording`].
+pub const SPEECH_RECORDING_S: f64 = 420.0;
+
+/// A `gamerecordings` folder with one background recording that has an audio track: 7 minutes of
+/// a sine tone over black video in Steam's chunk layout, made with ffmpeg once and kept in
+/// Cargo's test temp folder. `None` (with a note) without ffmpeg. Read-only for tests.
+pub fn speech_recording() -> Option<&'static Path> {
+    use std::sync::OnceLock;
+    use steamreplay_core::media::ffmpeg;
+    static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let paths = match ffmpeg::locate(None) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("ffmpeg not found, skipping ({e})");
+                return None;
+            }
+        };
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("speech-recording-v1");
+        if root.join("done").is_file() {
+            return Some(root);
+        }
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("video/bg_1445790_20261015_210120");
+        fs::create_dir_all(&dir).unwrap();
+        let status = std::process::Command::new(&paths.ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-v", "error"])
+            .args(["-f", "lavfi", "-i", &format!("color=c=black:size=64x64:rate=1:duration={SPEECH_RECORDING_S}")])
+            .args(["-f", "lavfi", "-i", &format!("sine=frequency=440:sample_rate=48000:duration={SPEECH_RECORDING_S}")])
+            .args([
+                "-map",
+                "0:v",
+                "-map",
+                "1:a",
+                "-c:v",
+                "libx264",
+                "-g",
+                "3",
+                "-keyint_min",
+                "3",
+                "-sc_threshold",
+                "0",
+            ])
+            .args(["-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2"])
+            .args(["-f", "dash", "-seg_duration", "3", "-use_template", "1", "-use_timeline", "0"])
+            .args(["-init_seg_name", "init-stream$RepresentationID$.m4s"])
+            .args(["-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s"])
+            .arg(dir.join("out.mpd"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "ffmpeg could not make the test recording");
+        fs::remove_file(dir.join("out.mpd")).unwrap();
+        assert!(dir.join("chunk-stream1-00001.m4s").is_file(), "an audio stream");
+        fs::write(root.join("done"), b"").unwrap();
+        Some(root)
+    })
+    .as_deref()
 }

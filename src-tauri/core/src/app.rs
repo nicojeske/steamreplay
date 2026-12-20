@@ -33,6 +33,9 @@ pub const EXPORT_CACHE_DIR: &str = "export";
 pub const FRAMES_CACHE_DIR: &str = "frames";
 /// Not cleared by the app's "clear cache": transcripts are expensive to make.
 pub const TRANSCRIPT_CACHE_DIR: &str = "transcript";
+/// Speaker guesses the CLI fetched from Fireshare (see [`crate::speakers`]). Not cleared by the
+/// app's "clear cache": the app's approve picker reads them.
+pub const SPEAKERS_CACHE_DIR: &str = "speakers";
 /// Context pages the CLI writes for Claude to read (see [`crate::context`]); rewritten on every call.
 pub const CONTEXT_DIR: &str = "context";
 /// Lock files the CLI holds while it makes a recording's caches (see [`cache_lock_path`]).
@@ -55,6 +58,11 @@ pub const FFMPEG_DIR_KEY: &str = "ffmpegDir";
 /// of the usual places. For tests and odd installs; the app never writes it.
 pub const ASR_MODELS_DIR_KEY: &str = "asrModelsDir";
 
+/// Settings key: the Fireshare server's URL, written by the app's Fireshare settings.
+pub const FIRESHARE_URL_KEY: &str = "fireshareUrl";
+/// Settings key: the Fireshare API token, written by the app's Fireshare settings.
+pub const FIRESHARE_TOKEN_KEY: &str = "fireshareToken";
+
 /// Settings key: the only folder to look for the bundled models (`mn10_as.onnx`) in, instead of
 /// the usual places. For tests and odd installs; the app never writes it.
 pub const MODELS_DIR_KEY: &str = "modelsDir";
@@ -75,6 +83,20 @@ pub struct Settings {
     pub asr_models_dir: Option<PathBuf>,
     /// `modelsDir`: look for the bundled models only here, see [`MODELS_DIR_KEY`].
     pub models_dir: Option<PathBuf>,
+    /// `fireshareUrl`: the Fireshare server the app is connected to.
+    pub fireshare_url: Option<String>,
+    /// `fireshareToken`: its API token. Never printed.
+    pub fireshare_token: Option<Secret>,
+}
+
+/// A value that must not show up in logs or output: its `Debug` prints `***`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
 }
 
 impl Settings {
@@ -89,13 +111,25 @@ impl Settings {
         };
         let map: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(&text).map_err(|e| AppError::Parse(format!("{}: {e}", path.display())))?;
-        let path_of = |key: &str| map.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(PathBuf::from);
+        let text_of = |key: &str| map.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+        let path_of = |key: &str| text_of(key).map(PathBuf::from);
         Ok(Self {
             recordings_root_override: path_of(RECORDINGS_ROOT_OVERRIDE_KEY),
             ffmpeg_dir: path_of(FFMPEG_DIR_KEY),
             asr_models_dir: path_of(ASR_MODELS_DIR_KEY),
             models_dir: path_of(MODELS_DIR_KEY),
+            fireshare_url: text_of(FIRESHARE_URL_KEY).map(str::to_owned),
+            fireshare_token: text_of(FIRESHARE_TOKEN_KEY).map(|t| Secret(t.to_owned())),
         })
+    }
+}
+
+impl Settings {
+    /// The Fireshare connection, when both the URL and the token are set.
+    pub fn fireshare(&self) -> Option<crate::speakers::Connection> {
+        let url = self.fireshare_url.clone()?;
+        let token = self.fireshare_token.clone()?;
+        Some(crate::speakers::Connection { url, token })
     }
 }
 
