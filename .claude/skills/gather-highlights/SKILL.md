@@ -33,7 +33,7 @@ The warm-up runs one recording at a time, because transcription takes every core
 
 For each pick, in table order:
 
-1. Run `steamreplay-cli analyze --recording <id>` as a background Bash job, and wait for its notification. If it fails, run it once more. After a second failure, note the error and skip the recording.
+1. Run `steamreplay-cli analyze --recording <id>` as a background Bash job, and wait for its notification. If it fails, run it once more. After a second failure, note the error and skip the recording. The reply's `steps.speakers` is `{cached, seconds, lines, named}`, or `{skipped: <reason>}` when Fireshare gave no Speaker guesses (such as `notConnected`, `unreachable`, `rejected`, `noRoute`, `unavailable`, `serverError`). A skipped `speakers` step does not fail the warm-up: go on, and note the reason for the report.
 2. As soon as it succeeds, start a `highlight-reader` subagent in the background with only: the recording id and "first run" or "again". Then go straight on to the next pick's warm-up.
 
 The step is done when every pick is skipped or its reader has returned, with the JSON summary defined in the reader's "Summary" section or without one (killed or crashed).
@@ -44,7 +44,7 @@ For each recording, run `steamreplay-cli highlights list --recording <id> --sinc
 
 Write, per recording in table order:
 
-1. One line: game, start, length, suggestions by kind (from `added`), overlaps dropped, running gags (from `gags`), and the error if any. Name a recording **not gathered** when it was skipped at warm-up, its reader returned `closed: false`, or its reader returned no JSON summary, with the reason. For a reader without a summary, still list the suggestions created in this run from `highlights list`, marked as partial; the line's counts and drops are unknown.
+1. One line: game, start, length, suggestions by kind (from `added`), overlaps dropped, running gags (from `gags`), the error if any, and, when the warm-up's `speakers` step was skipped, `no speaker names: <reason>` (the pages then have no names). Name a recording **not gathered** when it was skipped at warm-up, its reader returned `closed: false`, or its reader returned no JSON summary, with the reason. For a reader without a summary, still list the suggestions created in this run from `highlights list`, marked as partial; the line's counts and drops are unknown.
 2. Then every suggestion of this run, followed by the recording's running gags: paste the lines from `highlights list --lines` as they are, with no script and no reformatting.
 3. Then the reader's lines on its strongest picks, in the chat's language.
 
