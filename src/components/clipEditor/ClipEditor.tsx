@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { Check, ExternalLink, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
+import { Check, ExternalLink, Redo2, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
 import { buildTurns, clashMessage, editWord, moveBoundary, moveWords, speakerLabels, splitWords, type Clash, type Turn } from "../../lib/correctionModel";
 import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
@@ -141,6 +141,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           <span className="spacer" />
           <div className="row clip-panel-actions">
             <IconButton label="Undo" shortcut="undoEdit" size="sm" icon={<Undo2 size={15} />} disabled={!ed.canUndo} onClick={ed.undo} />
+            <IconButton label="Redo" shortcut="redoEdit" size="sm" icon={<Redo2 size={15} />} disabled={!ed.canRedo} onClick={ed.redo} />
             <Button
               size="sm"
               variant="ghost"
@@ -218,7 +219,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           <span className="spacer" />
           <span className="toolbar-text faint hide-narrow">
             <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> seek to unsure word ·{" "}
-            <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
+            <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>Ctrl+Shift+Z</Kbd> redo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
           </span>
         </div>
         <div className="timeline-body sl-body">

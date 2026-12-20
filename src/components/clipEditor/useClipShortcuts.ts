@@ -26,7 +26,7 @@ type Args = {
   close: () => void;
 };
 
-/** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, undo, review, Esc. */
+/** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, undo, redo, review, Esc. */
 export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close }: Args) {
   const { apply } = ed;
   const jump = (dir: 1 | -1) => {
@@ -65,6 +65,10 @@ export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, ran
   useShortcut("undoEdit", () => {
     if (!ed.canUndo) return setFlash("Nothing to undo");
     ed.undo();
+  });
+  useShortcut("redoEdit", () => {
+    if (!ed.canRedo) return setFlash("Nothing to redo");
+    ed.redo();
   });
   useShortcut("markReviewed", () => {
     if (reviewed) return setFlash("Already reviewed");
