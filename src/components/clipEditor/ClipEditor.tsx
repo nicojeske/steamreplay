@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Check, ExternalLink, Redo2, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { buildTurns, clashMessage, editWord, moveBoundary, moveWords, speakerLabels, splitWords, type Clash, type Turn } from "../../lib/correctionModel";
+import { buildTurns, clashMessage, deleteWords, editWord, insertLine, moveBoundary, moveWords, nextLabel, speakerLabels, splitWords, type Clash, type Turn } from "../../lib/correctionModel";
 import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
@@ -14,7 +14,7 @@ import { Splitter } from "../ui/Splitter";
 import { Tip } from "../ui/Tooltip";
 import { ClipStage } from "./ClipStage";
 import { LaneViewButtons } from "./LaneViewButtons";
-import { seekClip, useClipPlayback } from "./playback";
+import { playSpan, seekClip, useClipPlayback } from "./playback";
 import { SpeakerList } from "./SpeakerList";
 import { personNames, speakerName, suggestionText } from "./speakers";
 import { SpeakersLane, type Range } from "./SpeakersLane";
@@ -77,6 +77,14 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   /** A relabel refused because one Speaker's words would overlap: says which and where. */
   const onClash = useCallback((c: Clash) => setFlash(clashMessage(c, nameOf)), [nameOf]);
   const onEdit = useCallback((id: string, text: string) => apply((d) => editWord(d, id, text)), [apply]);
+  // A new line: label `null` is a new Speaker. Its words are `added`, so the lane marks them.
+  const onInsertLine = useCallback(
+    (label: string | null, text: string, from: number, to: number) => {
+      if (apply((d) => insertLine(d, label ?? nextLabel(d), text, from, to))) seekClip(from);
+    },
+    [apply],
+  );
+  const onDeleteLine = useCallback((ids: string[]) => void apply((d) => deleteWords(d, ids)), [apply]);
   const onMoveTurn = useCallback(
     (tu: Turn, label: string | null) => {
       const ids = tu.words.map((w) => w.id);
@@ -195,6 +203,11 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 onMoveTurn={onMoveTurn}
                 onSeek={seekClip}
                 onEdit={onEdit}
+                clipStart={0}
+                clipEnd={duration}
+                onInsertLine={onInsertLine}
+                onDeleteLine={onDeleteLine}
+                onPlay={playSpan}
               />
             </>
           )}

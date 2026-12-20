@@ -15,6 +15,7 @@ import {
   deleteWords,
   editWord,
   firstClash,
+  insertLine,
   freeGap,
   fromTranscript,
   isAddedInEditor,
@@ -609,6 +610,61 @@ describe("deleteWords", () => {
   it("returns the same doc for an empty list or unknown ids", () => {
     expect(deleteWords(d, [])).toBe(d);
     expect(deleteWords(d, ["zz"])).toBe(d);
+  });
+});
+
+describe("insertLine", () => {
+  // speaker_0: 0-1 and 5-6; speaker_1: 2-3
+  const base = (): Doc => ({ ...cdoc(cw("a", "speaker_0", 0, 1), cw("b", "speaker_0", 5, 6), cw("c", "speaker_1", 2, 3)), seq: 3 });
+  const added = (d: Doc) => d.words.filter((w) => w.added);
+  const span = (w: Word) => [w.start, w.end];
+
+  it("spreads the words over a roomy gap, marked added and touched, in start order", () => {
+    const d = insertLine(base(), "speaker_2", "hey you there", 1, 4);
+    expect(added(d).map((w) => w.text)).toEqual(["hey", "you", "there"]);
+    expect(added(d).map(span)).toEqual([[1, 2], [2, 3], [3, 4]]);
+    expect(added(d).every((w) => w.speaker === "speaker_2" && w.touched && w.logprob === null && !w.unsure)).toBe(true);
+    expect(d.words.map((w) => w.start)).toEqual([...d.words.map((w) => w.start)].sort((x, y) => x - y));
+    expect(new Set(d.words.map((w) => w.id)).size).toBe(d.words.length);
+    expect(d.seq).toBe(6);
+  });
+
+  it("gives each word at least 0.2 s when the gap is too small, running over other Speakers", () => {
+    const d = insertLine(base(), "speaker_2", "a b c", 2, 2.1);
+    expect(added(d).map(span)).toEqual([[2, 2.2], [2.2, 2.4], [2.4, 2.6]]);
+    expect(firstClash(d.words)).toBe(null);
+  });
+
+  it("never overlaps the chosen Speaker's own words: a line that does not fit moves later to a gap that does", () => {
+    const tight = insertLine(base(), "speaker_0", "x y", 0.9, 1);
+    expect(firstClash(tight.words)).toBe(null);
+    expect(added(tight)[0].start).toBeGreaterThanOrEqual(1);
+    // 4 words at 1.025 s each do not fit between 1 and 5 once squeezed: they go after the last word
+    const long = insertLine(base(), "speaker_0", "x y z w", 1, 5.1);
+    expect(firstClash(long.words)).toBe(null);
+    expect(added(long)[0].start).toBeGreaterThanOrEqual(6);
+  });
+
+  it("works before the first line and after the last, up to the clip's edges", () => {
+    expect(added(insertLine(base(), "speaker_1", "start", 0, 0.5)).map(span)).toEqual([[0, 0.5]]);
+    expect(added(insertLine(base(), "speaker_1", "end", 6, 8)).map(span)).toEqual([[6, 8]]);
+  });
+
+  it("remembers a new Speaker's label, so deleting its line never lets the label be used again", () => {
+    const d = base();
+    const withNew = insertLine(d, nextLabel(d), "hi", 1, 2);
+    expect(nextLabel(deleteWords(withNew, added(withNew).map((w) => w.id)))).toBe("speaker_3");
+  });
+
+  it("returns the same doc for empty text", () => {
+    const d = base();
+    expect(insertLine(d, "speaker_1", "   ", 1, 2)).toBe(d);
+  });
+
+  it("is one session step", () => {
+    const d = base();
+    const s = record(startSession(d), insertLine(d, "speaker_1", "a b", 1, 2));
+    expect(undo(s).doc).toBe(d);
   });
 });
 

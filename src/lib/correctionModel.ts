@@ -85,6 +85,8 @@ const roundS = (t: number) => Math.round(t * 1000) / 1000;
 export const DEFAULT_WORD_S = 0.3;
 /** An added word never gets shorter. */
 const MIN_WORD_S = 0.02;
+/** An inserted line's words are never shorter than this. */
+const LINE_WORD_S = 0.2;
 /** A gap under this is no room: the edited word's own span is shared instead. */
 const MIN_GAP_S = 0.1;
 
@@ -272,6 +274,26 @@ export function deleteWords(doc: Doc, ids: readonly string[]): Doc {
   const gone = new Set(ids);
   const words = doc.words.filter((w) => !gone.has(w.id));
   return words.length === doc.words.length ? doc : { ...doc, words };
+}
+
+/**
+ * A new line of Speaker `label`, for words Scribe missed. The words of `text` share the span
+ * `from`..`to` (the end of the line above to the start of the line below; the Clip's edges at the
+ * ends) evenly, each at least 0.2 s, so a span too small runs past `to` over other Speakers. The
+ * line never overlaps the Speaker's own words: when it does not fit where it would go, it moves
+ * later to the first free stretch of theirs it fits. The words are `added`. Empty text returns the
+ * same doc.
+ */
+export function insertLine(doc: Doc, label: string, text: string, from: number, to: number): Doc {
+  const parts = wordsOf(text);
+  if (parts.length === 0) return doc;
+  const each = Math.max(LINE_WORD_S, (to - from) / parts.length);
+  const total = each * parts.length;
+  // The last stretch has no end, so one always fits.
+  const gap = speakerGaps(doc.words, label, Infinity).find((g) => Math.max(from, g.lo) + total <= g.hi) as Gap;
+  const start = Math.max(from, gap.lo);
+  const added = parts.map((t, k) => newWord(doc, k, t, roundS(start + k * each), roundS(start + (k + 1) * each), label));
+  return withLabel({ ...doc, words: sortByStart([...doc.words, ...added]), seq: doc.seq + added.length }, label);
 }
 
 /** The trailing number of a Speaker label (`speaker_2` is 2); -1 for a label without one. */
