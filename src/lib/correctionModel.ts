@@ -464,19 +464,46 @@ export const overlapIndexes = (turns: readonly Turn[]): number[] =>
     return -1;
   });
 
-/** Session undo: the docs before each edit made since the editor opened. Nothing is kept server-side; an undo is saved like any edit. */
-export type Session = { doc: Doc; history: Doc[] };
+/**
+ * Session undo/redo: the docs before each edit made since the editor opened (`history`), and the docs
+ * an undo took away (`future`, cleared by any new edit). Nothing is kept server-side; an undo or redo
+ * is saved like any edit. `merge` is the key and time of the last keyed edit (ported from Fireshare
+ * e0b3d6d9, spec #73 merge).
+ */
+export type Session = { doc: Doc; history: Doc[]; future: Doc[]; merge?: { key: string; at: number } };
 
-export const startSession = (doc: Doc): Session => ({ doc, history: [] });
+export const startSession = (doc: Doc): Session => ({ doc, history: [], future: [] });
 
-/** The session after an edit produced `next` (no step when the edit changed nothing). */
-export const record = (session: Session, next: Doc): Session =>
-  next === session.doc ? session : { doc: next, history: [...session.history, session.doc] };
+/** Edits with the same merge key closer together than this are one undo step (nudges by key repeat). */
+const MERGE_MS = 1000;
+
+/**
+ * The session after an edit produced `next` (no step when the edit changed nothing). With a
+ * `mergeKey`, an edit with the same key within a second of the last keyed one joins its step. `at` is
+ * the time of the edit (injectable for tests).
+ */
+export const record = (session: Session, next: Doc, mergeKey?: string, at: number = Date.now()): Session => {
+  if (next === session.doc) return session;
+  const merge = mergeKey === undefined ? undefined : { key: mergeKey, at };
+  const m = session.merge;
+  if (merge && m && m.key === merge.key && merge.at - m.at <= MERGE_MS && session.history.length)
+    return { ...session, doc: next, future: [], merge };
+  return { doc: next, history: [...session.history, session.doc], future: [], ...(merge ? { merge } : {}) };
+};
 
 export const canUndo = (session: Session) => session.history.length > 0;
 
 export const undo = (session: Session): Session =>
-  canUndo(session) ? { doc: session.history[session.history.length - 1], history: session.history.slice(0, -1) } : session;
+  canUndo(session)
+    ? { doc: session.history[session.history.length - 1], history: session.history.slice(0, -1), future: [...session.future, session.doc] }
+    : session;
+
+export const canRedo = (session: Session) => session.future.length > 0;
+
+export const redo = (session: Session): Session =>
+  canRedo(session)
+    ? { doc: session.future[session.future.length - 1], history: [...session.history, session.doc], future: session.future.slice(0, -1) }
+    : session;
 
 /** A word stops being current this long after it ended (silence). */
 const HIGHLIGHT_GRACE_S = 1;

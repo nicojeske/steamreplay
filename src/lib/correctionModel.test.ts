@@ -8,6 +8,7 @@ import {
   acceptAll,
   addSpeaker,
   buildTurns,
+  canRedo,
   canUndo,
   clashMessage,
   currentWordIds,
@@ -23,6 +24,7 @@ import {
   nextLabel,
   overlapIndexes,
   record,
+  redo,
   saveRoute,
   setPerson,
   speakerLabels,
@@ -631,5 +633,57 @@ describe("freeGap", () => {
   it("is null inside one of the Speaker's words, and skips ignored ids", () => {
     expect(freeGap(d.words, "speaker_0", 3.5, 10)).toBe(null);
     expect(freeGap(d.words, "speaker_0", 3.5, 10, ["a3"])).toEqual({ lo: 2, hi: 10 });
+  });
+});
+
+describe("session redo", () => {
+  it("gives back the doc an undo took away, step by step", () => {
+    let s = startSession(doc);
+    s = record(s, editWord(s.doc, "w1", "world"));
+    s = record(s, editWord(s.doc, "w2", ""));
+    const edited = s.doc;
+    s = undo(undo(s));
+    expect(canRedo(s)).toBe(true);
+    s = redo(s);
+    expect(texts(s.doc)).toEqual(["hello", "world", "hi"]);
+    s = redo(s);
+    expect(s.doc).toBe(edited);
+    expect(canRedo(s)).toBe(false);
+    expect(canUndo(s)).toBe(true);
+  });
+  it("is cleared by a new edit after an undo", () => {
+    let s = record(startSession(doc), editWord(doc, "w1", "world"));
+    s = undo(s);
+    s = record(s, editWord(s.doc, "w2", "yo"));
+    expect(canRedo(s)).toBe(false);
+  });
+  it("changes nothing with an empty stack", () => {
+    const s = record(startSession(doc), editWord(doc, "w1", "world"));
+    expect(redo(s)).toBe(s);
+  });
+});
+
+describe("record with a merge key", () => {
+  const edits = (s0: ReturnType<typeof startSession>, steps: [string, number][]) =>
+    steps.reduce((s, [key, at], i) => record(s, editWord(s.doc, "w1", `v${i}`), key, at), s0);
+  it("makes one undo step of repeats of the same key within a second", () => {
+    let s = edits(startSession(doc), [["nudge:w1", 0], ["nudge:w1", 400], ["nudge:w1", 1300]]);
+    expect(texts(s.doc)[1]).toBe("v2");
+    s = undo(s);
+    expect(toSave(s.doc)).toEqual(toSave(doc));
+    expect(canUndo(s)).toBe(false);
+  });
+  it("makes separate steps for another key or after a pause", () => {
+    const s = edits(startSession(doc), [["a", 0], ["b", 100], ["b", 2000]]);
+    expect(s.history).toHaveLength(3);
+  });
+  it("starts a new step with a plain record after a merged one, and a merge clears redo", () => {
+    let s = edits(startSession(doc), [["a", 0], ["a", 10]]);
+    s = record(s, editWord(s.doc, "w2", "x"));
+    s = record(s, editWord(s.doc, "w2", "y"), "a", 20);
+    expect(s.history).toHaveLength(3);
+    s = undo(s);
+    s = record(s, editWord(s.doc, "w2", "z"), "a", 30);
+    expect(canRedo(s)).toBe(false);
   });
 });
