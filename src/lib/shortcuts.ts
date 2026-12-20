@@ -11,6 +11,12 @@ const mods = (e: KeyboardEvent) => e.ctrlKey || e.altKey || e.metaKey;
 const plain = (key: string, shift = false): Match => (e) => !mods(e) && e.shiftKey === shift && e.key.toLowerCase() === key;
 const ctrl = (key: string): Match => (e) =>
   (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === key;
+/** Ctrl/Cmd+Shift+Z, or Ctrl+Y. */
+const redoKeys: Match = (e) => {
+  if (e.altKey || !(e.ctrlKey || e.metaKey)) return false;
+  const k = e.key.toLowerCase();
+  return e.shiftKey ? k === "z" : e.ctrlKey && !e.metaKey && k === "y";
+};
 /** Ignores Shift: `?` and `+` need it on some layouts. */
 const symbol = (...keys: string[]): Match => (e) => !mods(e) && keys.includes(e.key);
 
@@ -34,6 +40,7 @@ const DEFS = [
   { id: "splitSpeaker", keys: "N", action: "Split the selected words into a new Speaker", group: "Clip editor", match: inClipEditor(plain("n")) },
   { id: "markReviewed", keys: "R", action: "Mark reviewed", group: "Clip editor", match: inClipEditor(plain("r")) },
   { id: "undoEdit", keys: "Ctrl+Z", action: "Undo the last edit of this session (saved like any edit)", group: "Clip editor", match: inClipEditor(ctrl("z")) },
+  { id: "redoEdit", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo the edit an undo took back (saved like any edit)", group: "Clip editor", match: inClipEditor(redoKeys) },
   { id: "clipEscape", keys: "Esc", action: "Clear the selection; with none, close the editor", group: "Clip editor", match: inClipEditor(plain("escape")) },
   { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it)", group: "Clip editor", match: widgetKeys },
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
@@ -67,7 +74,7 @@ const DEFS = [
   { id: "pickerCancel", keys: "Esc", action: "In the approve picker: cancel", group: "Highlights", match: widgetKeys },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
   { id: "zoomOut", keys: "−", action: "Zoom out", group: "Timeline", match: symbol("-") },
-  { id: "zoomFit", keys: "0", action: "Show the whole recording", group: "Timeline", match: symbol("0") },
+  { id: "zoomFit", keys: "0", action: "Show the whole recording or Clip", group: "Timeline", match: symbol("0") },
   { id: "zoomSelection", keys: "Z", action: "Zoom to the selection", group: "Timeline", match: plain("z") },
   { id: "follow", keys: "F", action: "Follow the playhead on / off", group: "Timeline", match: plain("f") },
   { id: "library", keys: "Ctrl+B", action: "Show / hide the library", group: "General", match: ctrl("b") },

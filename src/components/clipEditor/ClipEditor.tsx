@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ExternalLink, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Check, ExternalLink, Redo2, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
 import { buildTurns, clashMessage, deleteWords, editWord, insertLine, moveBoundary, moveWords, nextLabel, speakerLabels, splitWords, type Clash, type Turn } from "../../lib/correctionModel";
+import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
 import { openInFireshare } from "../../state/reviewQueue";
@@ -12,6 +13,7 @@ import { Modal } from "../ui/Modal";
 import { Splitter } from "../ui/Splitter";
 import { Tip } from "../ui/Tooltip";
 import { ClipStage } from "./ClipStage";
+import { LaneViewButtons } from "./LaneViewButtons";
 import { playSpan, seekClip, useClipPlayback } from "./playback";
 import { SpeakerList } from "./SpeakerList";
 import { personNames, speakerName, suggestionText } from "./speakers";
@@ -41,9 +43,11 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const [flash, setFlash] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
   const inspectorWidth = useUi((s) => s.inspectorWidth);
-  const timelineHeight = useUi((s) => s.timelineHeight);
+  const clipLaneHeight = useUi((s) => s.clipLaneHeight);
   const set = useUi((s) => s.set);
   const videoDuration = useClipPlayback((s) => s.duration);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const editorHeight = useElementHeight(rootRef);
 
   useEffect(() => {
     if (!flash) return;
@@ -95,6 +99,10 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     [apply, onClash],
   );
 
+  // The lane's own height, apart from the recording timeline's: until the user drags it, every row fits.
+  const laneMax = Math.min(LIMITS.clipLaneHeight[1], Math.round(editorHeight * 0.8));
+  const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { words: true }), editorHeight)));
+
   const reviewed = ed.review?.state === "reviewed";
   const editable = doc !== null && !ed.reviewBusy;
 
@@ -106,7 +114,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close });
 
   return (
-    <div className="editor clip-editor">
+    <div className="editor clip-editor" ref={rootRef} style={{ "--timeline-h": `${laneHeight}px` } as CSSProperties}>
       <div className="stage">
         {source.kind === "ready" ? (
           <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
@@ -141,6 +149,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           <span className="spacer" />
           <div className="row clip-panel-actions">
             <IconButton label="Undo" shortcut="undoEdit" size="sm" icon={<Undo2 size={15} />} disabled={!ed.canUndo} onClick={ed.undo} />
+            <IconButton label="Redo" shortcut="redoEdit" size="sm" icon={<Redo2 size={15} />} disabled={!ed.canRedo} onClick={ed.redo} />
             <Button
               size="sm"
               variant="ghost"
@@ -208,13 +217,14 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
         axis="y"
         invert
         label="Resize the Speakers lane"
-        value={timelineHeight}
-        min={LIMITS.timelineHeight[0]}
-        max={Math.min(LIMITS.timelineHeight[1], Math.round(window.innerHeight * 0.55))}
-        onChange={(v) => set({ timelineHeight: v })}
+        value={laneHeight}
+        min={LIMITS.clipLaneHeight[0]}
+        max={laneMax}
+        onChange={(v) => set({ clipLaneHeight: v })}
       />
       <section className="timeline-panel" aria-label="Speakers lane">
         <div className="timeline-toolbar">
+          <LaneViewButtons />
           <span className="toolbar-text muted">Speakers lane</span>
           <span className="toolbar-text faint">{selected.size ? `${selected.size} word(s) selected` : "Drag to select words"}</span>
           {/* What a key did, or why it did nothing; here, so the review bar never reflows. */}
@@ -222,7 +232,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           <span className="spacer" />
           <span className="toolbar-text faint hide-narrow">
             <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> seek to unsure word ·{" "}
-            <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
+            <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>Ctrl+Shift+Z</Kbd> redo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
           </span>
         </div>
         <div className="timeline-body sl-body">
@@ -322,4 +332,18 @@ function Notices({ ed }: { ed: ClipReviewEditor }) {
       {ed.loadError && <Callout tone="danger">Could not load the transcript: {ed.loadError}</Callout>}
     </div>
   );
+}
+
+/** The element's height, kept current; the window's before the first measure. */
+function useElementHeight(ref: RefObject<HTMLElement | null>): number {
+  const [height, setHeight] = useState(() => window.innerHeight);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setHeight(el.clientHeight));
+    observer.observe(el);
+    setHeight(el.clientHeight);
+    return () => observer.disconnect();
+  }, [ref]);
+  return height;
 }

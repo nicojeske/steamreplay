@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CorrectionSave } from "../bindings";
 import { IpcError } from "./ipc";
 import { createAutosaver } from "./correctionAutosave";
-import type { SaveBody } from "./correctionModel";
+import { fromTranscript, record, redo, startSession, toSave, undo, editWord, type SaveBody } from "./correctionModel";
 
 const body = (n: number): SaveBody => ({ words: [{ text: `v${n}`, start: 0, end: 1, speaker: "speaker_0", logprob: null }], persons: {} });
 
@@ -125,5 +125,24 @@ describe("createAutosaver", () => {
     calls[0].resolve({ id: "c1" });
     await vi.advanceTimersByTimeAsync(0);
     expect(saver.dirty()).toBe(false);
+  });
+
+  it("saves a redone doc like any edit", async () => {
+    const { send, calls } = fakeServer();
+    const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+    const doc = fromTranscript({
+      words: [{ text: "hello", start: 0, end: 1, speaker: "speaker_0", logprob: null }],
+      turns: [],
+    } as never);
+    let s = record(startSession(doc), editWord(doc, "w0", "world"));
+    s = undo(s);
+    saver.edit(toSave(s.doc));
+    await vi.advanceTimersByTimeAsync(10);
+    calls[0].resolve({ id: "c0" });
+    await vi.advanceTimersByTimeAsync(0);
+    s = redo(s);
+    saver.edit(toSave(s.doc));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls[1].body.words.map((w) => w.text)).toEqual(["world"]);
   });
 });

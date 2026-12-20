@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { currentWordIds, type Word } from "../../lib/correctionModel";
 import { useUi } from "../../state/ui";
+import { laneSeek } from "./laneView";
 import { createSpanPlayer, type SpanPlayer } from "./spanPlayer";
 
 /** Playback of the clip editor's video: time in seconds of the clip. One clip editor at a time. */
@@ -41,6 +42,7 @@ export function seekClip(t: number) {
   const target = Math.max(0, t);
   if (video) video.currentTime = target;
   useClipPlayback.setState({ t: target });
+  laneSeek(target);
 }
 
 /**
@@ -53,6 +55,7 @@ export function playSpan(a: number, b: number) {
   const start = Math.max(0, a);
   spans.play(start, b);
   useClipPlayback.setState({ t: start });
+  laneSeek(start);
 }
 
 export function toggleClip() {
