@@ -1,18 +1,27 @@
 import { describe, expect, it } from "vitest";
 import type { ClipTranscript } from "../bindings";
+// Fireshare's shared turn-rule fixture (app/server/tests/fixtures/turn_cases.json at Fireshare
+// e0b3d6d9, the spec #73 merge; main e982b5ff), also run by its server's group_turns and its
+// editor's buildTurns. Updated by hand when Fireshare changes the rule.
+import turnCases from "./fixtures/turn_cases.json";
 import {
   acceptAll,
   addSpeaker,
   buildTurns,
   canUndo,
-  currentWordId,
+  clashMessage,
+  currentWordIds,
+  deleteWords,
   editWord,
+  firstClash,
+  freeGap,
   fromTranscript,
   isAddedInEditor,
   mergeSpeakers,
   moveBoundary,
   moveWords,
   nextLabel,
+  overlapIndexes,
   record,
   saveRoute,
   setPerson,
@@ -23,9 +32,14 @@ import {
   suggestionFor,
   suggestionsOf,
   toSave,
+  trimSelfOverlaps,
+  turnBoundaries,
   undo,
   unsureWord,
+  type Clash,
   type Doc,
+  type Turn,
+  type Word,
 } from "./correctionModel";
 
 // The transcript of a Clip Context: words carry logprob, unsure words are flagged.
@@ -45,6 +59,7 @@ const transcript: ClipTranscript = {
 
 const doc = fromTranscript(transcript);
 const texts = (d: Doc) => d.words.map((w) => w.text);
+const ms = (t: number) => Math.round(t * 1000) / 1000;
 
 describe("fromTranscript / toSave", () => {
   it("saves an untouched Transcript as it came, with confirmed Persons only", () => {
@@ -113,6 +128,93 @@ describe("editWord", () => {
   it("changes nothing for a word that is gone", () => {
     expect(editWord(doc, "w9", "x")).toBe(doc);
   });
+  const two = (a: [number, number], b: [number, number]) =>
+    fromTranscript({
+      ...transcript,
+      words: [
+        { text: "a", start: a[0], end: a[1], speaker: "speaker_0", logprob: null, unsure: false },
+        { text: "b", start: b[0], end: b[1], speaker: "speaker_0", logprob: null, unsure: false },
+      ],
+    });
+  it("shares the edited word's own span when no real gap follows it", () => {
+    const d = editWord(two([0, 1], [1.05, 2]), "w0", "x y z");
+    expect(toSave(d).words.map((w) => [w.text, w.start, w.end])).toEqual([
+      ["x", 0, 0.333],
+      ["y", 0.333, 0.667],
+      ["z", 0.667, 1],
+      ["b", 1.05, 2],
+    ]);
+  });
+  it("never makes an added word zero-length", () => {
+    for (const d0 of [two([0, 1], [1, 2]), two([0, 1], [1.02, 2]), doc]) {
+      const d = editWord(d0, "w0", "p q r s");
+      expect(d.words.filter((w) => w.added).length).toBe(3);
+      for (const w of d.words) expect(w.end).toBeGreaterThan(w.start);
+    }
+  });
+  it("floors added words at 20 ms next to a zero-length or tiny word, without overlap or reordering", () => {
+    for (const [end, nextStart] of [
+      [0, 0],
+      [0.01, 0.01],
+      [0.03, 0.03],
+      [0, 5],
+    ]) {
+      const d = editWord(two([0, end], [nextStart, nextStart + 1]), "w0", "x y z");
+      const added = d.words.filter((w) => w.added);
+      expect(added).toHaveLength(2);
+      for (const w of added) expect(ms(w.end - w.start)).toBeGreaterThanOrEqual(0.02);
+      expect(texts(d).slice(0, 3)).toEqual(["x", "y", "z"]);
+      for (let i = 1; i < d.words.length; i++) expect(d.words[i].start).toBeGreaterThanOrEqual(d.words[i - 1].end);
+    }
+  });
+  it("flags the words it creates as added, in every insert case", () => {
+    for (const [id, text] of [
+      ["w0", "hello there"],
+      ["w1", "world and more"],
+      ["w2", "hi there"],
+    ]) {
+      const d = editWord(doc, id, text);
+      expect(d.words.filter((w) => w.added).map((w) => w.text)).toEqual(text.split(" ").slice(1));
+      expect(d.words.find((w) => w.id === id)?.added).toBeUndefined();
+    }
+  });
+  it("leaves added out of the save body, and a loaded doc has none", () => {
+    const d = editWord(doc, "w1", "world and more");
+    for (const w of toSave(d).words) expect(w).not.toHaveProperty("added");
+    expect(doc.words.some((w) => "added" in w)).toBe(false);
+  });
+});
+
+describe("editWord typed extras with Crosstalk", () => {
+  it("stop at the next word of any Speaker", () => {
+    const d = cdoc(cw("a1", "speaker_0", 0, 1), cw("b1", "speaker_1", 2, 2.5), cw("a2", "speaker_0", 4, 5));
+    const e = editWord(d, "a1", "a1 x y");
+    const extras = e.words.filter((x) => x.added);
+    expect(extras.length).toBe(2);
+    for (const x of extras) expect(x.end).toBeLessThanOrEqual(2);
+    expect(firstClash(e.words)).toBe(null);
+  });
+  it("fill the gap even when a later-sorted word of another Speaker overlaps the edited one", () => {
+    const d = cdoc(cw("a1", "speaker_0", 0, 1), cw("b1", "speaker_1", 0.5, 1.2), cw("a2", "speaker_0", 3, 4));
+    expect(firstClash(editWord(d, "a1", "a1 x").words)).toBe(null);
+  });
+  it("shift only the same Speaker's later words when stretched, never another Speaker's", () => {
+    const d = cdoc(cw("a1", "speaker_0", 0, 0.05), cw("a2", "speaker_0", 0.05, 1), cw("b1", "speaker_1", 0.052, 0.5));
+    const e = editWord(d, "a1", "x y z");
+    expect(e.words.find((w) => w.id === "b1")).toMatchObject({ start: 0.052, end: 0.5 });
+    expect(firstClash(e.words)).toBe(null);
+    expect(e.words.find((w) => w.id === "a2")!.start).toBeGreaterThan(0.05);
+  });
+  it("are inserted in start order", () => {
+    const d = cdoc(cw("a1", "speaker_0", 0, 1), cw("b1", "speaker_1", 0.5, 1.5), cw("b2", "speaker_1", 3, 4));
+    const e = editWord(d, "b1", "b1 x");
+    expect(e.words.map((w) => w.text)).toEqual(["a1", "b1", "x", "b2"]);
+    const starts = e.words.map((w) => w.start);
+    expect(starts).toEqual([...starts].sort((a, b) => a - b));
+    const e2 = editWord(cdoc(cw("b0", "speaker_1", 0, 0.2), cw("a1", "speaker_0", 0.1, 3), cw("b1", "speaker_1", 2, 2.4)), "b0", "b0 x y");
+    const s2 = e2.words.map((w) => w.start);
+    expect(s2).toEqual([...s2].sort((a, b) => a - b));
+  });
 });
 
 describe("buildTurns", () => {
@@ -124,6 +226,10 @@ describe("buildTurns", () => {
       ["s0", 5.6, 6, "c"],
       ["s1", 6, 7, "d"],
     ]);
+  });
+  it.each(turnCases.map((c) => [c.name, c] as const))("turn fixture: %s", (_name, c) => {
+    const words = c.words.map((x, i) => ({ id: `f${i}`, ...x, logprob: null, unsure: false }));
+    expect(buildTurns(words).map((t) => ({ speaker: t.speaker, start: t.start, end: t.end, text: t.words.map((x) => x.text).join(" ") }))).toEqual(c.turns);
   });
   it("rebuilds turns after an edit, so a deleted turn disappears", () => {
     const d = editWord(doc, "w2", "");
@@ -151,14 +257,14 @@ describe("session undo", () => {
   });
 });
 
-describe("currentWordId", () => {
+describe("currentWordIds", () => {
   it("is the last word that has started, until 1 s after it ends", () => {
-    expect(currentWordId(doc.words, -1)).toBe(null);
-    expect(currentWordId(doc.words, 0.55)).toBe("w0");
-    expect(currentWordId(doc.words, 0.6)).toBe("w1");
-    expect(currentWordId(doc.words, 1.9)).toBe("w1");
-    expect(currentWordId(doc.words, 2.1)).toBe(null);
-    expect(currentWordId(doc.words, 3.2)).toBe("w2");
+    expect(currentWordIds(doc.words, -1)).toEqual([]);
+    expect(currentWordIds(doc.words, 0.55)).toEqual(["w0"]);
+    expect(currentWordIds(doc.words, 0.6)).toEqual(["w1"]);
+    expect(currentWordIds(doc.words, 1.9)).toEqual(["w1"]);
+    expect(currentWordIds(doc.words, 2.1)).toEqual([]);
+    expect(currentWordIds(doc.words, 3.2)).toEqual(["w2"]);
   });
 });
 
@@ -376,5 +482,154 @@ describe("textOnBlur", () => {
 
   it("does nothing for an unchanged field, which must not confirm an unsure word", () => {
     expect(textOnBlur("gaem", "gaem")).toBeNull();
+  });
+});
+
+// Crosstalk: different Speakers may overlap, one Speaker's own words never do.
+const cw = (id: string, speaker: string, start: number, end: number): Word => ({ id, text: id, start, end, speaker, logprob: null, unsure: false });
+const cdoc = (...words: Word[]): Doc => ({ words, persons: {}, known: [...new Set(words.map((x) => x.speaker))], seq: 100 });
+const talkingOver = () => cdoc(cw("a1", "speaker_0", 0, 1), cw("a2", "speaker_0", 1, 2), cw("b1", "speaker_1", 0.5, 1.5), cw("a3", "speaker_0", 3, 4));
+
+describe("buildTurns with Crosstalk", () => {
+  const line = (t: Turn) => [t.speaker, t.words.map((x) => x.text).join(" ")];
+  it("keeps a sentence whole when another Speaker talks over one of its words", () => {
+    expect(buildTurns(talkingOver().words).map(line)).toEqual([
+      ["speaker_0", "a1 a2 a3"],
+      ["speaker_1", "b1"],
+    ]);
+  });
+  it("splits a turn when another Speaker speaks wholly in one of its pauses", () => {
+    const words = [cw("a1", "speaker_0", 0, 1), cw("b1", "speaker_1", 1.2, 1.6), cw("a2", "speaker_0", 2, 3)];
+    expect(buildTurns(words).map(line)).toEqual([
+      ["speaker_0", "a1"],
+      ["speaker_1", "b1"],
+      ["speaker_0", "a2"],
+    ]);
+  });
+});
+
+describe("overlapIndexes", () => {
+  const t = (speaker: string, start: number, end: number): Turn => ({ speaker, start, end, words: [] });
+  it("points each turn at the closest earlier turn it overlaps", () => {
+    expect(overlapIndexes([t("A", 0, 3), t("B", 1, 2), t("C", 1.5, 4), t("A", 5, 6)])).toEqual([-1, 0, 1, -1]);
+  });
+  it("does not count turns that only touch", () => {
+    expect(overlapIndexes([t("A", 0, 1), t("B", 1, 2)])).toEqual([-1, -1]);
+  });
+});
+
+describe("turnBoundaries", () => {
+  it("lie between consecutive turns of different Speakers that do not overlap, at the middle of the pause", () => {
+    const turns = buildTurns([cw("a", "speaker_0", 0, 1), cw("b", "speaker_1", 1.5, 2), cw("c", "speaker_1", 2.5, 3), cw("d", "speaker_0", 3, 4)]);
+    expect(turnBoundaries(turns).map((x) => [x.i, x.at])).toEqual([
+      [0, 1.25],
+      [1, 3],
+    ]);
+  });
+  it("are absent where a turn is run over by Crosstalk, or between turns of one Speaker", () => {
+    const run = buildTurns([cw("a", "speaker_0", 0, 1), cw("a2", "speaker_0", 1, 3), cw("b", "speaker_1", 1.2, 1.5)]);
+    expect(turnBoundaries(run)).toEqual([]);
+    const same = buildTurns([cw("a", "speaker_0", 0, 1), cw("a2", "speaker_0", 5, 6)]);
+    expect(turnBoundaries(same)).toEqual([]);
+  });
+});
+
+describe("firstClash", () => {
+  it("is null when only different Speakers overlap, or words touch", () => {
+    expect(firstClash(talkingOver().words)).toBe(null);
+  });
+  it("names the Speaker and time of the earliest same-Speaker overlap", () => {
+    const words = [cw("a", "speaker_1", 5, 7), cw("b", "speaker_1", 6, 8), cw("c", "speaker_0", 1, 3), cw("d", "speaker_0", 2, 3)];
+    expect(firstClash(words)).toEqual({ speaker: "speaker_0", at: 2 });
+  });
+  it("lets zero-length words sit on a neighbour's edge", () => {
+    expect(firstClash([cw("a", "speaker_0", 0, 1), cw("z", "speaker_0", 1, 1), cw("b", "speaker_0", 1, 2)])).toBe(null);
+  });
+  it("words the flash with the Speaker's name and the time", () => {
+    expect(clashMessage({ speaker: "speaker_1", at: 12.34 }, () => "Speaker 2")).toBe("Speaker 2 already speaks at 12.3 s");
+  });
+});
+
+describe("relabels with Crosstalk", () => {
+  const base = () => cdoc(cw("a1", "speaker_0", 0, 1), cw("b1", "speaker_1", 0.5, 1.5), cw("b2", "speaker_1", 2, 3), cw("a2", "speaker_0", 2.5, 3.5));
+  it("go through when no Speaker ends up overlapping itself", () => {
+    const d = moveWords(base(), ["a2"], "speaker_2");
+    expect(d.words.find((x) => x.id === "a2")?.speaker).toBe("speaker_2");
+  });
+  it("moveWords changes nothing on a clash and reports the first one", () => {
+    const d = base();
+    const seen: Clash[] = [];
+    expect(moveWords(d, ["a1"], "speaker_1", (c) => seen.push(c))).toBe(d);
+    expect(seen).toEqual([{ speaker: "speaker_1", at: 0.5 }]);
+  });
+  it("splitWords, mergeSpeakers and moveBoundary refuse a clash too", () => {
+    const d = base();
+    const seen: Clash[] = [];
+    expect(splitWords(d, ["a1", "b1"], (c) => seen.push(c))).toBe(d); // both land on the new Speaker, overlapping
+    expect(mergeSpeakers(d, "speaker_0", "speaker_1", null, (c) => seen.push(c))).toBe(d);
+    const [before, after] = buildTurns(d.words);
+    expect(moveBoundary(d, before, after, 0.2, (c) => seen.push(c))).toBe(d);
+    expect(seen.map((c) => c.speaker)).toEqual(["speaker_2", "speaker_1", "speaker_1"]);
+  });
+  it("a refused split takes no label, so the next Speaker still gets it", () => {
+    const d = base();
+    expect(splitWords(d, ["a1", "b1"]).known).toBe(d.known);
+  });
+  it("refuse only a new clash, not one the doc already had", () => {
+    const d = cdoc(cw("a1", "speaker_0", 0, 2), cw("a2", "speaker_0", 1, 3), cw("b1", "speaker_1", 5, 6));
+    expect(moveWords(d, ["b1"], "speaker_2").words[2].speaker).toBe("speaker_2");
+  });
+});
+
+describe("trimSelfOverlaps (on load: an old Correction whose Speaker overlaps itself)", () => {
+  it("ends the earlier word where the later one starts, for the same Speaker only", () => {
+    const d = cdoc(cw("a1", "speaker_0", 0, 2), cw("b1", "speaker_1", 0.5, 3), cw("a2", "speaker_0", 1.5, 3));
+    const t = trimSelfOverlaps(d);
+    expect(t.words.find((w) => w.id === "a1")).toMatchObject({ start: 0, end: 1.5 });
+    expect(t.words.find((w) => w.id === "b1")).toMatchObject({ start: 0.5, end: 3 });
+    expect(firstClash(t.words)).toBe(null);
+  });
+  it("returns the same doc when nothing overlaps, so loading it is no edit", () => {
+    const d = talkingOver();
+    expect(trimSelfOverlaps(d)).toBe(d);
+  });
+  it("is not an undo step: the session starts from the trimmed doc", () => {
+    const d = cdoc(cw("a1", "speaker_0", 0, 2), cw("a2", "speaker_0", 1.5, 3));
+    expect(canUndo(startSession(trimSelfOverlaps(d)))).toBe(false);
+  });
+});
+
+describe("deleteWords", () => {
+  const d = talkingOver();
+  it("removes exactly the given words", () => {
+    expect(deleteWords(d, ["a1", "b1"]).words.map((w) => w.id)).toEqual(["a2", "a3"]);
+  });
+  it("returns the same doc for an empty list or unknown ids", () => {
+    expect(deleteWords(d, [])).toBe(d);
+    expect(deleteWords(d, ["zz"])).toBe(d);
+  });
+});
+
+describe("currentWordIds during Crosstalk", () => {
+  const d = talkingOver();
+  it("lists every word being spoken at the playhead, earliest first", () => {
+    expect(currentWordIds(d.words, 0.7)).toEqual(["a1", "b1"]);
+    expect(currentWordIds(d.words, 1.2)).toEqual(["b1", "a2"]);
+  });
+  it("is empty after the grace in silence", () => {
+    expect(currentWordIds(d.words, 9)).toEqual([]);
+  });
+});
+
+describe("freeGap", () => {
+  const d = talkingOver();
+  it("is the stretch around a time between the Speaker's own words, ignoring other Speakers", () => {
+    expect(freeGap(d.words, "speaker_0", 2.5, 10)).toEqual({ lo: 2, hi: 3 });
+    expect(freeGap(d.words, "speaker_1", 0.2, 10)).toEqual({ lo: 0, hi: 0.5 });
+    expect(freeGap(d.words, "speaker_1", 5, 10)).toEqual({ lo: 1.5, hi: 10 });
+  });
+  it("is null inside one of the Speaker's words, and skips ignored ids", () => {
+    expect(freeGap(d.words, "speaker_0", 3.5, 10)).toBe(null);
+    expect(freeGap(d.words, "speaker_0", 3.5, 10, ["a3"])).toEqual({ lo: 2, hi: 10 });
   });
 });

@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Laugh } from "lucide-react";
 import type { Laughter } from "../../bindings";
-import type { Turn, Word } from "../../lib/correctionModel";
+import { turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
 import { formatDuration } from "../../lib/format";
 import { LAUGH_H, laneLayout, pxToTime, ROW_H, RULER_H, ticksBetween, tickStep, wheelIntent, WORDS_H } from "../../lib/laneGeometry";
 import { Kbd } from "../ui/misc";
 import { laneFollowTick, lanePlaying, panLane, resetLane, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
-import { useClipPlayback } from "./playback";
+import { useClipPlayback, useCurrentWordIds } from "./playback";
 import { speakerColor } from "./speakers";
 
 /** A selected time range on the lane, in seconds of the clip; `a <= b`. */
@@ -36,9 +36,10 @@ type Props = {
 
 /**
  * The Speakers lane: a row per Speaker (numbered for 1–9) with turn bars over word ticks, unsure
- * words marked, laughter read-only. Dragging selects a range; clicking a turn selects it and seeks;
- * clicking elsewhere clears the selection and seeks; dragging the line between two turns of
- * different Speakers moves words across it.
+ * words marked, every word being spoken highlighted, laughter read-only. Dragging selects a range;
+ * clicking a turn selects it and seeks; clicking elsewhere clears the selection and seeks; dragging
+ * the line between two consecutive turns of different Speakers that do not overlap moves words
+ * across it.
  *
  * The labels column stays put while the track scrolls sideways. The wheel zooms around the pointer
  * (Ctrl/Cmd+wheel and a pinch too), Shift+wheel, a sideways swipe and the scrollbar pan, and the view
@@ -130,10 +131,8 @@ export function SpeakersLane({
     [],
   );
 
-  const boundaries = turns.slice(0, -1).flatMap((a, i) => {
-    const b = turns[i + 1];
-    return a.speaker !== b.speaker ? [{ i, a, b, at: (a.end + b.start) / 2 }] : [];
-  });
+  const boundaries = turnBoundaries(turns);
+  const current = new Set(useCurrentWordIds(words));
 
   const timeAt = (x: number) => {
     const r = trackRef.current?.getBoundingClientRect();
@@ -237,7 +236,7 @@ export function SpeakersLane({
           {words.map((w) => (
             <div
               key={w.id}
-              className={`sl-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${selected.has(w.id) ? "selected" : ""}`}
+              className={`sl-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${selected.has(w.id) ? "selected" : ""} ${current.has(w.id) ? "current" : ""}`}
               title={`${w.text} (${w.start.toFixed(2)}–${w.end.toFixed(2)} s)${w.unsure ? " · unsure" : ""}`}
               style={{
                 left: pct(w.start),

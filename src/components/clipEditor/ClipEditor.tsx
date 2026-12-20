@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Check, ExternalLink, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { buildTurns, editWord, moveBoundary, moveWords, speakerLabels, splitWords, type Turn } from "../../lib/correctionModel";
+import { buildTurns, clashMessage, editWord, moveBoundary, moveWords, speakerLabels, splitWords, type Clash, type Turn } from "../../lib/correctionModel";
 import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
@@ -74,16 +74,22 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     seekClip(tu.start);
   }, []);
   const { apply } = ed;
+  /** A relabel refused because one Speaker's words would overlap: says which and where. */
+  const onClash = useCallback((c: Clash) => setFlash(clashMessage(c, nameOf)), [nameOf]);
   const onEdit = useCallback((id: string, text: string) => apply((d) => editWord(d, id, text)), [apply]);
   const onMoveTurn = useCallback(
     (tu: Turn, label: string | null) => {
       const ids = tu.words.map((w) => w.id);
-      apply((d) => (label === null ? splitWords(d, ids) : moveWords(d, ids, label)));
-      setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
+      if (apply((d) => (label === null ? splitWords(d, ids, onClash) : moveWords(d, ids, label, onClash)))) {
+        setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
+      }
     },
-    [apply, nameOf],
+    [apply, nameOf, onClash],
   );
-  const onBoundary = useCallback((before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at)), [apply]);
+  const onBoundary = useCallback(
+    (before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at, onClash)),
+    [apply, onClash],
+  );
 
   // The lane's own height, apart from the recording timeline's: until the user drags it, every row fits.
   const laneMax = Math.min(LIMITS.clipLaneHeight[1], Math.round(editorHeight * 0.8));
@@ -97,7 +103,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     void ed.flushed().finally(() => closeClipEditor(entry.videoId));
   }, [ed, entry.videoId]);
 
-  useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, reviewed, editable, close });
+  useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close });
 
   return (
     <div className="editor clip-editor" ref={rootRef} style={{ "--timeline-h": `${laneHeight}px` } as CSSProperties}>
@@ -170,6 +176,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 nameOf={nameOf}
                 personName={personName}
                 apply={apply}
+                onClash={onClash}
               />
               <p className="faint transcript-hint">
                 Click a word to edit it. Enter saves, an empty word is deleted, extra words are inserted after it. Esc cancels. A turn's Speaker menu moves the

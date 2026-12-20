@@ -10,6 +10,7 @@ import {
   startSession,
   suggestionsOf,
   toSave,
+  trimSelfOverlaps,
   undo,
   type Doc,
   type Session,
@@ -78,7 +79,9 @@ export function useClipReview(videoId: string) {
         if (!alive.current || seq !== loadSeq.current) return;
         started.current = false;
         failedNames.current.clear();
-        const s = startSession(fromTranscript(c.transcript));
+        // An old Correction in which one Speaker overlaps itself is trimmed, so saving it is not
+        // refused. The trim is no undo step and is stored only with the first edit.
+        const s = startSession(trimSelfOverlaps(fromTranscript(c.transcript)));
         const correctionId = c.transcript?.correction?.id ?? null;
         sessionRef.current = s;
         saverRef.current = createAutosaver({
@@ -175,13 +178,18 @@ export function useClipReview(videoId: string) {
     [sendNames],
   );
 
-  /** Runs `op` on the latest doc; recorded for undo and autosaved. */
+  /**
+   * Runs `op` on the latest doc; recorded for undo and autosaved. False when it changed nothing
+   * (e.g. refused for a Crosstalk clash).
+   */
   const apply = useCallback(
-    (op: (doc: Doc) => Doc) => {
+    (op: (doc: Doc) => Doc): boolean => {
       const s = sessionRef.current;
-      if (!s) return;
+      if (!s) return false;
       const next = record(s, op(s.doc));
-      if (next !== s) commit(next, s.doc);
+      if (next === s) return false;
+      commit(next, s.doc);
+      return true;
     },
     [commit],
   );
