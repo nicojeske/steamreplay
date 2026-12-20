@@ -1,7 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Check, ExternalLink, Redo2, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { buildTurns, clashMessage, deleteWords, editWord, insertLine, moveBoundary, moveWords, nextLabel, speakerLabels, splitWords, type Clash, type Turn } from "../../lib/correctionModel";
+import {
+  buildTurns,
+  clashMessage,
+  deleteWords,
+  editWord,
+  insertLine,
+  moveBoundary,
+  moveWord,
+  moveWords,
+  nextLabel,
+  planRetime,
+  RETIME,
+  setEdge,
+  speakerLabels,
+  splitWords,
+  type Clash,
+  type RetimeMode,
+  type Turn,
+  type Word,
+} from "../../lib/correctionModel";
 import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
@@ -75,6 +94,10 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     setRange({ a: tu.start, b: tu.end });
     seekClip(tu.start);
   }, []);
+  const selectWord = useCallback((w: Word) => {
+    setRange({ a: w.start, b: w.end });
+    seekClip(w.start);
+  }, []);
   const { apply } = ed;
   /** A relabel refused because one Speaker's words would overlap: says which and where. */
   const onClash = useCallback((c: Clash) => setFlash(clashMessage(c, nameOf)), [nameOf]);
@@ -96,6 +119,23 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     },
     [apply, nameOf, onClash],
   );
+  // Retimes word `id` (MOVE: `t` is the new start; START / END: the new edge), clamped, as one undo
+  // step. The word becomes the selection and its new span plays once (the drop audition). A drop that
+  // changes nothing selects the word and seeks, like a click.
+  const onRetime = useCallback(
+    (id: string, mode: RetimeMode, t: number) => {
+      const change = planRetime(words, id, mode, t, duration).find((c) => c.id === id);
+      if (!change) {
+        const w = words.find((u) => u.id === id);
+        if (w) selectWord(w);
+        return;
+      }
+      if (!apply((d) => (mode === RETIME.MOVE ? moveWord(d, id, t, duration) : setEdge(d, id, mode, t, duration)))) return;
+      setRange({ a: change.start, b: change.end });
+      playSpan(change.start, change.end);
+    },
+    [apply, words, duration, selectWord],
+  );
   const onBoundary = useCallback(
     (before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at, onClash)),
     [apply, onClash],
@@ -103,7 +143,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
 
   // The lane's own height, apart from the recording timeline's: until the user drags it, every row fits.
   const laneMax = Math.min(LIMITS.clipLaneHeight[1], Math.round(editorHeight * 0.8));
-  const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { words: true, wave: waveform !== null }), editorHeight)));
+  const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { wave: waveform !== null }), editorHeight)));
 
   const reviewed = ed.review?.state === "reviewed";
   const editable = doc !== null && !ed.reviewBusy;
@@ -113,7 +153,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     void ed.flushed().finally(() => closeClipEditor(entry.videoId));
   }, [ed, entry.videoId]);
 
-  useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close });
+  useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close, duration });
 
   return (
     <div className="editor clip-editor" ref={rootRef} style={{ "--timeline-h": `${laneHeight}px` } as CSSProperties}>
@@ -233,7 +273,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           {flash && <span className="review-flash">{flash}</span>}
           <span className="spacer" />
           <span className="toolbar-text faint hide-narrow">
-            <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> seek to unsure word ·{" "}
+            <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a word's edge to retime · <Kbd>Alt+←/→</Kbd> nudge · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> seek to unsure word ·{" "}
             <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>Ctrl+Shift+Z</Kbd> redo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
           </span>
         </div>
@@ -249,6 +289,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
               range={range}
               onRange={setRange}
               onSelectTurn={selectTurn}
+              onSelectWord={selectWord}
+              onRetime={onRetime}
               onSeek={seekClip}
               onBoundary={onBoundary}
               duration={duration}

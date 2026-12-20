@@ -89,6 +89,8 @@ const MIN_WORD_S = 0.02;
 const LINE_WORD_S = 0.2;
 /** A gap under this is no room: the edited word's own span is shared instead. */
 const MIN_GAP_S = 0.1;
+/** Neighbours of one Speaker closer than this touch: they share an edge. */
+const TOUCH_S = 0.01;
 
 const touch = (w: Word, patch: Partial<Word>): Word => ({ ...w, ...patch, logprob: null, unsure: false, touched: true });
 
@@ -294,6 +296,164 @@ export function insertLine(doc: Doc, label: string, text: string, from: number, 
   const start = Math.max(from, gap.lo);
   const added = parts.map((t, k) => newWord(doc, k, t, roundS(start + k * each), roundS(start + (k + 1) * each), label));
   return withLabel({ ...doc, words: sortByStart([...doc.words, ...added]), seq: doc.seq + added.length }, label);
+}
+
+/** The ways a word is retimed: `move` shifts it whole, `start` / `end` drag one edge. */
+export const RETIME = { MOVE: "move", START: "start", END: "end" } as const;
+export type RetimeMode = (typeof RETIME)[keyof typeof RETIME];
+
+/** What a retime changes: the word's new span, then a neighbour's whose shared edge moves along. */
+export type RetimePlan = { id: string; start: number; end: number }[];
+
+/**
+ * What retiming word `id` changes (neighbours are the word's own Speaker's: other Speakers' words
+ * can be run over, Crosstalk), the word first, then a touching neighbour whose shared edge moves
+ * along; [] when nothing changes. `mode` MOVE: `t` is the new start, the length kept; START or END:
+ * `t` is the new edge. A word never crosses its neighbours, goes below 0 or runs past `duration`,
+ * and stays at least 20 ms long. A move only clamps; an edge dragged into a neighbour closer than
+ * 10 ms (they share an edge) pushes the neighbour's edge along, to at most its minimum length. An
+ * edge dragged away from that neighbour leaves it alone, opening a pause between the two.
+ */
+export function planRetime(words: readonly Word[], id: string, mode: RetimeMode, t: number, duration: number): RetimePlan {
+  const w = words.find((u) => u.id === id);
+  if (!w) return [];
+  const gap = freeGap(words, w.speaker, mid(w), duration, [id]);
+  if (!gap) return [];
+  const mine = sortByStart(words.filter((u) => u.speaker === w.speaker));
+  const i = mine.indexOf(w);
+  const prev = mine[i - 1] as Word | undefined;
+  const next = mine[i + 1] as Word | undefined;
+  const touchPrev = prev !== undefined && roundS(w.start - prev.end) < TOUCH_S;
+  const touchNext = next !== undefined && roundS(next.start - w.end) < TOUCH_S;
+  const clamp = (lo: number, hi: number) => (lo > hi ? null : roundS(Math.max(lo, Math.min(hi, t))));
+  let start = w.start;
+  let end = w.end;
+  const out: RetimePlan = [];
+  if (mode === RETIME.MOVE) {
+    const len = roundS(w.end - w.start);
+    const s = clamp(gap.lo, gap.hi - len);
+    if (s === null) return [];
+    start = s;
+    end = roundS(s + len);
+  } else if (mode === RETIME.START) {
+    const s = clamp(touchPrev && prev ? prev.start + MIN_WORD_S : gap.lo, w.end - MIN_WORD_S);
+    if (s === null) return [];
+    start = s;
+    if (touchPrev && prev && s < prev.end) out.push({ id: prev.id, start: prev.start, end: s });
+  } else {
+    const e = clamp(w.start + MIN_WORD_S, touchNext && next ? next.end - MIN_WORD_S : gap.hi);
+    if (e === null) return [];
+    end = e;
+    if (touchNext && next && e > next.start) out.push({ id: next.id, start: e, end: next.end });
+  }
+  if (start !== w.start || end !== w.end) out.unshift({ id: w.id, start, end });
+  else if (out.length === 1 && out[0].id !== w.id) return [];
+  return out;
+}
+
+/** A word someone placed (retimed, moved) is touched like an edited one, and no longer `added`. */
+const touchPlaced = (w: Word, patch: Partial<Word>): Word => {
+  const placed = touch(w, patch);
+  delete placed.added;
+  return placed;
+};
+
+/**
+ * Applies `plan` (from `planRetime`) for word `id`. A neighbour in the plan only has its shared edge
+ * moved: it is not touched, so it keeps its unsure, logprob and added.
+ */
+function applyPlan(doc: Doc, id: string, plan: RetimePlan): Doc {
+  if (plan.length === 0) return doc;
+  const by = new Map(plan.map((c) => [c.id, c]));
+  const words = doc.words.map((w) => {
+    const c = by.get(w.id);
+    if (!c) return w;
+    return w.id === id ? touchPlaced(w, { start: c.start, end: c.end }) : { ...w, start: c.start, end: c.end };
+  });
+  return { ...doc, words: sortByStart(words) };
+}
+
+/** Moves word `id` so it starts at `start`, keeping its length (clamped as `planRetime` says). */
+export const moveWord = (doc: Doc, id: string, start: number, duration: number): Doc =>
+  applyPlan(doc, id, planRetime(doc.words, id, RETIME.MOVE, start, duration));
+
+/** Sets one edge of word `id` to `t` (clamped as `planRetime` says). */
+export const setEdge = (doc: Doc, id: string, edge: "start" | "end", t: number, duration: number): Doc =>
+  applyPlan(doc, id, planRetime(doc.words, id, edge, t, duration));
+
+// Moving a group of words at once, for the nudge keys and the lane's drag: every word shifts by the
+// same seconds and keeps its relative timing, so the group is clamped as one.
+
+/**
+ * The shift nearest `dt` at which every word in `ids` lies inside the free space of its target
+ * Speaker's own (unmoved) words and inside 0..`duration`; null when there is none. `label` is the
+ * Speaker all the words go to, or null to keep each word's own. A word that stays with its Speaker
+ * does not jump over that Speaker's other words; a word that changes Speaker may land in any gap.
+ */
+export function planGroupMove(words: readonly Word[], ids: readonly string[], dt: number, label: string | null, duration: number): number | null {
+  const moving = words.filter((w) => ids.includes(w.id));
+  if (moving.length === 0) return null;
+  let feasible: [number, number][] = [[-Infinity, Infinity]];
+  for (const w of moving) {
+    const target = label ?? w.speaker;
+    const len = w.end - w.start;
+    let gaps = speakerGaps(words, target, duration, ids);
+    if (target === w.speaker) {
+      const own = gaps.filter((g) => g.lo <= mid(w) && mid(w) <= g.hi);
+      if (own.length > 0) gaps = own;
+    }
+    const mine = gaps.filter((g) => roundS(g.hi - g.lo) >= roundS(len)).map((g) => [roundS(g.lo - w.start), roundS(g.hi - w.end)] as const);
+    const next: [number, number][] = [];
+    for (const [a, b] of feasible)
+      for (const [c, d] of mine) {
+        const lo = Math.max(a, c);
+        const hi = Math.min(b, d);
+        if (lo <= hi) next.push([lo, hi]);
+      }
+    feasible = next;
+    if (feasible.length === 0) return null;
+  }
+  let best: number | null = null;
+  for (const [lo, hi] of feasible) {
+    const c = Math.max(lo, Math.min(hi, dt));
+    if (best === null || Math.abs(c - dt) < Math.abs(best - dt)) best = c;
+  }
+  return roundS(best as number);
+}
+
+/**
+ * Moves words `ids` by `dt` seconds (clamped as `planGroupMove` says) and, when `label` is given, to
+ * that Speaker (a new label makes a new Speaker). Moved words are touched and no longer `added`. The
+ * same doc comes back when nothing would change, when there is no room (`onNoRoom`), or when the
+ * words would overlap each other on the target Speaker (`onClash`, as the relabels do).
+ */
+export function moveGroup(
+  doc: Doc,
+  ids: readonly string[],
+  dt: number,
+  label: string | null,
+  duration: number,
+  { onClash, onNoRoom }: { onClash?: OnClash; onNoRoom?: () => void } = {},
+): Doc {
+  const moving = doc.words.filter((w) => ids.includes(w.id));
+  if (moving.length === 0) return doc;
+  const shift = planGroupMove(doc.words, ids, dt, label, duration);
+  if (shift === null) {
+    onNoRoom?.();
+    return doc;
+  }
+  if (shift === 0 && !moving.some((w) => label !== null && w.speaker !== label)) return doc;
+  const words = sortByStart(
+    doc.words.map((w) =>
+      ids.includes(w.id) ? touchPlaced(w, { start: roundS(w.start + shift), end: roundS(w.end + shift), speaker: label ?? w.speaker }) : w,
+    ),
+  );
+  const clash = newClash(doc.words, words);
+  if (clash) {
+    onClash?.(clash);
+    return doc;
+  }
+  return label === null ? { ...doc, words } : withLabel({ ...doc, words }, label);
 }
 
 /** The trailing number of a Speaker label (`speaker_2` is 2); -1 for a label without one. */

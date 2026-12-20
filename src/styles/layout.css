@@ -742,15 +742,25 @@
 .sl-tick { position: absolute; top: 0; border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent); pointer-events: none; }
 .sl-tick span { position: absolute; top: 2px; left: 3px; color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
 .sl-row { position: absolute; left: 0; right: 0; border-top: 1px solid var(--border); pointer-events: none; }
-.sl-turn { position: absolute; min-width: 3px; border-radius: 4px; opacity: 0.85; cursor: pointer; }
-.sl-turn:hover { opacity: 1; outline: 1px solid var(--text); }
-.sl-unsure { position: absolute; top: -4px; width: 7px; height: 7px; margin-left: -3px; border: 1.5px solid var(--panel); border-radius: 50%; background: var(--warn); pointer-events: none; }
-.sl-word { position: absolute; border-radius: 1px; opacity: 0.7; pointer-events: none; }
-.sl-word.unsure { opacity: 1; }
-.sl-word.edited { opacity: 1; outline: 1px solid var(--accent); }
-.sl-word.added { outline: 1px dashed var(--warn); }
-.sl-word.selected { opacity: 1; box-shadow: 0 0 0 1.5px var(--selection); }
-.sl-word.current { opacity: 1; box-shadow: 0 0 0 1.5px var(--playhead); }
+/* A turn is a faint background in its Speaker's row; a click on it (between blocks) selects the turn. */
+.sl-turn { position: absolute; min-width: 3px; border-radius: 4px; opacity: 0.18; cursor: pointer; }
+.sl-turn:hover { opacity: 0.3; }
+/* A word block. Its marks use separate channels so they combine: added = dashed border,
+   unsure = amber underline, current = glow, selected = outline. */
+.sl-block {
+  position: absolute; z-index: 1; box-sizing: border-box; overflow: hidden; border-radius: 3px; cursor: pointer;
+  background: color-mix(in srgb, var(--block-color) 62%, var(--surface-2)); color: var(--text);
+}
+.sl-block.added { border: 1px dashed var(--text); }
+.sl-block.unsure::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 3px; background: var(--warn); pointer-events: none; }
+.sl-block.current { box-shadow: 0 0 0 1.5px var(--playhead); }
+.sl-block.selected { outline: 2px solid var(--selection); outline-offset: -1px; }
+.sl-block.retiming { z-index: 3; }
+.sl-block-text { display: block; overflow: hidden; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.sl-handle { position: absolute; top: 0; bottom: 0; z-index: 1; cursor: ew-resize; }
+.sl-handle.start { left: 0; }
+.sl-handle.end { right: 0; }
+.sl-handle:hover { background: color-mix(in srgb, var(--text) 25%, transparent); }
 .sl-wave { position: absolute; pointer-events: none; }
 .sl-laugh { position: absolute; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--surface-3) 0 4px, var(--border-strong) 4px 8px); }
 .sl-selection { position: absolute; z-index: 2; border-right: 1px solid var(--selection); border-left: 1px solid var(--selection); background: color-mix(in srgb, var(--selection) 18%, transparent); pointer-events: none; }

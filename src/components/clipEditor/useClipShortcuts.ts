@@ -1,5 +1,6 @@
 import { moveWords, splitWords, unsureWord, type OnClash, type Word } from "../../lib/correctionModel";
 import { useShortcut } from "../../lib/shortcuts";
+import { nudge } from "./nudge";
 import { seekClip, toggleClip, useClipPlayback } from "./playback";
 import type { Range } from "./SpeakersLane";
 import type { ClipReviewEditor } from "./useClipReview";
@@ -24,10 +25,12 @@ type Args = {
   reviewed: boolean;
   editable: boolean;
   close: () => void;
+  /** The Clip's length: nothing is nudged past it. */
+  duration: number;
 };
 
-/** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, undo, redo, review, Esc. */
-export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close }: Args) {
+/** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, nudges, undo, redo, review, Esc. */
+export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close, duration }: Args) {
   const { apply } = ed;
   const jump = (dir: 1 | -1) => {
     // Step from the selected word, not only the playhead.
@@ -62,6 +65,16 @@ export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, ran
     },
     editable,
   );
+  // Taken even with nothing to nudge, so Alt+← never navigates the webview back.
+  const nudgeKey = (e: KeyboardEvent) => {
+    if (!editable) return;
+    const n = nudge(words, [...selected], range, { dir: e.key === "ArrowLeft" ? -1 : 1, big: e.shiftKey, endOnly: e.ctrlKey }, duration);
+    if (!n) return;
+    if ("flash" in n) return setFlash(n.flash);
+    if (apply(n.op, n.mergeKey)) setRange(n.range);
+  };
+  useShortcut("nudgeWords", nudgeKey);
+  useShortcut("nudgeWordEnd", nudgeKey);
   useShortcut("undoEdit", () => {
     if (!ed.canUndo) return setFlash("Nothing to undo");
     ed.undo();
