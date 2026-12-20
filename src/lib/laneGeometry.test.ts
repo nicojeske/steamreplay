@@ -179,20 +179,19 @@ describe("ticksBetween", () => {
 });
 
 describe("laneLayout", () => {
-  it("stacks the ruler, one 44 px row per Speaker, the word ticks, Laughter and the scrollbar (Fireshare)", () => {
-    const l = laneLayout(3, { words: true });
+  it("stacks the ruler, one 44 px row per Speaker (holding its word blocks), Laughter and the scrollbar (Fireshare)", () => {
+    const l = laneLayout(3);
     expect(ROW_H).toBe(44);
     expect([0, 1, 2].map(l.rowTop)).toEqual([18, 62, 106]);
     expect(l.rowsEnd).toBe(150);
-    expect(l.wordsY).toBe(150);
-    expect(l.laughY).toBe(150 + 16);
-    expect(l.trackHeight).toBe(150 + 16 + 14 + 4);
-    expect(l.height).toBe(150 + 16 + 14 + 4 + 16);
+    expect(l.laughY).toBe(150);
+    expect(l.trackHeight).toBe(150 + 14 + 4);
+    expect(l.height).toBe(150 + 14 + 4 + 16);
   });
   it("makes room for a waveform below the rows when asked", () => {
-    const l = laneLayout(3, { words: true, wave: true });
-    expect(l.waveY).toBe(150 + 16);
-    expect(l.laughY).toBe(150 + 16 + 48);
+    const l = laneLayout(3, { wave: true });
+    expect(l.waveY).toBe(150);
+    expect(l.laughY).toBe(150 + 48);
   });
   it("grows by one row height per Speaker (Fireshare)", () => {
     expect(laneLayout(4).height - laneLayout(3).height).toBe(44);
@@ -200,7 +199,7 @@ describe("laneLayout", () => {
 });
 
 describe("rowAtY", () => {
-  const l = laneLayout(2, { words: true });
+  const l = laneLayout(2);
   it("gives the Speaker row under y (Fireshare)", () => {
     expect(rowAtY(l, 18)).toBe(0);
     expect(rowAtY(l, 61)).toBe(0);
@@ -218,7 +217,7 @@ describe("rowAtY", () => {
 
 describe("laneHeightFit", () => {
   it("fits every row and the lane's toolbar when the editor is tall (Fireshare)", () => {
-    const l = laneLayout(2, { words: true });
+    const l = laneLayout(2);
     expect(laneHeightFit(l, 2000)).toBe(l.height + 60);
   });
   it("is capped at 60 % of the editor (Fireshare)", () => {

@@ -21,12 +21,18 @@ import {
   isAddedInEditor,
   mergeSpeakers,
   moveBoundary,
+  moveGroup,
+  moveWord,
   moveWords,
   nextLabel,
   overlapIndexes,
+  planGroupMove,
+  planRetime,
+  RETIME,
   record,
   redo,
   saveRoute,
+  setEdge,
   setPerson,
   speakerLabels,
   splitWords,
@@ -741,5 +747,230 @@ describe("record with a merge key", () => {
     s = undo(s);
     s = record(s, editWord(s.doc, "w2", "z"), "a", 30);
     expect(canRedo(s)).toBe(false);
+  });
+});
+
+// Retiming (Fireshare e0b3d6d9 correctionModel.test.js "moveWord" / "setEdge" / "planRetime"): a
+// and b share an edge (5 ms apart, under 10 ms), c stands alone.
+const retimeDoc = (): Doc => ({
+  words: [
+    { id: "a", text: "a", start: 0, end: 1, speaker: "s", unsure: true, logprob: -2, added: true },
+    { id: "b", text: "b", start: 1.005, end: 2, speaker: "s", unsure: false, logprob: -1 },
+    { id: "c", text: "c", start: 3, end: 4, speaker: "s", unsure: false, logprob: null },
+  ],
+  persons: {},
+  known: ["s"],
+  seq: 3,
+});
+const at = (d: Doc, id: string) => d.words.find((w) => w.id === id) as Word;
+
+describe("moveWord", () => {
+  it("moves a word keeping its length, touched, without logprob, unsure or added", () => {
+    const d = moveWord(retimeDoc(), "c", 3.3, 10);
+    expect(at(d, "c")).toMatchObject({ start: 3.3, end: 4.3, touched: true, unsure: false, logprob: null });
+    expect(moveWord(retimeDoc(), "a", 0, 10)).toEqual(retimeDoc()); // a no-op does not touch
+    expect(at(moveWord(retimeDoc(), "a", 0.001, 10), "a")).not.toHaveProperty("added");
+  });
+  it("clamps at both neighbours, at 0 and at the Clip's end, and never pushes", () => {
+    expect(at(moveWord(retimeDoc(), "c", 0, 10), "c")).toMatchObject({ start: 2, end: 3 });
+    expect(at(moveWord(retimeDoc(), "c", 9, 10), "c")).toMatchObject({ start: 9, end: 10 });
+    expect(at(moveWord(retimeDoc(), "a", -5, 10), "a")).toMatchObject({ start: 0, end: 1 });
+    const d = moveWord(retimeDoc(), "b", 0, 10);
+    expect(at(d, "b")).toMatchObject({ start: 1, end: 1.995 });
+    expect(at(d, "a")).toMatchObject({ start: 0, end: 1 });
+    expect(at(moveWord(retimeDoc(), "b", 2.5, 10), "b")).toMatchObject({ start: 2.005, end: 3 });
+  });
+  it("rounds to the ms and returns the same doc for no change", () => {
+    expect(at(moveWord(retimeDoc(), "c", 3.12349, 10), "c").start).toBe(3.123);
+    const d = retimeDoc();
+    expect(moveWord(d, "c", 3, 10)).toBe(d);
+    expect(moveWord(d, "zzz", 3, 10)).toBe(d);
+  });
+});
+
+describe("setEdge", () => {
+  it("holds the 20 ms minimum length", () => {
+    expect(at(setEdge(retimeDoc(), "c", "end", 3, 10), "c")).toMatchObject({ start: 3, end: 3.02 });
+    expect(at(setEdge(retimeDoc(), "c", "start", 9, 10), "c")).toMatchObject({ start: 3.98, end: 4 });
+  });
+  it("moves the edge a neighbour within 10 ms shares along, never below its minimum", () => {
+    const d = setEdge(retimeDoc(), "b", "start", 0.5, 10);
+    expect(at(d, "b").start).toBe(0.5);
+    expect(at(d, "a")).toMatchObject({ start: 0, end: 0.5 });
+    const e = setEdge(retimeDoc(), "b", "start", -3, 10);
+    expect(at(e, "b").start).toBe(0.02);
+    expect(at(e, "a")).toMatchObject({ start: 0, end: 0.02 });
+    const g = setEdge(retimeDoc(), "a", "end", 1.5, 10);
+    expect(at(g, "a").end).toBe(1.5);
+    expect(at(g, "b").start).toBe(1.5);
+  });
+  it("opens a pause when a word shrinks away from a touching neighbour, which stays put", () => {
+    const d = setEdge(retimeDoc(), "b", "start", 1.3, 10);
+    expect(at(d, "b")).toMatchObject({ start: 1.3, end: 2 });
+    expect(at(d, "a")).toEqual(at(retimeDoc(), "a"));
+    const e = setEdge(retimeDoc(), "a", "end", 0.7, 10);
+    expect(at(e, "a")).toMatchObject({ start: 0, end: 0.7 });
+    expect(at(e, "b")).toEqual(at(retimeDoc(), "b"));
+    // inside the 10 ms, growing only closes the pause: the neighbour does not move
+    expect(at(setEdge(retimeDoc(), "b", "start", 1.002, 10), "a")).toEqual(at(retimeDoc(), "a"));
+  });
+  it("moves only the neighbour's edge: it keeps its unsure, logprob and added", () => {
+    expect(at(setEdge(retimeDoc(), "b", "start", 0.5, 10), "a")).toEqual({ ...at(retimeDoc(), "a"), end: 0.5 });
+    expect(at(setEdge(retimeDoc(), "a", "end", 1.5, 10), "b")).toEqual({ ...at(retimeDoc(), "b"), start: 1.5 });
+  });
+  it("only clamps at a neighbour that does not touch, at 0 and at the Clip's end", () => {
+    const d = setEdge(retimeDoc(), "b", "end", 9, 10);
+    expect(at(d, "b").end).toBe(3);
+    expect(at(d, "c")).toEqual(at(retimeDoc(), "c"));
+    expect(at(setEdge(retimeDoc(), "c", "end", 99, 10), "c").end).toBe(10);
+    expect(at(setEdge(retimeDoc(), "a", "start", -1, 10), "a").start).toBe(0);
+  });
+  it("touches the word and clears added; no change returns the same doc", () => {
+    const d = setEdge(retimeDoc(), "a", "end", 0.9, 10);
+    expect(at(d, "a")).toMatchObject({ unsure: false, touched: true, logprob: null });
+    expect(at(d, "a")).not.toHaveProperty("added");
+    const s = retimeDoc();
+    expect(setEdge(s, "c", "end", 4, 10)).toBe(s);
+  });
+});
+
+describe("planRetime", () => {
+  it("lists the changed words only", () => {
+    expect(planRetime(retimeDoc().words, "b", RETIME.START, 0.5, 10)).toEqual([
+      { id: "b", start: 0.5, end: 2 },
+      { id: "a", start: 0, end: 0.5 },
+    ]);
+    expect(planRetime(retimeDoc().words, "c", RETIME.MOVE, 3, 10)).toEqual([]);
+  });
+});
+
+describe("planRetime with Crosstalk", () => {
+  it("clamps a move at the same Speaker's neighbours only, running over other Speakers", () => {
+    const d = talkingOver();
+    expect(planRetime(d.words, "a2", RETIME.MOVE, 0.2, 10)).toEqual([]);
+    expect(planRetime(d.words, "b1", RETIME.MOVE, 0.9, 10)).toEqual([{ id: "b1", start: 0.9, end: 1.9 }]);
+    expect(planRetime(d.words, "a2", RETIME.MOVE, 2.5, 10)).toEqual([{ id: "a2", start: 2, end: 3 }]);
+  });
+  it("lets an edge run into another Speaker's word", () => {
+    expect(planRetime(talkingOver().words, "b1", RETIME.END, 2.5, 10)).toEqual([{ id: "b1", start: 0.5, end: 2.5 }]);
+  });
+  it("moves a shared edge only with a touching word of the same Speaker", () => {
+    // a1 and a2 touch at 1: dragging a2's start left pushes a1's end along
+    expect(planRetime(talkingOver().words, "a2", RETIME.START, 0.8, 10)).toEqual([
+      { id: "a2", start: 0.8, end: 2 },
+      { id: "a1", start: 0, end: 0.8 },
+    ]);
+    // a word of another Speaker starting where b1 ends is no neighbour
+    const e = cdoc(cw("b1", "speaker_1", 0, 1), cw("a1", "speaker_0", 1, 2));
+    expect(planRetime(e.words, "b1", RETIME.END, 1.5, 10)).toEqual([{ id: "b1", start: 0, end: 1.5 }]);
+  });
+  it("keeps words sorted by start after a move over another Speaker", () => {
+    expect(moveWord(talkingOver(), "b1", 2.2, 10).words.map((x) => x.id)).toEqual(["a1", "a2", "b1", "a3"]);
+  });
+});
+
+// Group moves (Fireshare e0b3d6d9 "moveGroup" / "planGroupMove"): Alt+arrow on several selected
+// words, and #118's drag. s0 has a (1-2) and b (3-4); s1 has c (2-3) and d (6-7).
+const gw = (id: string, speaker: string, start: number, end: number) => cw(id, speaker, start, end);
+const groupDoc = () => cdoc(gw("a", "s0", 1, 2), gw("b", "s0", 3, 4), gw("c", "s1", 2, 3), gw("d", "s1", 6, 7));
+const pos = (d: Doc, id: string) => {
+  const w = at(d, id);
+  return [w.start, w.end, w.speaker];
+};
+
+describe("moveGroup", () => {
+  it("shifts the words together, keeping their relative timing, as one doc change", () => {
+    const d = moveGroup(groupDoc(), ["a", "b"], 1.5, null, 20);
+    expect(pos(d, "a")).toEqual([2.5, 3.5, "s0"]);
+    expect(pos(d, "b")).toEqual([4.5, 5.5, "s0"]);
+    expect(at(d, "a").touched).toBe(true);
+  });
+  it("clamps at the Speaker's own neighbour and does not jump over it", () => {
+    expect(pos(moveGroup(groupDoc(), ["a"], 10, null, 20), "a")).toEqual([2, 3, "s0"]);
+    expect(pos(moveGroup(groupDoc(), ["a"], 1.5, null, 20), "a")).toEqual([2, 3, "s0"]);
+  });
+  it("clamps per target Speaker: moved words stay clear of that Speaker's own words", () => {
+    expect(pos(moveGroup(groupDoc(), ["a"], 0, "s1", 20), "a")).toEqual([1, 2, "s1"]);
+    expect(pos(moveGroup(groupDoc(), ["a"], 2.5, "s1", 20), "a")).toEqual([3.5, 4.5, "s1"]);
+    expect(pos(moveGroup(groupDoc(), ["a"], 1.5, "s1", 20), "a")).toEqual([3, 4, "s1"]);
+  });
+  it("lets other Speakers be run over (Crosstalk)", () => {
+    expect(pos(moveGroup(groupDoc(), ["b"], -1, "s0", 20), "b")).toEqual([2, 3, "s0"]);
+  });
+  it("refuses when the group fits nowhere and says so", () => {
+    const d = cdoc(gw("a", "s0", 0, 4), gw("x", "s1", 0, 1), gw("y", "s1", 1.5, 2.5));
+    let seen = "";
+    expect(moveGroup(d, ["a"], 0, "s1", 6, { onNoRoom: () => (seen = "room") })).toBe(d);
+    expect(seen).toBe("room");
+  });
+  it("moves to a new Speaker label with no neighbours", () => {
+    const d = moveGroup(groupDoc(), ["a", "c"], 0.5, "speaker_9", 20);
+    expect(pos(d, "a")).toEqual([1.5, 2.5, "speaker_9"]);
+    expect(pos(d, "c")).toEqual([2.5, 3.5, "speaker_9"]);
+  });
+  it("refuses a move that would overlap the group itself on the target Speaker", () => {
+    const d = cdoc(gw("a", "s0", 1, 2), gw("c", "s1", 1.5, 2.5));
+    let clash: Clash | null = null;
+    expect(moveGroup(d, ["a", "c"], 0, "s2", 20, { onClash: (c) => (clash = c) })).toBe(d);
+    expect(clash).toMatchObject({ speaker: "s2" });
+  });
+  it("never leaves 0..the Clip's end", () => {
+    expect(pos(moveGroup(groupDoc(), ["a", "b"], -5, null, 20), "a")).toEqual([0, 1, "s0"]);
+    expect(pos(moveGroup(groupDoc(), ["c", "d"], 50, null, 20), "d")).toEqual([19, 20, "s1"]);
+  });
+  it("returns the same doc when nothing moves", () => {
+    const d = groupDoc();
+    expect(moveGroup(d, ["a"], 0, null, 20)).toBe(d);
+    expect(moveGroup(d, [], 1, null, 20)).toBe(d);
+  });
+});
+
+describe("planGroupMove", () => {
+  it("gives the clamped shift, or null when there is no room", () => {
+    const d = groupDoc();
+    expect(planGroupMove(d.words, ["a"], 1.5, null, 20)).toBeCloseTo(1, 5);
+    expect(planGroupMove(d.words, ["a", "b"], 100, null, 20)).toBeCloseTo(16, 5);
+    expect(planGroupMove([gw("a", "s0", 0, 5), gw("x", "s1", 1, 2)], ["a"], 0, "s1", 6)).toBe(null);
+  });
+});
+
+describe("a run of nudges", () => {
+  // What Alt+→ does to one selected word: a move 10 ms later, keyed so a run merges.
+  const nudge = (d: Doc, id: string, dt: number) => moveWord(d, id, at(d, id).start + dt, 10);
+  it("is one undo step while the presses come within a second of each other", () => {
+    let s = startSession(retimeDoc());
+    s = record(s, nudge(s.doc, "c", 0.01), "nudge:c:move", 1000);
+    s = record(s, nudge(s.doc, "c", 0.01), "nudge:c:move", 1800);
+    s = record(s, nudge(s.doc, "c", 0.01), "nudge:c:move", 2700);
+    expect(at(s.doc, "c").start).toBe(3.03);
+    expect(s.history).toHaveLength(1);
+    expect(at(undo(s).doc, "c").start).toBe(3);
+  });
+  it("starts a new step after a pause, for another key, or after a plain edit", () => {
+    const s = record(startSession(retimeDoc()), nudge(retimeDoc(), "c", 0.01), "k", 1000);
+    expect(record(s, nudge(s.doc, "c", 0.01), "k", 2500).history).toHaveLength(2);
+    expect(record(s, nudge(s.doc, "c", 0.01), "j", 1100).history).toHaveLength(2);
+    const plain = record(s, nudge(s.doc, "c", 0.01));
+    expect(record(plain, nudge(plain.doc, "c", 0.01), "k", 1200).history).toHaveLength(3);
+  });
+  it("keeps no step for a nudge that changes nothing (clamped)", () => {
+    const s = startSession(retimeDoc());
+    expect(record(s, nudge(s.doc, "a", -0.01), "nudge:a:move", 1)).toBe(s);
+  });
+  it("redoes as one step", () => {
+    let s = startSession(retimeDoc());
+    for (const t of [1000, 1500, 2000]) s = record(s, nudge(s.doc, "c", 0.01), "k", t);
+    s = undo(s);
+    expect(at(s.doc, "c").start).toBe(3);
+    s = redo(s);
+    expect(at(s.doc, "c").start).toBe(3.03);
+    expect(canRedo(s)).toBe(false);
+  });
+  it("of a group moves every selected word, clamped together", () => {
+    let s = startSession(groupDoc());
+    for (const t of [0, 300]) s = record(s, moveGroup(s.doc, ["a", "b"], 0.05, null, 20), "nudge:a,b", t);
+    expect(pos(s.doc, "a")).toEqual([1.1, 2.1, "s0"]);
+    expect(pos(s.doc, "b")).toEqual([3.1, 4.1, "s0"]);
+    expect(s.history).toHaveLength(1);
   });
 });

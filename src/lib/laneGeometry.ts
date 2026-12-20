@@ -126,7 +126,6 @@ export function wheelIntent(e: WheelLike): WheelIntent {
 
 export const RULER_H = 18;
 export const ROW_H = 44;
-export const WORDS_H = 16;
 export const WAVE_H = 48;
 export const LAUGH_H = 14;
 const PAD = 4;
@@ -142,8 +141,6 @@ export type LaneLayout = {
   rowTop: (i: number) => number;
   /** Below the last Speaker row. */
   rowsEnd: number;
-  /** The word ticks' row, when there is one. */
-  wordsY: number;
   /** The waveform row, when there is one. */
   waveY: number;
   laughY: number;
@@ -154,16 +151,15 @@ export type LaneLayout = {
 };
 
 /**
- * Top to bottom: the ruler, a row per Speaker, the word ticks and the waveform (when asked for),
- * Laughter, padding and the scrollbar.
+ * Top to bottom: the ruler, a row per Speaker (its turns and word blocks), the waveform (when asked
+ * for), Laughter, padding and the scrollbar.
  */
-export function laneLayout(rowCount: number, rows: { words?: boolean; wave?: boolean } = {}): LaneLayout {
+export function laneLayout(rowCount: number, rows: { wave?: boolean } = {}): LaneLayout {
   const rowsEnd = RULER_H + rowCount * ROW_H;
-  const wordsY = rowsEnd;
-  const waveY = wordsY + (rows.words ? WORDS_H : 0);
+  const waveY = rowsEnd;
   const laughY = waveY + (rows.wave ? WAVE_H : 0);
   const trackHeight = laughY + LAUGH_H + PAD;
-  return { rowCount, rowTop: (i) => RULER_H + i * ROW_H, rowsEnd, wordsY, waveY, laughY, trackHeight, height: trackHeight + SCROLLBAR };
+  return { rowCount, rowTop: (i) => RULER_H + i * ROW_H, rowsEnd, waveY, laughY, trackHeight, height: trackHeight + SCROLLBAR };
 }
 
 /** The Speaker row at `y`: the first above the rows, `rowCount` (a new Speaker) anywhere below the last. */

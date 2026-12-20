@@ -1,20 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Laugh } from "lucide-react";
 import type { Laughter } from "../../bindings";
-import { turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
+import { planRetime, RETIME, turnBoundaries, type RetimeMode, type Turn, type Word } from "../../lib/correctionModel";
 import { formatDuration } from "../../lib/format";
-import { LAUGH_H, laneLayout, pxToTime, ROW_H, RULER_H, ticksBetween, tickStep, wheelIntent, WORDS_H } from "../../lib/laneGeometry";
+import { LAUGH_H, laneLayout, pxToTime, ROW_H, RULER_H, ticksBetween, tickStep, wheelIntent } from "../../lib/laneGeometry";
 import { Kbd } from "../ui/misc";
 import { laneFollowTick, lanePlaying, panLane, resetLane, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
 import { useClipPlayback, useCurrentWordIds } from "./playback";
 import { speakerColor } from "./speakers";
+import { BLOCK_INSET, WordBlock } from "./WordBlock";
 
 /** A selected time range on the lane, in seconds of the clip; `a <= b`. */
 export type Range = { a: number; b: number };
 
 const RULER = RULER_H;
 const ROW = ROW_H;
-const TICKS = WORDS_H;
 const LAUGH = LAUGH_H;
 
 type Props = {
@@ -27,6 +27,10 @@ type Props = {
   range: Range | null;
   onRange: (range: Range | null) => void;
   onSelectTurn: (turn: Turn) => void;
+  /** A click on a word block: select the word and seek to it. */
+  onSelectWord: (word: Word) => void;
+  /** An edge handle of word `id` was dropped: `mode` is the edge, `t` where it was dropped (unclamped). */
+  onRetime: (id: string, mode: RetimeMode, t: number) => void;
   onSeek: (t: number) => void;
   /** The line between neighbouring turns of two Speakers was dragged to second `at`. */
   onBoundary: (before: Turn, after: Turn, at: number) => void;
@@ -35,11 +39,13 @@ type Props = {
 };
 
 /**
- * The Speakers lane: a row per Speaker (numbered for 1–9) with turn bars over word ticks, unsure
- * words marked, every word being spoken highlighted, laughter read-only. Dragging selects a range;
- * clicking a turn selects it and seeks; clicking elsewhere clears the selection and seeks; dragging
- * the line between two consecutive turns of different Speakers that do not overlap moves words
- * across it.
+ * The Speakers lane: a row per Speaker (numbered for 1–9) holding its turns as a faint background
+ * and its words as blocks (`WordBlock`: added, unsure, current and selected marks), laughter
+ * read-only. Dragging selects a range; clicking a word selects it and seeks; clicking a turn's
+ * background selects the turn and seeks; clicking elsewhere clears the selection and seeks.
+ * Dragging a block's edge handle retimes that edge, previewed live (`planRetime`), once on drop.
+ * Dragging the line between two consecutive turns of different Speakers that do not overlap moves
+ * words across it.
  *
  * The labels column stays put while the track scrolls sideways. The wheel zooms around the pointer
  * (Ctrl/Cmd+wheel and a pinch too), Shift+wheel, a sideways swipe and the scrollbar pan, and the view
@@ -56,6 +62,8 @@ export function SpeakersLane({
   range,
   onRange,
   onSelectTurn,
+  onSelectWord,
+  onRetime,
   onSeek,
   onBoundary,
   duration,
@@ -70,10 +78,11 @@ export function SpeakersLane({
   const pxPerSecond = span > 0 ? viewWidth / span : 0;
   /** A boundary being dragged: its index and where it is now. */
   const [drag, setDrag] = useState<{ i: number; t: number } | null>(null);
+  /** A word edge being dragged: the word, the edge and where it is now. */
+  const [retime, setRetime] = useState<{ id: string; mode: RetimeMode; t: number } | null>(null);
   const pct = (s: number) => `${(s / duration) * 100}%`;
   const rowOf = (label: string) => labels.indexOf(label);
-  const layout = laneLayout(labels.length, { words: true });
-  const ticksY = layout.wordsY;
+  const layout = laneLayout(labels.length);
   const height = layout.trackHeight;
   const step = tickStep(pxPerSecond || 1);
   // The visible stretch and a span either side, so a scroll shows ticks before the view catches up.
@@ -133,6 +142,8 @@ export function SpeakersLane({
 
   const boundaries = turnBoundaries(turns);
   const current = new Set(useCurrentWordIds(words));
+  /** While an edge is dragged: the spans it would give, the word's and a neighbour's sharing the edge. */
+  const live = new Map((retime ? planRetime(words, retime.id, retime.mode, retime.t, duration) : []).map((c) => [c.id, c]));
 
   const timeAt = (x: number) => {
     const r = trackRef.current?.getBoundingClientRect();
@@ -144,8 +155,14 @@ export function SpeakersLane({
     const target = e.currentTarget;
     const x0 = e.clientX;
     const t0 = timeAt(x0);
-    const boundaryIdx = (e.target as HTMLElement).dataset.boundary;
-    const turnIdx = (e.target as HTMLElement).closest<HTMLElement>("[data-turn]")?.dataset.turn;
+    const el = e.target as HTMLElement;
+    const boundaryIdx = el.dataset.boundary;
+    const turnIdx = el.closest<HTMLElement>("[data-turn]")?.dataset.turn;
+    const wordId = el.closest<HTMLElement>("[data-word]")?.dataset.word;
+    const word = wordId === undefined ? undefined : words.find((w) => w.id === wordId);
+    const handle = word ? (el.dataset.handle as RetimeMode | undefined) : undefined;
+    // An edge handle: the dragged edge's new time, unclamped (planRetime clamps).
+    const edgeAt = (ev: PointerEvent) => (handle === RETIME.END ? (word as Word).end : (word as Word).start) + timeAt(ev.clientX) - t0;
     target.setPointerCapture(e.pointerId);
     let moved = false;
     const move = (ev: PointerEvent) => {
@@ -153,12 +170,20 @@ export function SpeakersLane({
       if (!moved) return;
       const t = timeAt(ev.clientX);
       if (boundaryIdx !== undefined) setDrag({ i: Number(boundaryIdx), t });
+      else if (word && handle) setRetime({ id: word.id, mode: handle, t: edgeAt(ev) });
       else onRange({ a: Math.min(t0, t), b: Math.max(t0, t) });
     };
     const up = (ev: PointerEvent) => {
       target.removeEventListener("pointermove", move);
       target.removeEventListener("pointerup", up);
       target.removeEventListener("pointercancel", up);
+      if (word && handle) {
+        setRetime(null);
+        if (ev.type !== "pointerup") return;
+        if (moved) onRetime(word.id, handle, edgeAt(ev));
+        else onSelectWord(word);
+        return;
+      }
       if (boundaryIdx !== undefined) {
         setDrag(null);
         const i = Number(boundaryIdx);
@@ -166,7 +191,8 @@ export function SpeakersLane({
         return;
       }
       if (moved || ev.type !== "pointerup") return;
-      if (turnIdx !== undefined) onSelectTurn(turns[Number(turnIdx)]);
+      if (word) onSelectWord(word);
+      else if (turnIdx !== undefined) onSelectTurn(turns[Number(turnIdx)]);
       else {
         onRange(null);
         onSeek(t0);
@@ -198,9 +224,6 @@ export function SpeakersLane({
             </div>
           );
         })}
-        <div className="sl-label faint" style={{ height: TICKS }}>
-          Words
-        </div>
         <div className="sl-label faint" style={{ height: LAUGH }}>
           <Laugh size={11} aria-hidden /> Laughter
         </div>
@@ -215,44 +238,51 @@ export function SpeakersLane({
           {labels.map((l, i) => (
             <div key={l} className="sl-row" style={{ top: RULER + i * ROW, height: ROW }} />
           ))}
-          {turns.map((tu, k) => {
-            const w = Math.max(0.12, tu.end - tu.start);
-            return (
-              <div
-                key={k}
-                data-turn={k}
-                className="sl-turn"
-                title={`${nameOf(tu.speaker)} · ${tu.words.map((x) => x.text).join(" ")}`}
-                style={{ left: pct(tu.start), width: pct(w), top: RULER + rowOf(tu.speaker) * ROW + 4, height: ROW - 8, background: speakerColor(tu.speaker) }}
-              >
-                {tu.words
-                  .filter((x) => x.unsure)
-                  .map((x) => (
-                    <span key={x.id} className="sl-unsure" style={{ left: `${((x.start - tu.start) / w) * 100}%` }} />
-                  ))}
-              </div>
-            );
-          })}
-          {words.map((w) => (
+          {turns.map((tu, k) => (
             <div
-              key={w.id}
-              className={`sl-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${w.added ? "added" : ""} ${selected.has(w.id) ? "selected" : ""} ${current.has(w.id) ? "current" : ""}`}
-              title={`${w.text} (${w.start.toFixed(2)}–${w.end.toFixed(2)} s)${w.unsure ? " · unsure" : ""}`}
+              key={k}
+              data-turn={k}
+              className="sl-turn"
+              title={`${nameOf(tu.speaker)} · ${tu.words.map((x) => x.text).join(" ")}`}
               style={{
-                left: pct(w.start),
-                width: `max(2px, ${pct(w.end - w.start)})`,
-                top: ticksY + 3,
-                height: TICKS - 6,
-                background: w.unsure ? "var(--warn)" : speakerColor(w.speaker),
+                left: pct(tu.start),
+                width: pct(Math.max(0.12, tu.end - tu.start)),
+                top: layout.rowTop(rowOf(tu.speaker)) + 2,
+                height: ROW - 4,
+                background: speakerColor(tu.speaker),
               }}
             />
           ))}
+          {words.map((raw) => {
+            const span = live.get(raw.id);
+            const w = span ? { ...raw, start: span.start, end: span.end } : raw;
+            return (
+              <WordBlock
+                key={w.id}
+                id={w.id}
+                text={w.text}
+                start={w.start}
+                end={w.end}
+                left={(w.start / duration) * 100}
+                width={((w.end - w.start) / duration) * 100}
+                top={layout.rowTop(rowOf(w.speaker)) + BLOCK_INSET}
+                height={ROW - 2 * BLOCK_INSET}
+                px={(w.end - w.start) * pxPerSecond}
+                color={speakerColor(w.speaker)}
+                unsure={w.unsure}
+                added={w.added === true}
+                selected={selected.has(w.id)}
+                current={current.has(w.id)}
+                retiming={retime?.id === w.id}
+              />
+            );
+          })}
           {laughter.map((l, k) => (
             <div
               key={k}
               className="sl-laugh"
               title="Laughter (not editable)"
-              style={{ left: pct(l.start), width: `max(2px, ${pct(l.end - l.start)})`, top: ticksY + TICKS + 2, height: LAUGH - 4 }}
+              style={{ left: pct(l.start), width: `max(2px, ${pct(l.end - l.start)})`, top: layout.laughY + 2, height: LAUGH - 4 }}
             />
           ))}
           {boundaries.map(({ i, a, b, at }) => {
