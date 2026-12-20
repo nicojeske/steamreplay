@@ -1,8 +1,9 @@
-import { moveWords, splitWords, unsureWord, wordRange, type OnClash, type Range, type Word } from "../../lib/correctionModel";
+import { moveWords, splitWords, unsureWord, wordRange, type OnClash, type Word } from "../../lib/correctionModel";
 import { useShortcut } from "../../lib/shortcuts";
 import { nudge } from "./nudge";
 import { seekClip, toggleClip, useClipPlayback } from "./playback";
 import type { ClipReviewEditor } from "./useClipReview";
+import type { ClipSelection } from "./useClipSelection";
 
 /** J/K seek to a little before the unsure word, so Space plays it in context. */
 const JUMP_LEAD_S = 0.4;
@@ -14,9 +15,7 @@ type Args = {
   words: readonly Word[];
   labels: readonly string[];
   nameOf: (label: string) => string;
-  selected: ReadonlySet<string>;
-  range: Range | null;
-  setRange: (r: Range | null) => void;
+  selection: ClipSelection;
   /** Says what a key did, or why it did nothing. */
   setFlash: (message: string) => void;
   /** Flashes why a relabel was refused (one Speaker's words would overlap). */
@@ -37,8 +36,9 @@ const interactive = (target: EventTarget | null) => target instanceof Element &&
 
 /** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, nudges, edit, delete, undo, redo, review, Esc. */
 export function useClipShortcuts(args: Args) {
-  const { ed, src, words, labels, nameOf, selected, range, setRange, setFlash, onClash, reviewed, editable, close, duration, editWord, deleteSelection } = args;
+  const { ed, src, words, labels, nameOf, selection, setFlash, onClash, reviewed, editable, close, duration, editWord, deleteSelection } = args;
   const { apply } = ed;
+  const { selected, range, onRange: setRange } = selection;
   const jump = (dir: 1 | -1) => {
     // Step from the selected word, not only the playhead.
     const now = useClipPlayback.getState().t;

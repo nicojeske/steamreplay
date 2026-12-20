@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Laugh } from "lucide-react";
 import type { Laughter } from "../../bindings";
-import { drawSpan, planGroupMove, planRetime, RETIME, turnBoundaries, type Range, type RetimeMode, type Span, type Turn, type Word } from "../../lib/correctionModel";
+import { drawSpan, planGroupMove, planRetime, RETIME, turnBoundaries, type RetimeMode, type Span, type Turn, type Word } from "../../lib/correctionModel";
 import { formatDuration } from "../../lib/format";
 import {
   gestureFor,
@@ -26,15 +26,11 @@ import { Kbd } from "../ui/misc";
 import { ClipWaveformRow } from "./ClipWaveformRow";
 import { laneFollowTick, lanePlaying, panLane, resetLane, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
 import { useClipPlayback, useCurrentWordIds } from "./playback";
-import { speakerColor } from "./speakers";
+import { NEW_SPEAKER, speakerColor } from "./speakers";
+import type { ClipSelection } from "./useClipSelection";
 import { BLOCK_INSET, WordBlock } from "./WordBlock";
 import { WordField, type FieldStep } from "./WordField";
 
-const RULER = RULER_H;
-const ROW = ROW_H;
-const LAUGH = LAUGH_H;
-/** A label no word has: the target of a drag below the last row, a new Speaker. */
-const NEW_SPEAKER = "\0new";
 /** A drag on empty row space shorter than this (seconds) is a click. */
 const DRAW_MIN_S = 0.02;
 /** Room kept for the floating field at the track's right end, px. */
@@ -45,10 +41,13 @@ const DRAG_PX = 3;
 const NEW_SPEAKER_COLOR = "var(--faint)";
 
 /**
- * The lane's floating text field: on word `id`, or on a word being drawn (or, with `after`, inserted
- * after that word by the right-click menu) over `start`..`end` of Speaker `label`, not in the doc yet.
+ * The lane's floating text field: on word `id`, or on a word not in the doc yet over `start`..`end`
+ * of Speaker `label`: drawn (`draw`) or inserted after word `after` by the right-click menu (`insert`).
  */
-export type LaneField = { kind: "word"; id: string } | { kind: "draw"; label: string; start: number; end: number; after?: string };
+export type LaneField =
+  | { kind: "word"; id: string }
+  | { kind: "draw"; label: string; start: number; end: number }
+  | { kind: "insert"; label: string; start: number; end: number; after: string };
 
 /** A right-click the lane wants a menu for: client `x`/`y`, what it landed on, the word under it, the row's Speaker and the time. */
 export type LaneMenuRequest = { x: number; y: number; target: MenuTarget; word?: Word; label: string; t: number };
@@ -62,17 +61,8 @@ type Props = {
   labels: readonly string[];
   nameOf: (label: string) => string;
   suggestionOf: (label: string) => string | null;
-  selected: ReadonlySet<string>;
-  range: Range | null;
-  /** A drag on the ruler, the waveform or Laughter selects a time range; a click there or on empty space clears it (`null`). */
-  onRange: (range: Range | null) => void;
-  onSelectTurn: (turn: Turn) => void;
-  /** A click on a word block: select the word and seek to it. */
-  onSelectWord: (word: Word) => void;
-  /** Shift+click on a word block: add it to the selection or take it out. */
-  onToggleWord: (word: Word) => void;
-  /** A Shift+drag rectangle selects exactly the blocks it touches. */
-  onSelectIds: (ids: string[]) => void;
+  /** The selection: a drag on the ruler, the waveform or Laughter selects a time range (`onRange`); a click there or on empty space clears it. */
+  selection: ClipSelection;
   /** An edge handle of word `id` was dropped: `mode` is the edge, `t` where it was dropped (unclamped). */
   onRetime: (id: string, mode: RetimeMode, t: number) => void;
   /** A block's body was dropped: words `ids` (the selection it is in) moved `dt` s (unclamped), to Speaker row `row` (`labels.length`: a new Speaker) or `null` to keep each Speaker. */
@@ -126,13 +116,7 @@ export function SpeakersLane({
   labels,
   nameOf,
   suggestionOf,
-  selected,
-  range,
-  onRange,
-  onSelectTurn,
-  onSelectWord,
-  onToggleWord,
-  onSelectIds,
+  selection,
   onRetime,
   onMoveWords,
   onDraw,
@@ -147,6 +131,7 @@ export function SpeakersLane({
   laughter,
   waveform,
 }: Props) {
+  const { selected, range, onRange, onSelectTurn, onSelectWord, onToggleWord, onSelectIds } = selection;
   const trackRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const viewStart = useClipLaneView((s) => s.start);
@@ -426,16 +411,16 @@ export function SpeakersLane({
       ? (words.find((u) => u.id === field.id) ?? null)
       : { id: "", text: "", start: field.start, end: field.end, speaker: field.label };
   /** A word drawn, not saved yet: while dragging, then under its field. */
-  const draft = drawing ?? (field?.kind === "draw" ? field : null);
+  const draft = drawing ?? (field && field.kind !== "word" ? field : null);
 
   return (
     <div className="sl" aria-label="Speakers lane">
       <div className="sl-labels" style={{ height }}>
-        <div style={{ height: RULER }} />
+        <div style={{ height: RULER_H }} />
         {labels.map((l, i) => {
           const suggestion = suggestionOf(l);
           return (
-            <div key={l} className="sl-label" style={{ height: ROW }}>
+            <div key={l} className="sl-label" style={{ height: ROW_H }}>
               <span style={{ visibility: i < 9 ? "visible" : "hidden" }} title={`Press ${i + 1} to move the selected words to this Speaker`}>
                 <Kbd>{i + 1}</Kbd>
               </span>
@@ -454,7 +439,7 @@ export function SpeakersLane({
             Audio
           </div>
         )}
-        <div className="sl-label faint" style={{ height: LAUGH }}>
+        <div className="sl-label faint" style={{ height: LAUGH_H }}>
           <Laugh size={11} aria-hidden /> Laughter
         </div>
       </div>
@@ -469,7 +454,7 @@ export function SpeakersLane({
             </div>
           ))}
           {labels.map((l, i) => (
-            <div key={l} className="sl-row" style={{ top: RULER + i * ROW, height: ROW }} />
+            <div key={l} className="sl-row" style={{ top: RULER_H + i * ROW_H, height: ROW_H }} />
           ))}
           {turns.map((tu, k) => (
             <div
@@ -481,7 +466,7 @@ export function SpeakersLane({
                 left: pct(tu.start),
                 width: pct(Math.max(0.12, tu.end - tu.start)),
                 top: layout.rowTop(rowOf(tu.speaker)) + 2,
-                height: ROW - 4,
+                height: ROW_H - 4,
                 background: speakerColor(tu.speaker),
               }}
             />
@@ -501,7 +486,7 @@ export function SpeakersLane({
                 left={(w.start / duration) * 100}
                 width={((w.end - w.start) / duration) * 100}
                 top={layout.rowTop(row) + BLOCK_INSET}
-                height={ROW - 2 * BLOCK_INSET}
+                height={ROW_H - 2 * BLOCK_INSET}
                 px={(w.end - w.start) * pxPerSecond}
                 color={row < labels.length ? speakerColor(labels[row]) : NEW_SPEAKER_COLOR}
                 unsure={w.unsure}
@@ -520,7 +505,7 @@ export function SpeakersLane({
               key={k}
               className="sl-laugh"
               title="Laughter (not editable)"
-              style={{ left: pct(l.start), width: `max(2px, ${pct(l.end - l.start)})`, top: layout.laughY + 2, height: LAUGH - 4 }}
+              style={{ left: pct(l.start), width: `max(2px, ${pct(l.end - l.start)})`, top: layout.laughY + 2, height: LAUGH_H - 4 }}
             />
           ))}
           {boundaries.map(({ i, a, b, at }) => {
@@ -533,12 +518,12 @@ export function SpeakersLane({
                 data-boundary={i}
                 className={`sl-boundary ${dragging ? "dragging" : ""}`}
                 title="Drag to move words across this turn boundary"
-                style={{ left: pct(dragging ? drag.t : at), top: RULER + Math.min(ra, rb) * ROW + 3, height: (Math.abs(ra - rb) + 1) * ROW - 6 }}
+                style={{ left: pct(dragging ? drag.t : at), top: RULER_H + Math.min(ra, rb) * ROW_H + 3, height: (Math.abs(ra - rb) + 1) * ROW_H - 6 }}
               />
             );
           })}
           {range && range.id === undefined && !range.ids && (
-            <div className="sl-selection" style={{ left: pct(range.a), width: pct(range.b - range.a), top: RULER, height: height - RULER }} />
+            <div className="sl-selection" style={{ left: pct(range.a), width: pct(range.b - range.a), top: RULER_H, height: height - RULER_H }} />
           )}
           {marquee && (
             <div
@@ -558,7 +543,7 @@ export function SpeakersLane({
                 left: pct(draft.start),
                 width: `max(2px, ${pct(draft.end - draft.start)})`,
                 top: layout.rowTop(rowOf(draft.label)) + BLOCK_INSET,
-                height: ROW - 2 * BLOCK_INSET,
+                height: ROW_H - 2 * BLOCK_INSET,
                 background: speakerColor(draft.label),
               }}
             />
@@ -573,7 +558,7 @@ export function SpeakersLane({
             >
               {/* A new element per target, so Tab onto the next word starts a fresh field. */}
               <WordField
-                key={field.kind === "word" ? field.id : `draw:${field.label}:${field.start}`}
+                key={field.kind === "word" ? field.id : `${field.kind}:${field.label}:${field.start}`}
                 text={fieldBlock.text}
                 onDone={onFieldDone}
                 label="Edit word on the lane"

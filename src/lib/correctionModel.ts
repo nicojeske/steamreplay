@@ -1,4 +1,5 @@
 import type { ClipTranscript, CorrectionWord, TranscriptSpeaker } from "../bindings";
+import { roundS } from "./laneGeometry";
 
 /**
  * Pure correction model under the clip editor, a port of Fireshare's web editor model
@@ -77,8 +78,6 @@ export function toSave(doc: Doc): SaveBody {
 
 const sortByStart = <T extends { start: number }>(words: readonly T[]): T[] => [...words].sort((a, b) => a.start - b.start);
 
-/** Seconds rounded to the millisecond. */
-const roundS = (t: number) => Math.round(t * 1000) / 1000;
 
 // Word lengths and gaps, in seconds.
 /** A word nobody timed: typed extras after the last word. */
@@ -560,6 +559,13 @@ function relabel(doc: Doc, changes: Record<string, string>, onClash?: OnClash): 
 export const moveWords = (doc: Doc, ids: readonly string[], label: string, onClash?: OnClash): Doc =>
   relabel(doc, Object.fromEntries(ids.map((id) => [id, label])), onClash);
 
+/** Whether moving words `ids` to Speaker `label` would be refused because its words would overlap. */
+export function wouldClash(doc: Doc, ids: readonly string[], label: string): boolean {
+  let clash = false;
+  moveWords(doc, ids, label, () => (clash = true));
+  return clash;
+}
+
 /** The label a new Speaker gets: one past every label the doc has or the clip had. */
 export function nextLabel(doc: Doc): string {
   return `speaker_${Math.max(-1, ...[...doc.known, ...speakerLabels(doc)].map(labelNumber)) + 1}`;
@@ -671,11 +677,36 @@ export function selectedIds(words: readonly Word[], range: Range | null): Set<st
   return new Set(words.filter((w) => mid(w) >= range.a && mid(w) <= range.b).map((w) => w.id));
 }
 
+/** The time the words `ws` cover: the earliest start to the latest end. */
+export const spanOf = (ws: readonly Pick<Word, "start" | "end">[]): { start: number; end: number } => ({
+  start: Math.min(...ws.map((w) => w.start)),
+  end: Math.max(...ws.map((w) => w.end)),
+});
+
+/**
+ * The word after (`dir` 1) or before (−1) `from`: a word's id (the next one in the list) or a time
+ * (the first word starting after it, or the last starting before it). `null` at the ends.
+ */
+export function neighbourWord(words: readonly Word[], from: string | number, dir: 1 | -1): Word | null {
+  if (typeof from === "string") return words[words.findIndex((w) => w.id === from) + dir] ?? null;
+  const hit = dir === 1 ? words.find((w) => w.start > from) : [...words].reverse().find((w) => w.start < from);
+  return hit ?? null;
+}
+
 /** A selection of exactly the words `ids` (a rectangle, Shift+clicks, a turn), spanning their times; null when none is there. */
 export function idsRange(words: readonly Word[], ids: readonly string[]): Range | null {
   const ws = words.filter((w) => ids.includes(w.id));
   if (ws.length === 0) return null;
-  return { a: Math.min(...ws.map((w) => w.start)), b: Math.max(...ws.map((w) => w.end)), ids: ws.map((w) => w.id) };
+  const { start, end } = spanOf(ws);
+  return { a: start, b: end, ids: ws.map((w) => w.id) };
+}
+
+/** The selection of words `ids` after they all moved `shift` s: one word is a `wordRange`, several an `idsRange`; times to the millisecond. */
+export function shiftedRange(words: readonly Word[], ids: readonly string[], shift: number): Range {
+  const moved = words.filter((w) => ids.includes(w.id)).map((w) => ({ ...w, start: roundS(w.start + shift), end: roundS(w.end + shift) }));
+  if (moved.length === 1) return wordRange(moved[0]);
+  const { start, end } = spanOf(moved);
+  return { a: start, b: end, ids: moved.map((w) => w.id) };
 }
 
 /** Shift+click: the selection with word `w` added, or taken out when it is in it already; null when that empties it. */

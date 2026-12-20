@@ -6,11 +6,8 @@ import { formatDuration } from "../../lib/format";
 import { Button } from "../ui/Button";
 import { useCurrentWordIds } from "./playback";
 import { AddLineBar, AddLineRow } from "./AddLine";
-import { speakerColor } from "./speakers";
+import { NEW_SPEAKER, speakerColor } from "./speakers";
 import { WordField } from "./WordField";
-
-/** The turn menu's entry for a new Speaker; Speaker labels are never empty. */
-const NEW_SPEAKER = "";
 
 type Props = {
   words: readonly Word[];
@@ -27,8 +24,7 @@ type Props = {
   onSeek: (t: number) => void;
   /** Enter in a word's field: an empty text deletes the word, extra words are inserted after it. */
   onEdit: (id: string, text: string) => void;
-  /** The clip's start and end, the edges a line added before the first or after the last line fills. */
-  clipStart: number;
+  /** The clip's end: a line added after the last line fills up to it (before the first, from second 0). */
   clipEnd: number;
   /** A new line of Speaker `label` (`null`: a new Speaker) spread over `from`..`to`. */
   onInsertLine: (label: string | null, text: string, from: number, to: number) => void;
@@ -55,7 +51,6 @@ export function TranscriptPanel({
   onMoveTurn,
   onSeek,
   onEdit,
-  clipStart,
   clipEnd,
   onInsertLine,
   onDeleteLine,
@@ -101,7 +96,7 @@ export function TranscriptPanel({
         />
       );
     }
-    const from = k === 0 ? clipStart : turns[k - 1].end;
+    const from = k === 0 ? 0 : turns[k - 1].end;
     const to = k === turns.length ? clipEnd : turns[k].start;
     return <AddLineBar onClick={() => setAdding({ index: k, from, to: Math.max(from, to) })} />;
   };

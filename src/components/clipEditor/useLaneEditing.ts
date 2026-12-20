@@ -1,0 +1,168 @@
+import { useCallback, useState } from "react";
+import {
+  clashMessage,
+  deleteWords,
+  drawWord,
+  editWord,
+  insertAfter,
+  insertLine,
+  moveGroup,
+  moveBoundary,
+  moveWord,
+  moveWords,
+  neighbourWord,
+  nextLabel,
+  nextWordId,
+  planGroupMove,
+  planRetime,
+  RETIME,
+  setEdge,
+  shiftedRange,
+  splitWords,
+  wordRange,
+  type Clash,
+  type RetimeMode,
+  type Turn,
+  type Word,
+} from "../../lib/correctionModel";
+import { playSpan, seekClip } from "./playback";
+import type { LaneField } from "./SpeakersLane";
+import type { ClipSelection } from "./useClipSelection";
+import type { ClipReviewEditor } from "./useClipReview";
+import type { FieldStep } from "./WordField";
+
+type Args = {
+  ed: ClipReviewEditor;
+  words: readonly Word[];
+  /** The Speaker labels, one per lane row. */
+  labels: readonly string[];
+  nameOf: (label: string) => string;
+  /** The Clip's length: nothing is moved past it. */
+  duration: number;
+  /** Says what an edit did, or why it did nothing. */
+  setFlash: (message: string) => void;
+  selection: ClipSelection;
+};
+
+/**
+ * What the clip editor's panel and Speakers lane do to the words: every edit is one undo step, says
+ * what it did (or why not) and moves the selection and the playhead like Fireshare's editor. Also
+ * holds the lane's floating text field.
+ */
+export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, selection }: Args) {
+  const { apply, doc } = ed;
+  const { onRange, onSelectWord } = selection;
+  /** A relabel refused because one Speaker's words would overlap: says which and where. */
+  const onClash = useCallback((c: Clash) => setFlash(clashMessage(c, nameOf)), [setFlash, nameOf]);
+  const onEdit = useCallback((id: string, text: string) => apply((d) => editWord(d, id, text)), [apply]);
+  // A new line: label `null` is a new Speaker. Its words are `added`, so the lane marks them.
+  const onInsertLine = useCallback(
+    (label: string | null, text: string, from: number, to: number) => {
+      if (apply((d) => insertLine(d, label ?? nextLabel(d), text, from, to))) seekClip(from);
+    },
+    [apply],
+  );
+  const onDeleteLine = useCallback((ids: string[]) => void apply((d) => deleteWords(d, ids)), [apply]);
+  // Words `ids` to Speaker `label` (`null`: a new one), as one undo step; says what moved, or why not.
+  const moveIds = useCallback(
+    (ids: string[], label: string | null) => {
+      if (label !== null && !words.some((w) => ids.includes(w.id) && w.speaker !== label)) return setFlash(`Already ${nameOf(label)}`);
+      if (apply((d) => (label === null ? splitWords(d, ids, onClash) : moveWords(d, ids, label, onClash)))) {
+        setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
+      }
+    },
+    [apply, words, nameOf, onClash, setFlash],
+  );
+  const onMoveTurn = useCallback((tu: Turn, label: string | null) => moveIds(tu.words.map((w) => w.id), label), [moveIds]);
+  // Retimes word `id` (MOVE: `t` is the new start; START / END: the new edge), clamped, as one undo
+  // step. The word becomes the selection and its new span plays once (the drop audition). A drop that
+  // changes nothing selects the word and seeks, like a click.
+  const onRetime = useCallback(
+    (id: string, mode: RetimeMode, t: number) => {
+      const change = planRetime(words, id, mode, t, duration).find((c) => c.id === id);
+      if (!change) {
+        const w = words.find((u) => u.id === id);
+        if (w) onSelectWord(w);
+        return;
+      }
+      if (!apply((d) => (mode === RETIME.MOVE ? moveWord(d, id, t, duration) : setEdge(d, id, mode, t, duration)))) return;
+      onRange(wordRange(change));
+      playSpan(change.start, change.end);
+    },
+    [apply, words, duration, onSelectWord, onRange],
+  );
+  // A block dragged freely: words `ids` move by `dt` seconds and, with `row`, to that Speaker row (one
+  // past the last: a new Speaker), clamped together, as one undo step. A refused drop flashes why. The
+  // moved words become the selection and their new span plays once; a drop that changes nothing
+  // selects a single word and seeks, like a click.
+  const onMoveWords = useCallback(
+    (ids: string[], dt: number, row: number | null) => {
+      if (!doc) return;
+      const label = row === null ? null : (labels[row] ?? nextLabel(doc));
+      let refused = false;
+      const noRoom = () => {
+        refused = true;
+        setFlash(`No room there for ${ids.length === 1 ? "that word" : "those words"}`);
+      };
+      const clash = (c: Clash) => {
+        refused = true;
+        onClash(c);
+      };
+      const shift = planGroupMove(words, ids, dt, label, duration);
+      if (!apply((d) => moveGroup(d, ids, dt, label, duration, { onClash: clash, onNoRoom: noRoom }))) {
+        const one = ids.length === 1 ? words.find((u) => u.id === ids[0]) : undefined;
+        if (!refused && one) onSelectWord(one);
+        return;
+      }
+      const range = shiftedRange(words, ids, shift ?? 0);
+      onRange(range);
+      if (label !== null && words.some((u) => ids.includes(u.id) && u.speaker !== label)) setFlash(`${ids.length} word(s) → ${nameOf(label)}`);
+      playSpan(range.a, range.b);
+    },
+    [doc, labels, words, duration, apply, onClash, onSelectWord, onRange, nameOf, setFlash],
+  );
+  // Delete / Backspace (and the lane menu): the words go as one undo step.
+  const deleteSelection = useCallback(
+    (ids: string[]) => {
+      if (!apply((d) => deleteWords(d, ids))) return;
+      setFlash(`${ids.length} word(s) deleted`);
+      onRange(null);
+    },
+    [apply, setFlash, onRange],
+  );
+  const onBoundary = useCallback(
+    (before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at, onClash)),
+    [apply, onClash],
+  );
+
+  // The lane's floating text field: on a word (double-click, Enter), or on a word being drawn or
+  // inserted after another, which only enters the doc when its text is saved: one left empty changes
+  // nothing, and draw or insert plus typing are one undo step.
+  const [field, setField] = useState<LaneField | null>(null);
+  const editWordOnLane = useCallback((id: string) => setField({ kind: "word", id }), []);
+  const onDraw = useCallback((label: string, start: number, end: number) => setField({ kind: "draw", label, start, end }), []);
+  const onFieldDone = useCallback(
+    (text: string | null, step: FieldStep) => {
+      const f = field;
+      setField(null);
+      if (!f || !doc) return;
+      // The neighbour is picked before the edit, so words a save inserts are skipped.
+      const to = step ? neighbourWord(words, f.kind === "word" ? f.id : f.start, step) : null;
+      if (text !== null) {
+        if (f.kind === "word") apply((d) => editWord(d, f.id, text));
+        else {
+          const id = nextWordId(doc);
+          const added = apply((d) => (f.kind === "insert" ? insertAfter(d, f.after, text) : drawWord(d, f.label, f.start, f.end, duration, text)));
+          if (added) onRange(wordRange({ id, start: f.start, end: f.end }));
+        }
+      }
+      if (to) {
+        setField({ kind: "word", id: to.id });
+        seekClip(to.start);
+      }
+    },
+    [field, doc, words, apply, duration, onRange],
+  );
+
+  return { onClash, onEdit, onInsertLine, onDeleteLine, moveIds, onMoveTurn, onRetime, onMoveWords, deleteSelection, onBoundary, field, setField, editWordOnLane, onDraw, onFieldDone };
+}

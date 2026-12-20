@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createSpanPlayer, type SpanVideo } from "./spanPlayer";
 
 /** A video that raises `seeking` for every seek and `pause` for every pause, as the element does. */
-function fakeVideo() {
+function fakeVideo({ quietSameSeek = false } = {}) {
   const v = new EventTarget() as SpanVideo & { time: number; plays: number };
   v.time = 0;
   v.plays = 0;
@@ -10,6 +10,7 @@ function fakeVideo() {
   Object.defineProperty(v, "currentTime", {
     get: () => v.time,
     set: (t: number) => {
+      if (quietSameSeek && t === v.time) return;
       v.time = t;
       v.dispatchEvent(new Event("seeking"));
     },
@@ -42,6 +43,16 @@ describe("createSpanPlayer", () => {
     expect(v.paused).toBe(false);
     reach(v, p, 3.9);
     expect(v.paused).toBe(false);
+    reach(v, p, 4);
+    expect(v.paused).toBe(true);
+  });
+
+  it("pauses at the end when the span starts at the playhead (no seek event fires)", () => {
+    // The webview raises no `seeking` when currentTime is set to its current value.
+    const v = fakeVideo({ quietSameSeek: true });
+    v.time = 2;
+    const p = createSpanPlayer(v);
+    p.play(2, 4);
     reach(v, p, 4);
     expect(v.paused).toBe(true);
   });
