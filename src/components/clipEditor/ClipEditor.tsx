@@ -1,39 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Check, CircleHelp, ExternalLink, Redo2, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import {
-  buildTurns,
-  clashMessage,
-  defaultSpan,
-  deleteWords,
-  drawWord,
-  editWord,
-  idsRange,
-  insertAfter,
-  insertAfterSpan,
-  insertLine,
-  moveBoundary,
-  moveGroup,
-  moveWord,
-  moveWords,
-  nextLabel,
-  nextWordId,
-  planGroupMove,
-  planRetime,
-  RETIME,
-  selectedIds,
-  setEdge,
-  speakerLabels,
-  splitWords,
-  toggleWord,
-  wordRange,
-  type Clash,
-  type Range,
-  type RetimeMode,
-  type Turn,
-  type Word,
-} from "../../lib/correctionModel";
-import { laneHeightFit, laneLayout, menuEntries, type MenuAction, type MenuItem, type MenuTarget } from "../../lib/laneGeometry";
+import { buildTurns, speakerLabels } from "../../lib/correctionModel";
+import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
 import { openShortcuts } from "../../state/shortcutsOverlay";
@@ -45,18 +14,20 @@ import { Modal } from "../ui/Modal";
 import { Splitter } from "../ui/Splitter";
 import { Tip } from "../ui/Tooltip";
 import { ClipStage } from "./ClipStage";
-import { LaneContextMenu, type LaneMenu } from "./LaneContextMenu";
+import { LaneContextMenu } from "./LaneContextMenu";
 import { LaneViewButtons } from "./LaneViewButtons";
 import { playSpan, seekClip, useClipPlayback } from "./playback";
 import { SpeakerList } from "./SpeakerList";
 import { personNames, speakerName, suggestionText } from "./speakers";
-import { SpeakersLane, type LaneField, type LaneMenuRequest } from "./SpeakersLane";
+import { SpeakersLane } from "./SpeakersLane";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
 import { useClipSource } from "./useClipSource";
 import { useClipWaveform } from "./useClipWaveform";
+import { useClipSelection } from "./useClipSelection";
 import { useClipShortcuts } from "./useClipShortcuts";
-import type { FieldStep } from "./WordField";
+import { useLaneEditing } from "./useLaneEditing";
+import { useLaneMenu } from "./useLaneMenu";
 
 /** How long a short message ("No more unsure words that way") shows. */
 const FLASH_MS = 2200;
@@ -75,7 +46,6 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const { source, onUnplayable } = useClipSource(entry.clipPath);
   const waveform = useClipWaveform(entry.clipPath);
   const src = source.kind === "ready" ? source.src : null;
-  const [picked, setRange] = useState<Range | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
   const inspectorWidth = useUi((s) => s.inspectorWidth);
@@ -101,186 +71,12 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const laughter = useMemo(() => ed.ctx?.laughter ?? [], [ed.ctx]);
   const editable = doc !== null && !ed.reviewBusy;
   const duration = Math.max(1, videoDuration, ed.ctx?.duration ?? 0, ...words.map((w) => w.end), ...laughter.map((l) => l.end));
-  const selected = useMemo(() => selectedIds(words, picked), [words, picked]);
-  // A selection of words that are gone (an undo, a delete) is none; a time range may be empty.
-  const range = picked && (picked.id !== undefined || picked.ids) && !selected.size ? null : picked;
-
-  // The turn's own words, never another Speaker's Crosstalk.
-  const selectTurn = useCallback(
-    (tu: Turn) => {
-      setRange(idsRange(words, tu.words.map((w) => w.id)));
-      seekClip(tu.start);
-    },
-    [words],
-  );
-  const selectWord = useCallback((w: Word) => {
-    setRange(wordRange(w));
-    seekClip(w.start);
-  }, []);
-  const toggleSelected = useCallback((w: Word) => setRange((r) => toggleWord(words, r, w)), [words]);
-  const selectIds = useCallback((ids: string[]) => setRange(idsRange(words, ids)), [words]);
+  const selection = useClipSelection(words);
+  const { selected, onRange } = selection;
+  const editing = useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, selection });
   const { apply } = ed;
-  /** A relabel refused because one Speaker's words would overlap: says which and where. */
-  const onClash = useCallback((c: Clash) => setFlash(clashMessage(c, nameOf)), [nameOf]);
-  const onEdit = useCallback((id: string, text: string) => apply((d) => editWord(d, id, text)), [apply]);
-  // A new line: label `null` is a new Speaker. Its words are `added`, so the lane marks them.
-  const onInsertLine = useCallback(
-    (label: string | null, text: string, from: number, to: number) => {
-      if (apply((d) => insertLine(d, label ?? nextLabel(d), text, from, to))) seekClip(from);
-    },
-    [apply],
-  );
-  const onDeleteLine = useCallback((ids: string[]) => void apply((d) => deleteWords(d, ids)), [apply]);
-  // Words `ids` to Speaker `label` (`null`: a new one), as one undo step; says what moved, or why not.
-  const moveIds = useCallback(
-    (ids: string[], label: string | null) => {
-      if (label !== null && !words.some((w) => ids.includes(w.id) && w.speaker !== label)) return setFlash(`Already ${nameOf(label)}`);
-      if (apply((d) => (label === null ? splitWords(d, ids, onClash) : moveWords(d, ids, label, onClash)))) {
-        setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
-      }
-    },
-    [apply, words, nameOf, onClash],
-  );
-  const onMoveTurn = useCallback((tu: Turn, label: string | null) => moveIds(tu.words.map((w) => w.id), label), [moveIds]);
-  // Retimes word `id` (MOVE: `t` is the new start; START / END: the new edge), clamped, as one undo
-  // step. The word becomes the selection and its new span plays once (the drop audition). A drop that
-  // changes nothing selects the word and seeks, like a click.
-  const onRetime = useCallback(
-    (id: string, mode: RetimeMode, t: number) => {
-      const change = planRetime(words, id, mode, t, duration).find((c) => c.id === id);
-      if (!change) {
-        const w = words.find((u) => u.id === id);
-        if (w) selectWord(w);
-        return;
-      }
-      if (!apply((d) => (mode === RETIME.MOVE ? moveWord(d, id, t, duration) : setEdge(d, id, mode, t, duration)))) return;
-      setRange(wordRange(change));
-      playSpan(change.start, change.end);
-    },
-    [apply, words, duration, selectWord],
-  );
-  // A block dragged freely: words `ids` move by `dt` seconds and, with `row`, to that Speaker row (one
-  // past the last: a new Speaker), clamped together, as one undo step. A refused drop flashes why. The
-  // moved words become the selection and their new span plays once; a drop that changes nothing
-  // selects a single word and seeks, like a click.
-  const onMoveWords = useCallback(
-    (ids: string[], dt: number, row: number | null) => {
-      if (!doc) return;
-      const label = row === null ? null : (labels[row] ?? nextLabel(doc));
-      let refused = false;
-      const noRoom = () => {
-        refused = true;
-        setFlash(`No room there for ${ids.length === 1 ? "that word" : "those words"}`);
-      };
-      const clash = (c: Clash) => {
-        refused = true;
-        onClash(c);
-      };
-      const shift = planGroupMove(words, ids, dt, label, duration);
-      if (!apply((d) => moveGroup(d, ids, dt, label, duration, { onClash: clash, onNoRoom: noRoom }))) {
-        const one = ids.length === 1 ? words.find((u) => u.id === ids[0]) : undefined;
-        if (!refused && one) selectWord(one);
-        return;
-      }
-      const moved = words.filter((u) => ids.includes(u.id)).map((u) => ({ ...u, start: u.start + (shift ?? 0), end: u.end + (shift ?? 0) }));
-      const a = Math.min(...moved.map((u) => u.start));
-      const b = Math.max(...moved.map((u) => u.end));
-      setRange(moved.length === 1 ? wordRange(moved[0]) : { a, b, ids: moved.map((u) => u.id) });
-      const relabelled = label !== null && moved.some((u) => u.speaker !== label);
-      if (relabelled) setFlash(`${moved.length} word(s) → ${nameOf(label)}`);
-      playSpan(a, b);
-    },
-    [doc, labels, words, duration, apply, onClash, selectWord, nameOf],
-  );
-  // Delete / Backspace (and #119's menu): the words go as one undo step.
-  const deleteSelection = useCallback(
-    (ids: string[]) => {
-      if (!apply((d) => deleteWords(d, ids))) return;
-      setFlash(`${ids.length} word(s) deleted`);
-      setRange(null);
-    },
-    [apply],
-  );
-
-  // The lane's floating text field: on a word (double-click, Enter), or on a word being drawn or
-  // inserted after another, which only enters the doc when its text is saved: one left empty changes
-  // nothing, and draw or insert plus typing are one undo step.
-  const [field, setField] = useState<LaneField | null>(null);
-  const editWordOnLane = useCallback((id: string) => setField({ kind: "word", id }), []);
-  const onDraw = useCallback((label: string, start: number, end: number) => setField({ kind: "draw", label, start, end }), []);
-  const onFieldDone = useCallback(
-    (text: string | null, step: FieldStep) => {
-      const f = field;
-      setField(null);
-      if (!f || !doc) return;
-      // The neighbour is picked before the edit, so words a save inserts are skipped.
-      const i = f.kind === "word" ? words.findIndex((u) => u.id === f.id) : -1;
-      const to = !step
-        ? undefined
-        : f.kind === "word"
-          ? words[i + step]
-          : step > 0
-            ? words.find((u) => u.start > f.start)
-            : [...words].reverse().find((u) => u.start < f.start);
-      if (text !== null) {
-        if (f.kind === "word") apply((d) => editWord(d, f.id, text));
-        else {
-          const id = nextWordId(doc);
-          const added = apply((d) => (f.after !== undefined ? insertAfter(d, f.after, text) : drawWord(d, f.label, f.start, f.end, duration, text)));
-          if (added) setRange(wordRange({ id, start: f.start, end: f.end }));
-        }
-      }
-      if (to) {
-        setField({ kind: "word", id: to.id });
-        seekClip(to.start);
-      }
-    },
-    [field, doc, words, apply, duration],
-  );
-  // The lane's right-click menu: the words it acts on (the selection; a word outside it is selected
-  // first), what it landed on, the row's Speaker and the time.
-  const [menu, setMenu] = useState<{ x: number; y: number; target: MenuTarget; ids: string[]; label: string; t: number } | null>(null);
-  const onLaneMenu = useCallback(
-    (r: LaneMenuRequest) => {
-      const ids = r.word ? (selected.has(r.word.id) ? [...selected] : [r.word.id]) : [];
-      if (r.word && !selected.has(r.word.id)) selectWord(r.word);
-      setMenu({ x: r.x, y: r.y, target: r.target, ids, label: r.label, t: r.t });
-    },
-    [selected, selectWord],
-  );
-  const laneMenu: LaneMenu | null = useMemo(() => {
-    if (!menu || !doc) return null;
-    const blocked = (label: string | null) => {
-      let clash = false;
-      if (label !== null) moveWords(doc, menu.ids, label, () => (clash = true));
-      return clash;
-    };
-    return { x: menu.x, y: menu.y, entries: menuEntries({ target: menu.target, count: menu.ids.length, labels, nameOf, editable, blocked }) };
-  }, [menu, doc, labels, nameOf, editable]);
-  const runMenu = (id: MenuAction, item?: MenuItem) => {
-    if (!menu || !doc) return;
-    const { ids } = menu;
-    if (id === "edit") editWordOnLane(ids[0]);
-    else if (id === "delete") deleteSelection(ids);
-    else if (id === "move" && item) moveIds(ids, item.speaker);
-    else if (id === "insert") {
-      const after = words.find((w) => w.id === ids[0]);
-      const sp = after ? insertAfterSpan(doc, after.id) : null;
-      if (after && sp) setField({ kind: "draw", label: after.speaker, ...sp, after: after.id });
-      else setFlash("No room there for a word");
-    } else if (id === "play") {
-      const picked = words.filter((w) => ids.includes(w.id));
-      if (picked.length) playSpan(Math.min(...picked.map((w) => w.start)), Math.max(...picked.map((w) => w.end)));
-    } else if (id === "add") {
-      const sp = defaultSpan(words, menu.label, menu.t, duration);
-      if (sp) setField({ kind: "draw", label: menu.label, ...sp });
-      else setFlash("No room there for a word");
-    }
-  };
-  const onBoundary = useCallback(
-    (before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at, onClash)),
-    [apply, onClash],
-  );
+  const { onClash } = editing;
+  const laneMenu = useLaneMenu({ doc, words, labels, nameOf, editable, duration, setFlash, selection, editing });
 
   // The lane's own height, apart from the recording timeline's: until the user drags it, every row fits.
   const laneMax = Math.min(LIMITS.clipLaneHeight[1], Math.round(editorHeight * 0.8));
@@ -298,17 +94,15 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     words,
     labels,
     nameOf,
-    selected,
-    range,
-    setRange,
+    selection,
     setFlash,
     onClash,
     reviewed,
     editable,
     close,
     duration,
-    editWord: editWordOnLane,
-    deleteSelection,
+    editWord: editing.editWordOnLane,
+    deleteSelection: editing.deleteSelection,
   });
 
   return (
@@ -393,14 +187,13 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 selected={selected}
                 labels={labels}
                 editable={editable}
-                onSelectTurn={selectTurn}
-                onMoveTurn={onMoveTurn}
+                onSelectTurn={selection.onSelectTurn}
+                onMoveTurn={editing.onMoveTurn}
                 onSeek={seekClip}
-                onEdit={onEdit}
-                clipStart={0}
+                onEdit={editing.onEdit}
                 clipEnd={duration}
-                onInsertLine={onInsertLine}
-                onDeleteLine={onDeleteLine}
+                onInsertLine={editing.onInsertLine}
+                onDeleteLine={editing.onDeleteLine}
                 onPlay={playSpan}
               />
             </>
@@ -434,23 +227,17 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
               labels={labels}
               nameOf={nameOf}
               suggestionOf={suggestionOf}
-              selected={selected}
-              range={range}
-              onRange={setRange}
-              onSelectTurn={selectTurn}
-              onSelectWord={selectWord}
-              onToggleWord={toggleSelected}
-              onSelectIds={selectIds}
-              onRetime={onRetime}
-              onMoveWords={onMoveWords}
-              onDraw={onDraw}
-              onEditWord={editWordOnLane}
-              onContextMenu={onLaneMenu}
-              field={editable ? field : null}
-              onFieldDone={onFieldDone}
+              selection={selection}
+              onRetime={editing.onRetime}
+              onMoveWords={editing.onMoveWords}
+              onDraw={editing.onDraw}
+              onEditWord={editing.editWordOnLane}
+              onContextMenu={laneMenu.onLaneMenu}
+              field={editable ? editing.field : null}
+              onFieldDone={editing.onFieldDone}
               editable={editable}
               onSeek={seekClip}
-              onBoundary={onBoundary}
+              onBoundary={editing.onBoundary}
               duration={duration}
               laughter={laughter}
               waveform={waveform}
@@ -458,7 +245,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           )}
         </div>
       </section>
-      <LaneContextMenu menu={laneMenu} onClose={() => setMenu(null)} onPick={runMenu} />
+      <LaneContextMenu menu={laneMenu.menu} onClose={laneMenu.close} onPick={laneMenu.onPick} />
       <Modal open={confirmRevert} onClose={() => setConfirmRevert(false)} title="Revert to Scribe?" className="confirm-modal">
         <p>This deletes the correction, every edit and Speaker name in it, and reopens the clip for review. Scribe's transcript is loaded again.</p>
         <div className="modal-actions">
@@ -467,7 +254,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
             variant="danger"
             onClick={() => {
               setConfirmRevert(false);
-              setRange(null);
+              onRange(null);
               void ed.revert();
             }}
           >
