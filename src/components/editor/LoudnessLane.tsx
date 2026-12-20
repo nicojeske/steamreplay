@@ -46,7 +46,7 @@ export function LoudnessLane({ tiles, thresholdDb, spikes }: Props) {
       const b0 = Math.max(0, Math.floor(viewStartS / binS));
       const count = Math.ceil((viewEndS - viewStartS) / binS) + 2;
       const n = ++seq.current;
-      unwrap(commands.getLoudness(tiles.sessionId, level, b0, count))
+      unwrap(commands.getLoudness(tiles.key, level, b0, count))
         .then((values) => n === seq.current && setData({ level, b0, values }))
         .catch((e: unknown) => console.warn("loudness lane", e));
     };

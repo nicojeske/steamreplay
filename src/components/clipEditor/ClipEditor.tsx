@@ -1,25 +1,33 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ExternalLink, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Check, CircleHelp, ExternalLink, Redo2, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { buildTurns, editWord, moveBoundary, moveWords, speakerLabels, splitWords, type Turn } from "../../lib/correctionModel";
+import { buildTurns, speakerLabels } from "../../lib/correctionModel";
+import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
+import { openShortcuts } from "../../state/shortcutsOverlay";
 import { openInFireshare } from "../../state/reviewQueue";
 import { LIMITS, useUi } from "../../state/ui";
 import { Button, IconButton } from "../ui/Button";
-import { Badge, Callout, EmptyState, Kbd, Spinner } from "../ui/misc";
+import { Badge, Callout, EmptyState, Spinner } from "../ui/misc";
 import { Modal } from "../ui/Modal";
 import { Splitter } from "../ui/Splitter";
 import { Tip } from "../ui/Tooltip";
 import { ClipStage } from "./ClipStage";
-import { seekClip, useClipPlayback } from "./playback";
+import { LaneContextMenu } from "./LaneContextMenu";
+import { LaneViewButtons } from "./LaneViewButtons";
+import { playSpan, seekClip, useClipPlayback } from "./playback";
 import { SpeakerList } from "./SpeakerList";
 import { personNames, speakerName, suggestionText } from "./speakers";
-import { SpeakersLane, type Range } from "./SpeakersLane";
+import { SpeakersLane } from "./SpeakersLane";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
 import { useClipSource } from "./useClipSource";
+import { useClipWaveform } from "./useClipWaveform";
+import { useClipSelection } from "./useClipSelection";
 import { useClipShortcuts } from "./useClipShortcuts";
+import { useLaneEditing } from "./useLaneEditing";
+import { useLaneMenu } from "./useLaneMenu";
 
 /** How long a short message ("No more unsure words that way") shows. */
 const FLASH_MS = 2200;
@@ -36,14 +44,16 @@ const REVIEW_LABEL = { awaiting_review: "Awaiting review", reviewed: "Reviewed",
 export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const ed = useClipReview(entry.videoId);
   const { source, onUnplayable } = useClipSource(entry.clipPath);
+  const waveform = useClipWaveform(entry.clipPath);
   const src = source.kind === "ready" ? source.src : null;
-  const [range, setRange] = useState<Range | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
   const inspectorWidth = useUi((s) => s.inspectorWidth);
-  const timelineHeight = useUi((s) => s.timelineHeight);
+  const clipLaneHeight = useUi((s) => s.clipLaneHeight);
   const set = useUi((s) => s.set);
   const videoDuration = useClipPlayback((s) => s.duration);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const editorHeight = useElementHeight(rootRef);
 
   useEffect(() => {
     if (!flash) return;
@@ -59,40 +69,44 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const nameOf = useCallback((l: string) => (doc ? speakerName(doc, personName, l) : l), [doc, personName]);
   const suggestionOf = useCallback((l: string) => (doc ? suggestionText(doc, ed.suggestions, l) : null), [doc, ed.suggestions]);
   const laughter = useMemo(() => ed.ctx?.laughter ?? [], [ed.ctx]);
+  const editable = doc !== null && !ed.reviewBusy;
   const duration = Math.max(1, videoDuration, ed.ctx?.duration ?? 0, ...words.map((w) => w.end), ...laughter.map((l) => l.end));
-  const selected = useMemo(() => {
-    if (!range) return new Set<string>();
-    return new Set(words.filter((w) => (w.start + w.end) / 2 >= range.a && (w.start + w.end) / 2 <= range.b).map((w) => w.id));
-  }, [words, range]);
-
-  const selectTurn = useCallback((tu: Turn) => {
-    setRange({ a: tu.start, b: tu.end });
-    seekClip(tu.start);
-  }, []);
+  const selection = useClipSelection(words);
+  const { selected, onRange } = selection;
+  const editing = useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, selection });
   const { apply } = ed;
-  const onEdit = useCallback((id: string, text: string) => apply((d) => editWord(d, id, text)), [apply]);
-  const onMoveTurn = useCallback(
-    (tu: Turn, label: string | null) => {
-      const ids = tu.words.map((w) => w.id);
-      apply((d) => (label === null ? splitWords(d, ids) : moveWords(d, ids, label)));
-      setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
-    },
-    [apply, nameOf],
-  );
-  const onBoundary = useCallback((before: Turn, after: Turn, at: number) => apply((d) => moveBoundary(d, before, after, at)), [apply]);
+  const { onClash } = editing;
+  const laneMenu = useLaneMenu({ doc, words, labels, nameOf, editable, duration, setFlash, selection, editing });
+
+  // The lane's own height, apart from the recording timeline's: until the user drags it, every row fits.
+  const laneMax = Math.min(LIMITS.clipLaneHeight[1], Math.round(editorHeight * 0.8));
+  const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { wave: waveform !== null }), editorHeight)));
 
   const reviewed = ed.review?.state === "reviewed";
-  const editable = doc !== null && !ed.reviewBusy;
-
   /** Stores the last edit, then leaves. */
   const close = useCallback(() => {
     void ed.flushed().finally(() => closeClipEditor(entry.videoId));
   }, [ed, entry.videoId]);
 
-  useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, reviewed, editable, close });
+  useClipShortcuts({
+    ed,
+    src,
+    words,
+    labels,
+    nameOf,
+    selection,
+    setFlash,
+    onClash,
+    reviewed,
+    editable,
+    close,
+    duration,
+    editWord: editing.editWordOnLane,
+    deleteSelection: editing.deleteSelection,
+  });
 
   return (
-    <div className="editor clip-editor">
+    <div className="editor clip-editor" ref={rootRef} style={{ "--timeline-h": `${laneHeight}px` } as CSSProperties}>
       <div className="stage">
         {source.kind === "ready" ? (
           <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
@@ -127,6 +141,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           <span className="spacer" />
           <div className="row clip-panel-actions">
             <IconButton label="Undo" shortcut="undoEdit" size="sm" icon={<Undo2 size={15} />} disabled={!ed.canUndo} onClick={ed.undo} />
+            <IconButton label="Redo" shortcut="redoEdit" size="sm" icon={<Redo2 size={15} />} disabled={!ed.canRedo} onClick={ed.redo} />
             <Button
               size="sm"
               variant="ghost"
@@ -162,11 +177,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 nameOf={nameOf}
                 personName={personName}
                 apply={apply}
+                onClash={onClash}
               />
-              <p className="faint transcript-hint">
-                Click a word to edit it. Enter saves, an empty word is deleted, extra words are inserted after it. Esc cancels. A turn's Speaker menu moves the
-                whole turn.
-              </p>
               <TranscriptPanel
                 words={words}
                 turns={turns}
@@ -175,10 +187,14 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 selected={selected}
                 labels={labels}
                 editable={editable}
-                onSelectTurn={selectTurn}
-                onMoveTurn={onMoveTurn}
+                onSelectTurn={selection.onSelectTurn}
+                onMoveTurn={editing.onMoveTurn}
                 onSeek={seekClip}
-                onEdit={onEdit}
+                onEdit={editing.onEdit}
+                clipEnd={duration}
+                onInsertLine={editing.onInsertLine}
+                onDeleteLine={editing.onDeleteLine}
+                onPlay={playSpan}
               />
             </>
           )}
@@ -188,22 +204,20 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
         axis="y"
         invert
         label="Resize the Speakers lane"
-        value={timelineHeight}
-        min={LIMITS.timelineHeight[0]}
-        max={Math.min(LIMITS.timelineHeight[1], Math.round(window.innerHeight * 0.55))}
-        onChange={(v) => set({ timelineHeight: v })}
+        value={laneHeight}
+        min={LIMITS.clipLaneHeight[0]}
+        max={laneMax}
+        onChange={(v) => set({ clipLaneHeight: v })}
       />
       <section className="timeline-panel" aria-label="Speakers lane">
         <div className="timeline-toolbar">
+          <LaneViewButtons />
           <span className="toolbar-text muted">Speakers lane</span>
-          <span className="toolbar-text faint">{selected.size ? `${selected.size} word(s) selected` : "Drag to select words"}</span>
+          <span className="toolbar-text faint">{selected.size ? `${selected.size} word(s) selected` : "Drag on the ruler to select words"}</span>
           {/* What a key did, or why it did nothing; here, so the review bar never reflows. */}
           {flash && <span className="review-flash">{flash}</span>}
           <span className="spacer" />
-          <span className="toolbar-text faint hide-narrow">
-            <Kbd>1</Kbd>–<Kbd>9</Kbd> move to Speaker · <Kbd>N</Kbd> split · drag a boundary · click a turn to seek · <Kbd>J</Kbd>/<Kbd>K</Kbd> seek to unsure word ·{" "}
-            <Kbd>Space</Kbd> play · <Kbd>Ctrl+Z</Kbd> undo · <Kbd>R</Kbd> reviewed · <Kbd>Esc</Kbd> clear / close
-          </span>
+          <IconButton label="Keyboard shortcuts" shortcut="shortcuts" size="sm" icon={<CircleHelp size={16} />} onClick={openShortcuts} />
         </div>
         <div className="timeline-body sl-body">
           {doc && (
@@ -213,18 +227,25 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
               labels={labels}
               nameOf={nameOf}
               suggestionOf={suggestionOf}
-              selected={selected}
-              range={range}
-              onRange={setRange}
-              onSelectTurn={selectTurn}
+              selection={selection}
+              onRetime={editing.onRetime}
+              onMoveWords={editing.onMoveWords}
+              onDraw={editing.onDraw}
+              onEditWord={editing.editWordOnLane}
+              onContextMenu={laneMenu.onLaneMenu}
+              field={editable ? editing.field : null}
+              onFieldDone={editing.onFieldDone}
+              editable={editable}
               onSeek={seekClip}
-              onBoundary={onBoundary}
+              onBoundary={editing.onBoundary}
               duration={duration}
               laughter={laughter}
+              waveform={waveform}
             />
           )}
         </div>
       </section>
+      <LaneContextMenu menu={laneMenu.menu} onClose={laneMenu.close} onPick={laneMenu.onPick} />
       <Modal open={confirmRevert} onClose={() => setConfirmRevert(false)} title="Revert to Scribe?" className="confirm-modal">
         <p>This deletes the correction, every edit and Speaker name in it, and reopens the clip for review. Scribe's transcript is loaded again.</p>
         <div className="modal-actions">
@@ -233,7 +254,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
             variant="danger"
             onClick={() => {
               setConfirmRevert(false);
-              setRange(null);
+              onRange(null);
               void ed.revert();
             }}
           >
@@ -302,4 +323,18 @@ function Notices({ ed }: { ed: ClipReviewEditor }) {
       {ed.loadError && <Callout tone="danger">Could not load the transcript: {ed.loadError}</Callout>}
     </div>
   );
+}
+
+/** The element's height, kept current; the window's before the first measure. */
+function useElementHeight(ref: RefObject<HTMLElement | null>): number {
+  const [height, setHeight] = useState(() => window.innerHeight);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setHeight(el.clientHeight));
+    observer.observe(el);
+    setHeight(el.clientHeight);
+    return () => observer.disconnect();
+  }, [ref]);
+  return height;
 }

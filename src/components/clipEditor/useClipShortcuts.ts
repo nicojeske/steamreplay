@@ -1,8 +1,9 @@
-import { moveWords, splitWords, unsureWord, type Word } from "../../lib/correctionModel";
+import { moveWords, splitWords, unsureWord, wordRange, type OnClash, type Word } from "../../lib/correctionModel";
 import { useShortcut } from "../../lib/shortcuts";
+import { nudge } from "./nudge";
 import { seekClip, toggleClip, useClipPlayback } from "./playback";
-import type { Range } from "./SpeakersLane";
 import type { ClipReviewEditor } from "./useClipReview";
+import type { ClipSelection } from "./useClipSelection";
 
 /** J/K seek to a little before the unsure word, so Space plays it in context. */
 const JUMP_LEAD_S = 0.4;
@@ -14,19 +15,30 @@ type Args = {
   words: readonly Word[];
   labels: readonly string[];
   nameOf: (label: string) => string;
-  selected: ReadonlySet<string>;
-  range: Range | null;
-  setRange: (r: Range | null) => void;
+  selection: ClipSelection;
   /** Says what a key did, or why it did nothing. */
   setFlash: (message: string) => void;
+  /** Flashes why a relabel was refused (one Speaker's words would overlap). */
+  onClash: OnClash;
   reviewed: boolean;
   editable: boolean;
   close: () => void;
+  /** The Clip's length: nothing is nudged past it. */
+  duration: number;
+  /** Opens the lane's floating field on word `id` (Enter). */
+  editWord: (id: string) => void;
+  /** Deletes words `ids` as one undo step and clears the selection (Delete / Backspace). */
+  deleteSelection: (ids: string[]) => void;
 };
 
-/** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, undo, review, Esc. */
-export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, range, setRange, setFlash, reviewed, editable, close }: Args) {
+/** Enter on a button, link or menu entry is theirs, even when a word is selected. */
+const interactive = (target: EventTarget | null) => target instanceof Element && target.closest("button, a[href], select, [role=menuitem], [role=option], [role=tab]") !== null;
+
+/** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, nudges, edit, delete, undo, redo, review, Esc. */
+export function useClipShortcuts(args: Args) {
+  const { ed, src, words, labels, nameOf, selection, setFlash, onClash, reviewed, editable, close, duration, editWord, deleteSelection } = args;
   const { apply } = ed;
+  const { selected, range, onRange: setRange } = selection;
   const jump = (dir: 1 | -1) => {
     // Step from the selected word, not only the playhead.
     const now = useClipPlayback.getState().t;
@@ -34,7 +46,7 @@ export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, ran
     const w = unsureWord(words, from, dir);
     if (!w) return setFlash("No more unsure words that way");
     seekClip(Math.max(0, w.start - JUMP_LEAD_S));
-    setRange({ a: w.start, b: w.end });
+    setRange(wordRange(w));
   };
 
   useShortcut("clipPlayPause", toggleClip, src !== null);
@@ -48,8 +60,7 @@ export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, ran
       if (!selected.size) return setFlash("Select words on the Speakers lane first");
       const moving = words.filter((w) => selected.has(w.id) && w.speaker !== label).length;
       if (!moving) return setFlash(`Already ${nameOf(label)}`);
-      apply((d) => moveWords(d, [...selected], label));
-      setFlash(`${moving} word(s) → ${nameOf(label)}`);
+      if (apply((d) => moveWords(d, [...selected], label, onClash))) setFlash(`${moving} word(s) → ${nameOf(label)}`);
     },
     editable,
   );
@@ -57,14 +68,44 @@ export function useClipShortcuts({ ed, src, words, labels, nameOf, selected, ran
     "splitSpeaker",
     () => {
       if (!selected.size) return setFlash("Select words on the Speakers lane first");
-      apply((d) => splitWords(d, [...selected]));
-      setFlash(`Split ${selected.size} word(s) into a new Speaker`);
+      if (apply((d) => splitWords(d, [...selected], onClash))) setFlash(`Split ${selected.size} word(s) into a new Speaker`);
+    },
+    editable,
+  );
+  // Taken even with nothing to nudge, so Alt+← never navigates the webview back.
+  const nudgeKey = (e: KeyboardEvent) => {
+    if (!editable) return;
+    const n = nudge(words, [...selected], { dir: e.key === "ArrowLeft" ? -1 : 1, big: e.shiftKey, endOnly: e.ctrlKey }, duration);
+    if (!n) return;
+    if ("flash" in n) return setFlash(n.flash);
+    if (apply(n.op, n.mergeKey)) setRange(n.range);
+  };
+  useShortcut("nudgeWords", nudgeKey);
+  useShortcut("nudgeWordEnd", nudgeKey);
+  // Left to buttons and links unless exactly one word is selected.
+  useShortcut(
+    "editSelectedWord",
+    (e) => {
+      if (selected.size !== 1 || interactive(e.target)) return false;
+      editWord([...selected][0]);
+    },
+    editable,
+  );
+  useShortcut(
+    "deleteWords",
+    () => {
+      if (!selected.size) return setFlash("Select words to delete them");
+      deleteSelection([...selected]);
     },
     editable,
   );
   useShortcut("undoEdit", () => {
     if (!ed.canUndo) return setFlash("Nothing to undo");
     ed.undo();
+  });
+  useShortcut("redoEdit", () => {
+    if (!ed.canRedo) return setFlash("Nothing to redo");
+    ed.redo();
   });
   useShortcut("markReviewed", () => {
     if (reviewed) return setFlash("Already reviewed");

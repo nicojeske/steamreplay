@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { formatTimecode } from "../../lib/format";
 import { IconButton } from "../ui/Button";
+import { laneSeek } from "./laneView";
 import { bindClipVideo, toggleClip, useClipPlayback } from "./playback";
 
 /** Playing this long without a single decoded frame means the webview shows no picture. */
@@ -74,6 +75,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
     };
     const onSeeked = () => {
       useClipPlayback.setState({ t: el.currentTime });
+      laneSeek(el.currentTime);
       if (!el.paused) mark();
     };
     const onMeta = () => {

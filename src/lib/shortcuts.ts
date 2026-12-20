@@ -11,6 +11,17 @@ const mods = (e: KeyboardEvent) => e.ctrlKey || e.altKey || e.metaKey;
 const plain = (key: string, shift = false): Match => (e) => !mods(e) && e.shiftKey === shift && e.key.toLowerCase() === key;
 const ctrl = (key: string): Match => (e) =>
   (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === key;
+/** Ctrl/Cmd+Shift+Z, or Ctrl+Y. */
+const redoKeys: Match = (e) => {
+  if (e.altKey || !(e.ctrlKey || e.metaKey)) return false;
+  const k = e.key.toLowerCase();
+  return e.shiftKey ? k === "z" : e.ctrlKey && !e.metaKey && k === "y";
+};
+/** Alt+← or Alt+→, Shift allowed; with `withCtrl` only Alt+Ctrl+←/→, else only without Ctrl. Never Cmd. */
+const altArrow = (withCtrl: boolean): Match => (e) =>
+  e.altKey && !e.metaKey && e.ctrlKey === withCtrl && (e.key === "ArrowLeft" || e.key === "ArrowRight");
+/** Delete or Backspace, without Ctrl/Alt/Cmd. */
+const deleteKeys: Match = (e) => !mods(e) && (e.key === "Delete" || e.key === "Backspace");
 /** Ignores Shift: `?` and `+` need it on some layouts. */
 const symbol = (...keys: string[]): Match => (e) => !mods(e) && keys.includes(e.key);
 
@@ -34,8 +45,25 @@ const DEFS = [
   { id: "splitSpeaker", keys: "N", action: "Split the selected words into a new Speaker", group: "Clip editor", match: inClipEditor(plain("n")) },
   { id: "markReviewed", keys: "R", action: "Mark reviewed", group: "Clip editor", match: inClipEditor(plain("r")) },
   { id: "undoEdit", keys: "Ctrl+Z", action: "Undo the last edit of this session (saved like any edit)", group: "Clip editor", match: inClipEditor(ctrl("z")) },
+  { id: "redoEdit", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo the edit an undo took back (saved like any edit)", group: "Clip editor", match: inClipEditor(redoKeys) },
+  { id: "nudgeWords", keys: "Alt+← / Alt+→", action: "Nudge the selected words 10 ms (with Shift 50 ms); a run of nudges is one undo step", group: "Clip editor", match: inClipEditor(altArrow(false)) },
+  { id: "nudgeWordEnd", keys: "Alt+Ctrl+← / Alt+Ctrl+→", action: "Nudge only the end of the one selected word (with Shift 50 ms)", group: "Clip editor", match: inClipEditor(altArrow(true)) },
+  { id: "editSelectedWord", keys: "Enter", action: "Edit the one selected word's text on the lane", group: "Clip editor", match: inClipEditor(plain("enter")) },
+  { id: "deleteWords", keys: "Delete / Backspace", action: "Delete the selected words (one undo step)", group: "Clip editor", match: inClipEditor(deleteKeys) },
   { id: "clipEscape", keys: "Esc", action: "Clear the selection; with none, close the editor", group: "Clip editor", match: inClipEditor(plain("escape")) },
-  { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it)", group: "Clip editor", match: widgetKeys },
+  { id: "clipZoom", keys: "+ / −", action: "Zoom the lane in / out", group: "Clip editor", match: widgetKeys },
+  { id: "clipFit", keys: "0", action: "Show the whole Clip", group: "Clip editor", match: widgetKeys },
+  { id: "clipFollow", keys: "F", action: "Follow the playhead on / off", group: "Clip editor", match: widgetKeys },
+  { id: "laneWheel", keys: "Wheel / Shift+wheel", action: "Zoom the lane around the pointer / pan it", group: "Clip editor", match: widgetKeys },
+  { id: "laneDraw", keys: "Drag on a row", action: "Draw a word for that Speaker, then type it (a short drag only seeks)", group: "Clip editor", match: widgetKeys },
+  { id: "laneDrag", keys: "Drag a word", action: "Move it in time and to another Speaker (below the last row: a new Speaker); a selection moves together", group: "Clip editor", match: widgetKeys },
+  { id: "laneEdges", keys: "Drag a word's edge", action: "Retime that edge", group: "Clip editor", match: widgetKeys },
+  { id: "laneBoundary", keys: "Drag a turn boundary", action: "Move words across it", group: "Clip editor", match: widgetKeys },
+  { id: "laneMarquee", keys: "Shift+drag", action: "Select the words a rectangle touches", group: "Clip editor", match: widgetKeys },
+  { id: "laneToggle", keys: "Shift+click", action: "Add a word to the selection or take it out", group: "Clip editor", match: widgetKeys },
+  { id: "laneDoubleClick", keys: "Double-click a word", action: "Edit its text on the lane", group: "Clip editor", match: widgetKeys },
+  { id: "laneRightClick", keys: "Right-click", action: "Menu on a word, a selection or empty row space: Edit text, Delete, Move to Speaker, Insert word after, Play these words, Add word here", group: "Clip editor", match: widgetKeys },
+  { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it); Tab / Shift+Tab: the next / previous word; Esc cancels", group: "Clip editor", match: widgetKeys },
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
   { id: "pause", keys: "K", action: "Pause", group: "Playback", match: plain("k") },
   { id: "playForward", keys: "L", action: "Play; again for faster (1×, 2×, 4×)", group: "Playback", match: plain("l") },
@@ -67,7 +95,7 @@ const DEFS = [
   { id: "pickerCancel", keys: "Esc", action: "In the approve picker: cancel", group: "Highlights", match: widgetKeys },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
   { id: "zoomOut", keys: "−", action: "Zoom out", group: "Timeline", match: symbol("-") },
-  { id: "zoomFit", keys: "0", action: "Show the whole recording", group: "Timeline", match: symbol("0") },
+  { id: "zoomFit", keys: "0", action: "Show the whole recording or Clip", group: "Timeline", match: symbol("0") },
   { id: "zoomSelection", keys: "Z", action: "Zoom to the selection", group: "Timeline", match: plain("z") },
   { id: "follow", keys: "F", action: "Follow the playhead on / off", group: "Timeline", match: plain("f") },
   { id: "library", keys: "Ctrl+B", action: "Show / hide the library", group: "General", match: ctrl("b") },

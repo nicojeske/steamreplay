@@ -10,7 +10,7 @@ import {
 } from "../../bindings";
 import { IpcError, errorMessage, unwrap } from "../../lib/ipc";
 import { paramsEqual } from "../../lib/spikeTuning";
-import { WaveformTiles } from "../../lib/waveform";
+import { recordingTiles } from "../../lib/waveform";
 import { toast } from "../../state/toasts";
 import { useView } from "../../state/view";
 
@@ -237,7 +237,7 @@ export function useAnalysis(detail: SessionDetail) {
     [reloadParams],
   );
 
-  const tiles = useMemo(() => (status.kind === "ready" ? new WaveformTiles(id, status.meta) : null), [id, status]);
+  const tiles = useMemo(() => (status.kind === "ready" ? recordingTiles(id, status.meta) : null), [id, status]);
 
   return {
     status,

@@ -15,6 +15,8 @@ type Prefs = {
   libraryCollapsed: boolean;
   inspectorWidth: number;
   timelineHeight: number;
+  /** The clip editor's Speakers lane; `null` until the user drags its splitter (it then fits its rows). */
+  clipLaneHeight: number | null;
   inspectorTab: InspectorTab;
   lastSessionId: string | null;
   /** App ids of the collapsed game groups in the library. */
@@ -40,6 +42,7 @@ export const LIMITS = {
   libraryWidth: [220, 480],
   inspectorWidth: [300, 560],
   timelineHeight: [170, 640],
+  clipLaneHeight: [120, 900],
 } as const;
 
 const KEY = "ui";
@@ -50,6 +53,7 @@ const DEFAULTS: Prefs = {
   libraryCollapsed: false,
   inspectorWidth: 360,
   timelineHeight: 270,
+  clipLaneHeight: null,
   inspectorTab: "moments",
   lastSessionId: null,
   collapsedGames: [],

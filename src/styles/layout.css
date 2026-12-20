@@ -676,12 +676,15 @@
 .review-flash { padding: 1px 8px; border-radius: 10px; background: var(--accent-soft); font-size: var(--text-xs); white-space: nowrap; }
 .clip-notices { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; padding: var(--space-2) var(--space-3) 0; }
 .clip-panel-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-2) var(--space-3) var(--space-3); }
-.transcript-hint { margin: 0 0 6px; font-size: var(--text-xs); }
+
 .transcript-empty { margin: var(--space-3) 0; }
 .transcript-wrap { position: relative; display: flex; flex: 1; min-height: 0; }
 .transcript-scroll { flex: 1; overflow-y: auto; padding-right: 6px; outline: none; }
 .transcript-turn { margin-bottom: 8px; padding-left: 8px; border-left: 2px solid; }
 .transcript-turn-head { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-xs); }
+/* Crosstalk: a line that overlaps an earlier one. */
+.transcript-turn.over { margin-left: 24px; }
+.transcript-turn-over { white-space: nowrap; }
 .transcript-turn-head .turn-speaker { max-width: 160px; height: 26px; line-height: normal; color: var(--text); font-weight: 600; }
 .transcript-turn-seek { display: inline-flex; align-items: center; gap: 6px; }
 .transcript-words { display: flex; flex-wrap: wrap; gap: 0 3px; font-size: var(--text-md); line-height: 1.65; }
@@ -689,9 +692,22 @@
 .transcript-word:hover { background: var(--surface-hover); }
 .transcript-word.unsure { background: var(--warn-soft); text-decoration: underline wavy var(--warn); text-underline-offset: 3px; }
 .transcript-word.edited { box-shadow: inset 0 -2px var(--accent); }
+/* Typed in this editor and not placed by anyone yet. */
+.transcript-word.added { outline: 1px dashed var(--warn); outline-offset: 0; }
 .transcript-word.selected { background: color-mix(in srgb, var(--selection) 22%, transparent); }
 .transcript-word.current { background: color-mix(in srgb, var(--playhead) 28%, transparent); }
 .transcript-word-input { height: 22px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: var(--surface-2); color: var(--text); font: inherit; outline: none; }
+.line-menu { display: inline-flex; padding: 2px; border: 0; border-radius: 3px; background: none; color: var(--muted); cursor: pointer; opacity: 0; }
+.transcript-turn:hover .line-menu, .line-menu:focus-visible, .line-menu[data-state="open"] { opacity: 1; }
+.line-menu:hover { background: var(--surface-hover); color: var(--text); }
+.add-line-bar { display: flex; align-items: center; justify-content: center; width: 100%; height: 10px; padding: 0; border: 0; border-top: 1px dashed var(--accent); background: none; color: var(--accent); font: inherit; font-size: 10px; cursor: pointer; opacity: 0; transition: opacity 0.1s; }
+.add-line-bar:hover, .add-line-bar:focus-visible { height: 16px; opacity: 1; }
+.add-line-row { display: flex; align-items: center; gap: 6px; padding: 4px 0 4px 8px; border-left: 3px solid var(--accent); font-size: var(--text-xs); }
+.add-line-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; outline: none; }
+.add-line-key { padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 3px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.add-line-key:hover { background: var(--surface-hover); }
+.add-line-speaker { font-weight: 600; }
+.add-line-text { flex: 1; min-width: 0; height: 22px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: var(--surface-2); color: var(--text); font: inherit; font-size: var(--text-md); outline: none; }
 .transcript-note { margin: var(--space-2) 0 0; font-size: var(--text-xs); }
 .transcript-follow { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); box-shadow: var(--shadow-2); }
 .suggestion-chip { padding: 0 5px; border: 1px dashed var(--muted); border-radius: 9px; color: var(--muted); font-size: 10.5px; font-style: italic; line-height: 15px; white-space: nowrap; }
@@ -715,25 +731,55 @@
 
 /* Speakers lane */
 .sl-body { overflow-y: auto; }
-.sl { display: flex; gap: 8px; min-height: 0; user-select: none; }
-.sl-labels { flex: none; width: 190px; display: flex; flex-direction: column; }
+/* minmax(0, 1fr): a zoomed track scrolls inside its column instead of widening the editor. */
+.sl { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: start; gap: 8px; min-height: 0; user-select: none; }
+.sl-labels { display: flex; flex-direction: column; min-width: 0; }
+.sl-scroller { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
 .sl-label { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-xs); white-space: nowrap; }
 .sl-swatch { flex: none; width: 10px; height: 10px; border-radius: 3px; }
-.sl-track { position: relative; flex: 1; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); cursor: crosshair; touch-action: none; }
+/* flow-root: a first row's top margin must not collapse through the track's top edge. */
+.sl-track { position: relative; display: flow-root; min-width: 100%; cursor: crosshair; touch-action: none; }
 .sl-tick { position: absolute; top: 0; border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent); pointer-events: none; }
 .sl-tick span { position: absolute; top: 2px; left: 3px; color: var(--faint); font-size: 10px; font-variant-numeric: tabular-nums; }
 .sl-row { position: absolute; left: 0; right: 0; border-top: 1px solid var(--border); pointer-events: none; }
-.sl-turn { position: absolute; min-width: 3px; border-radius: 4px; opacity: 0.85; cursor: pointer; }
-.sl-turn:hover { opacity: 1; outline: 1px solid var(--text); }
-.sl-unsure { position: absolute; top: -4px; width: 7px; height: 7px; margin-left: -3px; border: 1.5px solid var(--panel); border-radius: 50%; background: var(--warn); pointer-events: none; }
-.sl-word { position: absolute; border-radius: 1px; opacity: 0.7; pointer-events: none; }
-.sl-word.unsure { opacity: 1; }
-.sl-word.edited { opacity: 1; outline: 1px solid var(--accent); }
-.sl-word.selected { opacity: 1; box-shadow: 0 0 0 1.5px var(--selection); }
+/* A turn is a faint background in its Speaker's row; a click on it (between blocks) selects the turn. */
+.sl-turn { position: absolute; min-width: 3px; border-radius: 4px; opacity: 0.18; cursor: pointer; }
+.sl-turn:hover { opacity: 0.3; }
+/* A word block. Its marks use separate channels so they combine: added = dashed border,
+   unsure = amber underline, current = glow, selected = outline. */
+.sl-block {
+  position: absolute; z-index: 1; box-sizing: border-box; overflow: hidden; border-radius: 3px; cursor: grab;
+  background: color-mix(in srgb, var(--block-color) 62%, var(--surface-2)); color: var(--text);
+}
+.sl-block.added { border: 1px dashed var(--text); }
+.sl-block.unsure::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 3px; background: var(--warn); pointer-events: none; }
+.sl-block.current { box-shadow: 0 0 0 1.5px var(--playhead); }
+.sl-block.selected { outline: 2px solid var(--selection); outline-offset: -1px; }
+.sl-block.retiming,
+.sl-block.moving { z-index: 3; }
+.sl-block.moving { cursor: grabbing; }
+.sl-block.blocked { outline: 2px solid var(--danger); outline-offset: -1px; }
+/* A word being drawn (and under its field until its text is saved). */
+.sl-draft { position: absolute; z-index: 3; box-sizing: border-box; border: 1px dashed var(--text); border-radius: 3px; opacity: 0.6; pointer-events: none; }
+/* A Shift+drag selection rectangle. */
+.sl-marquee { position: absolute; z-index: 5; border: 1px dashed var(--selection); background: color-mix(in srgb, var(--selection) 14%, transparent); pointer-events: none; }
+/* The floating word field, above its block. */
+.sl-field { position: absolute; z-index: 6; cursor: text; }
+.sl-field-input {
+  min-width: 12ch; height: 22px; padding: 0 6px; border: 1px solid var(--selection); border-radius: 4px;
+  background: var(--surface-3); color: var(--text); font: inherit; font-size: var(--text-xs); box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
+}
+.sl-block-text { display: block; overflow: hidden; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.sl-handle { position: absolute; top: 0; bottom: 0; z-index: 1; cursor: ew-resize; }
+.sl-handle.start { left: 0; }
+.sl-handle.end { right: 0; }
+.sl-handle:hover { background: color-mix(in srgb, var(--text) 25%, transparent); }
+.sl-wave { position: absolute; pointer-events: none; }
 .sl-laugh { position: absolute; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--surface-3) 0 4px, var(--border-strong) 4px 8px); }
 .sl-selection { position: absolute; z-index: 2; border-right: 1px solid var(--selection); border-left: 1px solid var(--selection); background: color-mix(in srgb, var(--selection) 18%, transparent); pointer-events: none; }
 .sl-playhead { position: absolute; top: 0; z-index: 4; width: 2px; margin-left: -1px; background: var(--playhead); pointer-events: none; }
-.sl-boundary { position: absolute; z-index: 3; width: 8px; margin-left: -4px; cursor: ew-resize; }
+.sl-boundary { position: absolute; z-index: 3; width: 8px; margin-left: -4px; pointer-events: none; }
+.sl-boundary-grip { position: absolute; left: 0; right: 0; cursor: ew-resize; pointer-events: auto; }
 .sl-boundary::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px; background: var(--text); opacity: 0.35; }
 .sl-boundary:hover::after,
 .sl-boundary.dragging::after { background: var(--selection); opacity: 1; }

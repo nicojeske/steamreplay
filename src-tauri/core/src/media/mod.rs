@@ -252,16 +252,60 @@ pub async fn analyze(
 ) -> AppResult<Analysis> {
     let (level0, gaps) =
         audio::extract(paths, &detail.summary.dir, &detail.chunks, segment_s(detail), on_progress, cancel).await?;
-    let path = cache_file(cache_dir, detail);
-    let detail = detail.clone();
+    save_and_build(cache_file(cache_dir, detail), level0, gaps, (detail.chunks.first, detail.chunks.last)).await
+}
+
+/// Writes level 0 to the cache at `path` and builds the analysis, off the async runtime.
+async fn save_and_build(
+    path: PathBuf,
+    level0: Vec<Bin>,
+    gaps: Vec<Gap>,
+    (first, last): (u32, u32),
+) -> AppResult<Analysis> {
     tokio::task::spawn_blocking(move || {
         if let Err(e) = pyramid::save(&path, &level0) {
             log::warn!("could not write waveform cache: {e}");
         }
-        finish(&detail, level0, gaps)
+        Analysis::new(Pyramid::build(level0), gaps, first, last)
     })
     .await
     .map_err(|e| AppError::Io(format!("background task failed: {e}")))
+}
+
+/// Where the waveform of the Clip file at `clip` is cached: named after the file's path, size and
+/// modification time (like the Clip's H.264 proxy), so a replaced file gets a new cache file.
+/// `None` when the file can't be read.
+pub fn clip_cache_file(cache_dir: &Path, clip: &Path) -> Option<PathBuf> {
+    let meta = std::fs::metadata(clip).ok()?;
+    let secs = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let key = format!("clip|{}|{}|{secs}", clip.display(), meta.len());
+    Some(pyramid::cache_path(cache_dir, &key, 0, 0))
+}
+
+/// Loads a Clip's waveform from the disk cache. Blocking.
+pub fn load_cached_clip(cache_dir: &Path, clip: &Path) -> Option<Analysis> {
+    load_clip_cache_file(&clip_cache_file(cache_dir, clip)?)
+}
+
+/// Loads a Clip's waveform from its cache file (`clip_cache_file`). Blocking.
+pub fn load_clip_cache_file(cache_file: &Path) -> Option<Analysis> {
+    let level0 = pyramid::load(cache_file)?;
+    Some(Analysis::new(Pyramid::build(level0), Vec::new(), 0, 0))
+}
+
+/// Decodes the audio of one Clip file, builds the pyramid and writes the cache. A Highlight Clip
+/// is its exported file, so its Segments come back to back, as in its video.
+pub async fn analyze_clip(
+    paths: &FfmpegPaths,
+    cache_dir: &Path,
+    clip: &Path,
+    on_progress: ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<Analysis> {
+    let path = clip_cache_file(cache_dir, clip)
+        .ok_or_else(|| AppError::NotFound(format!("cannot read {}", clip.display())))?;
+    let level0 = audio::extract_file(paths, clip, on_progress, cancel).await?;
+    save_and_build(path, level0, Vec::new(), (0, 0)).await
 }
 
 #[cfg(test)]

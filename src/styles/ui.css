@@ -350,6 +350,12 @@
 .popover-header h3 { font-size: var(--text-md); }
 .popover-empty { padding: var(--space-4); }
 
+.menu { min-width: 150px; padding: 4px; }
+.menu-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-md, 4px); font-size: var(--text-sm); cursor: pointer; outline: none; user-select: none; }
+.menu-item[data-highlighted] { background: var(--surface-hover); }
+.menu-item[data-disabled] { opacity: 0.45; cursor: default; }
+.menu-item.danger { color: var(--danger); }
+
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -461,3 +467,7 @@
 .review-awaiting { background: var(--warn-soft); color: var(--warn); }
 .review-reviewed { background: var(--surface-3); color: var(--success); }
 .review-failed { background: var(--danger-soft); color: var(--danger); }
+
+/* A zero-size anchor the lane's right-click menu opens at. */
+.lane-menu-anchor { position: fixed; width: 0; height: 0; pointer-events: none; }
+.menu-keys { margin-left: auto; padding-left: 16px; }

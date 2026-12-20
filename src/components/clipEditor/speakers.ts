@@ -3,6 +3,9 @@ import { labelNumber, suggestionFor, type Doc, type Suggestion } from "../../lib
 
 const COLORS = ["var(--accent)", "var(--kind-hype)", "var(--clip)", "var(--success)", "var(--kind-funny)", "var(--kind-other)", "#e879f9", "#38bdf8", "#facc15"];
 
+/** A label no word has: the target of a move to a new Speaker (a drag below the last row, a turn menu entry). */
+export const NEW_SPEAKER = "+new";
+
 /** One colour per Speaker label, the same wherever it shows. */
 export const speakerColor = (label: string) => COLORS[Math.max(0, labelNumber(label)) % COLORS.length];
 
