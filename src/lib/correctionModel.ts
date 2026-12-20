@@ -293,7 +293,7 @@ export function insertLine(doc: Doc, label: string, text: string, from: number, 
   const gap = speakerGaps(doc.words, label, Infinity).find((g) => Math.max(from, g.lo) + total <= g.hi) as Gap;
   const start = Math.max(from, gap.lo);
   const added = parts.map((t, k) => newWord(doc, k, t, roundS(start + k * each), roundS(start + (k + 1) * each), label));
-  return { ...doc, words: sortByStart([...doc.words, ...added]), seq: doc.seq + added.length };
+  return withLabel({ ...doc, words: sortByStart([...doc.words, ...added]), seq: doc.seq + added.length }, label);
 }
 
 /** The trailing number of a Speaker label (`speaker_2` is 2); -1 for a label without one. */

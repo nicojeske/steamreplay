@@ -350,6 +350,12 @@
 .popover-header h3 { font-size: var(--text-md); }
 .popover-empty { padding: var(--space-4); }
 
+.menu { min-width: 150px; padding: 4px; }
+.menu-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-md, 4px); font-size: var(--text-sm); cursor: pointer; outline: none; user-select: none; }
+.menu-item[data-highlighted] { background: var(--surface-hover); }
+.menu-item[data-disabled] { opacity: 0.45; cursor: default; }
+.menu-item.danger { color: var(--danger); }
+
 .modal-overlay {
   position: fixed;
   inset: 0;

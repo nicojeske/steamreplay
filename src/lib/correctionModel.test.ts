@@ -648,6 +648,12 @@ describe("insertLine", () => {
     expect(added(insertLine(base(), "speaker_1", "end", 6, 8)).map(span)).toEqual([[6, 8]]);
   });
 
+  it("remembers a new Speaker's label, so deleting its line never lets the label be used again", () => {
+    const d = base();
+    const withNew = insertLine(d, nextLabel(d), "hi", 1, 2);
+    expect(nextLabel(deleteWords(withNew, added(withNew).map((w) => w.id)))).toBe("speaker_3");
+  });
+
   it("returns the same doc for empty text", () => {
     const d = base();
     expect(insertLine(d, "speaker_1", "   ", 1, 2)).toBe(d);
