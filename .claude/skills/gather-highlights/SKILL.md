@@ -33,8 +33,19 @@ The warm-up runs one recording at a time, because transcription takes every core
 
 For each pick, in table order:
 
-1. Run `steamreplay-cli analyze --recording <id>` as a background Bash job, and wait for its notification. If it fails, run it once more. After a second failure, note the error and skip the recording. The reply's `steps.speakers` is `{cached, seconds, lines, named}`, or `{skipped: <reason>}` when Fireshare gave no Speaker guesses (such as `notConnected`, `unreachable`, `rejected`, `noRoute`, `unavailable`, `serverError`). A skipped `speakers` step does not fail the warm-up: go on, and note the reason for the report.
-2. As soon as it succeeds, start a `highlight-reader` subagent in the background with only: the recording id and "first run" or "again". Then go straight on to the next pick's warm-up.
+1. Run `steamreplay-cli analyze --recording <id>` as a background Bash job, and wait for its notification. If it fails, run it once more. After a second failure, note the error and skip the recording. The reply's `steps.speakers` is `{cached, seconds, lines, named}`, or `{skipped: <reason>}` when Fireshare gave no Speaker guesses (such as `notConnected`, `unreachable`, `rejected`, `noRoute`, `unavailable`, `serverError`).
+2. When `speakers` is skipped with `serverError` or `unreachable`, Fireshare is usually restarting or resizing and comes back within minutes. Retry until it answers: run this as one background Bash job and wait for its notification. A skip is not cached, so each try redoes only the `speakers` step; the other steps come from the cache.
+
+   ```sh
+   for i in $(seq 10); do sleep 60
+     out=$(steamreplay-cli analyze --recording '<id>') || continue
+     echo "$out"
+     jq -e '.steps.speakers.skipped | IN("serverError", "unreachable") | not' <<<"$out" >/dev/null && break
+   done
+   ```
+
+   The last line it prints is the latest reply. If `speakers` is still skipped with `serverError` or `unreachable`, ask the dev whether to keep waiting (run the loop again) or go on without names. The other reasons (`notConnected`, `rejected`, `noRoute`, `unavailable`) do not go away by waiting: go on at once. When going on without names, note the reason for the report.
+3. Once the warm-up is done, start a `highlight-reader` subagent in the background with only: the recording id and "first run" or "again". Then go straight on to the next pick's warm-up. Do not start the reader before step 2 is settled: it reads the Speaker names from the pages.
 
 The step is done when every pick is skipped or its reader has returned, with the JSON summary defined in the reader's "Summary" section or without one (killed or crashed).
 
