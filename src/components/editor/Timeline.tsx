@@ -7,7 +7,7 @@ import type { WaveformTiles } from "../../lib/waveform";
 import { selectionSegments } from "../../state/cutting";
 import { dragNewSelection, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
-import { useView, zoomToRange } from "../../state/view";
+import { selectMoment, useView, zoomToRange } from "../../state/view";
 
 type Props = {
   /** Session id, for the hover frames. */
@@ -460,7 +460,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     const i = props.current.spikes.findIndex((s) => t >= s.startS && t <= s.endS);
     if (i < 0) return;
     const s = props.current.spikes[i];
-    useView.getState().selectSpike(i);
+    selectMoment(i);
     zoomToRange(s.startS, s.endS);
   };
 
