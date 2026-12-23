@@ -28,6 +28,14 @@ type Props = {
   onUnplayable: (why: Unplayable) => void;
 };
 
+/**
+ * How much of `src` the video element may load ahead. For a `blob:` URL with `preload="auto"`,
+ * WebKitGTK 2.50 (the AppImage's) puts a 2 MB ring buffer in front of the demuxer, and GStreamer's
+ * `queue2` then hands out wrong bytes for clips of high bitrate: the picture turns into green and
+ * pink blocks. Any other value leaves the ring buffer out; a blob is in memory already.
+ */
+const preloadFor = (src: string) => (src.startsWith("blob:") ? "metadata" : "auto");
+
 const decodedFrames = (el: HTMLVideoElement): number | null => el.getVideoPlaybackQuality?.().totalVideoFrames ?? null;
 
 /** The clip's video with a small transport; feeds `useClipPlayback`. */
@@ -108,7 +116,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
   return (
     <div className="player">
       <div className="video-frame">
-        <video ref={setEl} src={src} preload="auto" playsInline onClick={toggleClip} />
+        <video ref={setEl} preload={preloadFor(src)} src={src} playsInline onClick={toggleClip} />
       </div>
       <div className="transport">
         <div className="transport-group">
