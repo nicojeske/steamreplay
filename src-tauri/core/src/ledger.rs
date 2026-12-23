@@ -47,6 +47,60 @@ pub enum ExportPreset {
     Custom,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoCodec {
+    H264,
+    Hevc,
+    Av1,
+}
+
+impl VideoCodec {
+    pub const ALL: [VideoCodec; 3] = [Self::H264, Self::Hevc, Self::Av1];
+
+    /// The start of ffmpeg's hardware encoder names: `h264` of `h264_nvenc`.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::Hevc => "hevc",
+            Self::Av1 => "av1",
+        }
+    }
+
+    /// ffmpeg's software encoder.
+    pub fn software(self) -> &'static str {
+        match self {
+            Self::H264 => "libx264",
+            Self::Hevc => "libx265",
+            Self::Av1 => "libsvtav1",
+        }
+    }
+}
+
+/// Size or quality target of a precise export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Quality {
+    /// Constant quality; lower is better. Mapped to each encoder's own scale.
+    Crf { q: u8 },
+    /// Average bitrate chosen so the file stays below `mb` megabytes.
+    MaxSizeMb { mb: u32 },
+}
+
+/// What an export encodes to.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct EncodeOpts {
+    pub codec: VideoCodec,
+    /// 1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height.
+    pub max_height: Option<u32>,
+    /// `None`: source frame rate.
+    pub fps: Option<u32>,
+    /// Centre crop to 16:9 for sources wider than that.
+    pub crop_16x9: bool,
+    pub target: Quality,
+}
+
 /// One Clip exported from a Recording.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +125,10 @@ pub struct ExportedClip {
     /// `None` for a Clip logged before the ledger kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<ExportPreset>,
+    /// What it was encoded with, to tell an export of the same Clip again. `None` for a Clip logged
+    /// before the ledger kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opts: Option<EncodeOpts>,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// RFC 3339 local time.
@@ -83,7 +141,8 @@ pub struct ExportedClip {
     pub removed_from_recent: bool,
 }
 
-/// An entry of Recent exports.
+/// A logged Clip and whether its file is there: an entry of Recent exports, and what a new export
+/// is compared with.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentEntry {
@@ -222,6 +281,15 @@ pub fn clips_of(data_dir: &Path, id: &str) -> AppResult<Vec<ExportedClip>> {
     Ok(clips)
 }
 
+/// The Clips of [`clips_of`], hidden ones too, each with whether its file still exists.
+pub fn clips_with_files(data_dir: &Path, id: &str) -> AppResult<Vec<RecentEntry>> {
+    Ok(clips_of(data_dir, id)?.into_iter().map(|c| with_file(id.to_owned(), c)).collect())
+}
+
+fn with_file(recording: String, entry: ExportedClip) -> RecentEntry {
+    RecentEntry { recording, exists: entry.path.is_file(), entry }
+}
+
 /// Adds `clip`, exported from Recording `id`, to its log. Read-modify-write, last writer wins. A broken
 /// or newer log is an error and stays as it is.
 pub fn record(data_dir: &Path, id: &str, clip: &ExportedClip) -> AppResult<()> {
@@ -266,10 +334,7 @@ pub fn recent(data_dir: &Path) -> AppResult<Vec<RecentEntry>> {
     // The newest Clips first, then those removed from Recent: removing one shrinks the list.
     clips.truncate(RECENT_LIMIT);
     clips.retain(|(_, c)| !c.removed_from_recent);
-    Ok(clips
-        .into_iter()
-        .map(|(recording, entry)| RecentEntry { recording, exists: entry.path.is_file(), entry })
-        .collect())
+    Ok(clips.into_iter().map(|(recording, entry)| with_file(recording, entry)).collect())
 }
 
 /// Hides the Clips at `clip_path` from Recent exports. They stay in their Recording's log.
@@ -406,6 +471,7 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
                 } else {
                     clips.push(ExportedClip {
                         preset: None,
+                        opts: None,
                         path: entry.path,
                         name: entry.name,
                         game_name: entry.game_name,

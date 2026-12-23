@@ -39,19 +39,6 @@ pub struct ExportRequest {
     pub preset: ExportPreset,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct EncodeOpts {
-    pub codec: VideoCodec,
-    /// 1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height.
-    pub max_height: Option<u32>,
-    /// `None`: source frame rate.
-    pub fps: Option<u32>,
-    /// Centre crop to 16:9 for sources wider than that.
-    pub crop_16x9: bool,
-    pub target: Quality,
-}
-
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportResult {
@@ -71,7 +58,7 @@ pub struct ExportResult {
 }
 
 // Defined in core because the export log stores them.
-pub use steamreplay_core::ledger::{ExportModeKind, ExportPreset};
+pub use steamreplay_core::ledger::{EncodeOpts, ExportModeKind, ExportPreset};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

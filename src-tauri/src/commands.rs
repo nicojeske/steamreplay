@@ -1303,6 +1303,15 @@ pub async fn set_export_dir_override(app: AppHandle, path: Option<PathBuf>) -> A
     write_setting(&app, EXPORT_DIR_KEY, path.map(|p| p.to_string_lossy().into_owned()))
 }
 
+/// Every logged clip of a recording with whether its file exists, hidden ones too: what a new export
+/// is compared with.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_export_files(id: String) -> AppResult<Vec<RecentEntry>> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || ledger::clips_with_files(&dir, &id)).await
+}
+
 /// The newest 20 exported clips of all recordings, newest first, with whether each file still exists.
 #[tauri::command]
 #[specta::specta]
