@@ -112,7 +112,37 @@ export type ShortcutId = (typeof DEFS)[number]["id"];
 /** Every shortcut, for the `?` overlay and the tooltips. The handlers register with `useShortcut`. */
 export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS;
 
-export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
+const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
+
+/** What is on screen: the clip editor, a recording (on its Highlights tab or another) or neither. */
+export type ShortcutScreen = "clipEditor" | "highlights" | "recording" | "none";
+
+/** The groups that apply on each screen, the screen's own first. */
+const SCREEN_GROUPS: Record<ShortcutScreen, ShortcutGroup[]> = {
+  clipEditor: ["Clip editor", "General"],
+  highlights: ["Highlights", "Playback", "Navigation", "Selection", "Timeline", "General"],
+  recording: ["Playback", "Navigation", "Selection", "Timeline", "General"],
+  none: ["General"],
+};
+
+/** Keys and actions as they are searched: any case, and a typed hyphen for the minus sign. */
+const searchable = (text: string) => text.toLowerCase().replace(/−/g, "-");
+
+/**
+ * The `?` overlay's groups for `screen`: those that apply first and `open`, the rest folded. A search
+ * keeps the shortcuts whose key or action holds `query`, and opens every group that has one.
+ */
+export function shortcutSections(screen: ShortcutScreen, query: string) {
+  const applies = SCREEN_GROUPS[screen];
+  const q = searchable(query.trim());
+  return [...applies, ...SHORTCUT_GROUPS.filter((g) => !applies.includes(g))]
+    .map((group) => ({
+      group,
+      open: q !== "" || applies.includes(group),
+      shortcuts: SHORTCUTS.filter((s) => s.group === group && (searchable(s.keys).includes(q) || searchable(s.action).includes(q))),
+    }))
+    .filter((s) => s.shortcuts.length > 0);
+}
 
 /** The shortcut `e` stands for right now: the first of the table that matches. */
 export function shortcutFor(e: KeyboardEvent): ShortcutId | undefined {

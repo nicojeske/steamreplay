@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import { IconButton } from "./Button";
@@ -10,10 +10,12 @@ type Props = {
   description?: string;
   className?: string;
   children: ReactNode;
+  /** Takes the focus on opening instead of the dialog itself. */
+  initialFocus?: RefObject<HTMLElement | null>;
 };
 
 /** A centred modal dialog. Esc and a click outside close it. */
-export function Modal({ open, onClose, title, description, className, children }: Props) {
+export function Modal({ open, onClose, title, description, className, children, initialFocus }: Props) {
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
@@ -23,7 +25,7 @@ export function Modal({ open, onClose, title, description, className, children }
           // Focus the dialog itself, not the close button (its tooltip would pop up at once).
           onOpenAutoFocus={(e) => {
             e.preventDefault();
-            (e.currentTarget as HTMLElement).focus();
+            (initialFocus?.current ?? (e.currentTarget as HTMLElement)).focus();
           }}
         >
           <header className="modal-header">

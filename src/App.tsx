@@ -218,7 +218,11 @@ export default function App() {
         />
         <UploadDialog />
         <LeaveQuestion />
-        <ShortcutsOverlay open={shortcutsOpen} onClose={() => useShortcutsOverlay.getState().set(false)} />
+        <ShortcutsOverlay
+          open={shortcutsOpen}
+          onClose={() => useShortcutsOverlay.getState().set(false)}
+          recordingOpen={!noRecordings && (visibleDetail?.summary.durationS ?? 0) > 0}
+        />
         <Toasts>{update && <UpdatePrompt update={update} onLater={() => setUpdate(null)} />}</Toasts>
       </div>
     </Tooltip.Provider>
