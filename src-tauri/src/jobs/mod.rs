@@ -182,7 +182,6 @@ impl Joiner for ClipJoiner {
 pub(crate) mod stub {
     use super::*;
     use crate::media::clip_export::Target;
-    use crate::media::export::ExportModeKind;
 
     pub enum Stub {
         /// Writes `bytes` as the clip, reporting half way and done.
@@ -229,7 +228,7 @@ pub(crate) mod stub {
                     Target::Folder { name, .. } => name.map(str::to_owned),
                     Target::File { .. } => None,
                 };
-                Ok(Clip { result, name, mode: ExportModeKind::Fast })
+                Ok(Clip { result, name })
             })
         }
     }

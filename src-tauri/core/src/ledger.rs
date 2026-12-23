@@ -28,13 +28,23 @@ pub const VERSION: u32 = 1;
 /// How many Clips Recent exports shows.
 pub const RECENT_LIMIT: usize = 20;
 
-/// How an export cut its clip; also what the export panel remembers between runs (settings keys
-/// `exportMode`, `exportPrecise`).
+/// How an export cut its clip. Every export now re-encodes ([`ExportModeKind::Precise`]); `Fast`
+/// (stream copy on chunk boundaries) is what older entries and the settings key `exportMode` hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ExportModeKind {
     Fast,
     Precise,
+}
+
+/// The named options an export ran with; `Custom` is the user's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportPreset {
+    Discord,
+    DiscordNitro,
+    Original,
+    Custom,
 }
 
 /// One Clip exported from a Recording.
@@ -48,12 +58,15 @@ pub struct ExportedClip {
     /// The Steam game the Recording is of; empty for a Clip logged before the ledger kept it.
     #[serde(default)]
     pub game_name: String,
-    /// The actual (snapped) range, in seconds from the recording's start.
+    /// The range the clip covers, in seconds from the recording's start.
     #[specta(type = specta_typescript::Number)]
     pub in_s: f64,
     #[specta(type = specta_typescript::Number)]
     pub out_s: f64,
     pub mode: ExportModeKind,
+    /// `None` for a Clip logged before the ledger kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<ExportPreset>,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// RFC 3339 local time.
@@ -377,6 +390,7 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
                     }
                 } else {
                     clips.push(ExportedClip {
+                        preset: None,
                         path: entry.path,
                         name: entry.name,
                         game_name: entry.game_name,

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { commands, type ExportJobRequest, type ExportMode, type ExportResult, type UploadMeta, type UploadResult } from "../bindings";
+import { commands, type ExportJobRequest, type ExportPreset, type ExportResult, type PreciseOpts, type UploadMeta, type UploadResult } from "../bindings";
 import { errorMessage } from "../lib/ipc";
 import { jobError, runJob } from "../lib/jobs";
 import { isConfigured, useFireshare } from "./fireshare";
@@ -16,7 +16,9 @@ export type ExportSpec = {
   name: string | null;
   /** `null`: the default export folder. */
   dir: string | null;
-  mode: ExportMode;
+  opts: PreciseOpts;
+  /** The preset `opts` come from. */
+  preset: ExportPreset;
 };
 
 export type JobStatus =
@@ -41,7 +43,7 @@ export type Job = {
   upload: UploadMeta | null;
   /** The title the upload dialog suggests. */
   defaultTitle: string;
-  /** "Fast", "Precise · <preset>" or "Upload". */
+  /** The preset's name, or "Upload". */
   label: string;
   status: JobStatus;
 };
@@ -101,7 +103,8 @@ const toRequest = (job: Job): ExportJobRequest => ({
     outS: job.export.outS,
     name: job.export.name,
     dir: job.export.dir,
-    mode: job.export.mode,
+    opts: job.export.opts,
+    preset: job.export.preset,
   },
   path: job.path,
   recording: job.recording ?? null,

@@ -9,7 +9,6 @@ import {
   savedSegments,
   selectHighlight,
   selectSegment,
-  suggestionOwnsSelection,
   useHighlights,
 } from "./highlights";
 import { useToasts } from "./toasts";
@@ -328,37 +327,3 @@ describe("dropping and merging segments", () => {
   });
 });
 
-describe("suggestionOwnsSelection", () => {
-  beforeEach(() => {
-    useView.setState({ durationS: 100 });
-    useView.getState().setSelection(10, 20);
-    useHighlights.setState({
-      id: "rec",
-      state: {
-        kind: "ready",
-        listing: {
-          records: [record({ id: "s" }), record({ id: "k", status: "kept" })],
-        } as never,
-      },
-      selectedId: null,
-    });
-  });
-
-  it("is true while a suggestion is selected and the selection overlaps it", () => {
-    useHighlights.setState({ selectedId: "s" });
-    useView.getState().setSelection(12, 25);
-    expect(suggestionOwnsSelection()).toBe(true);
-  });
-
-  it("is false once the selection has moved off the selected suggestion", () => {
-    useHighlights.setState({ selectedId: "s" });
-    useView.getState().setSelection(40, 50);
-    expect(suggestionOwnsSelection()).toBe(false);
-  });
-
-  it("is false with nothing selected or a kept highlight selected", () => {
-    expect(suggestionOwnsSelection()).toBe(false);
-    useHighlights.setState({ selectedId: "k" });
-    expect(suggestionOwnsSelection()).toBe(false);
-  });
-});
