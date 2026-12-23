@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Gag, HighlightRecord } from "../bindings";
-import { arrangeHighlights, gagOf, gagStatusGroup, highlightedGag, type ListRow } from "./gagList";
+import {
+  arrangeHighlights,
+  gagOf,
+  gagStatusGroup,
+  highlightedGag,
+  listedRecords,
+  pendingAfter,
+  stepPending,
+  type ListRow,
+} from "./gagList";
 
 const record = (id: string, startS: number, over: Partial<HighlightRecord> = {}): HighlightRecord =>
   ({ id, segments: [{ startS, endS: startS + 20 }], status: "suggested", rank: 3, ...over }) as HighlightRecord;
@@ -80,6 +89,39 @@ describe("running gags", () => {
 
   it("ignores member ids that are not records", () => {
     expect(shape(arrangeHighlights(records, [gag("g2", ["a", "gone"])], "time", false))).toEqual(["[g2: a]", "x", "y", "b", "z"]);
+  });
+});
+
+describe("going through the list", () => {
+  // The list reads: a b x, then the kept k. In time order alone it would be a k x b.
+  const records = [record("a", 100), record("k", 200, { status: "kept" }), record("x", 500), record("b", 2000)];
+  const listed = listedRecords(arrangeHighlights(records, [gag("g1", ["a", "b"])], "time", false));
+  const step = (from: string | null, dir: 1 | -1) => stepPending(listed, from, dir)?.id ?? null;
+  const open = (id: string) => records.find((r) => r.id === id && r.status === "suggested");
+
+  it("follows the rows as shown, a gag's members together", () => {
+    expect(listed.map((r) => r.id)).toEqual(["a", "b", "x", "k"]);
+    expect([step("a", 1), step("b", 1), step("x", -1)]).toEqual(["b", "x", "b"]);
+  });
+
+  it("stays at the ends", () => {
+    expect([step("a", -1), step("x", 1)]).toEqual(["a", "x"]);
+  });
+
+  it("goes from a row that isn't pending to its neighbour, else to the first or the last", () => {
+    expect([step("k", -1), step("k", 1), step(null, 1), step(null, -1)]).toEqual(["x", "a", "a", "x"]);
+  });
+
+  it("has nowhere to go without a pending record", () => {
+    expect(stepPending(listedRecords(arrangeHighlights([records[1]], [], "time", false)), "k", 1)).toBeNull();
+  });
+
+  it("goes on after a decision with the next one in the earlier order, else from the top", () => {
+    const before = listed.map((r) => r.id);
+    const without = (decided: string) => (id: string) => (id === decided ? undefined : open(id));
+    expect(pendingAfter(before, "b", without("b"))?.id).toBe("x");
+    expect(pendingAfter(before, "x", without("x"))?.id).toBe("a");
+    expect(pendingAfter(before, "a", () => undefined)).toBeNull();
   });
 });
 
