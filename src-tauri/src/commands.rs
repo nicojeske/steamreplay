@@ -1191,6 +1191,7 @@ pub async fn run_export_job(
                     game_name: detail.summary.game_name.clone(),
                     in_s: spec.in_s,
                     out_s: spec.out_s,
+                    segments: spec.segments,
                     name: spec.name,
                     dir,
                     opts: spec.opts,

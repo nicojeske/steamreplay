@@ -12,9 +12,11 @@ import {
   type VideoCodec,
 } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
+import { joinedLength } from "../../lib/cuts";
 import { formatTimecode } from "../../lib/format";
 import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, presetLabel, videoKbps } from "../../lib/exportPresets";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
+import { useSelectionSegments } from "../../state/cutting";
 import { fileName, useExports, type Job } from "../../state/exports";
 import { defaultTitle, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
@@ -43,8 +45,7 @@ const PRESET_TEXT: Record<ExportPreset, string> = {
 export function ExportTab({ detail }: { detail: SessionDetail }) {
   const id = detail.summary.id;
   const video = detail.mpd?.video ?? null;
-  const inS = useView((s) => s.inS);
-  const outS = useView((s) => s.outS);
+  const segments = useSelectionSegments();
   const settingsSeq = useView((s) => s.settingsSeq);
   const [preset, setPreset] = useState<ExportPreset>("original");
   const [opts, setOpts] = useState<PreciseOpts>(PRESETS.original.opts);
@@ -110,12 +111,13 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
     };
   }, [id, dirEdited, settingsSeq]);
 
+  const startS = segments && segments[0].startS;
   // The default file name follows the selection.
   useEffect(() => {
-    if (inS === null) return;
+    if (startS === null) return;
     let active = true;
     const timer = window.setTimeout(() => {
-      unwrap(commands.defaultExportPath(id, inS))
+      unwrap(commands.defaultExportPath(id, startS))
         .then((p) => active && setPlaceholder(fileName(p).replace(/\.mp4$/i, "")))
         .catch(() => {});
     }, NAME_DEBOUNCE_MS);
@@ -123,10 +125,10 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [id, inS]);
+  }, [id, startS]);
 
-  const hasSelection = inS !== null && outS !== null;
-  const durS = hasSelection ? outS - inS : 0;
+  const hasSelection = segments !== null;
+  const durS = segments ? joinedLength(segments) : 0;
   const kbps = opts.target.kind === "maxSizeMb" ? videoKbps(opts.target.mb, durS) : null;
   const tooLong = hasSelection && kbps !== null && kbps < MIN_VIDEO_KBPS;
   const codecMissing = codecs !== null && !codecs.includes(opts.codec);
@@ -156,14 +158,14 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
 
   /** The job for the current selection and settings, or `null` if it cannot export. */
   const jobFor = (upload: UploadMeta | null): Omit<Job, "jobId" | "status"> | null => {
-    if (inS === null || outS === null || !canExport) return null;
+    if (!segments || !canExport) return null;
     const clipName = name.trim() || null;
     const folder = dirEdited && dir.trim() ? dir.trim() : null;
     const game = detail.summary.gameName;
-    const title = clipName ?? defaultTitle(game, new Date(new Date(detail.summary.startedAt).getTime() + inS * 1000));
+    const title = clipName ?? defaultTitle(game, new Date(new Date(detail.summary.startedAt).getTime() + segments[0].startS * 1000));
     return {
       gameName: game,
-      export: { sessionId: id, inS, outS, name: clipName, dir: folder, opts, preset },
+      export: { sessionId: id, segments, name: clipName, dir: folder, opts, preset },
       path: null,
       upload,
       defaultTitle: title,
@@ -205,20 +207,21 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
     <div className="export-tab">
       <section className="card selection-card">
         <div className="card-label">Selection</div>
-        {hasSelection ? (
+        {segments ? (
           <>
             <div className="selection-big mono">
-              {formatTimecode(inS, 1)} <span className="faint">→</span> {formatTimecode(outS, 1)}
+              {formatTimecode(segments[0].startS, 1)} <span className="faint">→</span> {formatTimecode(segments[segments.length - 1].endS, 1)}
             </div>
             <div className="muted num">
               {durS.toFixed(1)} s
+              {segments.length > 1 && <> · {segments.length === 2 ? "1 cut" : `${segments.length - 1} cuts`}</>}
               {opts.target.kind === "maxSizeMb" && !tooLong && <> · ≤ {opts.target.mb} MB</>}
             </div>
           </>
         ) : (
           <p className="muted">
             Press <Kbd>I</Kbd> and <Kbd>O</Kbd> at the playhead, Shift+drag on the timeline, or use <Scissors size={12} /> Select on a loud
-            moment.
+            moment. <Kbd>{shortcutKeys("cut")}</Kbd> cuts a part out of the selection.
           </p>
         )}
       </section>

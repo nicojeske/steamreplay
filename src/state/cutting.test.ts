@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("./reviewStates", () => ({ refreshReviewStates: vi.fn() }));
 
-import { cutAtPlayhead, playSelection, redoSegments, startPass, undoSegments } from "./cutting";
+import { cutAtPlayhead, playSelection, redoSegments, selectionSegments, startPass, undoSegments } from "./cutting";
 import {
   confirmApprove,
   dropSegment,
@@ -149,17 +149,191 @@ describe("cutting a suggestion", () => {
 
   it("hints when there is nothing to cut and marks nothing", () => {
     cutAtPlayhead();
-    const kept = { ...joke, status: "kept" as const };
+    selectHighlight(joke);
+    view().clearSelection();
+    cutAtPlayhead();
+    expect(toastTexts()).toEqual(Array(2).fill("Nothing to cut: select a suggestion or a stretch of the recording"));
+    expect(view().cutFromS).toBeNull();
+  });
+});
+
+describe("cutting a free selection", () => {
+  beforeEach(() => view().setSelection(100, 200));
+
+  it("takes the stretch out, from either end, and leaves in and out", () => {
+    cut(120, 130);
+    cut(160, 150);
+    expect(selectionSegments()).toEqual([seg(100, 120), seg(130, 150), seg(160, 200)]);
+    expect(view()).toMatchObject({ inS: 100, outS: 200, cutFromS: null });
+  });
+
+  it("moves in or out when the cut runs over it", () => {
+    cut(90, 110);
+    cut(180, 210);
+    expect(selectionSegments()).toEqual([seg(110, 180)]);
+    expect(view()).toMatchObject({ inS: 110, outS: 180 });
+  });
+
+  it("plays across the new join", () => {
+    const plays = view().playSeq;
+    cut(120, 130);
+    expect(view()).toMatchObject({ seekTarget: 118, playSeq: plays + 1, skips: [{ fromS: 120, toS: 130 }] });
+  });
+
+  it("refuses a cut outside or one that leaves nothing with a hint", () => {
+    cut(10, 20);
+    view().setPlayhead(500);
+    cutAtPlayhead();
+    expect(toastTexts()).toEqual(["The cut doesn't touch the selection", "The cut would leave nothing of the selection"]);
+    expect(selectionSegments()).toEqual([seg(100, 200)]);
+  });
+
+  it("leaves a selected suggestion alone that doesn't own the selection", () => {
+    selectHighlight(joke);
+    view().setSelection(400, 500);
+    cut(420, 430);
+    expect(selectionSegments()).toEqual([seg(400, 420), seg(430, 500)]);
+    expect(shownSegments(joke)).toEqual([seg(100, 160)]);
+  });
+
+  it("changes only what is exported of a kept highlight", () => {
+    const kept = { ...gag, status: "kept" as const };
+    const before = structuredClone(kept);
     useHighlights.setState({ state: { kind: "ready", listing: { records: [kept], gags: [] } as never } });
     selectHighlight(kept);
-    cutAtPlayhead();
-    expect(toastTexts()).toEqual(["Nothing to cut: select a pending or ignored suggestion", "Nothing to cut: select a pending or ignored suggestion"]);
+    cut(210, 220);
+    expect(selectionSegments()).toEqual([seg(200, 210), seg(220, 230), seg(250, 270), seg(300, 310)]);
+    expect(kept).toEqual(before);
+    expect(useHighlights.getState().edits).toEqual({});
+    expect(shownSegments(kept)).toEqual(gag.segments);
+    for (const command of Object.values(mocks)) expect(command).not.toHaveBeenCalled();
+    selectHighlight(kept);
+    expect(selectionSegments()).toEqual(gag.segments);
+  });
+
+  describe("undo and redo", () => {
+    it("go back and forth over the cuts, in and out included", () => {
+      cut(120, 130);
+      view().setOut(180);
+      cut(90, 110);
+      expect(selectionSegments()).toEqual([seg(110, 120), seg(130, 180)]);
+      undoSegments();
+      expect(selectionSegments()).toEqual([seg(100, 120), seg(130, 180)]);
+      undoSegments();
+      expect(selectionSegments()).toEqual([seg(100, 200)]);
+      expect(undoSegments()).toBe(false);
+      redoSegments();
+      redoSegments();
+      expect(selectionSegments()).toEqual([seg(110, 120), seg(130, 180)]);
+      expect(redoSegments()).toBe(false);
+    });
+
+    it("do nothing for in/out changes alone, and nothing once a whole new selection is made", () => {
+      view().setIn(110);
+      expect(undoSegments()).toBe(false);
+      cut(120, 130);
+      view().setSelection(300, 400);
+      expect(undoSegments()).toBe(false);
+      expect(selectionSegments()).toEqual([seg(300, 400)]);
+    });
+
+    it("cancel a half-made cut", () => {
+      cut(120, 130);
+      view().setPlayhead(150);
+      cutAtPlayhead();
+      undoSegments();
+      expect(view().cutFromS).toBeNull();
+    });
+  });
+});
+
+describe("the selection minus its cuts", () => {
+  beforeEach(() => {
+    view().setSelection(100, 200);
+    cut(120, 130);
+    cut(160, 170);
+  });
+
+  it("keeps the cuts when an end moves before them", () => {
+    view().setIn(110);
+    view().setOut(190);
+    expect(selectionSegments()).toEqual([seg(110, 120), seg(130, 160), seg(170, 190)]);
+  });
+
+  it("shortens a cut that an end runs into", () => {
+    view().setIn(125);
+    view().dragSelection(125, 165);
+    expect(selectionSegments()).toEqual([seg(130, 160)]);
+  });
+
+  it("drops a cut that an end moves past", () => {
+    view().setIn(135);
+    view().setOut(155);
+    expect(selectionSegments()).toEqual([seg(135, 155)]);
+  });
+
+  it("keeps the cuts when an end moves outward", () => {
+    view().setIn(90);
+    view().dragSelection(90, 210);
+    expect(selectionSegments()).toEqual([seg(90, 120), seg(130, 160), seg(170, 210)]);
+  });
+
+  it("has a cut again that an end moved over and back", () => {
+    view().setIn(140);
+    cut(145, 150);
+    view().setIn(100);
+    expect(selectionSegments()).toEqual([seg(100, 120), seg(130, 145), seg(150, 160), seg(170, 200)]);
+  });
+
+  it("is the whole selection when both ends are inside one cut", () => {
+    view().setIn(122);
+    view().setOut(128);
+    expect(selectionSegments()).toEqual([seg(122, 128)]);
+  });
+
+  it("has no cuts after a whole new selection", () => {
+    view().setSelection(90, 210);
+    expect(selectionSegments()).toEqual([seg(90, 210)]);
+    cut(120, 130);
+    view().clearSelection();
+    expect(selectionSegments()).toBeNull();
+    view().setIn(90);
+    view().setOut(210);
+    expect(selectionSegments()).toEqual([seg(90, 210)]);
+    cut(120, 130);
     selectHighlight(joke);
-    useHighlights.setState({ state: { kind: "ready", listing: { records: [joke], gags: [] } as never } });
-    view().setSelection(400, 500);
-    cutAtPlayhead();
-    expect(toastTexts()[2]).toBe("Selection is outside this suggestion");
-    expect(view().cutFromS).toBeNull();
+    expect(selectionSegments()).toEqual([seg(100, 160)]);
+  });
+});
+
+describe("what a selected record exports", () => {
+  it("is a suggestion's segments as shown: trimmed and cut", () => {
+    selectHighlight(gag);
+    expect(selectionSegments()).toEqual(gag.segments);
+    view().setIn(205);
+    cut(255, 260);
+    expect(selectionSegments()).toEqual([seg(205, 230), seg(250, 255), seg(260, 270), seg(300, 310)]);
+  });
+
+  it("is a kept highlight's segments, trimmed by in and out", () => {
+    const kept = { ...gag, status: "kept" as const };
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [kept], gags: [] } as never } });
+    selectHighlight(kept);
+    expect(selectionSegments()).toEqual(gag.segments);
+    view().setIn(210);
+    expect(selectionSegments()).toEqual([seg(210, 230), seg(250, 270), seg(300, 310)]);
+  });
+
+  it("is what is left of a suggestion when an end moves past its first segment", () => {
+    selectHighlight(gag);
+    view().setIn(260);
+    expect(selectionSegments()).toEqual([seg(260, 270), seg(300, 310)]);
+  });
+
+  it("is one segment while that segment is the selection", () => {
+    selectHighlight(gag);
+    selectSegment(gag, 1);
+    expect(selectionSegments()).toEqual([seg(250, 270)]);
   });
 });
 
@@ -234,6 +408,19 @@ describe("playback", () => {
     const seeks = view().seekSeq;
     dropSegment(gag, 1);
     expect(view()).toMatchObject({ playheadS: 205, seekSeq: seeks, skips: [{ fromS: 230, toS: 300 }] });
+  });
+});
+
+describe("playing a free selection with cuts", () => {
+  it("starts at the first part left and skips the cuts on every pass", () => {
+    view().setSelection(100, 200);
+    cut(120, 130);
+    view().setIn(125);
+    playSelection();
+    expect(view()).toMatchObject({ loop: true, seekTarget: 130, skips: [] });
+    view().setIn(110);
+    startPass();
+    expect(view()).toMatchObject({ seekTarget: 110, skips: [{ fromS: 120, toS: 130 }] });
   });
 });
 

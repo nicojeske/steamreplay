@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Popover } from "radix-ui";
 import { Download, Trash2 } from "lucide-react";
 import { commands, type RecentEntry_Serialize as RecentEntry } from "../../bindings";
+import { joinedLength } from "../../lib/cuts";
 import { formatBytes, formatRelativeDate, formatTimecode } from "../../lib/format";
 import { presetLabel } from "../../lib/exportPresets";
 import { unwrap } from "../../lib/ipc";
@@ -101,7 +102,7 @@ function RecentExports({ onOpenEditor }: { onOpenEditor: () => void }) {
             <div className="job-main">
               <div className="job-title truncate">{e.path.split(/[\\/]/).pop()}</div>
               <div className="job-meta muted">
-                {e.gameName} · <span className="mono">{formatTimecode(e.inS)}</span> ·{" "}
+                {e.gameName} · <span className="mono">{formatTimecode(e.inS)}</span> · {joinedLength(e.segments).toFixed(1)} s ·{" "}
                 {e.preset && `${presetLabel(e.preset)} · `}
                 {formatBytes(e.sizeBytes)} · {formatRelativeDate(e.finishedAt)}
               </div>

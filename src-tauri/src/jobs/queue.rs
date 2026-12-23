@@ -9,6 +9,7 @@ use crate::fireshare::{UploadMeta, UploadResult};
 use crate::media::clip_export::{Request, Target};
 use crate::media::export::{ExportModeKind, ExportPreset, ExportResult, PreciseOpts};
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::highlights::Segment;
 use steamreplay_core::ledger::{self, ExportedClip};
 
 /// The export step: the selection of a Recording, written into `dir`.
@@ -19,6 +20,8 @@ pub struct QueueExport {
     pub game_name: String,
     pub in_s: f64,
     pub out_s: f64,
+    /// The parts of the selection to join into the clip; fewer than two: all of it.
+    pub segments: Vec<Segment>,
     /// The clip name; `None` or blank: the default file name.
     pub name: Option<String>,
     pub dir: PathBuf,
@@ -91,16 +94,18 @@ async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &U
 /// the file is written).
 async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
-    let QueueExport { exporter, recording, game_name, in_s, out_s, name, dir, opts, preset } = spec;
-    let req = Request { in_s, out_s, segments: &[], opts, target: Target::Folder { dir: &dir, name: name.as_deref() } };
+    let QueueExport { exporter, recording, game_name, in_s, out_s, segments, name, dir, opts, preset } = spec;
+    let target = Target::Folder { dir: &dir, name: name.as_deref() };
+    let req = Request { in_s, out_s, segments: &segments, opts, target };
     let clip = exporter.export(&req, &ctx.export_job()).await?;
-    let ExportResult { path, actual_in_s, actual_out_s, size_bytes, .. } = &clip.result;
+    let ExportResult { path, actual_in_s, actual_out_s, segments, size_bytes, .. } = &clip.result;
     let logged = ExportedClip {
         path: path.clone(),
         name: clip.name.clone(),
         game_name,
         in_s: *actual_in_s,
         out_s: *actual_out_s,
+        segments: segments.clone(),
         mode: ExportModeKind::Precise,
         preset: Some(preset),
         size_bytes: *size_bytes,
@@ -126,6 +131,8 @@ mod tests {
     use super::super::stub::{self, Stub};
     use super::*;
     use crate::fireshare::test_server::{HOLD, mock, test_client};
+    use crate::jobs::ClipExporter;
+    use crate::media::clip_export::tests::with_ffmpeg;
 
     /// A whole upload of a 10-byte clip in 4-byte chunks.
     const UPLOAD: [(u16, &str); 4] = [
@@ -148,6 +155,7 @@ mod tests {
             game_name: "Deadlock".into(),
             in_s: 1.0,
             out_s: 8.0,
+            segments: vec![],
             name: Some("ace".into()),
             dir: dir.join("out"),
             opts: crate::media::export::ORIGINAL_OPTS,
@@ -173,10 +181,52 @@ mod tests {
             (&result.path, Some("ace"), "Deadlock")
         );
         assert_eq!(logged[0].preset, Some(ExportPreset::Original));
+        assert_eq!(logged[0].segments, [Segment { start_s: 1.0, end_s: 8.0 }]);
         assert_eq!(logged[0].fireshare_url, None);
         let events = events.lock().unwrap();
         assert!(events.iter().all(|e| matches!(e, JobEvent::Running { phase: JobPhase::Export, .. })), "{events:?}");
         assert!(matches!(events.last(), Some(JobEvent::Running { fraction, .. }) if *fraction == 1.0), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn an_export_with_cuts_joins_its_segments_and_logs_them() {
+        let data = tempfile::tempdir().unwrap();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let segments = vec![Segment { start_s: 1.0, end_s: 3.0 }, Segment { start_s: 5.0, end_s: 8.0 }];
+        let spec = QueueExport { segments: segments.clone(), ..export(Stub::Writes(b"clip"), data.path()) };
+        let end = run(&ctx, job(Some(spec), None)).await;
+        let JobEvent::Done { export: Some(result), .. } = end else { panic!("{end:?}") };
+        assert_eq!(result.segments, segments);
+        let logged = &ledger::clips_of(data.path(), RECORDING).unwrap()[0];
+        assert_eq!((logged.in_s, logged.out_s, &logged.segments), (1.0, 8.0, &segments));
+    }
+
+    #[tokio::test]
+    async fn a_job_with_three_segments_writes_a_clip_of_the_joined_length() {
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let data = tempfile::tempdir().unwrap();
+        let detail = with_ffmpeg::footage(data.path(), &paths).await;
+        let deps = with_ffmpeg::real_deps(paths.clone()).await;
+        let segments = vec![
+            Segment { start_s: 1.0, end_s: 4.0 },
+            Segment { start_s: 8.25, end_s: 10.5 },
+            Segment { start_s: 20.0, end_s: 24.5 },
+        ];
+        let spec = QueueExport {
+            exporter: Arc::new(ClipExporter { deps, detail }),
+            in_s: 1.0,
+            out_s: 24.5,
+            segments: segments.clone(),
+            ..export(Stub::Fails, data.path())
+        };
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let end = run(&ctx, job(Some(spec), None)).await;
+        let JobEvent::Done { export: Some(result), .. } = end else { panic!("{end:?}") };
+        // 3 + 2.25 + 4.5 s less two crossfades of 0.3 s, within a frame.
+        let got = with_ffmpeg::duration(&paths, &result.path).await;
+        assert!((got - 9.15).abs() <= 0.05, "{got} s long, want 9.15 s");
+        let logged = &ledger::clips_of(data.path(), RECORDING).unwrap()[0];
+        assert_eq!((logged.in_s, logged.out_s, &logged.segments), (1.0, 24.5, &segments));
     }
 
     #[tokio::test]

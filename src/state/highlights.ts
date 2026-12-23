@@ -285,11 +285,11 @@ useView.subscribe((s, prev) => {
   if (s.selectionSeq !== prev.selectionSeq) keepTrim(prev);
 });
 
-/** Selects `r` with `segments` under review; the in/out selection is segment `active`, or their outer range. */
+/** Selects `r` with `segments` under review; the in/out selection is segment `active`, or their outer range with the gaps cut out. */
 function review(r: HighlightRecord, segments: readonly Segment[], active: number | null = null) {
   const { startS, endS } = active === null ? outerBounds({ segments }) : segments[active];
   // First, as it keeps the trim of the record selected until now.
-  useView.getState().setSelection(startS, endS);
+  useView.getState().setSelection(startS, endS, active === null ? gapsBetween(segments) : []);
   useHighlights.setState({ selectedId: r.id, selectedGagId: null, draft: { id: r.id, segments, active }, approvingId: null });
 }
 
@@ -330,8 +330,8 @@ export function editSegments(r: HighlightRecord, segments: readonly Segment[]) {
   setEdits(r, segments, steps);
 }
 
-/** Playback goes on in `after`, skipping its gaps: from the next segment when what played, in `before`, is not in it. */
-function playOn(before: readonly Segment[], after: readonly Segment[]) {
+/** After an undo, redo, drop or merge, playback goes on in `after`, skipping its gaps: from the next segment when what played, in `before`, is not in it. */
+export function playOn(before: readonly Segment[], after: readonly Segment[]) {
   const view = useView.getState();
   const t = view.playheadS;
   const isIn = (segments: readonly Segment[]) => segments.some((s) => t >= s.startS && t < s.endS);

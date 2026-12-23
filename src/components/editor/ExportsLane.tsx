@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Popover } from "radix-ui";
+import { gapsBetween } from "../../lib/cuts";
 import { MIN_MARK_PX, pickMark, type LaneMark } from "../../lib/exportMarks";
+import { segmentBoxes } from "../../lib/laneGeometry";
 import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
 import { MarkDetails } from "./MarkDetails";
@@ -46,26 +48,40 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
       for (const m of marks) {
-        const x0 = toX(m.startS);
-        const x1 = Math.max(toX(m.endS), x0 + MIN_MARK_PX);
-        if (x1 < 0 || x0 > width) continue;
+        const boxes = segmentBoxes(m.segments, toX, MIN_MARK_PX);
+        const x0 = boxes[0].x;
+        const last = boxes[boxes.length - 1];
+        if (last.x + last.w < 0 || x0 > width) continue;
+        // The segments of one clip read as one item: a thin connector across each gap.
+        ctx.globalAlpha = 0.9;
+        boxes.slice(1).forEach(({ x }, i) => {
+          const from = boxes[i].x + boxes[i].w;
+          if (x > from) ctx.fillRect(from, HEIGHT / 2 - 0.5, x - from, 1);
+        });
         if (m.kind === "pending") {
-          // Pending: an outline, a faint fill and a stronger fill up to the progress.
-          ctx.globalAlpha = 0.15;
-          fillMark(ctx, x0, x1 - x0);
-          ctx.globalAlpha = 0.45;
-          fillMark(ctx, x0, (x1 - x0) * m.fraction);
-          ctx.globalAlpha = 0.9;
-          ctx.setLineDash([4, 3]);
-          outlineMark(ctx, x0, x1 - x0);
-          ctx.setLineDash([]);
+          // Pending: an outline, a faint fill and a stronger fill up to the progress, which runs over
+          // the segments only.
+          let done = m.fraction * boxes.reduce((sum, { w }) => sum + w, 0);
+          for (const { x, w } of boxes) {
+            ctx.globalAlpha = 0.15;
+            fillMark(ctx, x, w);
+            ctx.globalAlpha = 0.45;
+            fillMark(ctx, x, Math.min(w, done));
+            done = Math.max(0, done - w);
+            ctx.globalAlpha = 0.9;
+            ctx.setLineDash([4, 3]);
+            outlineMark(ctx, x, w);
+            ctx.setLineDash([]);
+          }
           continue;
         }
-        // Each fill is translucent, so a stretch exported twice is drawn darker.
-        ctx.globalAlpha = 0.35;
-        fillMark(ctx, x0, x1 - x0);
-        ctx.globalAlpha = 0.9;
-        outlineMark(ctx, x0, x1 - x0);
+        for (const { x, w } of boxes) {
+          // Each fill is translucent, so a stretch exported twice is drawn darker.
+          ctx.globalAlpha = 0.35;
+          fillMark(ctx, x, w);
+          ctx.globalAlpha = 0.9;
+          outlineMark(ctx, x, w);
+        }
         if (m.shared) {
           // The shared indicator: a small solid dot inside the mark's start.
           ctx.beginPath();
@@ -107,7 +123,7 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
     const x = e.clientX - e.currentTarget.getBoundingClientRect().left - 1;
     const mark = pickMark(marks, viewStartS + x * pxS, pxS);
     if (!mark) return;
-    if (mark.kind === "finished") useView.getState().setSelection(mark.startS, mark.endS);
+    if (mark.kind === "finished") useView.getState().setSelection(mark.startS, mark.endS, gapsBetween(mark.segments));
     const x0 = ((mark.startS - viewStartS) / span) * width;
     setOpen({ key: markKey(mark), x: x0, w: Math.max(((mark.endS - mark.startS) / span) * width, MIN_MARK_PX) });
   };

@@ -50,8 +50,7 @@ pub struct Request<'a> {
     pub in_s: f64,
     pub out_s: f64,
     /// Two or more: the clip is only these ranges of the selection, in time order, each cut
-    /// exactly and joined to the next with a crossfade ([`join`]); Precise mode only. Fewer: the
-    /// whole selection.
+    /// exactly and joined to the next with a crossfade ([`export::join`]). Fewer: the whole selection.
     pub segments: &'a [Segment],
     pub opts: PreciseOpts,
     pub target: Target<'a>,
@@ -168,6 +167,7 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
         path: out,
         actual_in_s,
         actual_out_s,
+        segments: vec![Segment { start_s: actual_in_s, end_s: actual_out_s }],
         size_bytes: done.size_bytes,
         encoder: done.encoder,
         fell_back: done.fell_back,
@@ -213,6 +213,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
         path: out,
         actual_in_s: first.actual_in_s,
         actual_out_s: last.actual_out_s,
+        segments: cuts.iter().map(|(_, r)| Segment { start_s: r.actual_in_s, end_s: r.actual_out_s }).collect(),
         size_bytes: done.size_bytes,
         encoder: done.encoder,
         fell_back: done.fell_back,
@@ -258,9 +259,9 @@ pub fn highlight_request<'a>(clip: &ClipRequest<'a>) -> Request<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use crate::media::encoders::VideoCodec;
+    use crate::media::encoders::{Quality, VideoCodec};
     use steamreplay_core::highlights::{self, Kind, Segment, Status, Suggestion, TitledSegments};
     use steamreplay_core::media::ffmpeg::FfmpegSource;
     use steamreplay_core::steam::recordings::{ChunkInventory, SessionKind, SessionSummary};
@@ -694,6 +695,60 @@ mod tests {
             );
         }
 
+        /// 720p60 cropped to 16:9 in at most 10 MB.
+        const DISCORD_CROPPED: PreciseOpts = PreciseOpts {
+            codec: VideoCodec::H264,
+            max_height: Some(720),
+            fps: Some(60),
+            crop_16x9: true,
+            target: Quality::MaxSizeMb { mb: 10 },
+        };
+
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
+        #[tokio::test]
+        async fn a_selection_without_cuts_runs_ffmpeg_exactly_as_before_cuts() {
+            for segments in [&[][..], &[Segment { start_s: 1.5, end_s: 7.2 }]] {
+                let root = tempfile::tempdir().unwrap();
+                let ffmpeg = working(root.path(), "unused");
+                let detail = recording(root.path());
+                let deps = deps(ffmpeg.clone(), "h264_nvenc libx264");
+                let out = root.path().join("out");
+                let target = Target::Folder { dir: &out, name: Some("Ace") };
+                let req = Request { in_s: 1.5, out_s: 7.2, segments, opts: DISCORD_CROPPED, target };
+                export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+                // The arguments before exports could have cuts (v0.10.3), recorded from it.
+                assert_eq!(
+                    calls_in(&ffmpeg, root.path()),
+                    ["-hide_banner -nostdin -v error -progress pipe:2 -stats_period 0.5 -hwaccel cuda \
+                         -i <root>/job/v.mp4 -i <root>/job/a.mp4 -ss 1.500000 -t 5.700000 -map 0:v:0 -map 1:a:0 \
+                         -vf crop='min(iw,trunc(ih*16/9/2)*2)':ih,scale=-2:'min(ih,720)':out_range=tv,fps=60,\
+                         format=yuv420p -c:v h264_nvenc -rc vbr -b:v 13173k -maxrate 13173k -bufsize 26346k \
+                         -preset p5 -color_range tv -c:a aac -b:a 160k -movflags +faststart -metadata title=Ace \
+                         -f mp4 -y <root>/out/Ace.part.mp4"]
+                );
+            }
+        }
+
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
+        #[tokio::test]
+        async fn every_option_applies_to_a_joined_export() {
+            let root = tempfile::tempdir().unwrap();
+            let ffmpeg = joining(root.path(), "echo clip > \"$last\"");
+            let detail = recording(root.path());
+            let deps = deps(ffmpeg.clone(), "libx264");
+            let out = root.path().join("out");
+            let target = Target::Folder { dir: &out, name: Some("Ace") };
+            let req = Request { in_s: 1.0, out_s: 8.0, segments: &TWO, opts: DISCORD_CROPPED, target };
+            let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+            assert_eq!((clip.result.path, clip.name.as_deref()), (out.join("Ace.mp4"), Some("Ace")));
+            assert_eq!(clip.result.segments, TWO);
+            let call = &encodes(&ffmpeg)[0];
+            let filters = "crop='min(iw,trunc(ih*16/9/2)*2)':ih,scale=-2:'min(ih,720)':out_range=tv,fps=60,format=";
+            assert!(call.contains(filters), "{call}");
+            // 10 MB over the joined 4.7 s, not over the 7 s from in to out.
+            assert!(call.contains("-c:v libx264 -b:v 16010k -maxrate 16010k"), "{call}");
+        }
+
         #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
         #[tokio::test]
         async fn a_failed_approve_export_leaves_the_highlight_unchanged() {
@@ -717,8 +772,9 @@ mod tests {
         }
     }
 
-    // Real ffmpeg on footage it makes itself; skipped with a note where there is no ffmpeg.
-    mod with_ffmpeg {
+    // Real ffmpeg on footage it makes itself; skipped with a note where there is no ffmpeg. The tests
+    // of the export queue use it too.
+    pub(crate) mod with_ffmpeg {
         use super::*;
         use steamreplay_core::media::ffmpeg;
 
@@ -726,7 +782,7 @@ mod tests {
         const FPS: f64 = 20.0;
         const SIZE: (usize, usize) = (128, 72);
 
-        fn ffmpeg_or_skip() -> Option<FfmpegPaths> {
+        pub(crate) fn ffmpeg_or_skip() -> Option<FfmpegPaths> {
             match ffmpeg::locate(None) {
                 Ok(paths) => Some(paths),
                 Err(e) => {
@@ -755,8 +811,13 @@ mod tests {
             ["-f", "lavfi", "-i", &video, "-f", "lavfi", "-i", &sound].map(str::to_owned).to_vec()
         }
 
-        /// [`film`] in Steam's layout: ten 3 s chunks, H.264 + AAC.
-        async fn footage(root: &Path, paths: &FfmpegPaths) -> SessionDetail {
+        /// [`film`] in Steam's layout.
+        pub(crate) async fn footage(root: &Path, paths: &FfmpegPaths) -> SessionDetail {
+            footage_of(film(), root, paths).await
+        }
+
+        /// 30 s of `film` (ffmpeg's input arguments) in Steam's layout: ten 3 s chunks, H.264 + AAC.
+        async fn footage_of(film: Vec<String>, root: &Path, paths: &FfmpegPaths) -> SessionDetail {
             let mut detail = recording(root);
             let dir = detail.summary.dir.clone();
             std::fs::remove_dir_all(&dir).unwrap();
@@ -765,7 +826,7 @@ mod tests {
             // With `/` only: ffmpeg's dash muxer looks for nothing else when it takes the folder for
             // the chunks from this path, and writes them to the current folder if it finds none.
             let mpd_arg = mpd.to_str().unwrap().replace('\\', "/");
-            let mut args = film();
+            let mut args = film;
             #[rustfmt::skip]
             args.extend([
                 "-c:v", "libx264", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-crf", "5", "-c:a", "aac",
@@ -791,13 +852,13 @@ mod tests {
         }
 
         /// The Original preset on this machine's ffmpeg, software encoders only.
-        async fn real_deps(paths: FfmpegPaths) -> Deps {
+        pub(crate) async fn real_deps(paths: FfmpegPaths) -> Deps {
             let caps = Capabilities::probe(&paths, &CancellationToken::new()).await;
             Deps { paths, caps: Arc::new(caps), backend: Backend::Software }
         }
 
         /// The duration of `file` as ffprobe reads it.
-        async fn duration(paths: &FfmpegPaths, file: &Path) -> f64 {
+        pub(crate) async fn duration(paths: &FfmpegPaths, file: &Path) -> f64 {
             let mut cmd = ffmpeg::ffprobe_command(paths);
             cmd.args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(file);
             let out = ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.unwrap();
@@ -914,6 +975,40 @@ mod tests {
                 Segment { start_s: 25.0, end_s: 28.5 },
             ])
             .await;
+        }
+
+        #[tokio::test]
+        async fn a_size_target_holds_for_the_joined_clip() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            // Noise, which takes every bit it is given.
+            let picture = format!("testsrc2=s=320x180:r={FPS}:d=30,noise=alls=80:allf=t,format=yuv420p");
+            let noise = ["-f", "lavfi", "-i", &picture, "-f", "lavfi", "-i", "anoisesrc=d=30:a=0.3:r=48000"];
+            let detail = footage_of(noise.map(str::to_owned).to_vec(), root.path(), &paths).await;
+            let deps = real_deps(paths.clone()).await;
+            let out = root.path().join("out");
+            // 12 s once joined. The 28 s from the first start to the last end would not fit at all.
+            let segments = [
+                Segment { start_s: 1.0, end_s: 5.0 },
+                Segment { start_s: 10.0, end_s: 14.6 },
+                Segment { start_s: 25.0, end_s: 29.0 },
+            ];
+            let opts = PreciseOpts { target: Quality::MaxSizeMb { mb: 1 }, ..opts(VideoCodec::H264) };
+            let req = |segments| Request {
+                in_s: 1.0,
+                out_s: 29.0,
+                segments,
+                opts,
+                target: Target::Folder { dir: &out, name: Some("noise") },
+            };
+            let whole = export(&deps, &detail, &req(&[]), &job(root.path())).await;
+            assert!(whole.unwrap_err().to_string().contains("too long for 1 MB"));
+            let clip = export(&deps, &detail, &req(&segments), &job(root.path())).await.unwrap().result;
+            // 1 MiB, as Discord counts: on noise, x264 ends within a percent of 1,000,000 bytes, also
+            // without cuts. Far below it, the bitrate would be that of a longer clip.
+            assert!((800_000..=1 << 20).contains(&clip.size_bytes), "{} bytes", clip.size_bytes);
+            let got = duration(&paths, &clip.path).await;
+            assert!((got - 12.0).abs() <= 1.0 / FPS, "{got} s long, want 12 s");
         }
 
         #[tokio::test]
