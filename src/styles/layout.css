@@ -328,6 +328,8 @@
   .hide-narrow { display: none; }
 }
 .timeline-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-2) var(--space-3) var(--space-3); gap: 4px; }
+/* Holds the timeline and its hover card, which may hang over the lanes below. */
+.timeline-area { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .timeline {
   position: relative;
   flex: 1;

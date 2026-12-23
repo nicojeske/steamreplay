@@ -436,13 +436,18 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     }
   };
 
-  /** Puts the hover card above the pointer (below it near the top), centred and inside the timeline. */
+  /**
+   * Puts the hover card above the pointer (below it near the top), centred and inside the timeline's
+   * width. Below the pointer it may hang over the lanes, but not past the bottom of the window.
+   */
   const placeCard = () => {
     const card = cardRef.current;
-    if (!card || !hover) return;
+    const wrap = wrapRef.current;
+    if (!card || !wrap || !hover) return;
     const { offsetWidth: cw, offsetHeight: ch } = card;
     const left = Math.min(Math.max(4, hover.x - cw / 2), Math.max(4, width - cw - 4));
-    const top = hover.y - ch - 12 >= 4 ? hover.y - ch - 12 : hover.y + 16;
+    const room = window.innerHeight - wrap.getBoundingClientRect().top - 4;
+    const top = hover.y - ch - 12 >= 4 ? hover.y - ch - 12 : Math.max(4, Math.min(hover.y + 16, room - ch));
     card.style.left = `${left}px`;
     card.style.top = `${top}px`;
   };
@@ -459,17 +464,21 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
   };
 
   return (
-    <div className="timeline" ref={wrapRef}>
-      <canvas
-        ref={canvasRef}
-        style={{ width: `${width}px`, height: `${Math.max(height, MAIN_TOP + MIN_MAIN_H)}px` }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={() => (drag.current = null)}
-        onPointerLeave={() => setHover(null)}
-        onDoubleClick={onDoubleClick}
-      />
+    // The card sits outside `.timeline`, which clips the canvas to its rounded border: it must
+    // not clip the card, which can hang over the lanes below.
+    <div className="timeline-area">
+      <div className="timeline" ref={wrapRef}>
+        <canvas
+          ref={canvasRef}
+          style={{ width: `${width}px`, height: `${Math.max(height, MAIN_TOP + MIN_MAIN_H)}px` }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => (drag.current = null)}
+          onPointerLeave={() => setHover(null)}
+          onDoubleClick={onDoubleClick}
+        />
+      </div>
       {hover && (
         <div className="timeline-frame" ref={cardRef}>
           {hoverFrame && <img src={hoverFrame.src} alt="" className={hoverFrame.exact ? undefined : "stale"} onLoad={placeCard} />}
