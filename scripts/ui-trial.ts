@@ -12,7 +12,7 @@
 import { createServer } from "node:http";
 import { mockFireshare } from "./fireshare-mock.ts";
 import { Page, root, runDir, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
-import { MAIN_RECORDING, openedLinks, seedTrialLibrary } from "./ui-trial-library.ts";
+import { HOUR_RECORDING, MAIN_RECORDING, openedLinks, seedTrialLibrary } from "./ui-trial-library.ts";
 
 const PORT = 4999;
 const PEOPLE = ["Ana", "Ben", "Cem", "Dora", "Emil", "Finn", "Gül", "Hans-Peter", "Ida", "Jonas", "Kim"];
@@ -42,6 +42,7 @@ const helpers = {
   storedRecords: (recording = MAIN_RECORDING) => storedRecords(recording),
   openedLinks,
   MAIN_RECORDING,
+  HOUR_RECORDING,
   /** Like `fireshare.answer`, but only until the step ends. */
   answer: (...args: Parameters<typeof fireshare.answer>) => {
     const end = fireshare.answer(...args);

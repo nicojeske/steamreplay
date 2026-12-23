@@ -17,6 +17,13 @@ import { LaughLane } from "./LaughLane";
 import { LoudnessLane } from "./LoudnessLane";
 import { Timeline } from "./Timeline";
 import type { Analysis } from "./useAnalysis";
+import { useProto } from "./proto/state";
+import { useData } from "./proto/shared";
+import { VariantA } from "./proto/VariantA";
+import { VariantB } from "./proto/VariantB";
+import { VariantC } from "./proto/VariantC";
+import { Switcher } from "./proto/Switcher";
+import "./proto/proto.css";
 
 const ZOOM_STEP = 1.6;
 
@@ -41,6 +48,10 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   const segS = detail.mpd?.segmentDurationS ?? 3;
   const ready = status.kind === "ready" && tiles !== null && params !== null;
 
+  // PROTOTYPE (#140): three variants of the timeline, switchable via `?variant=` and the yellow bar.
+  const variant = useProto((s) => s.variant);
+  const protoData = useData(detail, analysis);
+
   useShortcut("zoomIn", () => zoomBy(1 / ZOOM_STEP));
   useShortcut("zoomOut", () => zoomBy(ZOOM_STEP));
   useShortcut("zoomFit", zoomFit);
@@ -49,6 +60,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
 
   return (
     <section className="timeline-panel" aria-label="Timeline">
+      <Switcher />
       <div className="timeline-toolbar">
         <IconButton label="Zoom out" shortcut="zoomOut" size="sm" icon={<ZoomOut size={16} />} onClick={() => zoomBy(ZOOM_STEP)} />
         <IconButton label="Zoom in" shortcut="zoomIn" size="sm" icon={<ZoomIn size={16} />} onClick={() => zoomBy(1 / ZOOM_STEP)} />
@@ -87,7 +99,13 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         <span className="toolbar-text faint hide-narrow">Drag to pan · wheel to zoom · Shift+drag to select</span>
       </div>
 
-      {ready ? (
+      {protoData && variant === "A" ? (
+        <VariantA data={protoData} />
+      ) : protoData && variant === "B" ? (
+        <VariantB data={protoData} />
+      ) : protoData && variant === "C" ? (
+        <VariantC data={protoData} />
+      ) : ready ? (
         <div className="timeline-body">
           <Timeline id={detail.summary.id} tiles={tiles} spikes={spikes} markers={detail.markers} gaps={status.meta.gaps} segS={segS} />
           {hasMarks && <HighlightsLane sessionId={id} />}

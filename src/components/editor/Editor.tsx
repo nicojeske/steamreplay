@@ -9,12 +9,13 @@ import { EmptyState } from "../ui/misc";
 import { Splitter } from "../ui/Splitter";
 import { Player } from "./Player";
 import { TimelinePanel } from "./TimelinePanel";
+import { useProtoAnalysis } from "./proto/state";
 import { useAnalysis } from "./useAnalysis";
 
 /** Keyed by session id in `App`; `useView` was reset for it before it mounts. */
 export function Editor({ detail }: { detail: SessionDetail }) {
   const hasMedia = detail.summary.durationS > 0;
-  const analysis = useAnalysis(detail);
+  const analysis = useProtoAnalysis(useAnalysis(detail), detail.summary.durationS);
   useLoadHighlights(detail.summary.id);
   useLoadExportedClips(detail.summary.id);
   const [preview, setPreview] = useState<PreviewInfo | null>(null);

@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { GAGS, HOUR_S, HOUR_SUGGESTIONS, fakeMoments, prng } from "../src/components/editor/proto/fakeData.ts";
 import { type Seed, bin, dataDir, profile, runDir } from "./ui-driver.ts";
 
 const home = join(runDir, "home");
@@ -32,6 +33,8 @@ const GAMES = {
 /** The recording with the markers, suggestions and the gag; as `data-id` it has the account in front. */
 export const MAIN_RECORDING = `${ANA}/bg/bg_${GOBLIN}_20261222_201530`;
 const MAIN_S = 732;
+// PROTOTYPE (#140): an evening of an hour with 28 suggestions, two gags and speech-like sound.
+export const HOUR_RECORDING = `${ANA}/bg/bg_${GOBLIN}_20261222_213000`;
 
 type Session = { account: string; app: string; start: string; from: number; seconds: number; silent?: boolean };
 const SESSIONS: Session[] = [
@@ -65,10 +68,10 @@ function makeFootage() {
   const encode = (codec: string[]) =>
     // Square pixels: a clip with another pixel shape showed a black picture in WebKitGTK.
     ffmpeg(...input, "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:-1:-1,setsar=1,fps=30", ...codec, ..."-pix_fmt yuv420p -tag:v hvc1 -c:a aac -ac 2 -ar 48000".split(" "), footage);
-  const software = "-c:v libx265 -preset ultrafast -x265-params log-level=error:keyint=90:min-keyint=90:scenecut=0 -b:v 2M".split(" ");
+  const software = "-c:v libx265 -preset ultrafast -x265-params log-level=error:keyint=90:min-keyint=90:scenecut=0 -b:v 400k".split(" ");
   if (!nvenc) return encode(software);
   try {
-    encode("-c:v hevc_nvenc -preset p2 -g 90 -bf 0 -forced-idr 1 -no-scenecut 1 -b:v 2M".split(" "));
+    encode("-c:v hevc_nvenc -preset p2 -g 90 -bf 0 -forced-idr 1 -no-scenecut 1 -b:v 400k".split(" "));
   } catch {
     encode(software); // ffmpeg knows the encoder, but this machine has no such GPU.
   }
@@ -135,6 +138,48 @@ function suggest(env: NodeJS.ProcessEnv) {
   cli(["suggest", "--model", "ui-trial", "--done"], { suggestions: [], gags: [{ title: "The goblin's hat", reason: "The hat comes back twice.", members }] });
 }
 
+/** 16-bit mono speech-like noise: phrases with pauses, loud where the moments are. */
+function writeHourSound(file: string) {
+  const rate = 8000;
+  const pcm = Buffer.alloc(44 + HOUR_S * rate * 2);
+  pcm.write("RIFF", 0); pcm.writeUInt32LE(pcm.length - 8, 4); pcm.write("WAVEfmt ", 8);
+  pcm.writeUInt32LE(16, 16); pcm.writeUInt16LE(1, 20); pcm.writeUInt16LE(1, 22); pcm.writeUInt32LE(rate, 24);
+  pcm.writeUInt32LE(rate * 2, 28); pcm.writeUInt16LE(2, 32); pcm.writeUInt16LE(16, 34); pcm.write("data", 36); pcm.writeUInt32LE(pcm.length - 44, 40);
+  const loud = new Float32Array(HOUR_S * 10);
+  for (const m of fakeMoments("loud")) for (let i = Math.floor(m.startS * 10); i < m.endS * 10 && i < loud.length; i++) loud[i] = Math.max(loud[i], 0.25 + m.score / 22);
+  const r = prng(3);
+  let level = 0.1;
+  let target = 0.1;
+  let last = 0;
+  for (let i = 0; i < HOUR_S * rate; i++) {
+    if (i % 1600 === 0) target = Math.max((r() < 0.35 ? 0.015 : 0.05 + r() * 0.16), loud[Math.floor(i / 800)] * (0.6 + r() * 0.4));
+    level += (target - level) * 0.002;
+    last = last * 0.6 + (r() * 2 - 1) * 0.4;
+    pcm.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(last * 1.6 * level * 32767))), 44 + i * 2);
+  }
+  writeFileSync(file, pcm);
+}
+
+function seedHour(env: NodeJS.ProcessEnv) {
+  const cli = (args: string[], input?: unknown) =>
+    execFileSync(bin("steamreplay-cli"), ["highlights", ...args, "--recording", HOUR_RECORDING], { encoding: "utf8", env, input: input === undefined ? undefined : JSON.stringify(input) });
+  cli(["suggest", "--model", "ui-trial"], HOUR_SUGGESTIONS.map(({ status: _s, gag: _g, ...rest }) => rest));
+  const { records } = JSON.parse(cli(["list"])) as { records: { id: string; title: string }[] };
+  const members = (g: number) => HOUR_SUGGESTIONS.filter((x) => x.gag === g).map((x) => records.find((r) => r.title === x.title)!.id);
+  cli(["suggest", "--model", "ui-trial", "--done"], { suggestions: [], gags: GAGS.map((title, g) => ({ title, reason: "It keeps coming back.", members: members(g) })) });
+  // Kept and ignored without the real approval, which would cut a clip each.
+  const file = join(dataDir, "highlights", `${HOUR_RECORDING.replaceAll("/", "__")}.highlights.json`);
+  const stored = JSON.parse(readFileSync(file, "utf8")) as { records: { title: string; status: string; clip?: string }[] };
+  mkdirSync(join(dataDir, "highlights/clips"), { recursive: true });
+  for (const rec of stored.records) {
+    rec.status = HOUR_SUGGESTIONS.find((x) => x.title === rec.title)!.status;
+    if (rec.status !== "kept") continue;
+    rec.clip = join(dataDir, "highlights/clips", `${rec.title.replace(/\W+/g, "-")}.mp4`);
+    writeFileSync(rec.clip, "not a real clip");
+  }
+  writeFileSync(file, JSON.stringify(stored, null, 2));
+}
+
 /** Stands in for the programs that open links, so nothing opens on the user's desktop. */
 function fakeOpeners(): string {
   const dir = join(runDir, "bin");
@@ -155,6 +200,17 @@ export const seedTrialLibrary: Seed = (fireshare) => {
   const [main, , , , kart, siege] = SESSIONS;
   for (const s of SESSIONS) writeSession(sessionDir(s), s);
   writeClip(main, 249, 18, `clip_${GOBLIN}_20261222_202744`);
+  const hourSound = join(runDir, "hour.wav");
+  writeHourSound(hourSound);
+  const hourDir = sessionDir({ account: ANA, app: GOBLIN, start: "20261222_213000" });
+  mkdirSync(hourDir, { recursive: true });
+  ffmpeg(
+    ..."-stream_loop -1 -i".split(" "), footage, "-i", hourSound,
+    ...`-t ${HOUR_S} -map 0:v -map 1:a -c:v copy -c:a aac -ar 48000 -ac 2 -f dash -seg_duration 3 -use_template 1 -use_timeline 0`.split(" "),
+    ...["-init_seg_name", "init-stream$RepresentationID$.m4s", "-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s"],
+    join(hourDir, "session.mpd"),
+  );
+  rmSync(hourSound);
   rmSync(footage);
 
   writeTimeline(main, [
@@ -164,6 +220,20 @@ export const seedTrialLibrary: Seed = (fireshare) => {
     [258, "usermarker", "Boss"],
     [600, "usermarker", ""],
     [700, "error", "#GameRecording_RecordingFailed"],
+  ]);
+  writeTimeline({ account: ANA, app: GOBLIN, start: "20261222_213000", from: 0, seconds: HOUR_S }, [
+    [212, "usermarker", ""],
+    [431, "usermarker", "door"],
+    [765, "achievement", "Poultry in Motion"],
+    [1108, "usermarker", ""],
+    [1112, "achievement", "Speak Friend and Enter the Wrong Password Eleven Times"],
+    [1352, "usermarker", "chess club"],
+    [1512, "usermarker", ""],
+    [2066, "achievement", "Haggler"],
+    [2350, "error", "#GameRecording_RecordingFailed"],
+    [3118, "usermarker", ""],
+    [3120, "achievement", "Goblin King"],
+    [3134, "usermarker", "lava!!"],
   ]);
   writeTimeline(kart, [[20, "usermarker", ""], [250, "usermarker", "Finish"]]);
 
@@ -179,5 +249,6 @@ export const seedTrialLibrary: Seed = (fireshare) => {
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify(settings));
   const env = { HOME: home, PATH: fakeOpeners() };
   suggest({ ...process.env, ...profile, ...env });
+  seedHour({ ...process.env, ...profile, ...env });
   return env;
 };
