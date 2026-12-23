@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
 use crate::fireshare::{UploadMeta, UploadResult};
-use crate::media::clip_export::{Request, Target};
+use crate::media::clip_export::{self, Request, Target};
 use crate::media::export::{EncodeOpts, ExportModeKind, ExportPreset, ExportResult};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::Segment;
@@ -95,7 +95,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
     let QueueExport { exporter, recording, game_name, segments, name, dir, opts, preset } = spec;
     let target = Target::Folder { dir: &dir, name: name.as_deref() };
     let req = Request { segments: &segments, opts, target };
-    let clip = exporter.export(&req, &ctx.export_job()).await?;
+    let clip = exporter.export(&req, &ctx.export_job()).await.map_err(|e| clip_export::plain_error(e, &dir))?;
     let ExportResult { path, actual_in_s, actual_out_s, segments, size_bytes, .. } = &clip.result;
     let logged = ExportedClip {
         path: path.clone(),
@@ -265,6 +265,15 @@ mod tests {
             .collect();
         assert_eq!(phases.first(), Some(&JobPhase::Export));
         assert_eq!(phases.last(), Some(&JobPhase::Upload));
+    }
+
+    #[tokio::test]
+    async fn a_failed_export_ends_with_a_plain_message() {
+        let data = tempfile::tempdir().unwrap();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let end = run(&ctx, job(Some(export(Stub::Fails, data.path())), meta())).await;
+        let JobEvent::Failed { phase: JobPhase::Export, error, path: None } = end else { panic!("{end:?}") };
+        assert!(error.to_string().contains("free space") || error.to_string().contains("is not there"), "{error}");
     }
 
     #[tokio::test]

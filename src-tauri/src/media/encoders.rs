@@ -164,7 +164,7 @@ pub fn rate_args(encoder: &str, target: Quality, duration_s: f64) -> AppResult<V
             let kbps = size_kbps(mb, duration_s);
             if kbps < f64::from(MIN_VIDEO_KBPS) {
                 return Err(AppError::Ffmpeg(format!(
-                    "the selection is too long for {mb} MB ({:.0} kbit/s video); shorten it or lower the resolution",
+                    "the selection is too long for {mb} MB ({:.0} kbit/s video); shorten it",
                     kbps.max(0.0)
                 )));
             }

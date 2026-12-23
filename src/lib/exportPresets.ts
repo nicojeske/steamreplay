@@ -30,8 +30,16 @@ const AUDIO_KBPS = 160;
 export const MIN_VIDEO_KBPS = 300;
 
 /** Video bitrate that keeps `mb` megabytes for `durS`. Mirrors `encoders::size_kbps`. */
-export function videoKbps(mb: number, durS: number): number {
-  return (mb * 8 * 1000 * 0.95) / Math.max(durS, 0.001) - AUDIO_KBPS;
+export function videoKbps(mb: number, durS: number, audioKbps = AUDIO_KBPS): number {
+  return (mb * 8 * 1000 * 0.95) / Math.max(durS, 0.001) - audioKbps;
+}
+
+/** The longest clip, in whole seconds, that fits in `mb` megabytes: its video still gets `MIN_VIDEO_KBPS`. */
+export function maxLengthS(mb: number, audioKbps = AUDIO_KBPS): number {
+  let s = Math.floor(videoKbps(mb, 1, 0) / (MIN_VIDEO_KBPS + audioKbps));
+  // The division can round up past what `videoKbps` accepts.
+  while (s > 0 && videoKbps(mb, s, audioKbps) < MIN_VIDEO_KBPS) s -= 1;
+  return s;
 }
 
 /** More than 1 % wider than 16:9, so a centre crop makes sense. Mirrors `export::filter_chain`. */

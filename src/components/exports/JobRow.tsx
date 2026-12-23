@@ -2,7 +2,7 @@ import { CircleAlert, CircleCheck, Clock, RotateCcw, X } from "lucide-react";
 import { joinedLength } from "../../lib/cuts";
 import { formatBytes, formatTimecode } from "../../lib/format";
 import { outerBounds } from "../../lib/suggestions";
-import { fileName, requestUpload, useExports, type Job } from "../../state/exports";
+import { canRetry, fileName, requestUpload, useExports, type Job } from "../../state/exports";
 import { FireshareActions } from "../fireshare/FireshareActions";
 import { PathActions } from "../PathActions";
 import { IconButton } from "../ui/Button";
@@ -11,6 +11,7 @@ import { ProgressBar, Spinner } from "../ui/misc";
 /** One job of the queue. `showGame` for the app-wide list. */
 export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
   const cancel = useExports((s) => s.cancel);
+  const retry = useExports((s) => s.retry);
   const s = job.status;
   const spec = job.export;
   const bounds = spec && outerBounds(spec);
@@ -72,6 +73,7 @@ export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
       {(s.kind === "queued" || s.kind === "running") && (
         <IconButton label={s.kind === "running" && s.phase === "upload" ? "Cancel upload" : "Cancel export"} size="sm" icon={<X size={15} />} onClick={() => cancel(job.jobId)} />
       )}
+      {canRetry(job) && <IconButton label="Retry export" size="sm" icon={<RotateCcw size={15} />} onClick={() => retry(job.jobId)} />}
       {retryPath && (
         <IconButton
           label="Retry upload"
