@@ -125,7 +125,7 @@ pub fn rate_args(encoder: &str, target: Quality, duration_s: f64) -> AppResult<V
         Quality::MaxSizeMb { mb } => {
             let kbps = size_kbps(mb, duration_s);
             if kbps < f64::from(MIN_VIDEO_KBPS) {
-                return Err(AppError::Ffmpeg(format!(
+                return Err(AppError::Refused(format!(
                     "the selection is too long for {mb} MB ({:.0} kbit/s video); shorten it",
                     kbps.max(0.0)
                 )));
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(j("hevc_vaapi", crf), "-qp 22");
         assert_eq!(j("av1_amf", crf), "-rc cqp -qp_i 22 -qp_p 22");
         // 10 MB over 5 minutes: 253 − 160 < 300 kbit/s.
-        assert!(matches!(rate_args("libx264", size, 300.0), Err(AppError::Ffmpeg(_))));
+        assert!(matches!(rate_args("libx264", size, 300.0), Err(AppError::Refused(_))));
         assert!(rate_args("libx264", Quality::Crf { q: 22 }, 3600.0).is_ok());
     }
 

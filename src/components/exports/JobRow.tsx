@@ -73,7 +73,7 @@ export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
       {(s.kind === "queued" || s.kind === "running") && (
         <IconButton label={s.kind === "running" && s.phase === "upload" ? "Cancel upload" : "Cancel export"} size="sm" icon={<X size={15} />} onClick={() => cancel(job.jobId)} />
       )}
-      {canRetry(job) && <IconButton label="Retry export" size="sm" icon={<RotateCcw size={15} />} onClick={() => retry(job.jobId)} />}
+      {canRetry(job) && <IconButton label="Retry export" size="sm" icon={<RotateCcw size={15} />} onClick={() => void retry(job.jobId)} />}
       {retryPath && (
         <IconButton
           label="Retry upload"

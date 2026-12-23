@@ -27,6 +27,10 @@ pub enum AppError {
     Store(String),
     #[error("{0}")]
     Ffmpeg(String),
+    /// This export can't be made as asked, e.g. it is too long for its size limit. The message is
+    /// written for the person.
+    #[error("{0}")]
+    Refused(String),
     #[error("{0}")]
     Fireshare(String),
     /// The laughter model is missing or failed (M15).
@@ -56,6 +60,7 @@ pub enum AppErrorKind {
     Parse,
     Store,
     Ffmpeg,
+    Refused,
     Fireshare,
     Model,
     Conflict,
@@ -85,6 +90,7 @@ impl AppError {
             Self::Parse(s) => Self::Parse(m(s)),
             Self::Store(s) => Self::Store(m(s)),
             Self::Ffmpeg(s) => Self::Ffmpeg(m(s)),
+            Self::Refused(s) => Self::Refused(m(s)),
             Self::Fireshare(s) => Self::Fireshare(m(s)),
             Self::Model(s) => Self::Model(m(s)),
             Self::Conflict(s) => Self::Conflict(m(s)),
@@ -101,6 +107,7 @@ impl AppError {
             Self::Parse(_) => AppErrorKind::Parse,
             Self::Store(_) => AppErrorKind::Store,
             Self::Ffmpeg(_) => AppErrorKind::Ffmpeg,
+            Self::Refused(_) => AppErrorKind::Refused,
             Self::Fireshare(_) => AppErrorKind::Fireshare,
             Self::Model(_) => AppErrorKind::Model,
             Self::Conflict(_) => AppErrorKind::Conflict,

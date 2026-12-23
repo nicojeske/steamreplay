@@ -73,12 +73,8 @@ impl Backend {
         }
     }
 
-    /// Filter and encoder options. Every path ends in 8-bit 4:2:0 (Steam writes full-range
-    /// `yuvj420p`, which some encoders refuse).
-    ///
-    /// Each must leave `BITRATE_CAP` in force. NVENC and libx264 keep a constant quality below it.
-    /// Quick Sync and VAAPI can't do both on all hardware (`-qp` ignores a cap), so they aim at a
-    /// bitrate, as AMF does.
+    /// Filter and encoder options of an H.264 copy at a constant quality (AMF: a bitrate). Every
+    /// path ends in 8-bit 4:2:0 (Steam writes full-range `yuvj420p`, which some encoders refuse).
     pub(crate) fn encode_args(self) -> &'static [&'static str] {
         match self {
             Self::Cuda => {
@@ -88,14 +84,29 @@ impl Backend {
                 &["-vf", "scale=-2:720,format=yuv420p", "-c:v", "h264_amf", "-quality", "speed", "-b:v", "6M"]
             }
             Self::D3d11vaQsv | Self::Qsv => {
+                &["-vf", "scale=-2:720,format=nv12", "-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23"]
+            }
+            Self::Vaapi => &["-vf", "scale_vaapi=w=-2:h=720:format=nv12", "-c:v", "h264_vaapi", "-qp", "22"],
+            Self::Software => {
+                &["-vf", "scale=-2:720,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+            }
+        }
+    }
+}
+
+impl Backend {
+    /// `encode_args` for a preview segment: each leaves `BITRATE_CAP` in force. NVENC and libx264
+    /// keep their constant quality below it. Quick Sync and VAAPI can't do both on all hardware
+    /// (`-qp` ignores a cap), so they aim at a bitrate, as AMF does.
+    fn preview_encode_args(self) -> &'static [&'static str] {
+        match self {
+            Self::D3d11vaQsv | Self::Qsv => {
                 &["-vf", "scale=-2:720,format=nv12", "-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", "6M"]
             }
             Self::Vaapi => {
                 &["-vf", "scale_vaapi=w=-2:h=720:format=nv12", "-c:v", "h264_vaapi", "-rc_mode", "VBR", "-b:v", "6M"]
             }
-            Self::Software => {
-                &["-vf", "scale=-2:720,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
-            }
+            _ => self.encode_args(),
         }
     }
 }
@@ -116,7 +127,7 @@ pub fn args(backend: Backend, audio: Option<&Path>, v0: f64, out: &Path) -> Vec<
     } else {
         a.extend(["-map", "0:v:0"].map(OsString::from));
     }
-    a.extend(backend.encode_args().iter().map(OsString::from));
+    a.extend(backend.preview_encode_args().iter().map(OsString::from));
     a.extend(BITRATE_CAP.map(OsString::from));
     // One keyframe per second at 60 fps, no B-frames: cheap seeking and a fixed codec string
     // (`avc1.640033`, see `MIME`). Level 5.1 covers 2560×720 at 60 fps (5120×1440 sources).

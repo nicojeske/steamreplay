@@ -193,6 +193,21 @@ mod tests {
     }
 
     #[test]
+    fn the_copy_keeps_its_constant_quality_without_the_previews_bitrate_cap() {
+        let encode = |b: Backend| {
+            let a = proxy_args(b, Path::new("c.mp4"), Path::new("p.part"));
+            a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")
+        };
+        for b in [Backend::D3d11vaQsv, Backend::Qsv] {
+            assert!(encode(b).contains("-c:v h264_qsv -preset veryfast -global_quality 23 -g 60 "), "{b:?}");
+        }
+        assert!(encode(Backend::Vaapi).contains("-c:v h264_vaapi -qp 22 -g 60 "));
+        for b in Backend::candidates() {
+            assert!(!encode(*b).contains("-maxrate"), "{b:?}");
+        }
+    }
+
+    #[test]
     fn proxy_args_per_backend() {
         let joined =
             |a: Vec<OsString>| a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");

@@ -16,7 +16,7 @@ import {
 import type { ClipRange } from "../lib/approvePeople";
 import { errorMessage, unwrap } from "../lib/ipc";
 import { jobError, runJob } from "../lib/jobs";
-import { sameExport } from "../lib/sameExport";
+import { sameExport, sameRequest } from "../lib/sameExport";
 import { isConfigured, useFireshare } from "./fireshare";
 import { toast, type ToastAction } from "./toasts";
 
@@ -72,20 +72,26 @@ type ExportsState = {
   jobs: Job[];
   /** Bumped after each finished export or upload, so the recent list reloads. */
   recentSeq: number;
+  /** Adds a job; an upload of a file that a finished row stands for goes on in that row. */
   enqueue: (job: Omit<Job, "jobId" | "status">) => void;
   /**
-   * Queues `job`, unless its clip was exported before and the file is still there: then a toast
-   * names that file, with "Export again" to queue `job` anyway. `onQueued` once it is queued.
+   * Queues `job`, unless its clip was exported before and the file is still there, or a job is about
+   * to write it: then a toast says so, with "Export again" to queue `job` anyway. `onQueued` once it
+   * is queued.
    */
   exportClip: (job: NewExport, onQueued?: () => void) => Promise<void>;
   /**
    * Opens the upload dialog for `job`, which exports and then uploads; a clip exported before whose
-   * file is still there is uploaded as it is. `onQueued` once the dialog is sent.
+   * file is still there is uploaded as it is. While a job is about to write the clip, a toast says
+   * so first. `onQueued` once the dialog is sent.
    */
   exportAndUpload: (job: NewExport, onQueued?: () => void) => Promise<void>;
   cancel: (jobId: string) => void;
-  /** Runs a job whose export failed again; nothing for any other job, or one that is gone. */
-  retry: (jobId: string) => void;
+  /**
+   * Runs a job whose export failed again, unless its clip is there or on the way by now: then the
+   * toast of `exportClip`. Nothing for any other job, or one that is gone.
+   */
+  retry: (jobId: string) => Promise<void>;
   clearFinished: () => void;
 };
 
@@ -150,17 +156,48 @@ export function requestUpload(path: string, gameName: string, defaultTitle: stri
   });
 }
 
-/** The clip `spec` would write again, or `null`; also when the Clip ledger can't be asked. */
-async function exportedBefore({ sessionId, segments, name, dir, opts }: ExportSpec): Promise<ExportedClip | null> {
+/** What `exportedBefore` found out about the clip `spec` asks for. */
+type Before = {
+  /** The clip it would write again, or `null`. */
+  existing: ExportedClip | null;
+  /** The folder of a job that names none. */
+  defaultDir: string;
+};
+
+/** Looks the clip of `spec` up in the Clip ledger; nothing found when that can't be asked. */
+async function exportedBefore({ sessionId, segments, name, dir, opts }: ExportSpec): Promise<Before> {
+  let defaultDir = "";
   try {
-    const folder = dir ?? (await unwrap(commands.defaultExportDir(sessionId)));
-    const logged = await unwrap(commands.getExportFiles(sessionId));
-    return sameExport(logged, { segments, name, opts, dir: folder });
+    defaultDir = await unwrap(commands.defaultExportDir(sessionId));
+    const logged = await unwrap(commands.getLoggedClips(sessionId));
+    return { existing: sameExport(logged, { segments, name, opts, dir: dir ?? defaultDir }), defaultDir };
   } catch (e) {
     console.warn("could not look for the same export", e);
-    return null;
+    return { existing: null, defaultDir };
   }
 }
+
+/** A queued or running job of `jobs` that writes the clip `spec` asks for. */
+function onTheWay(jobs: readonly Job[], spec: ExportSpec, defaultDir: string): boolean {
+  const asked = (s: ExportSpec) => ({ segments: s.segments, name: s.name, opts: s.opts, dir: s.dir ?? defaultDir });
+  return jobs.some(
+    (j) => isActive(j) && j.export !== null && j.export.sessionId === spec.sessionId && sameRequest(asked(j.export), asked(spec)),
+  );
+}
+
+/** Says that the clip is there or on its way; `again` writes it anyway. */
+function toastSameExport(spec: ExportSpec, existing: ExportedClip | null, again: () => void) {
+  const anyway = { label: "Export again", run: again };
+  if (!existing) return toast.info(`${spec.name ?? "This clip"} is already being exported`, [anyway]);
+  toast.info(`Already exported as ${fileName(existing.path)}`, [
+    { label: "Show in folder", run: () => void revealItemInDir(existing.path).catch(toast.error) },
+    anyway,
+  ]);
+}
+
+/** The file an upload-only job of `jobs` goes on with: the finished row that stands for it. */
+const rowOfFile = (jobs: readonly Job[], path: string) =>
+  jobs.find((j) => !isActive(j) && (listedFile(j) ?? j.path) === path);
 
 function toExportRequest({ sessionId, segments, name, dir, opts, preset }: ExportSpec): ExportRequest {
   return { id: sessionId, segments: [...segments], name, dir, opts, preset };
@@ -206,7 +243,7 @@ export const useExports = create<ExportsState>((set, get) => {
       const message = exportFailed ? end.error.message : errorMessage(error);
       update(job.jobId, { kind: "failed", message, path: end.path });
       const failed = get().jobs.find((j) => j.jobId === job.jobId);
-      toast.error(error, failed && canRetry(failed) ? [{ label: "Retry", run: () => get().retry(job.jobId) }] : undefined);
+      toast.error(error, failed && canRetry(failed) ? [{ label: "Retry", run: () => void get().retry(job.jobId) }] : undefined);
     } else {
       const path = end.export?.path ?? job.path ?? "";
       const upload = end.upload;
@@ -241,7 +278,14 @@ export const useExports = create<ExportsState>((set, get) => {
     jobs: [],
     recentSeq: 0,
     enqueue: (job) => {
-      set((s) => ({ jobs: [...s.jobs, { ...job, jobId: crypto.randomUUID(), status: { kind: "queued" } }] }));
+      const next: Job = { ...job, jobId: crypto.randomUUID(), status: { kind: "queued" } };
+      set((s) => {
+        const row = !job.export && job.path !== null ? rowOfFile(s.jobs, job.path) : undefined;
+        if (!row) return { jobs: [...s.jobs, next] };
+        // The row keeps its place and what it was exported as.
+        const clip = job.clip ?? clipOfJob(row);
+        return { jobs: s.jobs.map((j) => (j === row ? { ...next, clip, label: row.label } : j)) };
+      });
       pump();
     },
     exportClip: async (job, onQueued) => {
@@ -249,18 +293,16 @@ export const useExports = create<ExportsState>((set, get) => {
         get().enqueue({ ...job, path: null });
         onQueued?.();
       };
-      const existing = await exportedBefore(job.export);
-      if (!existing) return queue();
-      toast.info(`Already exported as ${fileName(existing.path)}`, [
-        { label: "Show in folder", run: () => void revealItemInDir(existing.path).catch(toast.error) },
-        { label: "Export again", run: queue },
-      ]);
+      const { existing, defaultDir } = await exportedBefore(job.export);
+      // The jobs are read and `job` queued in one go, so of two asked for at once one is queued.
+      if (!existing && !onTheWay(get().jobs, job.export, defaultDir)) return queue();
+      toastSameExport(job.export, existing, queue);
     },
     exportAndUpload: async (job, onQueued) => {
-      const existing = await exportedBefore(job.export);
+      const { existing, defaultDir } = await exportedBefore(job.export);
       const { gameName, defaultTitle } = job;
       const clip = { recording: job.export.sessionId, segments: existing?.segments ?? job.export.segments };
-      useFireshare.getState().openUpload({
+      const open = () => useFireshare.getState().openUpload({
         gameName,
         defaultTitle,
         submitLabel: existing ? "Upload" : "Export & upload",
@@ -275,17 +317,28 @@ export const useExports = create<ExportsState>((set, get) => {
           onQueued?.();
         },
       });
+      if (!existing && onTheWay(get().jobs, job.export, defaultDir)) toastSameExport(job.export, null, open);
+      else open();
     },
     cancel: (jobId) => {
       const job = get().jobs.find((j) => j.jobId === jobId);
       if (job?.status.kind === "queued") update(jobId, { kind: "cancelled" });
       else if (job?.status.kind === "running") void commands.cancelJob(jobId);
     },
-    retry: (jobId) => {
-      const job = get().jobs.find((j) => j.jobId === jobId);
-      if (!job || !canRetry(job)) return;
-      update(jobId, { kind: "queued" });
-      pump();
+    retry: async (jobId) => {
+      const retryable = () => get().jobs.find((j) => j.jobId === jobId && canRetry(j));
+      const requeue = () => {
+        if (!retryable()) return;
+        update(jobId, { kind: "queued" });
+        pump();
+      };
+      const spec = retryable()?.export;
+      if (!spec) return;
+      const { existing, defaultDir } = await exportedBefore(spec);
+      // Cleared or run again while the ledger was asked.
+      if (!retryable()) return;
+      if (!existing && !onTheWay(get().jobs, spec, defaultDir)) return requeue();
+      toastSameExport(spec, existing, requeue);
     },
     clearFinished: () => set((s) => ({ jobs: s.jobs.filter(isActive) })),
   };
