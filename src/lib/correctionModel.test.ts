@@ -43,6 +43,7 @@ import {
   setEdge,
   setPerson,
   speakerLabels,
+  everySpeakerNamed,
   neighbourWord,
   speakerSpan,
   spanOf,
@@ -456,6 +457,29 @@ describe("addSpeaker", () => {
   });
   it("never takes the label of a Speaker the clip had", () => {
     expect(speakerLabels(addSpeaker(addSpeaker(doc)))).toEqual(["speaker_0", "speaker_1", "speaker_2", "speaker_3"]);
+  });
+});
+
+describe("everySpeakerNamed (whether the speaker list opens folded)", () => {
+  const named = fromTranscript({
+    ...transcript,
+    speakers: [
+      { label: "speaker_0", name: "Ana", personId: 1, status: "confirmed", score: null, hasVoice: true },
+      { label: "speaker_1", name: "Ben", personId: 2, status: "confirmed", score: null, hasVoice: true },
+    ],
+  });
+
+  it("is true when every Speaker has a Person", () => {
+    expect(everySpeakerNamed(named)).toBe(true);
+  });
+
+  it("is false while a Speaker has none, also one only suggested or one without words", () => {
+    expect(everySpeakerNamed(setPerson(named, "speaker_1", null))).toBe(false);
+    expect(everySpeakerNamed(addSpeaker(named))).toBe(false);
+  });
+
+  it("is false with no Speaker, so Add Speaker is not folded away", () => {
+    expect(everySpeakerNamed(fromTranscript(null))).toBe(false);
   });
 });
 
