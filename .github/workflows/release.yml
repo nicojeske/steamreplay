@@ -15,7 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          # The AppImage bundles this image's WebKitGTK and GStreamer. The GStreamer of 22.04 (1.20) and
+          # 24.04 (1.24) can hang the clip editor's video (#120). The image also sets the oldest glibc
+          # the Linux builds run on (2.43); the README names it.
+          - os: ubuntu-26.04
             bundles: appimage,deb
           - os: windows-latest
             bundles: nsis

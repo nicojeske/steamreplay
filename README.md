@@ -33,7 +33,9 @@ SteamReplay checks for a new version a few seconds after it starts. When there i
 
 Install [`steamreplay-bin`](https://aur.archlinux.org/packages/steamreplay-bin) from the AUR, e.g. `paru -S steamreplay-bin`. It uses the system WebKitGTK, GStreamer and ffmpeg, so video decoding is hardware-accelerated like in `pnpm tauri dev`. Updates come through the AUR helper; the in-app updater is off.
 
-### AppImage (any distro)
+### AppImage (distros with glibc 2.43 or newer)
+
+That is Ubuntu 26.04 and anything as new; `ldd --version` shows yours. On an older distro the app does not start.
 
 The AppImage brings its own WebKitGTK and GStreamer, so the preview may play at a low frame rate without hardware decoding.
 
