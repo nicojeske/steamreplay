@@ -18,6 +18,7 @@ import { onThemeChange } from "../../../state/ui";
 import { goToMarker, goToMoment, useView, zoomToRange } from "../../../state/view";
 import type { Analysis } from "../useAnalysis";
 import { fakeExports, isHour, useProto } from "./state";
+import { useLook } from "../../../proto/look/state";
 
 export type VariantProps = { data: Data };
 
@@ -85,9 +86,10 @@ export function useSize<T extends HTMLElement>() {
   return [ref, size] as const;
 }
 
+const FAMILY: Record<string, string> = { inter: "Inter Variable", source: "Source Sans 3 Variable", plex: "IBM Plex Sans Variable", system: "system-ui" };
 const measure = document.createElement("canvas").getContext("2d")!;
-export function textW(text: string, font = "500 11.5px system-ui") {
-  measure.font = font;
+export function textW(text: string) {
+  measure.font = `500 11.5px ${FAMILY[document.documentElement.dataset.font ?? "system"]}`;
   return measure.measureText(text).width;
 }
 
@@ -339,7 +341,7 @@ export function Wave({ data, width, height, tint, whole }: { data: Data; width: 
       frame = requestAnimationFrame(draw);
     };
     redraw();
-    const stop = [tiles.subscribe(redraw), useView.subscribe(redraw), onThemeChange(redraw)];
+    const stop = [tiles.subscribe(redraw), useView.subscribe(redraw), onThemeChange(redraw), useLook.subscribe(redraw)];
     return () => {
       stop.forEach((s) => s());
       cancelAnimationFrame(frame);

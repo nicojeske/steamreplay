@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink, Merge, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
+import { Check, ExternalLink, Merge, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
 import type { Gag, HighlightRecord, Segment, SessionDetail } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
@@ -36,6 +36,7 @@ import { Segmented } from "../ui/Segmented";
 import { EmptyState } from "../ui/misc";
 import { ApproveRow } from "./ApproveRow";
 import { GagHeader } from "./GagHeader";
+import { KIND_ICON } from "../editor/proto/shared";
 
 const SORTS: { value: HighlightsSort; label: string }[] = [
   { value: "time", label: "Time" },
@@ -163,6 +164,7 @@ function GagRows({
  * then.
  */
 function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; gameName: string; member?: Gag; gags?: readonly Gag[] }) {
+  const KindIcon = KIND_ICON[r.kind];
   const selected = useIsSelected(r);
   const approving = useHighlights((s) => s.approvingId === r.id);
   const inFlight = useHighlights((s) => (s.id ? inFlightOf(s.inFlight, s.id, r.id) : undefined));
@@ -210,16 +212,18 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
   return (
     <li
       className={`highlight status-${r.status}${member ? " gag-member" : ""}${selected ? " selected" : ""}`}
+      style={{ "--c": `var(--kind-${r.kind})` } as React.CSSProperties}
       tabIndex={0}
       aria-current={selected || undefined}
       onClick={() => selectHighlight(r)}
     >
       <div className="highlight-head">
+        <KindIcon className="lk-kind" size={14} aria-hidden />
         <span className="highlight-kind">{r.kind}</span>
         <span className="highlight-rank num" title={`Rank ${r.rank} of 5`}>
           {"★".repeat(r.rank)}
         </span>
-        <span className="highlight-status faint num">{status}</span>
+        <span className="highlight-status faint num">{r.status === "kept" && !inFlight && <Check className="lk-kept" size={12} aria-hidden />}{status}</span>
         <ReviewChip url={r.fireshareUrl} />
         <span className="spacer" />
         <SegmentRanges r={r} segments={segments} active={active} />

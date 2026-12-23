@@ -43,7 +43,7 @@
 .has-keys > .pl-head .pl-title { color: var(--accent); }
 
 .pl .splitter { flex-shrink: 0; background: none; border-radius: 3px; }
-.pl .splitter-x { width: 6px; } .pl .splitter-y { height: 6px; }
+.pl .splitter-x { width: var(--gap, 6px); } .pl .splitter-y { height: var(--gap, 6px); }
 .pl .splitter:hover, .pl .splitter:active, .pl .splitter:focus-visible { background: var(--accent); }
 .pl .splitter::after { content: none; }
 
@@ -119,9 +119,9 @@
 
 /* B's grid */
 .pl-B > .pl-row { padding-top: 6px; }
-.pl-grid-b { display: grid; flex: 1; min-width: 0; margin-right: 6px; grid-template-columns: var(--l) 6px minmax(0, 1fr) 6px var(--r); grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: "left sl player sr right" "st st st sr right" "tl tl tl sr right"; }
-.pl-grid-b.no-left { grid-template-columns: 0 0 minmax(0, 1fr) 6px var(--r); }
-.pl-grid-b.no-right { grid-template-columns: var(--l) 6px minmax(0, 1fr) 0 0; }
+.pl-grid-b { display: grid; flex: 1; min-width: 0; margin-right: 6px; grid-template-columns: var(--l) var(--gap, 6px) minmax(0, 1fr) var(--gap, 6px) var(--r); grid-template-rows: minmax(0, 1fr) auto auto; grid-template-areas: "left sl player sr right" "st st st sr right" "tl tl tl sr right"; }
+.pl-grid-b.no-left { grid-template-columns: 0 0 minmax(0, 1fr) var(--gap, 6px) var(--r); }
+.pl-grid-b.no-right { grid-template-columns: var(--l) var(--gap, 6px) minmax(0, 1fr) 0 0; }
 .pl-grid-b.no-left.no-right { grid-template-columns: 0 0 minmax(0, 1fr) 0 0; }
 .b-left { grid-area: left; } .b-sl { grid-area: sl; display: flex; } .b-player { grid-area: player; } .b-st { grid-area: st; } .b-timeline { grid-area: tl; min-width: 0; } .b-sr { grid-area: sr; display: flex; } .b-right { grid-area: right; }
 
@@ -133,7 +133,7 @@
 :root:not([data-proto]) .pl-switcher { top: 6px; bottom: auto; }
 :is(.pl-A, .pl-D) .timeline-toolbar .transport-group { flex-shrink: 0; }
 .pl-A .timeline-toolbar .toolbar-text { display: none; }
-.pl-gap { height: 6px; flex-shrink: 0; }
+.pl-gap { height: var(--gap, 6px); flex-shrink: 0; }
 .is-folded > .pl-body { display: none; } .is-folded > .pl-head { border: 0; }
 .is-folded .btn-primary { height: 24px; }
 
