@@ -5,7 +5,7 @@ import { segmentBoxes, tickStep } from "../../lib/laneGeometry";
 import { useHoverFrame } from "../../lib/hoverFrames";
 import type { WaveformTiles } from "../../lib/waveform";
 import { selectionSegments } from "../../state/cutting";
-import { useHighlights } from "../../state/highlights";
+import { dragNewSelection, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
 import { useView, zoomToRange } from "../../state/view";
 
@@ -66,7 +66,8 @@ type Drag =
   | { kind: "main"; startX: number; startView: [number, number]; moved: boolean }
   | { kind: "overview"; grabOffsetS: number }
   /** Shift+drag makes a new selection; dragging an edge moves it. `anchorS` is the fixed end. */
-  | { kind: "select"; anchorS: number };
+  /** Moving an end of the selection from `anchorS`; `drawn` for a new one (Shift+drag). */
+  | { kind: "select"; anchorS: number; drawn?: boolean };
 
 export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -353,7 +354,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     }
     if (e.shiftKey) {
       const t = timeAtX(localX(e));
-      drag.current = { kind: "select", anchorS: t };
+      drag.current = { kind: "select", anchorS: t, drawn: true };
       useView.getState().setSelection(t, t);
       return;
     }
@@ -386,7 +387,8 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     if (d?.kind === "select") {
       // The frame at the moving edge, to place it precisely.
       const t = timeAtX(x);
-      useView.getState().dragSelection(d.anchorS, t);
+      if (d.drawn) dragNewSelection(d.anchorS, t);
+      else useView.getState().dragSelection(d.anchorS, t);
       setHover({ x, y: localY(e), t: Math.min(Math.max(0, t), durationS), text: null });
       return;
     }

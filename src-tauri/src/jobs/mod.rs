@@ -182,7 +182,6 @@ impl Joiner for ClipJoiner {
 pub(crate) mod stub {
     use super::*;
     use crate::media::clip_export::Target;
-    use steamreplay_core::highlights::Segment;
 
     pub enum Stub {
         /// Writes `bytes` as the clip, reporting half way and done.
@@ -216,15 +215,12 @@ pub(crate) mod stub {
                     }
                 }
                 (job.progress)(1.0);
-                let (in_s, out_s) = (req.in_s.min(req.out_s), req.in_s.max(req.out_s));
+                let (in_s, out_s) = (req.segments[0].start_s, req.segments[req.segments.len() - 1].end_s);
                 let result = ExportResult {
                     path,
                     actual_in_s: in_s,
                     actual_out_s: out_s,
-                    segments: match req.segments {
-                        [] => vec![Segment { start_s: in_s, end_s: out_s }],
-                        joined => joined.to_vec(),
-                    },
+                    segments: req.segments.to_vec(),
                     size_bytes: 10,
                     encoder: "stub".into(),
                     fell_back: false,

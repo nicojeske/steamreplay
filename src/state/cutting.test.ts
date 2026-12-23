@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   restoreHighlight: vi.fn(),
   getHighlights: vi.fn(),
 }));
-vi.mock("../bindings", () => ({ commands: mocks }));
+vi.mock("../bindings", async (original) => ({ ...(await original<typeof import("../bindings")>()), commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {
     onmessage: (e: unknown) => void = () => {};
@@ -20,9 +20,11 @@ vi.mock("./reviewStates", () => ({ refreshReviewStates: vi.fn() }));
 import { cutAtPlayhead, playSelection, redoSegments, selectionSegments, startPass, undoSegments } from "./cutting";
 import {
   confirmApprove,
+  dragNewSelection,
   dropSegment,
   ignoreSelected,
   mergeSegments,
+  openApproveFor,
   savedSegments,
   selectHighlight,
   selectSegment,
@@ -306,6 +308,104 @@ describe("the selection minus its cuts", () => {
   });
 });
 
+/** Shift+drags from `a` to `b` on the timeline. */
+function shiftDrag(a: number, b: number) {
+  view().setSelection(a, a);
+  dragNewSelection(a, b);
+}
+
+describe("who the selection belongs to", () => {
+  const twice = record("twice", [seg(10, 40)]);
+  beforeEach(() => {
+    onDisk = [joke, gag, twice];
+    useHighlights.setState({ state: { kind: "ready", listing: { records: onDisk, gags: [] } as never } });
+  });
+
+  it("is free after a Shift+drag over a suggestion with more than one segment: no gaps, suggestion unchanged", () => {
+    selectHighlight(twice);
+    cut(20, 30);
+    shiftDrag(5, 45);
+    expect(selectionSegments()).toEqual([seg(5, 45)]);
+    stepHighlight(1);
+    expect(shownSegments(twice)).toEqual([seg(10, 20), seg(30, 40)]);
+  });
+
+  it("is the suggestion's after a Shift+drag over its single segment, which retimes it", () => {
+    selectHighlight(joke);
+    shiftDrag(90, 150);
+    expect(selectionSegments()).toEqual([seg(90, 150)]);
+    expect(savedSegments(joke)).toEqual([seg(90, 150)]);
+    stepHighlight(1);
+    expect(shownSegments(joke)).toEqual([seg(90, 150)]);
+  });
+
+  it("stays free when an end of a new selection is moved onto the suggestion", () => {
+    selectHighlight(joke);
+    shiftDrag(0, 60);
+    cut(20, 30);
+    view().setOut(110);
+    expect(selectionSegments()).toEqual([seg(0, 20), seg(30, 110)]);
+    expect(shownSegments(joke)).toEqual([seg(100, 160)]);
+  });
+
+  it("is free after clearing, also with in and out set again over the suggestion", () => {
+    selectHighlight(joke);
+    view().clearSelection();
+    view().setIn(90);
+    view().setOut(150);
+    cut(120, 130);
+    expect(selectionSegments()).toEqual([seg(90, 120), seg(130, 150)]);
+    expect(shownSegments(joke)).toEqual([seg(100, 160)]);
+  });
+
+  it("refuses to approve from a free selection, with the hint", () => {
+    selectHighlight(joke);
+    view().setSelection(110, 120);
+    expect(savedSegments(joke)).toBeNull();
+    openApproveFor(joke);
+    expect(useHighlights.getState().approvingId).toBeNull();
+    expect(toastTexts()).toEqual(["Selection is outside this suggestion"]);
+  });
+
+  it("keeps a trim through Esc", () => {
+    selectHighlight(joke);
+    view().setIn(110);
+    view().clearSelection();
+    stepHighlight(1);
+    stepHighlight(-1);
+    expect(savedSegments(joke)).toEqual([seg(110, 160)]);
+  });
+
+  it("leaves the suggestion's steps alone with Undo and Redo while the selection is free", () => {
+    selectHighlight(joke);
+    cut(120, 130);
+    view().setSelection(300, 400);
+    expect(undoSegments()).toBe(false);
+    view().clearSelection();
+    expect(undoSegments()).toBe(false);
+    expect(view().inS).toBeNull();
+    selectHighlight(joke);
+    undoSegments();
+    view().clearSelection();
+    expect(redoSegments()).toBe(false);
+    expect(shownSegments(joke)).toEqual([seg(100, 160)]);
+  });
+
+  it("forgets the edits of an ignored suggestion without taking over a free selection", async () => {
+    mocks.ignoreHighlight.mockImplementation(() => {
+      onDisk = [{ ...joke, status: "ignored" }];
+      useHighlights.setState({ state: { kind: "ready", listing: { records: onDisk, gags: [] } as never } });
+      view().setSelection(110, 120);
+      return ok(onDisk[0]);
+    });
+    selectHighlight(joke);
+    ignoreSelected();
+    await flush();
+    expect(view()).toMatchObject({ inS: 110, outS: 120 });
+    expect(savedSegments(onDisk[0])).toBeNull();
+  });
+});
+
 describe("what a selected record exports", () => {
   it("is a suggestion's segments as shown: trimmed and cut", () => {
     selectHighlight(gag);
@@ -412,7 +512,7 @@ describe("playback", () => {
 });
 
 describe("playing a free selection with cuts", () => {
-  it("starts at the first part left and skips the cuts on every pass", () => {
+  it("starts at the first segment left and skips the cuts on every pass", () => {
     view().setSelection(100, 200);
     cut(120, 130);
     view().setIn(125);

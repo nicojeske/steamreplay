@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { HighlightRecord } from "../../bindings";
 import { highlightedGag } from "../../lib/gagList";
-import { segmentBoxes } from "../../lib/laneGeometry";
+import { fillConnectors, segmentBoxes } from "../../lib/laneGeometry";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
 import { selectHighlight, selectSegment, shownSegments, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
@@ -57,21 +57,20 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
         ctx.fillStyle = color;
         ctx.strokeStyle = color;
         ctx.lineWidth = selected ? 3 : 1.5;
-        let prevX1: number | null = null;
-        for (const { x: x0, w } of segmentBoxes(segments, toX, MIN_MARK_PX)) {
+        const boxes = segmentBoxes(segments, toX, MIN_MARK_PX);
+        fillConnectors(ctx, boxes, HEIGHT);
+        for (const { x: x0, w } of boxes) {
           const x1 = x0 + w;
-          // The segments of one record read as one item: a thin connector across each gap.
-          if (prevX1 !== null && x0 > prevX1) ctx.fillRect(prevX1, HEIGHT / 2 - 0.5, x0 - prevX1, 1);
-          prevX1 = x1;
           if (r.status === "kept") ctx.fillRect(x0, 3, x1 - x0, HEIGHT - 6);
           ctx.strokeRect(x0 + 0.75, 3.75, x1 - x0 - 1.5, HEIGHT - 7.5);
         }
         // The members of the selected running gag get a second, outer outline around the whole record.
-        if (gagMembers?.includes(r.id) && prevX1 !== null) {
+        if (gagMembers?.includes(r.id)) {
           const x0 = toX(segments[0].startS);
+          const last = boxes[boxes.length - 1];
           ctx.strokeStyle = cs.getPropertyValue("--text").trim() || color;
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(x0 - 1.25, 0.75, prevX1 - x0 + 2.5, HEIGHT - 1.5);
+          ctx.strokeRect(x0 - 1.25, 0.75, last.x + last.w - x0 + 2.5, HEIGHT - 1.5);
         }
       }
     };

@@ -122,8 +122,8 @@ export const commands = {
 	/**  Codecs a precise export can use with this ffmpeg and the session's GPU family. */
 	getExportCapabilities: (id: string) => typedError<VideoCodec[], AppError>(__TAURI_INVOKE("get_export_capabilities", { id })),
 	/**  The preset and custom options the next export starts with ([`export::starting_prefs`]). */
-	getExportPrefs: () => typedError<PrecisePrefs, AppError>(__TAURI_INVOKE("get_export_prefs")),
-	setExportPrefs: (prefs: PrecisePrefs) => typedError<null, AppError>(__TAURI_INVOKE("set_export_prefs", { prefs })),
+	getExportPrefs: () => typedError<ExportPrefs, AppError>(__TAURI_INVOKE("get_export_prefs")),
+	setExportPrefs: (prefs: ExportPrefs) => typedError<null, AppError>(__TAURI_INVOKE("set_export_prefs", { prefs })),
 	/**
 	 *  `[min, max]*` of the loudness above the baseline (dB) for `count` bins of `level`, from the
 	 *  curves of the last `get_spikes` call (or the default windows).
@@ -354,6 +354,8 @@ export const commands = {
 };
 
 /* Constants */
+export const CROSSFADE_S = 0.3 as const;
+
 export const ORIGINAL_OPTS = {"codec":"hevc","crop16x9":false,"fps":null,"maxHeight":null,"target":{"kind":"crf","q":22}} as const;
 
 /* Types */
@@ -515,6 +517,17 @@ export type DiscoveryInfo = {
 	recordingsRootOverride: string | null,
 };
 
+export type EncodeOpts = {
+	codec: VideoCodec,
+	/**  1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height. */
+	maxHeight: number | null,
+	/**  `None`: source frame rate. */
+	fps: number | null,
+	/**  Centre crop to 16:9 for sources wider than that. */
+	crop16x9: boolean,
+	target: Quality,
+};
+
 /**  A job of the export queue: export the selection, upload a file, or both. */
 export type ExportJobRequest = {
 	/**  Export this selection; null for an upload-only job. */
@@ -533,16 +546,19 @@ export type ExportJobRequest = {
  */
 export type ExportModeKind = "fast" | "precise";
 
+export type ExportPrefs = {
+	preset: ExportPreset,
+	opts: EncodeOpts,
+};
+
 /**  The named options an export ran with; `Custom` is the user's own. */
 export type ExportPreset = "discord" | "discordNitro" | "original" | "custom";
 
 export type ExportRequest = {
 	id: string,
-	inS: number,
-	outS: number,
 	/**
-	 *  The parts of that range to export, in time order and apart from each other, joined into one
-	 *  clip. Fewer than two: the whole range.
+	 *  What to export, at least one segment, in time order and apart from each other. Two or more
+	 *  are joined into one clip.
 	 */
 	segments: Segment[],
 	/**
@@ -552,7 +568,7 @@ export type ExportRequest = {
 	name: string | null,
 	/**  Default: the account's export folder. */
 	dir: string | null,
-	opts: PreciseOpts,
+	opts: EncodeOpts,
 	/**  The preset `opts` come from, kept in the Clip ledger. */
 	preset: ExportPreset,
 };
@@ -561,7 +577,7 @@ export type ExportResult = {
 	path: string,
 	actualInS: number,
 	actualOutS: number,
-	/**  The parts of that range in the clip, as cut; one unless parts were joined. */
+	/**  The segments of that range in the clip, as cut; one unless segments were joined. */
 	segments: Segment[],
 	sizeBytes: number,
 	/**  ffmpeg encoder name. */
@@ -584,7 +600,7 @@ export type ExportedClip_Deserialize = {
 	inS: number,
 	outS: number,
 	/**
-	 *  The parts of that range the clip plays, joined in time order; one for a clip of the whole
+	 *  The segments of that range the clip plays, joined in time order; one for a clip of the whole
 	 *  range. A Clip logged before the ledger kept them is read as having that one.
 	 */
 	segments?: Segment[],
@@ -611,7 +627,7 @@ export type ExportedClip_Serialize = {
 	inS: number,
 	outS: number,
 	/**
-	 *  The parts of that range the clip plays, joined in time order; one for a clip of the whole
+	 *  The segments of that range the clip plays, joined in time order; one for a clip of the whole
 	 *  range. A Clip logged before the ledger kept them is read as having that one.
 	 */
 	segments: Segment[],
@@ -927,22 +943,6 @@ export type MpdInfo = {
 export type Person = {
 	id: number,
 	name: string,
-};
-
-export type PreciseOpts = {
-	codec: VideoCodec,
-	/**  1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height. */
-	maxHeight: number | null,
-	/**  `None`: source frame rate. */
-	fps: number | null,
-	/**  Centre crop to 16:9 for sources wider than that. */
-	crop16x9: boolean,
-	target: Quality,
-};
-
-export type PrecisePrefs = {
-	preset: ExportPreset,
-	opts: PreciseOpts,
 };
 
 export type PreviewInfo = {

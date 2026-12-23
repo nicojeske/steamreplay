@@ -20,7 +20,7 @@ use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
 use crate::jobs::queue::{self, QueueExport, QueueJob};
 use crate::jobs::{self, ClipExporter, ClipJoiner, JobEvent, JobPhase};
 use crate::media::encoders::{self, Capabilities, VideoCodec};
-use crate::media::export::{self, ExportModeKind, ExportRequest, PrecisePrefs};
+use crate::media::export::{self, ExportModeKind, ExportPrefs, ExportRequest};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::{MediaState, clip_export, review_clip, thumbs};
 use steamreplay_core::app as app_dirs;
@@ -1189,8 +1189,6 @@ pub async fn run_export_job(
                 Some(QueueExport {
                     recording: spec.id,
                     game_name: detail.summary.game_name.clone(),
-                    in_s: spec.in_s,
-                    out_s: spec.out_s,
                     segments: spec.segments,
                     name: spec.name,
                     dir,
@@ -1237,13 +1235,13 @@ const EXPORT_PRECISE_KEY: &str = "exportPrecise";
 /// The preset and custom options the next export starts with ([`export::starting_prefs`]).
 #[tauri::command]
 #[specta::specta]
-pub async fn get_export_prefs(app: AppHandle) -> AppResult<PrecisePrefs> {
+pub async fn get_export_prefs(app: AppHandle) -> AppResult<ExportPrefs> {
     Ok(export::starting_prefs(read_setting(&app, EXPORT_MODE_KEY), read_setting(&app, EXPORT_PRECISE_KEY)))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn set_export_prefs(app: AppHandle, prefs: PrecisePrefs) -> AppResult<()> {
+pub async fn set_export_prefs(app: AppHandle, prefs: ExportPrefs) -> AppResult<()> {
     write_setting(&app, EXPORT_PRECISE_KEY, Some(prefs))?;
     // What the removed Fast mode left; without it the stored preset counts from now on.
     write_setting::<ExportModeKind>(&app, EXPORT_MODE_KEY, None)

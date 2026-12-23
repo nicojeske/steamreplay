@@ -26,26 +26,22 @@ pub const LIVE_MPD_AGE_S: u64 = 5;
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
     pub id: String,
-    #[specta(type = specta_typescript::Number)]
-    pub in_s: f64,
-    #[specta(type = specta_typescript::Number)]
-    pub out_s: f64,
-    /// The parts of that range to export, in time order and apart from each other, joined into one
-    /// clip. Fewer than two: the whole range.
+    /// What to export, at least one segment, in time order and apart from each other. Two or more
+    /// are joined into one clip.
     pub segments: Vec<Segment>,
     /// The clip name (M16): the file name ([`clip_file_name`]) and the mp4 title. Blank or
     /// `None`: [`default_file_name`].
     pub name: Option<String>,
     /// Default: the account's export folder.
     pub dir: Option<PathBuf>,
-    pub opts: PreciseOpts,
+    pub opts: EncodeOpts,
     /// The preset `opts` come from, kept in the Clip ledger.
     pub preset: ExportPreset,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct PreciseOpts {
+pub struct EncodeOpts {
     pub codec: VideoCodec,
     /// 1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height.
     pub max_height: Option<u32>,
@@ -64,7 +60,7 @@ pub struct ExportResult {
     pub actual_in_s: f64,
     #[specta(type = specta_typescript::Number)]
     pub actual_out_s: f64,
-    /// The parts of that range in the clip, as cut; one unless parts were joined.
+    /// The segments of that range in the clip, as cut; one unless segments were joined.
     pub segments: Vec<Segment>,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
@@ -79,18 +75,18 @@ pub use steamreplay_core::ledger::{ExportModeKind, ExportPreset};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct PrecisePrefs {
+pub struct ExportPrefs {
     pub preset: ExportPreset,
-    pub opts: PreciseOpts,
+    pub opts: EncodeOpts,
 }
 
 /// The preset and options the next export starts with, from the settings keys `exportMode` and
 /// `exportPrecise`. A stored mode `fast` is what the removed Fast mode left: the Export tab stored a
 /// preset next to it even when nobody chose one, so that preset does not count.
-pub fn starting_prefs(mode: Option<ExportModeKind>, stored: Option<PrecisePrefs>) -> PrecisePrefs {
+pub fn starting_prefs(mode: Option<ExportModeKind>, stored: Option<ExportPrefs>) -> ExportPrefs {
     stored
         .filter(|_| mode != Some(ExportModeKind::Fast))
-        .unwrap_or(PrecisePrefs { preset: ExportPreset::Original, opts: ORIGINAL_OPTS })
+        .unwrap_or(ExportPrefs { preset: ExportPreset::Original, opts: ORIGINAL_OPTS })
 }
 
 /// The selection snapped to chunk boundaries.
@@ -155,7 +151,7 @@ pub fn precise_range(snap: &Snap, in_s: f64, out_s: f64, frame_s: f64) -> Precis
 
 /// The "Original quality" preset: HEVC at the source height and frame rate, no crop, CRF 22. The
 /// frontend's `PRESETS.original` reads it from the bindings (`ORIGINAL_OPTS`).
-pub const ORIGINAL_OPTS: PreciseOpts = PreciseOpts {
+pub const ORIGINAL_OPTS: EncodeOpts = EncodeOpts {
     codec: VideoCodec::Hevc,
     max_height: None,
     fps: None,
@@ -169,7 +165,7 @@ pub const CROSSFADE_S: f64 = 0.3;
 /// `-vf` of a precise export: optional 16:9 centre crop, downscale (never up) with conversion to
 /// limited range, frame rate, pixel format. `src` is the source size from the manifest; without
 /// it the same is done with ffmpeg expressions.
-pub fn filter_chain(src: Option<(u32, u32)>, opts: &PreciseOpts, pix_fmt: &str) -> String {
+pub fn filter_chain(src: Option<(u32, u32)>, opts: &EncodeOpts, pix_fmt: &str) -> String {
     let mut f = Vec::new();
     let max_h = opts.max_height.map(|h| h & !1);
     match src {
@@ -204,7 +200,7 @@ pub fn filter_chain(src: Option<(u32, u32)>, opts: &PreciseOpts, pix_fmt: &str) 
 #[allow(clippy::too_many_arguments)]
 pub fn encode_args(
     choice: &EncoderChoice,
-    opts: &PreciseOpts,
+    opts: &EncodeOpts,
     src: Option<(u32, u32)>,
     range: &PreciseRange,
     title: &str,
@@ -283,7 +279,7 @@ pub fn joined_duration(inputs: &[JoinInput]) -> f64 {
 pub struct Encoding {
     pub choice: EncoderChoice,
     pub fallback: Option<EncoderChoice>,
-    pub opts: PreciseOpts,
+    pub opts: EncodeOpts,
     pub src: Option<(u32, u32)>,
 }
 
@@ -292,7 +288,7 @@ pub struct Encoding {
 /// says into `out`. Every input is brought to the constant frame rate `fps` first.
 pub fn join_args(
     choice: &EncoderChoice,
-    opts: &PreciseOpts,
+    opts: &EncodeOpts,
     src: Option<(u32, u32)>,
     fps: u32,
     inputs: &[JoinInput],
@@ -359,7 +355,7 @@ pub fn join_args(
 }
 
 /// The arguments after the rate control that every precise export ends with.
-fn output_args(args: &mut Vec<OsString>, opts: &PreciseOpts, title: &str, out: &Path) {
+fn output_args(args: &mut Vec<OsString>, opts: &EncodeOpts, title: &str, out: &Path) {
     if opts.codec == VideoCodec::Hevc {
         args.extend(["-tag:v", "hvc1"].map(OsString::from));
     }
@@ -837,8 +833,8 @@ mod tests {
         assert!((r.duration_s - frame).abs() < 1e-9 && (r.actual_out_s - 18.0).abs() < 1e-9);
     }
 
-    fn opts(max_height: Option<u32>, fps: Option<u32>, crop: bool) -> PreciseOpts {
-        PreciseOpts { codec: VideoCodec::H264, max_height, fps, crop_16x9: crop, target: Quality::MaxSizeMb { mb: 10 } }
+    fn opts(max_height: Option<u32>, fps: Option<u32>, crop: bool) -> EncodeOpts {
+        EncodeOpts { codec: VideoCodec::H264, max_height, fps, crop_16x9: crop, target: Quality::MaxSizeMb { mb: 10 } }
     }
 
     #[test]
@@ -931,14 +927,14 @@ mod tests {
     /// The Export tab stored Discord next to `fast` even when nobody chose it.
     #[test]
     fn after_fast_mode_the_stored_preset_does_not_count() {
-        let discord = PrecisePrefs { preset: ExportPreset::Discord, opts: opts(Some(720), Some(60), false) };
+        let discord = ExportPrefs { preset: ExportPreset::Discord, opts: opts(Some(720), Some(60), false) };
         let got = starting_prefs(Some(ExportModeKind::Fast), Some(discord));
         assert_eq!((got.preset, got.opts), (ExportPreset::Original, ORIGINAL_OPTS));
     }
 
     #[test]
     fn a_stored_preset_is_kept() {
-        let discord = PrecisePrefs { preset: ExportPreset::Discord, opts: opts(Some(720), Some(60), false) };
+        let discord = ExportPrefs { preset: ExportPreset::Discord, opts: opts(Some(720), Some(60), false) };
         assert_eq!(starting_prefs(Some(ExportModeKind::Precise), Some(discord)), discord);
         // Without a mode: picked since Fast went, or in the settings before any export.
         assert_eq!(starting_prefs(None, Some(discord)), discord);
@@ -947,8 +943,8 @@ mod tests {
     #[test]
     fn prefs_serde() {
         let json = r#"{"preset":"discord","opts":{"codec":"h264","maxHeight":720,"fps":60,"crop16x9":false,"target":{"kind":"maxSizeMb","mb":10}}}"#;
-        let prefs: PrecisePrefs = serde_json::from_str(json).unwrap();
-        assert_eq!(prefs, PrecisePrefs { preset: ExportPreset::Discord, opts: opts(Some(720), Some(60), false) });
+        let prefs: ExportPrefs = serde_json::from_str(json).unwrap();
+        assert_eq!(prefs, ExportPrefs { preset: ExportPreset::Discord, opts: opts(Some(720), Some(60), false) });
         assert_eq!(serde_json::to_string(&prefs).unwrap(), json);
     }
 

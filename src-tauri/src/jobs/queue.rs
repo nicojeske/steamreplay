@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
 use crate::fireshare::{UploadMeta, UploadResult};
 use crate::media::clip_export::{Request, Target};
-use crate::media::export::{ExportModeKind, ExportPreset, ExportResult, PreciseOpts};
+use crate::media::export::{EncodeOpts, ExportModeKind, ExportPreset, ExportResult};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::Segment;
 use steamreplay_core::ledger::{self, ExportedClip};
@@ -18,14 +18,12 @@ pub struct QueueExport {
     pub recording: String,
     /// The Recording's Steam game, for the Clip ledger.
     pub game_name: String,
-    pub in_s: f64,
-    pub out_s: f64,
-    /// The parts of the selection to join into the clip; fewer than two: all of it.
+    /// What to export, at least one; two or more are joined into the clip.
     pub segments: Vec<Segment>,
     /// The clip name; `None` or blank: the default file name.
     pub name: Option<String>,
     pub dir: PathBuf,
-    pub opts: PreciseOpts,
+    pub opts: EncodeOpts,
     /// The preset `opts` come from, for the Clip ledger.
     pub preset: ExportPreset,
 }
@@ -94,9 +92,9 @@ async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &U
 /// the file is written).
 async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
-    let QueueExport { exporter, recording, game_name, in_s, out_s, segments, name, dir, opts, preset } = spec;
+    let QueueExport { exporter, recording, game_name, segments, name, dir, opts, preset } = spec;
     let target = Target::Folder { dir: &dir, name: name.as_deref() };
-    let req = Request { in_s, out_s, segments: &segments, opts, target };
+    let req = Request { segments: &segments, opts, target };
     let clip = exporter.export(&req, &ctx.export_job()).await?;
     let ExportResult { path, actual_in_s, actual_out_s, segments, size_bytes, .. } = &clip.result;
     let logged = ExportedClip {
@@ -153,9 +151,7 @@ mod tests {
             exporter: stub::exporter(stub),
             recording: RECORDING.into(),
             game_name: "Deadlock".into(),
-            in_s: 1.0,
-            out_s: 8.0,
-            segments: vec![],
+            segments: vec![Segment { start_s: 1.0, end_s: 8.0 }],
             name: Some("ace".into()),
             dir: dir.join("out"),
             opts: crate::media::export::ORIGINAL_OPTS,
@@ -214,8 +210,6 @@ mod tests {
         ];
         let spec = QueueExport {
             exporter: Arc::new(ClipExporter { deps, detail }),
-            in_s: 1.0,
-            out_s: 24.5,
             segments: segments.clone(),
             ..export(Stub::Fails, data.path())
         };

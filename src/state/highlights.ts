@@ -42,9 +42,17 @@ export type InFlight = {
 
 /**
  * The selected record's segments as the dev reviews them (with the segments trimmed so far), and
- * the one that owns the in/out selection; `null`: the whole record, its outer range.
+ * the one the in/out selection is; `null`: the whole record, its outer range.
+ *
+ * The record owns the in/out selection while `selectionSeq` is still the view's: reviewing the record
+ * or one of its segments makes it so, and moving an end keeps the owner. A whole new selection or
+ * clearing it leaves it free, and a free selection stays free and doesn't touch the record. The one
+ * exception is a Shift+drag over a record of a single segment (`dragNewSelection`).
  */
-export type SegmentDraft = { id: string; segments: readonly Segment[]; active: number | null };
+export type SegmentDraft = { id: string; segments: readonly Segment[]; active: number | null; selectionSeq: number };
+
+/** `SegmentDraft.selectionSeq` of a record that doesn't own the selection. */
+const NOT_OWNED = -1;
 
 /**
  * What the dev made of a suggestion's segments, kept until it is approved or ignored: the segments
@@ -243,24 +251,32 @@ function selectedDraft(r: HighlightRecord): SegmentDraft | null {
   return selectedId === r.id && draft?.id === r.id ? draft : null;
 }
 
-/** `r`'s segments under review: the draft while `r` is selected, else its own, as a whole. */
-const draftOf = (r: HighlightRecord): SegmentDraft =>
-  selectedDraft(r) ?? { id: r.id, segments: editsOf(r)?.segments ?? r.segments, active: null };
+/** True while the in/out selection of `view` is the one of `draft`'s record. */
+const owns = (draft: SegmentDraft, view: { selectionSeq: number } = useView.getState()) => draft.selectionSeq === view.selectionSeq;
+
+/** The selected pending or ignored suggestion while the in/out selection is its. */
+export function owningSuggestion(): HighlightRecord | undefined {
+  const r = selectedRecord();
+  const draft = r && selectedDraft(r);
+  return r && r.status !== "kept" && draft && owns(draft) ? r : undefined;
+}
 
 /**
  * The segments approving `r` would save now: its segments under review with the in/out selection
- * applied to the segment it owns (see `trimSegments`). Null when the selection is outside that
- * segment, so approving is refused.
+ * applied to the segment it is (see `trimSegments`). Null, so approving is refused, when the
+ * selection is outside that segment or `r` is selected and the selection is free.
  */
 export function savedSegments(r: HighlightRecord): Segment[] | null {
-  const { segments, active } = draftOf(r);
+  const draft = selectedDraft(r);
+  if (draft && !owns(draft)) return null;
+  const { segments, active } = draft ?? { segments: editsOf(r)?.segments ?? r.segments, active: null };
   const { inS, outS } = useView.getState();
   return trimSegments(segments, active, inS, outS);
 }
 
 /**
- * The segments to show of `r`: while it is selected, those approving would save; else, or with the
- * selection outside, as the dev left them.
+ * The segments to show of `r`: while it is selected, those approving would save; else, or when
+ * approving would be refused, as the dev left them.
  */
 export function shownSegments(r: HighlightRecord): readonly Segment[] {
   const draft = selectedDraft(r);
@@ -270,17 +286,18 @@ export function shownSegments(r: HighlightRecord): readonly Segment[] {
 const sameSegments = (a: readonly Segment[], b: readonly Segment[]) =>
   a.length === b.length && a.every((s, i) => s.startS === b[i].startS && s.endS === b[i].endS);
 
-/** Keeps what the in/out selection `inS`–`outS` made of the selected suggestion, before it changes hands. */
-function keepTrim({ inS, outS }: { inS: number | null; outS: number | null }) {
+/** Keeps what the in/out selection of `view` made of the selected suggestion, if it was its, before it changes hands. */
+function keepTrim(view: { inS: number | null; outS: number | null; selectionSeq: number }) {
+  const { inS, outS } = view;
   const r = selectedRecord();
   const draft = r && selectedDraft(r);
-  if (!draft || r.status === "kept" || inS === outS) return;
+  if (!draft || r.status === "kept" || !owns(draft, view) || inS === outS) return;
   const segments = trimSegments(draft.segments, draft.active, inS, outS);
   const edits = editsOf(r);
   if (segments && !sameSegments(segments, edits?.segments ?? r.segments)) setEdits(r, segments, edits?.steps ?? NO_STEPS);
 }
 
-// A moment picked, a new range dragged or another recording opened: the trim made so far stays.
+// A moment picked, a new range dragged, the selection cleared or another recording opened: the trim made so far stays.
 useView.subscribe((s, prev) => {
   if (s.selectionSeq !== prev.selectionSeq) keepTrim(prev);
 });
@@ -290,7 +307,24 @@ function review(r: HighlightRecord, segments: readonly Segment[], active: number
   const { startS, endS } = active === null ? outerBounds({ segments }) : segments[active];
   // First, as it keeps the trim of the record selected until now.
   useView.getState().setSelection(startS, endS, active === null ? gapsBetween(segments) : []);
-  useHighlights.setState({ selectedId: r.id, selectedGagId: null, draft: { id: r.id, segments, active }, approvingId: null });
+  const { selectionSeq } = useView.getState();
+  useHighlights.setState({ selectedId: r.id, selectedGagId: null, draft: { id: r.id, segments, active, selectionSeq }, approvingId: null });
+}
+
+/**
+ * Moves the far end of a Shift+drag started at `anchorS` to `t`. The new selection is free, except
+ * that over the selected pending or ignored suggestion, when that is a single segment, it retimes it.
+ */
+export function dragNewSelection(anchorS: number, t: number) {
+  useView.getState().dragSelection(anchorS, t);
+  const r = selectedRecord();
+  const draft = r && selectedDraft(r);
+  if (!draft || r.status === "kept") return;
+  const segments = editsOf(r)?.segments ?? draft.segments;
+  if (segments.length !== 1) return;
+  const { inS, outS, selectionSeq } = useView.getState();
+  const over = inS !== outS && trimSegments(segments, null, inS, outS) !== null;
+  useHighlights.setState({ draft: { id: r.id, segments, active: null, selectionSeq: over ? selectionSeq : NOT_OWNED } });
 }
 
 /** Makes the suggestion, as the dev left it, the in/out selection, seeks to its start and plays. */
@@ -358,8 +392,9 @@ function forgetEdits(recording: string, id: string) {
   const r = selectedRecord();
   if (useHighlights.getState().id !== recording || r?.id !== id) return;
   const owned = savedSegments(r) !== null;
-  // Without a draft there is no trim to keep.
-  useHighlights.setState({ draft: null });
+  const draft = selectedDraft(r);
+  // Without a draft, `review` has no trim to keep. A selection that isn't taken over stays whose it was.
+  useHighlights.setState({ draft: owned || !draft ? null : { ...draft, segments: r.segments, active: null } });
   if (owned) review(r, r.segments);
 }
 
@@ -507,9 +542,10 @@ export const OUTSIDE_SUGGESTION = "Selection is outside this suggestion";
 
 /**
  * Opens the title row for approving `r` (a suggestion or an ignored record); the current in/out
- * selection sets the segment it owns (see `savedSegments`). False when `r` is missing or kept,
+ * selection sets the segment it is (see `savedSegments`). False when `r` is missing or kept,
  * its clip is already still saving or uploading, or there is no selection to save. A selection
- * outside that segment is refused with a hint and left as it is (true: the key was handled).
+ * outside that segment, or a free one while `r` is selected, is refused with a hint and left as
+ * it is (true: the key was handled).
  */
 export function openApproveFor(r: HighlightRecord | undefined): boolean {
   const { id: recording } = useHighlights.getState();
@@ -575,6 +611,8 @@ export function confirmApprove(
   const { id: recording } = useHighlights.getState();
   const segments = savedSegments(r);
   useHighlights.setState({ approvingId: null });
+  // The selection can change while the picker is open.
+  if (!segments) toast.info(OUTSIDE_SUGGESTION);
   if (!recording || !segments) return;
   const people = fireshare?.people ?? null;
   // People `null` (the tags did not load): the record keeps the people it has.
@@ -814,12 +852,14 @@ export function useShownSegments(r: HighlightRecord): readonly Segment[] {
   useHighlights((s) => (s.id === null ? undefined : s.edits[editsKey(s.id, r.id)]));
   useView((s) => (selected ? s.inS : null));
   useView((s) => (selected ? s.outS : null));
+  useView((s) => (selected ? s.selectionSeq : null));
   return shownSegments(r);
 }
 
-/** The index of `r`'s segment that owns the in/out selection; null while none does (or `r` isn't selected). */
+/** The index of `r`'s segment that is the in/out selection; null while none is (or `r` isn't selected). */
 export function useActiveSegment(r: HighlightRecord): number | null {
-  return useHighlights((s) => (s.selectedId === r.id && s.draft?.id === r.id ? s.draft.active : null));
+  const seq = useView((s) => s.selectionSeq);
+  return useHighlights((s) => (s.selectedId === r.id && s.draft?.id === r.id && s.draft.selectionSeq === seq ? s.draft.active : null));
 }
 
 // ---- Running gags ----

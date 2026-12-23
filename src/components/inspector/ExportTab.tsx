@@ -5,7 +5,7 @@ import { ChevronDown, CloudUpload, FolderOpen, Scissors } from "lucide-react";
 import {
   commands,
   type ExportPreset,
-  type PreciseOpts,
+  type EncodeOpts,
   type SessionDetail,
   type StreamInfo,
   type UploadMeta,
@@ -48,7 +48,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   const segments = useSelectionSegments();
   const settingsSeq = useView((s) => s.settingsSeq);
   const [preset, setPreset] = useState<ExportPreset>("original");
-  const [opts, setOpts] = useState<PreciseOpts>(PRESETS.original.opts);
+  const [opts, setOpts] = useState<EncodeOpts>(PRESETS.original.opts);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [codecs, setCodecs] = useState<VideoCodec[] | null>(null);
   /** The clip name; empty gives the default name, shown as the placeholder. */
@@ -139,7 +139,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
     if (p !== "custom") setOpts(PRESETS[p].opts);
   };
   /** Any change in "Advanced" makes the options custom. */
-  const editOpts = (patch: Partial<PreciseOpts>) => {
+  const editOpts = (patch: Partial<EncodeOpts>) => {
     setOpts((o) => ({ ...o, ...patch }));
     setPreset("custom");
   };
@@ -314,10 +314,10 @@ function AdvancedOptions({
   onChange,
   open,
 }: {
-  opts: PreciseOpts;
+  opts: EncodeOpts;
   codecs: VideoCodec[] | null;
   video: StreamInfo | null;
-  onChange: (patch: Partial<PreciseOpts>) => void;
+  onChange: (patch: Partial<EncodeOpts>) => void;
   open: boolean;
 }) {
   const offered = codecs ?? [opts.codec];

@@ -63,7 +63,7 @@ pub struct ExportedClip {
     pub in_s: f64,
     #[specta(type = specta_typescript::Number)]
     pub out_s: f64,
-    /// The parts of that range the clip plays, joined in time order; one for a clip of the whole
+    /// The segments of that range the clip plays, joined in time order; one for a clip of the whole
     /// range. A Clip logged before the ledger kept them is read as having that one.
     #[serde(default)]
     pub segments: Vec<Segment>,

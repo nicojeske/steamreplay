@@ -3,10 +3,10 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { CROSSFADE_S } from "../src/bindings.ts";
 import { type Page, RECORDING_ID, check, runDir, until } from "./ui-driver.ts";
 
 export type Segment = { startS: number; endS: number };
-const CROSSFADE_S = 0.3;
 export const [CTRL, SHIFT, ESC, ENTER] = ["\uE009", "\uE008", "\uE00C", "\uE007"];
 
 export const close = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance;

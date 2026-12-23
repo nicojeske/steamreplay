@@ -1,5 +1,6 @@
 // Cutting parts out of a free selection and a kept highlight in the real app, exporting, and
 // uploading to `fireshare-mock.ts`: the clips are compared with the recording and the Clip ledger.
+// Then a Shift+drag over a cut suggestion, which must leave the suggestion alone.
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-export-cuts.ts [--visible]
 
@@ -42,6 +43,28 @@ async function cutAndExport(page: Page) {
       id: "mouse",
       actions: [{ type: "pointerMove", ...at }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }],
     });
+  };
+  /** Shift+drags on the timeline (which shows the whole minute) from `from` to `to` s; the times of the selection. */
+  const shiftDrag = async (from: number, to: number) => {
+    await page.key("k");
+    const at = (t: number) =>
+      page.js<{ x: number; y: number }>(
+        `const r = document.querySelector(".timeline canvas").getBoundingClientRect();
+         return { x: Math.round(r.left + r.width * arguments[0] / 60), y: Math.round(r.top + r.height - 20) }`,
+        t,
+      );
+    const shift = (type: "keyDown" | "keyUp") => page.perform({ type: "key", id: "keys", actions: [{ type, value: SHIFT }] });
+    const [start, end] = [await at(from), await at(to)];
+    await shift("keyDown");
+    await page.perform({
+      type: "pointer",
+      id: "mouse",
+      actions: [{ type: "pointerMove", ...start }, { type: "pointerDown", button: 0 }, { type: "pointerMove", ...end }, { type: "pointerUp", button: 0 }],
+    });
+    await shift("keyUp");
+    return page.js<number[]>(
+      `return [...document.querySelectorAll(".selection-readout .mono")].map((e) => e.textContent.split(":").reduce((t, part) => t * 60 + Number(part), 0))`,
+    );
   };
   const details = () => page.js<string | null>(`return document.querySelector(".mark-details")?.textContent`);
 
@@ -140,6 +163,43 @@ async function cutAndExport(page: Page) {
   checkClip(third.path, third.segments);
   check("the kept record and its clip are as before", JSON.stringify(kept()) === JSON.stringify(before) && statSync(before.clip ?? "").mtimeMs === clipTime);
   await page.screenshot("kept highlight cut");
+
+  // A suggestion cut in two, then a Shift+drag over it: the new selection is its own.
+  const ranges = () => page.js<string>(`return document.querySelector("li.highlight.selected .highlight-head .mono").textContent`);
+  await page.click(`//*[@role="tab"][contains(.,"Highlights")]`);
+  await page.click(`//li[contains(@class,"highlight")][contains(.,"First seeded moment")]`);
+  await until("the suggestion to play", async () => (await playhead(page)) > 5.2);
+  await cut(7, 8);
+  await until("2 segments in the row", async () => (await ranges()).split("+").length === 2);
+  const cutUp = await ranges();
+  const [g, h] = await shiftDrag(3, 15);
+  await page.click(`//*[@role="tab"][contains(.,"Export")]`);
+  const free = `${(h - g).toFixed(1)} s`;
+  await says(free);
+  check("a Shift+drag over a cut suggestion selects without its gaps", !(await card()).includes("cut"));
+
+  // Undo has nothing to take back on the new selection, nor after Esc.
+  await combo(page, CTRL, "z");
+  await sleep(500);
+  check("Ctrl+Z leaves the free selection", (await card()).includes(free) && !(await card()).includes("cut"));
+  await page.key(ESC);
+  await says("Press");
+  await combo(page, CTRL, "z");
+  await sleep(500);
+  check("and selects nothing after Esc", (await card()).includes("Press"));
+  await page.click(`//*[@role="tab"][contains(.,"Highlights")]`);
+  check("the suggestion keeps its cut", (await ranges()) === cutUp);
+
+  // An out point inside a cut: the transport and the card read the range that is exported.
+  await shiftDrag(30, 50);
+  const [i] = await cut(40, 45);
+  await seek(page, 42);
+  await page.key("o");
+  await page.click(`//*[@role="tab"][contains(.,"Export")]`);
+  const outer = await page.js<string>(`return [...document.querySelectorAll(".selection-readout .mono")].map((e) => e.textContent).join(" → ")`);
+  const big = await page.js<string>(`return document.querySelector(".selection-big").textContent`);
+  check(`the transport and the card read ${outer}`, outer === big && outer.endsWith(`0:${i.toFixed(1)}`));
+  await page.screenshot("free selection");
 }
 
 await withApp(cutAndExport, { fireshare });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExportResult, JobEvent, PreciseOpts, UploadMeta } from "../bindings";
+import type { ExportResult, JobEvent, EncodeOpts, UploadMeta } from "../bindings";
 import type { JobEnd } from "../lib/jobs";
 
 const mocks = vi.hoisted(() => ({
@@ -25,7 +25,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 type Run = { args: unknown[]; send: (e: JobEvent) => void; end: (e: JobEnd) => void };
 let runs: Run[] = [];
 
-const opts: PreciseOpts = { codec: "hevc", maxHeight: null, fps: null, crop16x9: false, target: { kind: "crf", q: 22 } };
+const opts: EncodeOpts = { codec: "hevc", maxHeight: null, fps: null, crop16x9: false, target: { kind: "crf", q: 22 } };
 const spec: ExportSpec = { sessionId: "rec", segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" };
 const meta: UploadMeta = { title: "Ace", gameId: 2, tagIds: [1], folder: null };
 const result: ExportResult = { path: "/videos/ace.mp4", actualInS: 0, actualOutS: 9, segments: [{ startS: 0, endS: 9 }], sizeBytes: 10, encoder: "copy", fellBack: false };
@@ -65,7 +65,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
     enqueue({ upload: meta });
     const [run] = runs;
     expect(run.args.slice(0, 2)).toEqual([
-      { export: { id: "rec", inS: 1, outS: 8, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" }, path: null, recording: null, upload: meta },
+      { export: { id: "rec", segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" }, path: null, recording: null, upload: meta },
       useExports.getState().jobs[0].jobId,
     ]);
   });
@@ -76,7 +76,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
       { startS: 5, endS: 8 },
     ];
     enqueue({ export: { ...spec, segments } });
-    expect(runs[0].args[0]).toMatchObject({ export: { inS: 1, outS: 8, segments } });
+    expect(runs[0].args[0]).toMatchObject({ export: { segments } });
   });
 
   it("shows exporting, then uploading once the clip is logged, then done with the link", async () => {
