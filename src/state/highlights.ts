@@ -18,7 +18,7 @@ import { adjacent, nextPending, outerBounds, pendingInTimeOrder, trimSegments } 
 import { isConfigured, useFireshare } from "./fireshare";
 import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
-import { reveal, useView } from "./view";
+import { leaveMoment, reveal, useView } from "./view";
 
 /** What the Highlights tab shows of the open recording. `loading` is only the first read of a recording. */
 export type HighlightsState =
@@ -307,6 +307,7 @@ function review(r: HighlightRecord, segments: readonly Segment[], active: number
   const { startS, endS } = active === null ? outerBounds({ segments }) : segments[active];
   // First, as it keeps the trim of the record selected until now.
   useView.getState().setSelection(startS, endS, active === null ? gapsBetween(segments) : []);
+  leaveMoment();
   const { selectionSeq } = useView.getState();
   useHighlights.setState({ selectedId: r.id, selectedGagId: null, draft: { id: r.id, segments, active, selectionSeq }, approvingId: null });
 }

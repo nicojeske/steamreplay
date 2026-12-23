@@ -4,43 +4,36 @@ import type { Marker, SessionDetail, Spike } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
 import { useUi, type MomentsFilter, type MomentsSort } from "../../state/ui";
-import { reveal, useView, zoomToRange } from "../../state/view";
+import { goToMarker, goToMoment, momentInTime, selectMoment, useView } from "../../state/view";
 import { Button, IconButton } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
 import { EmptyState, ProgressBar } from "../ui/misc";
 import type { Analysis } from "../editor/useAnalysis";
 import { Detection } from "./Detection";
 
-/** Selects a spike: playhead to its start, zoomed to the region. */
+/** Goes to moment `i` and plays it. */
 function goTo(spikes: Spike[], i: number) {
   const s = spikes[i];
+  if (s) goToMoment(i, s.startS);
+}
+
+/** Makes moment `i` the export selection. */
+function selectRegion(spikes: Spike[], i: number) {
+  const s = spikes[i];
   if (!s) return;
-  const view = useView.getState();
-  view.selectSpike(i);
-  view.seek(s.startS);
-  zoomToRange(s.startS, s.endS);
+  selectMoment(i);
+  useView.getState().setSelection(s.startS, s.endS);
 }
 
-/** Sets the export selection to the spike region. */
-function selectRegion(s: Spike | undefined) {
-  if (s) useView.getState().setSelection(s.startS, s.endS);
-}
-
-function playFrom(t: number) {
-  const view = useView.getState();
-  view.seek(t);
-  reveal(t);
-  view.requestPlay();
-}
-
-/** Props for a clickable row that Enter and Space activate too. */
+/** Props for a clickable row that Enter activates too. Space stays the player's (`data-row`, see `shortcuts.ts`). */
 function activate(run: () => void) {
   return {
     role: "button",
     tabIndex: 0,
+    "data-row": true,
     onClick: run,
     onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+      if (e.target !== e.currentTarget || e.key !== "Enter") return;
       e.preventDefault();
       run();
     },
@@ -120,7 +113,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
     () => {
       const i = useView.getState().selectedSpike;
       if (i === null) return false;
-      selectRegion(spikes[i]);
+      selectRegion(spikes, i);
     },
     has,
   );
@@ -128,16 +121,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
     const cur = useView.getState().selectedSpike ?? (dir === 1 ? -1 : spikes.length);
     goTo(spikes, Math.min(Math.max(cur + dir, 0), spikes.length - 1));
   };
-  const stepInTime = (dir: 1 | -1) => {
-    const { playheadS } = useView.getState();
-    const eps = 0.01;
-    let best = -1;
-    spikes.forEach((s, i) => {
-      if (dir === 1 && s.startS > playheadS + eps && (best < 0 || s.startS < spikes[best].startS)) best = i;
-      if (dir === -1 && s.startS < playheadS - eps && (best < 0 || s.startS > spikes[best].startS)) best = i;
-    });
-    if (best >= 0) goTo(spikes, best);
-  };
+  const stepInTime = (dir: 1 | -1) => goTo(spikes, momentInTime(spikes, dir));
   useShortcut("nextSpike", () => step(1), has);
   useShortcut("prevSpike", () => step(-1), has);
   useShortcut("nextSpikeTime", () => stepInTime(1), has);
@@ -207,7 +191,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
                     onClick={(e) => {
                       e.stopPropagation();
                       goTo(spikes, it.rank);
-                      selectRegion(it.spike);
+                      selectRegion(spikes, it.rank);
                     }}
                   />
                   <IconButton
@@ -216,8 +200,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
                     icon={<Play size={14} />}
                     onClick={(e) => {
                       e.stopPropagation();
-                      useView.getState().selectSpike(it.rank);
-                      playFrom(it.spike.startS);
+                      goTo(spikes, it.rank);
                     }}
                   />
                 </span>
@@ -226,10 +209,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
               <li
                 key={`m${it.index}`}
                 className={`moment marker marker-${it.marker.kind}`}
-                {...activate(() => {
-                  useView.getState().seek(it.marker.videoTimeS);
-                  reveal(it.marker.videoTimeS);
-                })}
+                {...activate(() => goToMarker(it.marker.videoTimeS))}
               >
                 {it.marker.kind === "error" ? (
                   <TriangleAlert size={15} className="moment-icon" aria-hidden />
@@ -247,7 +227,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
                     icon={<Play size={14} />}
                     onClick={(e) => {
                       e.stopPropagation();
-                      playFrom(it.marker.videoTimeS);
+                      goToMarker(it.marker.videoTimeS);
                     }}
                   />
                 </span>
