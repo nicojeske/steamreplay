@@ -15,6 +15,7 @@ import { useReviewStatesLoading } from "./state/reviewStates";
 import { closeClipEditor, useClipEditor } from "./state/clipEditor";
 import { ClipEditor } from "./components/clipEditor/ClipEditor";
 import { LeaveQuestion } from "./components/clipEditor/LeaveQuestion";
+import { ClippedQuestion } from "./components/exports/ClippedQuestion";
 import { Editor } from "./components/editor/Editor";
 import { Library } from "./components/library/Library";
 import { SettingsDialog } from "./components/settings/SettingsDialog";
@@ -218,6 +219,7 @@ export default function App() {
         />
         <UploadDialog />
         <LeaveQuestion />
+        <ClippedQuestion />
         <ShortcutsOverlay
           open={shortcutsOpen}
           onClose={() => useShortcutsOverlay.getState().set(false)}

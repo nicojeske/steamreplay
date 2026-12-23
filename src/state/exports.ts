@@ -14,11 +14,13 @@ import {
   type UploadResult,
 } from "../bindings";
 import type { ClipRange } from "../lib/approvePeople";
+import { clippedBy, recordingClips } from "../lib/clipped";
 import { fileName } from "../lib/format";
 import { errorMessage, unwrap } from "../lib/ipc";
 import { jobError, runJob } from "../lib/jobs";
 import { sameExport, sameRequest } from "../lib/sameExport";
 import { isConfigured, useFireshare } from "./fireshare";
+import { useHighlights } from "./highlights";
 import { toast, type ToastAction } from "./toasts";
 
 /** The selection of a recording to export. */
@@ -66,6 +68,13 @@ export type Job = {
   status: JobStatus;
 };
 
+/** The question before a clipped selection is exported. */
+export type ClippedQuestion = {
+  /** The clips that have a part of the selection, as `clippedBy` names them. */
+  names: readonly string[];
+  goOn: () => void;
+};
+
 /** An export to queue. */
 export type NewExport = Pick<Job, "gameName" | "upload" | "defaultTitle" | "label"> & { export: ExportSpec };
 
@@ -75,16 +84,20 @@ type ExportsState = {
   recentSeq: number;
   /** Adds a job; an upload of a file that a finished row stands for goes on in that row. */
   enqueue: (job: Omit<Job, "jobId" | "status">) => void;
+  /** The export that waits for an answer, because its selection is clipped already. */
+  clippedQuestion: ClippedQuestion | null;
+  /** Answers `clippedQuestion`: the export goes on, or is dropped. */
+  answerClipped: (exportAnyway: boolean) => void;
   /**
    * Queues `job`, unless its clip was exported before and the file is still there, or a job is about
-   * to write it: then a toast says so, with "Export again" to queue `job` anyway. `onQueued` once it
-   * is queued.
+   * to write it: then a toast says so, with "Export again" to queue `job` anyway. Else, a clipped
+   * selection asks first (`clippedQuestion`). `onQueued` once it is queued.
    */
   exportClip: (job: NewExport, onQueued?: () => void) => Promise<void>;
   /**
    * Opens the upload dialog for `job`, which exports and then uploads; a clip exported before whose
    * file is still there is uploaded as it is. While a job is about to write the clip, a toast says
-   * so first. `onQueued` once the dialog is sent.
+   * so first; else a clipped selection asks before the dialog. `onQueued` once the dialog is sent.
    */
   exportAndUpload: (job: NewExport, onQueued?: () => void) => Promise<void>;
   cancel: (jobId: string) => void;
@@ -159,6 +172,8 @@ export function requestUpload(path: string, gameName: string, defaultTitle: stri
 type Before = {
   /** The clip it would write again, or `null`. */
   existing: ExportedClip | null;
+  /** The recording's clips in the ledger. */
+  logged: readonly ExportedClip[];
   /** The folder of a job that names none. */
   defaultDir: string;
 };
@@ -169,11 +184,22 @@ async function exportedBefore({ sessionId, segments, name, dir, opts }: ExportSp
   try {
     defaultDir = await unwrap(commands.defaultExportDir(sessionId));
     const logged = await unwrap(commands.getLoggedClips(sessionId));
-    return { existing: sameExport(logged, { segments, name, opts, dir: dir ?? defaultDir }), defaultDir };
+    const existing = sameExport(logged, { segments, name, opts, dir: dir ?? defaultDir });
+    return { existing, logged: logged.map((r) => r.entry), defaultDir };
   } catch (e) {
     console.warn("could not look for the same export", e);
-    return { existing: null, defaultDir };
+    return { existing: null, logged: [], defaultDir };
   }
+}
+
+/**
+ * The names of the clips `spec`'s selection is clipped by, else `null`. The highlights are those of
+ * the open recording; none of another, or ones that couldn't be read.
+ */
+function alreadyClipped(jobs: readonly Job[], { sessionId, segments }: ExportSpec, logged: readonly ExportedClip[]) {
+  const { id, state, inFlight } = useHighlights.getState();
+  const records = id === sessionId && state.kind === "ready" ? state.listing.records : [];
+  return clippedBy(segments, recordingClips(sessionId, { records, approvals: inFlight, logged, jobs }));
 }
 
 /** A queued or running job of `jobs` that writes the clip `spec` asks for. */
@@ -273,9 +299,22 @@ export const useExports = create<ExportsState>((set, get) => {
     void run(next).finally(pump);
   };
 
+  /** `goOn` at once, or on Export anyway when the selection is clipped. One question at a time. */
+  const unlessClipped = (spec: ExportSpec, logged: readonly ExportedClip[], goOn: () => void) => {
+    const names = alreadyClipped(get().jobs, spec, logged);
+    if (!names) return goOn();
+    if (!get().clippedQuestion) set({ clippedQuestion: { names, goOn } });
+  };
+
   return {
     jobs: [],
     recentSeq: 0,
+    clippedQuestion: null,
+    answerClipped: (exportAnyway) => {
+      const question = get().clippedQuestion;
+      set({ clippedQuestion: null });
+      if (exportAnyway) question?.goOn();
+    },
     enqueue: (job) => {
       const next: Job = { ...job, jobId: crypto.randomUUID(), status: { kind: "queued" } };
       set((s) => {
@@ -292,13 +331,13 @@ export const useExports = create<ExportsState>((set, get) => {
         get().enqueue({ ...job, path: null });
         onQueued?.();
       };
-      const { existing, defaultDir } = await exportedBefore(job.export);
+      const { existing, logged, defaultDir } = await exportedBefore(job.export);
       // The jobs are read and `job` queued in one go, so of two asked for at once one is queued.
-      if (!existing && !onTheWay(get().jobs, job.export, defaultDir)) return queue();
+      if (!existing && !onTheWay(get().jobs, job.export, defaultDir)) return unlessClipped(job.export, logged, queue);
       toastSameExport(job.export, existing, queue);
     },
     exportAndUpload: async (job, onQueued) => {
-      const { existing, defaultDir } = await exportedBefore(job.export);
+      const { existing, logged, defaultDir } = await exportedBefore(job.export);
       const { gameName, defaultTitle } = job;
       const clip = { recording: job.export.sessionId, segments: existing?.segments ?? job.export.segments };
       const open = () => useFireshare.getState().openUpload({
@@ -316,8 +355,10 @@ export const useExports = create<ExportsState>((set, get) => {
           onQueued?.();
         },
       });
-      if (!existing && onTheWay(get().jobs, job.export, defaultDir)) toastSameExport(job.export, null, open);
-      else open();
+      // The file is there already: no new clip is made, so there is nothing to ask.
+      if (existing) return open();
+      if (onTheWay(get().jobs, job.export, defaultDir)) toastSameExport(job.export, null, open);
+      else unlessClipped(job.export, logged, open);
     },
     cancel: (jobId) => {
       const job = get().jobs.find((j) => j.jobId === jobId);
