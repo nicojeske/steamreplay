@@ -1,6 +1,6 @@
 //! Thin `#[tauri::command]` wrappers. The work happens in `steam/` and `media/`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -91,6 +91,15 @@ pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
         Ok(recordings::list_sessions(&info.accounts, &names))
     })
     .await
+}
+
+/// The status counts of those recordings `ids` that have records, for the library's cards. One
+/// whose highlights file can't be read is left out.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_highlight_counts(ids: Vec<String>) -> AppResult<BTreeMap<String, highlights::StatusCounts>> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || Ok(highlights::counts_of(&dir, &ids))).await
 }
 
 #[tauri::command]

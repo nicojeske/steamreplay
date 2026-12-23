@@ -221,6 +221,20 @@ pub fn list(data_dir: &Path, id: &str) -> AppResult<Listing> {
     })
 }
 
+/// The counts of those `ids` that have records. One whose file can't be read is left out, so it
+/// never fails the others.
+pub fn counts_of(data_dir: &Path, ids: &[String]) -> BTreeMap<String, StatusCounts> {
+    ids.iter()
+        .filter_map(|id| match load(data_dir, id) {
+            Ok(file) => (!file.records.is_empty()).then(|| (id.clone(), file.counts())),
+            Err(e) => {
+                log::warn!("no counts for {id}: {e}");
+                None
+            }
+        })
+        .collect()
+}
+
 /// Where the highlights of recording `id` live.
 pub fn path(data_dir: &Path, id: &str) -> PathBuf {
     data_dir.join("highlights").join(format!("{}.highlights.json", file_stem(id)))
