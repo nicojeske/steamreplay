@@ -87,7 +87,7 @@ JS
 - **`TRIAL_FOOTAGE=<video>`** replaces the test picture, looped to 12 minutes. Use it to judge moments, laughs or the look of the player. The made-up tone has no laughs.
 - **`answer(…)` ends with its step**, also when the step throws. Wait inside the step until the app has shown the failure; an approve first exports for some seconds.
 - **Links** the app opens are written to `openedLinks` instead of a browser.
-- **Clip editor:** dev builds play clips from `replay://`, the AppImage from a blob, and the two behave differently (#121, F2). `page.js("document.querySelector('.clip-editor video').dispatchEvent(new Event('error'))")` switches the open editor to the blob, until the app restarts.
+- **Clip editor:** on Linux every build plays clips from a blob, so a run here tests the route that AppImage users get. Windows plays them straight from their URL.
 - **Real recordings**, for scale: set `recordingsRootOverride` in a separate profile, leave Fireshare unconnected, and compare a checksum of the folder's file list before and after.
 
 ### Evidence
@@ -101,7 +101,7 @@ JS
 - On a German keyboard layout the driver's `y` arrives as `z`, so press Ctrl+Shift+Z for a redo, not Ctrl+Y.
 - Native file dialogs, the window frame and links opened in the browser are outside the webview: not visible, not clickable.
 - Canvas content (the timeline lanes) is in the screenshots, but not in the DOM. Judge it by eye or read pixels.
-- Screenshots do show video. A black picture is therefore a clue, not a limit of the tool: look at the window, or ask the person watching. Known causes: test footage whose pixels aren't square (`sample_aspect_ratio` not 1:1; WebKitGTK stayed black while `currentTime` and `readyState` looked fine), a preview still being prepared, and a seek that hangs (#121, F2).
+- Screenshots do show video. A black picture is therefore a clue, not a limit of the tool: look at the window, or ask the person watching. Known causes: test footage whose pixels aren't square (`sample_aspect_ratio` not 1:1; WebKitGTK stayed black while `currentTime` and `readyState` looked fine), and a preview still being prepared.
 - The recording is H.264 at 720p. Steam's HEVC and 5K recordings, and their transcoding, are not covered.
 - This uses the system's WebKitGTK. The AppImage bundles its own (Ubuntu 26.04's since v0.10.3), which WebDriver can't attach to. It still refuses `replay://` in a video element, so its clip editor plays from a blob (checked in v0.10.3).
 
