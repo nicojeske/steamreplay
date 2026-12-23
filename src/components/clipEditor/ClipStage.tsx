@@ -1,15 +1,10 @@
 import { useEffect, useState } from "react";
 import { Pause, Play } from "lucide-react";
+import { createDecodeWatch } from "../../lib/decodeWatch";
 import { formatTimecode } from "../../lib/format";
 import { IconButton } from "../ui/Button";
 import { laneSeek } from "./laneView";
 import { bindClipVideo, toggleClip, useClipPlayback } from "./playback";
-
-/** Playing this long without a single decoded frame means the webview shows no picture. */
-const NO_FRAMES_S = 1.5;
-/** Over this much playback, fewer decoded frames per second than `MIN_FPS` means a stutter. */
-const SLOW_WINDOW_S = 3;
-const MIN_FPS = 20;
 
 /**
  * Why the video cannot be watched:
@@ -55,21 +50,16 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
       reported = true;
       onUnplayable({ kind, reason });
     };
-    // Time and decoded frames when playback last started or jumped.
-    let since: { t: number; frames: number } | null = null;
+    const watch = createDecodeWatch();
     const mark = () => {
       const frames = decodedFrames(el);
-      since = frames === null ? null : { t: el.currentTime, frames };
+      if (frames !== null) watch.start(el.currentTime, frames);
     };
     const tick = () => {
       useClipPlayback.setState({ t: el.currentTime });
       const frames = decodedFrames(el);
-      if (since && frames !== null) {
-        const played = el.currentTime - since.t;
-        const fps = (frames - since.frames) / played;
-        if (played > NO_FRAMES_S && frames === since.frames) unplayable("decode", "no video frames decoded");
-        else if (played > SLOW_WINDOW_S && fps < MIN_FPS) unplayable("slow", `${fps.toFixed(0)} frames per second`);
-      }
+      const problem = frames === null ? null : watch.check(el.currentTime, frames);
+      if (problem) unplayable(problem.kind, problem.reason);
       if (!el.paused) frame = requestAnimationFrame(tick);
     };
     const onPlay = () => {
@@ -81,6 +71,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
       cancelAnimationFrame(frame);
       useClipPlayback.setState({ playing: false, t: el.currentTime });
     };
+    const onSeeking = () => watch.pause();
     const onSeeked = () => {
       useClipPlayback.setState({ t: el.currentTime });
       laneSeek(el.currentTime);
@@ -97,6 +88,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
     const onError = () => unplayable("load", el.error?.message || `media error ${el.error?.code ?? "?"}`);
     el.addEventListener("play", onPlay);
     el.addEventListener("pause", onPause);
+    el.addEventListener("seeking", onSeeking);
     el.addEventListener("seeked", onSeeked);
     el.addEventListener("loadedmetadata", onMeta);
     el.addEventListener("loadeddata", onData);
@@ -105,6 +97,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
       cancelAnimationFrame(frame);
       el.removeEventListener("play", onPlay);
       el.removeEventListener("pause", onPause);
+      el.removeEventListener("seeking", onSeeking);
       el.removeEventListener("seeked", onSeeked);
       el.removeEventListener("loadedmetadata", onMeta);
       el.removeEventListener("loadeddata", onData);
