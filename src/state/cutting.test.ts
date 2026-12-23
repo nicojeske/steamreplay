@@ -33,7 +33,7 @@ import {
   useHighlights,
 } from "./highlights";
 import { useToasts } from "./toasts";
-import { useView } from "./view";
+import { goToMoment, useView } from "./view";
 
 const ok = <T>(data: T) => Promise.resolve({ status: "ok" as const, data });
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -374,6 +374,31 @@ describe("who the selection belongs to", () => {
     stepHighlight(1);
     stepHighlight(-1);
     expect(savedSegments(joke)).toEqual([seg(110, 160)]);
+  });
+
+  it("keeps a trim and a cut when going to a moment clears the selection", () => {
+    selectHighlight(joke);
+    view().setIn(110);
+    cut(120, 130);
+    goToMoment(0, 500);
+    expect(selectionSegments()).toBeNull();
+    selectHighlight(joke);
+    expect(selectionSegments()).toEqual([seg(110, 120), seg(130, 160)]);
+  });
+
+  it("clears the suggestion's selection on the way back to the moment selected before", () => {
+    goToMoment(0, 500);
+    selectHighlight(joke);
+    goToMoment(0, 500);
+    expect(view().inS).toBeNull();
+  });
+
+  it("starts a free selection with an in point past the suggestion's out point", () => {
+    selectHighlight(joke);
+    view().setOut(120);
+    view().setIn(130);
+    expect(selectionSegments()).toEqual([seg(130, 1000)]);
+    expect(shownSegments(joke)).toEqual([seg(100, 120)]);
   });
 
   it("leaves the suggestion's steps alone with Undo and Redo while the selection is free", () => {
