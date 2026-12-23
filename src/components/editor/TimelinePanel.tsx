@@ -84,7 +84,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         />
         <span className="toolbar-text faint num">{span > 0 && `${formatDuration(span)} visible`}</span>
         <span className="spacer" />
-        <span className="toolbar-text faint hide-narrow">Drag to pan · wheel to zoom · Shift+drag to select · double-click a moment to zoom</span>
+        <span className="toolbar-text faint hide-narrow">Drag to pan · wheel to zoom · Shift+drag to select</span>
       </div>
 
       {ready ? (
