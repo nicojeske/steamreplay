@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, type ClipContext, type ClipReview, type Person } from "../../bindings";
+import { discard, dispose, flush, isDirty, settled, storeForReview, type Savers } from "../../lib/clipSavers";
 import { createAutosaver, type Autosaver, type SaveState } from "../../lib/correctionAutosave";
 import {
   canRedo,
@@ -28,23 +29,6 @@ const AUTOSAVE_MS = 1500;
 
 export const RESET_NOTICE =
   "The correction was reset (reverted, or replaced by a forced re-run on Fireshare). The editor reloaded the current transcript; your last edit was not saved.";
-
-/** Where edits go: names on a clip without a Correction through the Speaker route, all else as the Correction. */
-type Savers = { correction: Autosaver; names: NameSaver };
-
-const isDirty = (s: Savers) => s.correction.dirty() || s.names.dirty();
-
-const flush = (s: Savers) => {
-  s.correction.flush();
-  s.names.flush();
-};
-
-const dispose = (s: Savers) => {
-  s.correction.dispose();
-  s.names.dispose();
-};
-
-const settled = (s: Savers) => Promise.all([s.correction.settled(), s.names.settled()]);
 
 /** An open word field saves its text when it loses the focus. */
 const finishTyping = () => {
@@ -135,14 +119,14 @@ export function useClipReview(videoId: string) {
             reload.current();
           },
         });
-        const both: Savers = { correction, names };
+        const both: Savers = { correction, names, discarded: false };
         const report = () => {
           const { correctionId, ...own } = correction.state();
           const state = joinStates(own, names.state());
           const stored = !isDirty(both);
           setSave({ ...state, correctionId });
           if (stored) setReviewError((e) => (e?.unsaved ? null : e));
-          setClipEdits({ stored, error: state.error, reset: state.status === "reset", finishTyping, flush: () => flush(both), discard: () => dispose(both) });
+          setClipEdits({ stored, error: state.error, reset: state.status === "reset", finishTyping, flush: () => flush(both), discard: () => discard(both) });
         };
         savers.current = both;
         setLoadError(null);
@@ -245,14 +229,13 @@ export function useClipReview(videoId: string) {
     setReviewError(null);
     const s = savers.current;
     try {
-      if (s) {
-        flush(s);
-        await settled(s);
-      }
-      if (requireStored && s?.correction.state().status === "reset") {
+      // A closed editor has no savers, so its own are not the open ones any more.
+      const stored = s ? await storeForReview(s, () => savers.current, requireStored) : "go";
+      if (stored === "gone") return;
+      if (stored === "reset") {
         throw new Error("The correction was reset; the editor reloaded the transcript. Check it before changing the Review state.");
       }
-      if (requireStored && s && isDirty(s)) {
+      if (stored === "unsaved") {
         if (alive.current) setReviewError({ message: "Your last edit is not saved yet, so the Review state was not changed.", unsaved: true });
         return;
       }

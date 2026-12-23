@@ -576,23 +576,21 @@ export const OUTSIDE_SUGGESTION = "Selection is outside this suggestion";
 
 /**
  * Opens the title row for approving `r` (a suggestion or an ignored record); the current in/out
- * selection sets the segment it is (see `savedSegments`). False when `r` is missing or kept,
- * its clip is already still saving or uploading, or there is no selection to save. A selection
+ * selection sets the segment it is (see `savedSegments`). Without a selection, the selected record
+ * is selected again first. False when `r` is missing or kept, its clip is already still saving or
+ * uploading, or there is no selection and `r` isn't the selected one. A selection
  * outside that segment, or a free one while `r` is selected, is refused with a hint and left as
  * it is (true: the key was handled).
  */
 export function openApproveFor(r: HighlightRecord | undefined): boolean {
-  const { id: recording } = useHighlights.getState();
+  const { id: recording, selectedId } = useHighlights.getState();
+  if (!recording || !r || r.status === "kept" || isInFlight(recording, r.id)) return false;
   const { inS, outS } = useView.getState();
-  if (
-    !recording ||
-    !r ||
-    r.status === "kept" ||
-    isInFlight(recording, r.id) ||
-    inS === null ||
-    outS === null
-  )
-    return false;
+  if (inS === null || outS === null) {
+    // The row still shows as selected (a moment or a marker was gone to since): take its range again.
+    if (selectedId !== r.id) return false;
+    selectHighlight(r);
+  }
   if (!savedSegments(r)) {
     toast.info(OUTSIDE_SUGGESTION);
     return true;
@@ -739,7 +737,8 @@ function approve(
       toast.dismiss(toastId);
       toast.error(
         new Error(
-          `Could not save the clip of “${saved.title}”: ${errorMessage(jobError(end))}`,
+          // A plain message from Rust: no `kind:` in front of it.
+          `Could not save the clip of “${saved.title}”: ${end.error.message}`,
         ),
         [
           {
@@ -1011,7 +1010,9 @@ function runGagJob(recording: string, gag: Gag, make: boolean, upload: Highlight
     if (end.kind === "cancelled") return;
     if (end.kind === "failed") {
       const what = end.phase === "export" ? "make the video of" : "upload the video of";
-      toast.error(new Error(`Could not ${what} “${gag.title}”: ${errorMessage(jobError(end))}`), [
+      // A failed join comes with a plain message from Rust: no `kind:` in front of it.
+      const why = end.phase === "export" ? end.error.message : errorMessage(jobError(end));
+      toast.error(new Error(`Could not ${what} “${gag.title}”: ${why}`), [
         { label: "Retry", run: () => runGagJob(recording, gag, make, upload) },
       ]);
       return;

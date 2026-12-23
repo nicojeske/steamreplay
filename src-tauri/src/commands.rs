@@ -1210,13 +1210,10 @@ pub async fn run_export_job(
                         let dir = match spec.dir {
                             // A typed folder is never made on the way: the user is asked first, and it
                             // may have gone since (a drive that was taken out, before a Retry).
-                            Some(d) if clip_export::check_folder(&d) != ExportFolder::Ready => {
-                                return Err(AppError::NotFound(format!(
-                                    "The export folder {} is not there.",
-                                    d.display()
-                                )));
-                            }
-                            Some(d) => d,
+                            Some(d) => match clip_export::folder_message(&d, clip_export::check_folder(&d)) {
+                                Some(problem) => return Err(AppError::NotFound(problem)),
+                                None => d,
+                            },
                             None => export_dir(&app, &detail.summary.account_id)?,
                         };
                         Ok((detail, dir))
@@ -1307,7 +1304,7 @@ pub async fn set_export_dir_override(app: AppHandle, path: Option<PathBuf>) -> A
 /// is compared with.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_export_files(id: String) -> AppResult<Vec<RecentEntry>> {
+pub async fn get_logged_clips(id: String) -> AppResult<Vec<RecentEntry>> {
     let dir = app_dirs::data_dir()?;
     blocking(move || ledger::clips_with_files(&dir, &id)).await
 }

@@ -11,6 +11,8 @@ const KEEP_BEHIND_S = 60;
  * the recording: a missing chunk or segment, or the ragged end of a recording).
  */
 const MAX_GAP_JUMP_S = 3;
+/** How long after a pause a `play` that nothing here asked for is undone (ms). */
+const PAUSE_HOLD_MS = 1500;
 
 const isQuota = (e: unknown) => e instanceof DOMException && e.name === "QuotaExceededError";
 
@@ -100,6 +102,7 @@ export class MsePlayer {
   private target: number | null = null;
   /** Play again once the target is loaded (a new MediaSource starts paused). */
   private resume = false;
+  private pausedAt = -Infinity;
   private recovered = false;
   /** A full SourceBuffer already caused a reload since the last successful append. */
   private quotaReloaded = false;
@@ -114,6 +117,7 @@ export class MsePlayer {
     video.addEventListener("timeupdate", this.onTimeUpdate);
     video.addEventListener("waiting", this.onWaiting);
     video.addEventListener("error", this.onError);
+    video.addEventListener("play", this.onPlay);
     this.open();
   }
 
@@ -207,6 +211,7 @@ export class MsePlayer {
     this.video.removeEventListener("timeupdate", this.onTimeUpdate);
     this.video.removeEventListener("waiting", this.onWaiting);
     this.video.removeEventListener("error", this.onError);
+    this.video.removeEventListener("play", this.onPlay);
     this.video.removeAttribute("src");
     this.video.load();
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
@@ -240,12 +245,30 @@ export class MsePlayer {
     return t;
   }
 
+  /** True while the video plays, or is going to once the pending seek has landed. */
+  get playing() {
+    return this.resume || !this.video.paused;
+  }
+
   /** Starts playback, or once the pending seek has landed. */
   play() {
     if (this.destroyed) return;
+    this.pausedAt = -Infinity;
     if (this.seeking) this.resume = true;
     else void this.video.play().catch(() => {});
   }
+
+  /** Pauses; it also holds over a seek that is still loading. */
+  pause() {
+    this.pausedAt = performance.now();
+    this.resume = false;
+    this.video.pause();
+  }
+
+  /** WebKitGTK starts playing again by itself when a pause falls into a short seek. */
+  private onPlay = () => {
+    if (performance.now() - this.pausedAt < PAUSE_HOLD_MS) this.video.pause();
+  };
 
   /** Moves the video to `t`, loading the segment first when it is not buffered. */
   seek(t: number) {
@@ -257,6 +280,11 @@ export class MsePlayer {
       this.video.currentTime = this.snap(t);
       this.target = null;
       this.opts.onStatus({ kind: "idle" });
+      // Asked for while an earlier seek was still loading.
+      if (this.resume) {
+        this.resume = false;
+        void this.video.play().catch(() => {});
+      }
       this.topUp();
       return;
     }
@@ -326,7 +354,11 @@ export class MsePlayer {
       .then(() => this.append(gen, s))
       .catch(this.ignoreStale)
       .finally(() => {
-        if (gen === this.generation) this.loadingNext = false;
+        if (gen !== this.generation) return;
+        this.loadingNext = false;
+        // A seek to just past the segment's last frame waits for the next one, and a paused video
+        // has no `timeupdate` to ask for it. Only after an append, so a failed one is not repeated.
+        if (this.video.seeking && this.next !== s && s === this.segmentOf(this.video.currentTime)) this.topUp();
       });
   }
 

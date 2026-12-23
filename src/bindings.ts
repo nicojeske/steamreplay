@@ -280,7 +280,7 @@ export const commands = {
 	 *  Every logged clip of a recording with whether its file exists, hidden ones too: what a new export
 	 *  is compared with.
 	 */
-	getExportFiles: (id: string) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_export_files", { id })),
+	getLoggedClips: (id: string) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_logged_clips", { id })),
 	/**  The newest 20 exported clips of all recordings, newest first, with whether each file still exists. */
 	getRecentExports: () => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports")),
 	/**  Hides an exported clip from Recent exports; it stays in its recording's export log. */
@@ -378,7 +378,7 @@ export type AppError = {
 	message: string,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "correctionReset" | "unavailable" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unavailable" | "cancelled";
 
 /**
  *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,

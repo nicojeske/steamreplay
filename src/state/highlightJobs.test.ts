@@ -165,9 +165,9 @@ describe("approving a suggestion runs one publish job", () => {
 
   it("offers Retry of the approve when the clip could not be saved", async () => {
     approveWithUpload(2);
-    jobs[0].end({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "no encoder" }, path: null });
+    jobs[0].end({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "ffmpeg couldn't write the clip." }, path: null });
     await flush();
-    expect(toastTexts()).toEqual(["Could not save the clip of “Ace!”: ffmpeg: no encoder"]);
+    expect(toastTexts()).toEqual(["Could not save the clip of “Ace!”: ffmpeg couldn't write the clip."]);
     expect(inFlight()).toEqual([]);
     action("Could not save", "Retry");
     expect(mocks.publishHighlight).toHaveBeenCalledTimes(2);

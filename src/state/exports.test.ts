@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   runExportJob: vi.fn(),
   cancelJob: vi.fn(),
   defaultExportDir: vi.fn(),
-  getExportFiles: vi.fn(),
+  getLoggedClips: vi.fn(),
 }));
 vi.mock("../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -55,7 +55,7 @@ beforeEach(() => {
   mocks.cancelJob.mockReset();
   mocks.defaultExportDir.mockReset().mockResolvedValue({ status: "ok", data: "/videos" });
   logged = [];
-  mocks.getExportFiles.mockReset().mockImplementation(() => Promise.resolve({ status: "ok", data: logged }));
+  mocks.getLoggedClips.mockReset().mockImplementation(() => Promise.resolve({ status: "ok", data: logged }));
   mocks.runExportJob.mockImplementation(
     (...args: unknown[]) =>
       new Promise((resolve) => {
@@ -208,7 +208,10 @@ describe("a failed export", () => {
     runs[i].end(failed(over));
     await flush();
   };
-  const retry = () => useExports.getState().retry(useExports.getState().jobs[0].jobId);
+  const retry = async () => {
+    void useExports.getState().retry(useExports.getState().jobs[0].jobId);
+    await flush();
+  };
 
   it("shows the plain message as it is, with Retry", async () => {
     enqueue();
@@ -224,7 +227,7 @@ describe("a failed export", () => {
     const action = useToasts.getState().toasts[0].actions![0];
     action.run();
     action.run();
-    retry();
+    await retry();
     expect(runs).toHaveLength(2);
     expect(runs[1].args.slice(0, 2)).toEqual(runs[0].args.slice(0, 2));
     expect(useExports.getState().jobs).toHaveLength(1);
@@ -233,9 +236,9 @@ describe("a failed export", () => {
 
   it("waits its turn when another job runs", async () => {
     enqueue();
-    enqueue();
+    enqueue({ export: { ...spec, name: "other" } });
     await fail();
-    retry();
+    await retry();
     expect(status(0)).toEqual({ kind: "queued" });
     expect(runs).toHaveLength(2);
   });
@@ -246,6 +249,7 @@ describe("a failed export", () => {
     const action = useToasts.getState().toasts[0].actions![0];
     useExports.getState().clearFinished();
     action.run();
+    await flush();
     expect(runs).toHaveLength(1);
     expect(useExports.getState().jobs).toEqual([]);
   });
@@ -254,7 +258,7 @@ describe("a failed export", () => {
     enqueue({ upload: meta });
     await fail(0, { phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
     expect(useToasts.getState().toasts[0].actions).toBeUndefined();
-    retry();
+    await retry();
     expect(runs).toHaveLength(1);
   });
 });
@@ -364,7 +368,7 @@ describe("exporting the same clip again", () => {
   });
 
   it("exports when the ledger can't be read", async () => {
-    mocks.getExportFiles.mockResolvedValue({ status: "error", error: { kind: "parse", message: "broken" } });
+    mocks.getLoggedClips.mockResolvedValue({ status: "error", error: { kind: "parse", message: "broken" } });
     await exportClip();
     expect(runs).toHaveLength(1);
   });
@@ -441,5 +445,127 @@ describe("Recent leaves out the exports the jobs above list", () => {
     runs[0].send({ kind: "running", phase: "upload", fraction: 0, exported: result.path });
     await end({ kind: "cancelled" });
     expect(shown()).toEqual(both);
+  });
+});
+
+describe("the same export while the first is queued or running", () => {
+  const actions = () => useToasts.getState().toasts[0].actions!.map((a) => a.label);
+
+  it("is not queued twice, also when asked twice in one go", async () => {
+    const queued = vi.fn();
+    await Promise.all([exportClip({}, queued), exportClip({}, queued)]);
+    expect(useExports.getState().jobs).toHaveLength(1);
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(toastTexts()).toEqual(["ace is already being exported"]);
+    expect(actions()).toEqual(["Export again"]);
+    toastAction("Export again").run();
+    expect(useExports.getState().jobs).toHaveLength(2);
+    expect(queued).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts one that only waits, with the default folder by its path", async () => {
+    enqueue({ export: { ...spec, sessionId: "other" } });
+    await exportClip();
+    await exportClip({ dir: "/videos/", name: "ace" });
+    expect(useExports.getState().jobs).toHaveLength(2);
+  });
+
+  it("doesn't count another clip, nor a job that ended without a file", async () => {
+    await exportClip();
+    await exportClip({ name: "ace 2" });
+    await exportClip({ sessionId: "other" });
+    expect(useExports.getState().jobs).toHaveLength(3);
+    runs[0].end({ kind: "cancelled" });
+    await flush();
+    await exportClip();
+    expect(useExports.getState().jobs).toHaveLength(4);
+  });
+
+  it("is said by Export & upload too, which can go on anyway", async () => {
+    useFireshare.setState({ request: null });
+    await exportClip();
+    await useExports.getState().exportAndUpload(clipJob());
+    expect(useFireshare.getState().request).toBeNull();
+    expect(toastTexts()).toEqual(["ace is already being exported"]);
+    toastAction("Export again").run();
+    expect(useFireshare.getState().request).toMatchObject({ submitLabel: "Export & upload" });
+  });
+});
+
+describe("Retry of a failed export whose clip exists by now", () => {
+  const retry = async () => {
+    void useExports.getState().retry(useExports.getState().jobs[0].jobId);
+    await flush();
+  };
+  const failThenToastsCleared = async () => {
+    await exportClip();
+    runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "The drive is full." }, path: null });
+    await flush();
+    useToasts.setState({ toasts: [] });
+  };
+
+  it("names the file, and writes it again only with Export again", async () => {
+    await failThenToastsCleared();
+    logged = [onDisk()];
+    await retry();
+    expect(runs).toHaveLength(1);
+    expect(status().kind).toBe("failed");
+    expect(toastTexts()).toEqual(["Already exported as ace.mp4"]);
+    toastAction("Export again").run();
+    expect(runs).toHaveLength(2);
+    expect(useExports.getState().jobs).toHaveLength(1);
+  });
+
+  it("says so while the clip is being exported by another job", async () => {
+    await failThenToastsCleared();
+    await exportClip();
+    await retry();
+    expect(status().kind).toBe("failed");
+    expect(toastTexts()).toEqual(["ace is already being exported"]);
+  });
+});
+
+describe("one row per file", () => {
+  const exported = async () => {
+    enqueue();
+    runs[0].end({ kind: "done", record: null, export: result, upload: null });
+    await flush();
+  };
+  const upload = () => enqueue({ export: null, path: result.path, upload: meta, label: "Upload" });
+  const link = { url: URL, duplicate: false, videoId: "v1" };
+
+  it("uploads a finished export in its own row", async () => {
+    await exported();
+    enqueue({ export: { ...spec, name: "other" } });
+    upload();
+    const jobs = useExports.getState().jobs;
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]).toMatchObject({ export: null, path: result.path, label: "Original quality", clip: { recording: "rec", segments: spec.segments } });
+    expect(jobs[0].status.kind).toBe("queued");
+    runs[1].end({ kind: "cancelled" });
+    await flush();
+    expect(runs[2].args.slice(0, 2)).toEqual([{ export: null, path: result.path, recording: "rec", upload: meta }, useExports.getState().jobs[0].jobId]);
+    runs[2].end({ kind: "done", record: null, export: null, upload: link });
+    await flush();
+    expect(useExports.getState().jobs).toHaveLength(2);
+    expect(status(0)).toMatchObject({ kind: "done", path: result.path, upload: link });
+  });
+
+  it("uploads again in the row of a failed upload", async () => {
+    await exported();
+    upload();
+    runs[1].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "too large" }, path: result.path });
+    await flush();
+    upload();
+    expect(useExports.getState().jobs).toHaveLength(1);
+    expect(status().kind).toBe("running");
+  });
+
+  it("leaves a row that is still uploading alone", async () => {
+    await exported();
+    upload();
+    upload();
+    expect(useExports.getState().jobs).toHaveLength(2);
+    expect(status(0)).toMatchObject({ kind: "running" });
   });
 });

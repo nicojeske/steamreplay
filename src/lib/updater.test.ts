@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { answerLeave, setClipEdits, useClipEditor } from "../state/clipEditor";
+import { useExports } from "../state/exports";
 import { installUpdate, type Update } from "./updater";
 
 const relaunch = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -16,6 +17,7 @@ const asked = () => vi.waitFor(() => expect(useClipEditor.getState().asking).toB
 beforeEach(() => {
   relaunch.mockClear();
   setClipEdits(null);
+  useExports.setState({ jobs: [] });
 });
 
 describe("installUpdate", () => {
@@ -42,5 +44,17 @@ describe("installUpdate", () => {
     expect(await second).toBe(true);
     expect(download).toHaveBeenCalledTimes(1);
     expect(relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for an export started while the download ran", async () => {
+    const { update, download, install } = fakeUpdate();
+    const job = (kind: "running" | "done") => ({ jobs: [{ status: { kind } }] }) as never;
+    download.mockImplementation(async () => useExports.setState(job("running")));
+    const installing = installUpdate(update, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(install).not.toHaveBeenCalled();
+    useExports.setState(job("done"));
+    expect(await installing).toBe(true);
+    expect(install).toHaveBeenCalledTimes(1);
   });
 });

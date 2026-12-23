@@ -121,6 +121,26 @@ describe("approving a suggestion", () => {
     expect(useView.getState()).toMatchObject({ inS: 30, outS: 40 });
   });
 
+  it("selects the range of the selected suggestion again when the selection is gone", () => {
+    selectHighlight(suggestion);
+    useView.getState().setIn(12);
+    useView.getState().setOut(18);
+    useView.getState().clearSelection();
+    expect(openApproveFor(suggestion)).toBe(true);
+    // With the trim made before the selection went.
+    expect(useView.getState()).toMatchObject({ inS: 12, outS: 18 });
+    expect(savedSegments(suggestion)).toEqual([{ startS: 12, endS: 18 }]);
+    expect(useHighlights.getState().approvingId).toBe(suggestion.id);
+  });
+
+  it("does nothing without a selection for a record that isn't the selected one", () => {
+    useHighlights.setState({ selectedId: null });
+    useView.getState().clearSelection();
+    expect(openApproveFor(suggestion)).toBe(false);
+    expect(useView.getState().inS).toBeNull();
+    expect(useHighlights.getState().approvingId).toBeNull();
+  });
+
   it("treats a selection that only touches the suggestion's edge as outside", () => {
     useView.getState().setSelection(20, 25);
     openApproveFor(suggestion);

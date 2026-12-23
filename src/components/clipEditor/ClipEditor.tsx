@@ -371,7 +371,10 @@ function Notices({ ed }: { ed: ClipReviewEditor }) {
       )}
       {unsaved && (
         <Callout tone="danger">
-          Not saved: {ed.save.error}{" "}
+          {/* Fireshare's message can hold a long address; the whole text is in the tooltip. */}
+          <span className="clip-save-error" title={ed.save.error ?? undefined}>
+            Not saved: {ed.save.error}
+          </span>
           <button type="button" className="link-button" disabled={ed.save.status === "saving"} onClick={ed.retry}>
             Retry
           </button>

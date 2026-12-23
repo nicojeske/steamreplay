@@ -74,29 +74,37 @@ pub fn check_folder(dir: &Path) -> ExportFolder {
     }
 }
 
+/// What the user is told about a folder no export can go into; `None` when it is ready.
+pub fn folder_message(dir: &Path, state: ExportFolder) -> Option<String> {
+    let at = dir.display();
+    match state {
+        ExportFolder::Ready => None,
+        ExportFolder::Missing => Some(format!("The export folder {at} is not there.")),
+        ExportFolder::NotAFolder => Some(format!("{at} is a file, not a folder.")),
+        ExportFolder::Relative => Some(format!("The export folder {at} is not a full path.")),
+    }
+}
+
 /// What a failed export into `dir` tells the user, in place of the system's and ffmpeg's text,
-/// which goes to the log. Messages that are already plain stay.
+/// which goes to the log. Messages that are already plain ([`AppError::Refused`] among them) stay.
 pub fn plain_error(e: AppError, dir: &Path) -> AppError {
-    let ours = |m: &str| m.starts_with("the selection is too long") || m.starts_with("this ffmpeg has no");
     let (raw, io) = match &e {
         AppError::Io(m) => (m, true),
-        AppError::Ffmpeg(m) if !ours(m) => (m, false),
+        AppError::Ffmpeg(m) => (m, false),
         _ => return e,
     };
     log::warn!("export failed: {raw}");
     let at = dir.display();
-    let message = match check_folder(dir) {
-        ExportFolder::Missing => format!("The export folder {at} is not there."),
-        ExportFolder::NotAFolder => format!("{at} is a file, not a folder."),
-        ExportFolder::Relative => format!("The export folder {at} is not a full path."),
-        ExportFolder::Ready if io => format!(
-            "The export couldn't read or write a file. Check that {at} can be written to and the drive has free space."
-        ),
-        ExportFolder::Ready => format!(
-            "ffmpeg couldn't write the clip. Check that {at} can be written to and the drive has free space. \
-             The log has the details."
-        ),
-    };
+    let message = folder_message(dir, check_folder(dir)).unwrap_or_else(|| {
+        if io {
+            format!("The export couldn't read or write a file. Check that {at} can be written to and the drive has free space.")
+        } else {
+            format!(
+                "ffmpeg couldn't write the clip. Check that {at} can be written to and the drive has free space. \
+                 The log has the details."
+            )
+        }
+    });
     if io { AppError::Io(message) } else { AppError::Ffmpeg(message) }
 }
 
@@ -155,7 +163,7 @@ fn source_size(detail: &SessionDetail) -> Option<(u32, u32)> {
 /// The encoder of an encode with `opts` from a source of size `src`, and its software fallback.
 fn encoding(deps: &Deps, opts: EncodeOpts, src: Option<(u32, u32)>) -> AppResult<Encoding> {
     let choice = encoders::choose(deps.backend, opts.codec, &deps.caps)
-        .ok_or_else(|| AppError::Ffmpeg(format!("this ffmpeg has no {:?} encoder", opts.codec)))?;
+        .ok_or_else(|| AppError::Refused(format!("this ffmpeg has no {:?} encoder", opts.codec)))?;
     let fallback = encoders::software(opts.codec, &deps.caps);
     Ok(Encoding { choice, fallback, opts, src })
 }
@@ -1151,8 +1159,8 @@ pub(crate) mod tests {
         assert!(say(raw(), &file).contains("is a file, not a folder"));
         // What is already plain stays as it is.
         for plain in [
-            AppError::Ffmpeg("the selection is too long for 1 MB (0 kbit/s video); shorten it".into()),
-            AppError::Ffmpeg("this ffmpeg has no Hevc encoder".into()),
+            AppError::Refused("the selection is too long for 1 MB (0 kbit/s video); shorten it".into()),
+            AppError::Refused("this ffmpeg has no Hevc encoder".into()),
             AppError::NotFound("the selection crosses a gap in the recording".into()),
         ] {
             let before = plain.to_string();

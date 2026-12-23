@@ -19,17 +19,28 @@ const SAME_TIME_S = 0.001;
  * again, or `null`. A clip logged before the ledger kept the options never is one.
  */
 export function sameExport(logged: readonly RecentEntry[], asked: AskedExport): ExportedClip | null {
-  const folder = folderKey(asked.dir);
   const same = logged.filter(
     ({ entry, exists }) =>
       exists &&
       !!entry.opts &&
-      (entry.name ?? null) === asked.name &&
-      sameSegments(entry.segments, asked.segments) &&
-      sameValue(entry.opts, asked.opts) &&
-      folderKey(entry.path.slice(0, Math.max(entry.path.lastIndexOf("/"), entry.path.lastIndexOf("\\")) + 1)) === folder,
+      sameRequest(
+        {
+          segments: entry.segments,
+          name: entry.name ?? null,
+          opts: entry.opts,
+          dir: entry.path.slice(0, Math.max(entry.path.lastIndexOf("/"), entry.path.lastIndexOf("\\")) + 1),
+        },
+        asked,
+      ),
   );
   return same[same.length - 1]?.entry ?? null;
+}
+
+/** True when both would write the same clip of one recording. */
+export function sameRequest(a: AskedExport, b: AskedExport): boolean {
+  return (
+    a.name === b.name && sameSegments(a.segments, b.segments) && sameValue(a.opts, b.opts) && folderKey(a.dir) === folderKey(b.dir)
+  );
 }
 
 const sameSegments = (a: readonly Segment[], b: readonly Segment[]) =>
