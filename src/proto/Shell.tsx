@@ -30,6 +30,7 @@ import { JobsList, JobsTabs, PanelTab, REVIEW_COUNT, ReviewList, StatusBar, useJ
 import { setLayoutState, useLayout } from "./state";
 import { ClipWorkspace } from "./clip/ClipWorkspace";
 import { Glow } from "./look/Glow";
+import { WindowButtons } from "./WindowButtons";
 import "./layout.css";
 
 export type ShellProps = {
@@ -167,11 +168,12 @@ function LayoutA(p: ShellProps) {
   const on = (t: InspectorTab) => s.aRight && tab === t;
   return (
     <>
-      <header className="pl-top">
+      <header className="pl-top" data-tauri-drag-region="deep">
         <img src="/icon.svg" alt="" width={20} height={20} />
         <strong>SteamReplay</strong>
         <span className="pl-top-mid"><Title s={p.detail?.summary} /></span>
         <AppButtons p={p} side="bottom" />
+        <WindowButtons />
       </header>
       <div className="pl-row">
         <nav className="pl-rail">
@@ -250,11 +252,12 @@ function LayoutB({ top, ...p }: ShellProps & { top?: boolean }) {
   return (
     <>
     {top && (
-      <header className="pl-top">
+      <header className="pl-top" data-tauri-drag-region="deep">
         <img src="/icon.svg" alt="" width={20} height={20} />
         <strong>SteamReplay</strong>
         <span className="pl-top-mid"><Title s={p.detail?.summary} /></span>
         <AppButtons p={p} side="bottom" />
+        <WindowButtons />
       </header>
     )}
     <div className="pl-row">
@@ -412,7 +415,7 @@ function LayoutC(p: ShellProps) {
   const lib = <Library sessions={p.sessions} selectedId={p.selectedId} onSelect={(id) => { p.onSelect(id); setLayoutState({ cLibrary: false }); }} />;
   return (
     <>
-      <header className="pl-top">
+      <header className="pl-top" data-tauri-drag-region="deep">
         <img src="/icon.svg" alt="" width={20} height={20} />
         <button type="button" className={`pl-open ${s.cLibrary ? "is-on" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={() => setLayoutState({ cLibrary: !s.cLibrary })} title="Recordings (Ctrl+B)">
           <LibraryIcon size={15} />
@@ -421,6 +424,7 @@ function LayoutC(p: ShellProps) {
         </button>
         <span className="spacer" />
         <AppButtons p={p} side="bottom" />
+        <WindowButtons />
       </header>
       <div className="pl-row">
         {!start && (
