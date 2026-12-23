@@ -151,7 +151,7 @@ export function HighlightCards({ data, sc, w, rowCount }: VariantProps & { sc: S
                   className={`pt-card ${r.status} ${r.id === data.selectedId ? "is-selected" : ""} ${gag?.members.includes(r.id) ? "in-gag" : ""}`}
                   data-hit={`rec|${r.id}|`}
                   data-tip={recTip(r, g)}
-                  style={{ left: b.x, top: row * ROW + 2, width: Math.max(label, b.end - b.x), height: ROW - 3, "--c": `var(--kind-${r.kind})` } as React.CSSProperties}
+                  style={{ left: b.x, top: row * ROW + 2, width: Math.max(label, b.end - b.x), height: ROW - 3, "--c": `var(--kind-${r.kind})`, "--cf": `var(--fill-${r.kind}, var(--kind-${r.kind}))` } as React.CSSProperties}
                 >
                   {b.boxes.map((x, j) => <i key={j} className="pt-extent" data-hit={`rec|${r.id}|${j}`} style={{ left: x.x - b.x, width: x.w }} />)}
                   {label > 0 && <span className="pt-label">{r.status === "kept" ? <Check size={12} /> : <Icon size={12} />} {g && <Repeat2 size={11} />} <em>{r.title}</em></span>}

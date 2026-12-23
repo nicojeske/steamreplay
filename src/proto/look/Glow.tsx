@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { thumbnailUrl } from "../../lib/replay";
 import { useUi } from "../../state/ui";
 import { useLook } from "./state";
+import { useLight } from "../light/state";
 
 const turn = (id: string) => ([...(id.match(/_(\d+)_/)?.[1] ?? id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7) * 47) % 360;
 
@@ -19,7 +20,20 @@ function cap(d: Uint8ClampedArray) {
   }
 }
 
+/** Light (#151): the same over a light grey, and never darker than second-line text can stand. */
+const FLOOR = { A: [224, 0.45, 0.6], C: [224, 0.45, 0.6], B: [186, 0.4, 0.47] } as const;
+function floor(d: Uint8ClampedArray, [ground, share, minY]: readonly [number, number, number]) {
+  for (let i = 0; i < d.length; i += 4) {
+    const grey = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    // Dark pictures would only turn the ground grey: lift them first, and keep the colour.
+    let px = [0, 1, 2].map((k) => ground * (1 - share) + share * Math.min(255, Math.max(0, 0.45 * grey + 125 + 1.7 * (d[i + k] - grey))));
+    while (0.2126 * linear(px[0]) + 0.7152 * linear(px[1]) + 0.0722 * linear(px[2]) < minY) px = px.map((v) => v + (255 - v) * 0.04);
+    [d[i], d[i + 1], d[i + 2]] = px;
+  }
+}
+
 export function Glow() {
+  const light = useLight((s) => s.light);
   const glow = useLook((s) => s.glow);
   const id = useUi((s) => s.lastSessionId);
   const [src, setSrc] = useState<string | null>(null);
@@ -43,12 +57,13 @@ export function Glow() {
       const hue = (Math.atan2(y, x) * 180) / Math.PI + turn(id);
       if (gone) return;
       document.documentElement.style.setProperty("--glow", `oklch(0.36 0.115 ${(hue + 390) % 360})`);
-      cap(picture.data);
+      if (light === "dark") cap(picture.data);
+      else floor(picture.data, FLOOR[light]);
       g.putImageData(picture, 0, 0);
       setSrc(c.toDataURL());
     }).catch(() => !gone && setSrc(null));
     return () => { gone = true; };
-  }, [id]);
+  }, [id, light]);
   if (!id || glow === "off" || !src) return null;
   return <div className={`lk-glow is-${glow}`} aria-hidden>{glow !== "colour" && <i style={{ backgroundImage: `url(${src})`, filter: `blur(60px) hue-rotate(${turn(id)}deg)` }} />}</div>;
 }

@@ -7,6 +7,7 @@ import { Badge, Callout, Kbd, ProgressBar } from "../../components/ui/misc";
 import { Segmented } from "../../components/ui/Segmented";
 import { Slider } from "../../components/ui/Slider";
 import { useLook } from "./state";
+import { useLight } from "../light/state";
 
 const STATES = ["", "sim-hover", "sim-focus", "on", "off"] as const;
 const Row = ({ name, children }: { name: string; children: ReactNode }) => (<><div className="lk-name">{name}</div>{children}</>);
@@ -73,12 +74,13 @@ const MEANING = [
 
 function Colours() {
   const look = useLook();
+  const light = useLight();
   const [css, setCss] = useState<Record<string, string>>({});
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useLayoutEffect(() => {
     const cs = getComputedStyle(document.documentElement);
     setCss(Object.fromEntries([...TEXTS, ...GROUNDS, ...MEANING].map(([n]) => [n, cs.getPropertyValue(n).trim() || "#000"])));
-  }, [look]);
+  }, [look, light]);
   if (!css["--text"]) return null;
   return (
     <div className="lk-pad">

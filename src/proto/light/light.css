@@ -1,0 +1,68 @@
+/* PROTOTYPE (#151), throwaway. Light values for the look of #142. Shapes, sizes and what a colour means stay the same.
+ * The other prototype files read the variables below with their dark value as the fallback. */
+
+/* --- all light ways ------------------------------------------------------------------------------ */
+:root[data-proto][data-look][data-light] {
+  color-scheme: light;
+  /* As text, icon or line: at least 4.5 on a panel. */
+  --accent: #1b62ba; --accent-hover: #154f98; --accent-fill: #2468bd; --accent-fill-hover: #1d59a4; --focus: #2f78d2;
+  --kind-funny: #856000; --kind-hype: #a94200; --kind-fail: #bb2530; --kind-story: #6a45d0; --kind-other: #4d6277;
+  --spike: #b5298b; --selection: #0a7064; --export-mark: #5c6067;
+  --danger: #c02824; --warn: #8f5600; --success: #17763f;
+  /* As the fill of a kept block: the dark theme's own colours. */
+  --fill-funny: #f0c63f; --fill-hype: #ff9447; --fill-fail: #f98287; --fill-story: #b9a3fc; --fill-other: #a3b7cb;
+  --accent-soft: color-mix(in oklab, var(--accent-fill) 17%, var(--surface-1)); --row-on: var(--accent-soft);
+  --danger-soft: color-mix(in oklab, var(--danger) 10%, var(--surface-1)); --warn-soft: color-mix(in oklab, #f3b04c 26%, var(--surface-1));
+  --playhead: #111; --halo: rgb(255 255 255 / 0.8); --gag: #333; --window-wash: rgb(0 0 0 / 0.06); --thumb: #fff; --wash: rgb(0 0 0 / 0.09);
+  --word-now: rgb(0 0 0 / 0.16); --warn-fill: #f3a52c; --pop-share: 94%;
+  --veil: rgb(0 0 0 / 0.38); --dlg-shadow: 0 18px 60px rgb(0 0 0 / 0.32); --pop-shadow: 0 8px 28px rgb(0 0 0 / 0.22);
+  --active-bg: var(--accent-soft); --active-fg: var(--accent); --active-line: color-mix(in oklab, var(--accent-fill) 55%, var(--surface-1));
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23555' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.1); --shadow-2: 0 10px 30px rgb(0 0 0 / 0.2);
+  .slider-thumb { box-shadow: 0 0 0 1px var(--border-strong), 0 1px 2px rgb(0 0 0 / 0.25); }
+  .pt-card:hover, .pt-block:hover { filter: brightness(0.95); }
+}
+:root[data-light][data-head="red"][data-proto][data-look] { --playhead: #e0201b; }
+:root[data-light][data-veil="white"][data-proto][data-look] { --veil: rgb(255 255 255 / 0.62); }
+:root[data-light][data-kept="deep"][data-proto][data-look] {
+  --fill-funny: #856000; --fill-hype: #b34700; --fill-fail: #c62832; --fill-story: #6a45d0; --fill-other: #4d6277; --on-fill: #fff; --fill-rest: 86%;
+}
+
+/* --- A and C: white panels ------------------------------------------------------------------------- */
+:root[data-proto][data-look]:is([data-light="A"], [data-light="C"]) {
+  --bg: #dadada; --surface-1: #ffffff; --surface-2: #f3f3f3; --surface-3: #dfdfdf; --surface-hover: #ededed;
+  --border: #dedede; --border-strong: #9c9c9c; --text: #1b1b1b; --muted: #525252; --faint: #646464;
+  --wave: #bcbcbc; --wave-rms: #707070; --pop: #ffffff;
+}
+
+/* --- B: grey panels, white wells -------------------------------------------------------------------- */
+:root[data-proto][data-look][data-light="B"] {
+  --bg: #b6b6b6; --surface-1: #e9e9e9; --surface-2: #dcdcdc; --surface-3: #c9c9c9; --surface-hover: #dedede;
+  --border: #cfcfcf; --border-strong: #979797; --text: #161616; --muted: #424242; --faint: #535353;
+  --well: #ffffff; --btn: #fafafa; --btn-hover: #ffffff;
+  --accent: #17569f; --kind-funny: #725200; --kind-hype: #9c3d00; --kind-fail: #b01f29; --kind-story: #5c38c0; --kind-other: #43566a; --spike: #a02079; --selection: #086a60;
+  --danger: #ab1f1c; --warn: #7a4900; --success: #106535;
+  --wave: #b4b4b4; --wave-rms: #6a6a6a; --pop: #f7f7f7;
+  --active-bg: var(--accent-fill); --active-fg: #fff; --active-line: var(--accent-fill-hover);
+  .pl .pt-variant { --lane: #fbfbfb; } .pt-lane { background: var(--lane) !important; }
+  .cd .sl-scroller { background: #fbfbfb; }
+  .segmented { background: var(--well); } .segmented-item[data-state="on"] { background: var(--surface-3); }
+  .pl-tab.is-on { background: #fafafa; }
+}
+
+/* --- C: the player and the timeline keep every value of dark ------------------------------------------ */
+:root[data-proto][data-look][data-light="C"] :is(.pl-player, .pl-timeline, .cd-lane) {
+  color-scheme: dark; color: var(--text);
+  --bg: #2a2a2a; --surface-1: #1b1b1b; --surface-2: #232323; --surface-3: #333; --surface-hover: #2b2b2b; --panel: #1b1b1b;
+  --border: #333; --border-strong: #5b5b5b; --text: #ebebeb; --muted: #b1b1b1; --faint: #a0a0a0;
+  --track-head: #232323; --head-bg: #1b1b1b; --well-line: #5b5b5b; --btn-line: #5b5b5b; --btn-hover: #2b2b2b;
+  --accent: #6aaefb; --accent-hover: #8cc1fc; --accent-fill-hover: #2f78d2; --focus: #6aaefb; --accent-soft: #2b3542; --row-on: #2b3542;
+  --kind-funny: #f0c63f; --kind-hype: #ff9447; --kind-fail: #f4696f; --kind-story: #ab90fb; --kind-other: #8fa6bd;
+  --fill-funny: initial; --fill-hype: initial; --fill-fail: initial; --fill-story: initial; --fill-other: initial; --on-fill: initial; --fill-rest: initial;
+  --spike: #ee74c8; --selection: #2dd4bf; --playhead: #fff; --marker: var(--muted); --clip: var(--muted); --export-mark: #b4b8bf;
+  --danger: #ff7b78; --warn: #f3b04c; --success: #56cf92; --danger-soft: #3f2a2a; --warn-soft: #3b3122; --gag: var(--text);
+  --wave: oklch(0.44 0 0); --wave-rms: oklch(0.68 0 0);
+  --halo: initial; --window-wash: initial; --thumb: initial; --wash: initial; --word-now: initial; --warn-fill: initial; --arrow: initial;
+  --active-bg: initial; --active-fg: initial; --active-line: initial;
+  background: #1b1b1b !important;
+}

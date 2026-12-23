@@ -88,7 +88,7 @@ export function setLayout(layout: LayoutKey) {
   apply(layout);
 }
 
-useUi.getState().set({ theme: "dark", inspectorTab: "highlights" });
+useUi.getState().set({ inspectorTab: "highlights" });
 apply(useLayout.getState().layout);
 
 /** Opens the Jobs panel on a tab, wherever the layout keeps it. */

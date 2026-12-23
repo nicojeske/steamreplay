@@ -4,9 +4,9 @@
 .sm-switcher button { height: 18px !important; } .sm-switcher .pl-switch-opt { padding: 0 7px !important; }
 
 /* B: a hidden panel over the rest */
-.sm-float { position: absolute; z-index: 20; top: 0; bottom: 0; display: flex; flex-direction: column; filter: drop-shadow(0 6px 22px rgb(0 0 0 / 0.65)); }
+.sm-float { position: absolute; z-index: 20; top: 0; bottom: 0; display: flex; flex-direction: column; filter: drop-shadow(var(--pop-shadow, 0 6px 22px rgb(0 0 0 / 0.65))); }
 .sm-float.is-left { left: 42px; width: 300px; } .sm-float.is-right { right: 42px; width: 360px; }
-.sm-float > .pl-panel { background: #1b1b1b !important; border: 1px solid var(--border-strong); }
+.sm-float > .pl-panel { background: var(--surface-1) !important; border: 1px solid var(--border-strong); }
 .pl .library { overflow-x: hidden; } .pl .library * { scrollbar-gutter: auto; }
 .pl-panel.is-folded { flex: none !important; height: 32px !important; }
 
