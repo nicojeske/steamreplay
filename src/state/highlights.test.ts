@@ -208,7 +208,7 @@ describe("trimming one segment of a suggestion", () => {
 
   it("changes only the clicked segment when in/out changes", () => {
     selectSegment(gag, 1);
-    useView.getState().setSelection(152, 165);
+    useView.getState().dragSelection(152, 165);
     expect(savedSegments(gag)).toEqual([
       { startS: 100, endS: 130 },
       { startS: 152, endS: 165 },
@@ -217,10 +217,10 @@ describe("trimming one segment of a suggestion", () => {
 
   it("keeps a trimmed segment when the dev clicks another one", () => {
     selectSegment(gag, 1);
-    useView.getState().setSelection(152, 165);
+    useView.getState().dragSelection(152, 165);
     selectSegment(gag, 0);
     expect(useView.getState()).toMatchObject({ inS: 100, outS: 130 });
-    useView.getState().setSelection(105, 130);
+    useView.getState().dragSelection(105, 130);
     expect(savedSegments(gag)).toEqual([
       { startS: 105, endS: 130 },
       { startS: 152, endS: 165 },
@@ -229,7 +229,7 @@ describe("trimming one segment of a suggestion", () => {
 
   it("moves the outer ends when in/out of the whole suggestion changes", () => {
     selectHighlight(gag);
-    useView.getState().setSelection(95, 168);
+    useView.getState().dragSelection(95, 168);
     expect(savedSegments(gag)).toEqual([
       { startS: 95, endS: 130 },
       { startS: 150, endS: 168 },
@@ -238,14 +238,14 @@ describe("trimming one segment of a suggestion", () => {
 
   it("joins a segment trimmed into its neighbour with it", () => {
     selectSegment(gag, 0);
-    useView.getState().setSelection(100, 155);
+    useView.getState().dragSelection(100, 155);
     expect(savedSegments(gag)).toEqual([{ startS: 100, endS: 170 }]);
   });
 
   it("refuses to approve with a selection outside the clicked segment", () => {
     selectSegment(gag, 1);
     for (const [a, b] of [[135, 145], [110, 120]]) {
-      useView.getState().setSelection(a, b);
+      useView.getState().dragSelection(a, b);
       expect(savedSegments(gag)).toBeNull();
       openApproveFor(gag);
       expect(useHighlights.getState().approvingId).toBeNull();
@@ -258,14 +258,14 @@ describe("trimming one segment of a suggestion", () => {
 
   it("refuses to approve the whole suggestion with a selection in a gap", () => {
     selectHighlight(gag);
-    useView.getState().setSelection(135, 145);
+    useView.getState().dragSelection(135, 145);
     openApproveFor(gag);
     expect(useHighlights.getState().approvingId).toBeNull();
   });
 
   it("opens the title row with the clicked segment trimmed", () => {
     selectSegment(gag, 1);
-    useView.getState().setSelection(152, 165);
+    useView.getState().dragSelection(152, 165);
     expect(openApproveFor(gag)).toBe(true);
     expect(useHighlights.getState().approvingId).toBe(gag.id);
   });
@@ -297,7 +297,7 @@ describe("dropping and merging segments", () => {
 
   it("keeps a trimmed segment when another one is dropped", () => {
     selectSegment(gag, 0);
-    useView.getState().setSelection(105, 125);
+    useView.getState().dragSelection(105, 125);
     dropSegment(gag, 2);
     expect(savedSegments(gag)).toEqual([
       { startS: 105, endS: 125 },
@@ -314,7 +314,7 @@ describe("dropping and merging segments", () => {
 
   it("merges all segments into one continuous range", () => {
     selectSegment(gag, 2);
-    useView.getState().setSelection(200, 215);
+    useView.getState().dragSelection(200, 215);
     mergeSegments(gag);
     expect(savedSegments(gag)).toEqual([{ startS: 100, endS: 215 }]);
     expect(useView.getState()).toMatchObject({ inS: 100, outS: 215 });

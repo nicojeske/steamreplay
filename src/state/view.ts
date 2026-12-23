@@ -37,7 +37,10 @@ type ViewState = {
   cuts: readonly Gap[];
   /** The cuts of this selection that Undo and Redo go through; those of a suggestion are kept with it. */
   cutSteps: Steps<CutSelection>;
-  /** Bumped when the selection is replaced as a whole or goes with the recording, not when one end moves. */
+  /**
+   * Bumped when the selection is replaced as a whole, cleared or goes with the recording, not when
+   * one end moves. A suggestion owns the selection only as long as this stays (`highlights.ts`).
+   */
   selectionSeq: number;
   /** The end of a half-made cut marked so far; the other one will be the playhead. Null while no cut is being made. */
   cutFromS: number | null;
@@ -193,7 +196,8 @@ export const useView = create<ViewState>((set, get) => ({
     })),
   editSelection: ({ inS, outS, cuts }, cutSteps) => set({ inS, outS, cuts, cutSteps, cutFromS: null }),
   dragSelection: (anchorS, t) => set((st) => selection(anchorS, t, st.durationS)),
-  clearSelection: () => set({ inS: null, outS: null, cuts: [], cutSteps: NO_STEPS, cutFromS: null }),
+  clearSelection: () =>
+    set((st) => ({ inS: null, outS: null, cuts: [], cutSteps: NO_STEPS, cutFromS: null, selectionSeq: st.selectionSeq + 1 })),
   setCutFrom: (cutFromS) => set({ cutFromS }),
   setLoop: (loop) => set({ loop }),
   bumpSettings: () => set((st) => ({ settingsSeq: st.settingsSeq + 1 })),

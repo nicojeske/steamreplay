@@ -7,14 +7,13 @@ import {
   type ExportPreset,
   type ExportRequest,
   type ExportResult,
-  type PreciseOpts,
+  type EncodeOpts,
   type Segment,
   type UploadMeta,
   type UploadResult,
 } from "../bindings";
 import { errorMessage } from "../lib/ipc";
 import { jobError, runJob } from "../lib/jobs";
-import { outerBounds } from "../lib/suggestions";
 import { isConfigured, useFireshare } from "./fireshare";
 import { toast, type ToastAction } from "./toasts";
 
@@ -27,7 +26,7 @@ export type ExportSpec = {
   name: string | null;
   /** `null`: the default export folder. */
   dir: string | null;
-  opts: PreciseOpts;
+  opts: EncodeOpts;
   /** The preset `opts` come from. */
   preset: ExportPreset;
 };
@@ -107,8 +106,7 @@ export function requestUpload(path: string, gameName: string, defaultTitle: stri
 }
 
 function toExportRequest({ sessionId, segments, name, dir, opts, preset }: ExportSpec): ExportRequest {
-  const { startS, endS } = outerBounds({ segments });
-  return { id: sessionId, inS: startS, outS: endS, segments: [...segments], name, dir, opts, preset };
+  return { id: sessionId, segments: [...segments], name, dir, opts, preset };
 }
 
 /** What the Rust job is asked to do for `job`. */

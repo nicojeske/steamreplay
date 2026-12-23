@@ -7,7 +7,7 @@ export const MIN_MARK_PX = 4;
 /** A click this many pixels outside a mark still counts as on it. */
 const PICK_TOLERANCE_PX = 2;
 
-/** Where a mark is, in seconds from the recording's start: the parts the clip joins and their outer range. */
+/** Where a mark is, in seconds from the recording's start: the segments the clip joins and their outer range. */
 type MarkRange = { startS: number; endS: number; segments: readonly Segment[] };
 
 /** A clip that is exported and logged. */

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Popover } from "radix-ui";
 import { gapsBetween } from "../../lib/cuts";
 import { MIN_MARK_PX, pickMark, type LaneMark } from "../../lib/exportMarks";
-import { segmentBoxes } from "../../lib/laneGeometry";
+import { fillConnectors, segmentBoxes } from "../../lib/laneGeometry";
 import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
 import { MarkDetails } from "./MarkDetails";
@@ -52,12 +52,8 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
         const x0 = boxes[0].x;
         const last = boxes[boxes.length - 1];
         if (last.x + last.w < 0 || x0 > width) continue;
-        // The segments of one clip read as one item: a thin connector across each gap.
         ctx.globalAlpha = 0.9;
-        boxes.slice(1).forEach(({ x }, i) => {
-          const from = boxes[i].x + boxes[i].w;
-          if (x > from) ctx.fillRect(from, HEIGHT / 2 - 0.5, x - from, 1);
-        });
+        fillConnectors(ctx, boxes, HEIGHT);
         if (m.kind === "pending") {
           // Pending: an outline, a faint fill and a stronger fill up to the progress, which runs over
           // the segments only.

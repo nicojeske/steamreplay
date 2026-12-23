@@ -1,8 +1,6 @@
-import type { Segment } from "../bindings";
+import { CROSSFADE_S, type Segment } from "../bindings";
 import type { Gap } from "../state/view";
 
-/** The crossfade between two segments of a clip (`CROSSFADE_S` in `export.rs`). A cut leaves no shorter piece. */
-const CROSSFADE_S = 0.3;
 /** Times closer than this are the same. */
 const SAME_S = 1e-6;
 /**
@@ -24,7 +22,7 @@ export type Cut =
 
 /**
  * Takes the stretch between `a` and `b` (in either order) out of `segments`, which are in time
- * order. Pieces it would leave that are shorter than the crossfade go with it; segments it
+ * order. Pieces it would leave that are shorter than the crossfade (`CROSSFADE_S`) go with it; segments it
  * doesn't touch stay as they are.
  */
 export function cutSegments(segments: readonly Segment[], a: number, b: number): Cut {

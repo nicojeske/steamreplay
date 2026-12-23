@@ -91,6 +91,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::open_review_clip_proxy,
         ])
         .constant("ORIGINAL_OPTS", media::export::ORIGINAL_OPTS)
+        .constant("CROSSFADE_S", media::export::CROSSFADE_S)
 }
 
 #[cfg(debug_assertions)]

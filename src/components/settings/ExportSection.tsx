@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { commands, type ExportPreset, type PrecisePrefs } from "../../bindings";
+import { commands, type ExportPreset, type ExportPrefs } from "../../bindings";
 import { PRESETS, PRESET_ORDER, presetLabel } from "../../lib/exportPresets";
 import { unwrap } from "../../lib/ipc";
 import { toast } from "../../state/toasts";
@@ -10,7 +10,7 @@ import { Field } from "../ui/Field";
 /** Default export folder, and the preset the next export starts with. */
 export function ExportSection() {
   const [dir, setDir] = useState<string | null | undefined>(undefined);
-  const [prefs, setPrefs] = useState<PrecisePrefs | null>(null);
+  const [prefs, setPrefs] = useState<ExportPrefs | null>(null);
 
   useEffect(() => {
     unwrap(commands.getExportDirOverride()).then(setDir, toast.error);
@@ -31,7 +31,7 @@ export function ExportSection() {
     if (typeof chosen === "string") await saveDir(chosen);
   };
 
-  const savePrefs = async (p: PrecisePrefs) => {
+  const savePrefs = async (p: ExportPrefs) => {
     setPrefs(p);
     try {
       await unwrap(commands.setExportPrefs(p));

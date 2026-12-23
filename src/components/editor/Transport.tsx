@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { joinedLength } from "../../lib/cuts";
+import { outerBounds } from "../../lib/suggestions";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
 import { cutAtPlayhead, playSelection, redoSegments, undoSegments, useSelectionSegments } from "../../state/cutting";
@@ -45,6 +46,8 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
   const cutting = useView((s) => s.cutFromS !== null);
   const segments = useSelectionSegments();
   const hasSelection = inS !== null && outS !== null;
+  // The outer range of what is exported, as the Export card reads; an empty selection (a Shift+click) as it is.
+  const shown = hasSelection ? outerBounds({ segments: segments ?? [{ startS: inS, endS: outS }] }) : null;
 
   const setIn = () => useView.getState().setIn(useView.getState().playheadS);
   const setOut = () => useView.getState().setOut(useView.getState().playheadS);
@@ -97,11 +100,11 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
       <div className="transport-group selection-group">
         <IconButton label="Set in point" shortcut="setIn" icon={<ArrowRightToLine size={17} />} onClick={setIn} />
         <div className={`selection-readout ${hasSelection ? "" : "empty"}`}>
-          {hasSelection ? (
+          {shown ? (
             <>
-              <span className="mono">{formatTimecode(inS, 1)}</span>
+              <span className="mono">{formatTimecode(shown.startS, 1)}</span>
               <span className="faint">→</span>
-              <span className="mono">{formatTimecode(outS, 1)}</span>
+              <span className="mono">{formatTimecode(shown.endS, 1)}</span>
               <span className="selection-length num">{joinedLength(segments ?? []).toFixed(1)} s</span>
             </>
           ) : (

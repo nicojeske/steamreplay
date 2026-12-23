@@ -1,17 +1,17 @@
 import type { HighlightRecord, Segment } from "../bindings";
 import { cutSegments, gapsBetween, leadInto, stepBy, stepTaken, withoutCuts, type Cut } from "../lib/cuts";
 import { outerBounds } from "../lib/suggestions";
-import { editSegments, isInFlight, playOn, savedSegments, selectedRecord, stepSegments, useHighlights } from "./highlights";
+import { editSegments, isInFlight, owningSuggestion, playOn, savedSegments, stepSegments, useHighlights } from "./highlights";
 import { toast } from "./toasts";
 import { useView, type CutSelection } from "./view";
 
 /** What a cut comes out of: its name in a hint, its segments now, and how to make others of them as one step for Undo. */
 type CutTarget = { name: string; segments: readonly Segment[]; edit: (segments: readonly Segment[]) => void };
 
-/** The selected pending or ignored suggestion while the in/out selection is its, and the segments that makes of it. */
+/** The suggestion that owns the in/out selection and what that makes of it; null when it is free or outside the suggestion's segment. */
 function selectionOwner(): { r: HighlightRecord; segments: Segment[] } | null {
-  const r = selectedRecord();
-  const segments = r && r.status !== "kept" ? savedSegments(r) : null;
+  const r = owningSuggestion();
+  const segments = r ? savedSegments(r) : null;
   return r && segments ? { r, segments } : null;
 }
 
@@ -38,6 +38,7 @@ export function useSelectionSegments(): Segment[] | null {
   useView((s) => s.inS);
   useView((s) => s.outS);
   useView((s) => s.cuts);
+  useView((s) => s.selectionSeq);
   useHighlights((s) => s.state);
   useHighlights((s) => s.selectedId);
   useHighlights((s) => s.draft);
@@ -106,7 +107,7 @@ export function cutAtPlayhead() {
 
 /**
  * Takes back the last cut of the selection or, when it has none, the last cut, drop or merge of
- * the selected suggestion. False when there is none, so the key does nothing.
+ * the suggestion that owns it. False when there is none, so the key does nothing.
  */
 export const undoSegments = () => step(-1);
 
@@ -117,9 +118,10 @@ function step(dir: -1 | 1): boolean {
   const { id: recording, approvingId } = useHighlights.getState();
   // While the approve picker is open, what it saves stays as it is.
   if (approvingId !== null) return false;
-  if (!selectionOwner() && stepFreeSelection(dir)) return true;
-  const r = selectedRecord();
-  return !!recording && !!r && r.status !== "kept" && !isInFlight(recording, r.id) && stepSegments(r, dir);
+  // A selection that a suggestion owns has no steps of its own, unless an end is outside its segment.
+  if (stepFreeSelection(dir)) return true;
+  const r = owningSuggestion();
+  return !!recording && !!r && !isInFlight(recording, r.id) && stepSegments(r, dir);
 }
 
 function stepFreeSelection(dir: -1 | 1): boolean {
