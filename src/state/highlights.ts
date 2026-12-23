@@ -181,6 +181,12 @@ export function currentRecords(): readonly HighlightRecord[] {
   return state.kind === "ready" ? state.listing.records : [];
 }
 
+/** True when `r` is a member of a running gag of the open recording. */
+function isGagMember(r: HighlightRecord): boolean {
+  const { state } = useHighlights.getState();
+  return state.kind === "ready" && state.listing.gags.some((g) => g.members.includes(r.id));
+}
+
 /** The record the dev selected, if the open recording still has it. */
 export function selectedRecord(): HighlightRecord | undefined {
   return currentRecords().find(
@@ -467,7 +473,8 @@ export function needsGame(
  * Approves `r` with the segments the current selection makes of it (see `savedSegments`) and
  * `title` (blank: Claude's), then moves on at once
  * while the clip exports and, with Fireshare connected (`fireshare` not null), uploads in the
- * background. The picked people and game are remembered for the next approval.
+ * background. A running gag's member is not uploaded: its gag video is what goes to Fireshare, and
+ * its row still offers Upload. The picked people and game are remembered for the next approval.
  */
 export function confirmApprove(
   r: HighlightRecord,
@@ -485,10 +492,12 @@ export function confirmApprove(
     r,
     { segments, title: title.trim() || r.title },
     people ?? r.people ?? [],
-    fireshare && {
-      steamGame: fireshare.gameName,
-      game: fireshare.game === undefined ? null : (fireshare.game ?? NO_GAME),
-    },
+    fireshare && !isGagMember(r)
+      ? {
+          steamGame: fireshare.gameName,
+          game: fireshare.game === undefined ? null : (fireshare.game ?? NO_GAME),
+        }
+      : null,
   );
   if (people) {
     unwrap(commands.setFireshareLastPeople(people)).catch((e: unknown) =>

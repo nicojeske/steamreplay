@@ -67,12 +67,12 @@ beforeEach(() => {
         jobs.push({ args, send: (e) => events.onmessage(e), end: (e) => resolve({ status: "ok", data: e }) });
       }),
   );
-  mocks.getHighlights.mockImplementation(() => ok({ records: [suggestion] }));
+  mocks.getHighlights.mockImplementation(() => ok({ records: [suggestion], gags: [] }));
   mocks.setFireshareLastPeople.mockReturnValue(ok(null));
   mocks.setFireshareGame.mockReturnValue(ok(null));
   useHighlights.setState({
     id: "rec",
-    state: { kind: "ready", listing: { records: [suggestion] } as never },
+    state: { kind: "ready", listing: { records: [suggestion], gags: [] } as never },
     selectedId: suggestion.id,
     approvingId: suggestion.id,
     inFlight: [],
@@ -111,6 +111,20 @@ describe("approving a suggestion runs one publish job", () => {
   it("asks for no upload without Fireshare", () => {
     confirmApprove(suggestion, "Ace!", null);
     expect(mocks.publishHighlight.mock.calls[0][3]).toBeNull();
+  });
+
+  it("keeps a running gag's member without uploading it, and its row can still upload it", async () => {
+    const gags = [{ id: "g1", title: "Claw", members: ["h0", "h1"] }];
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [suggestion], gags } as never } });
+    approveWithUpload(2);
+    expect(mocks.publishHighlight.mock.calls[0][2]).toMatchObject({ people: ["anna"] });
+    expect(mocks.publishHighlight.mock.calls[0][3]).toBeNull();
+    // Remembered for the upload of the gag video.
+    expect(mocks.setFireshareGame).toHaveBeenCalledWith("Deadlock", 2);
+    jobs[0].end({ kind: "done", record: kept, export: null, upload: null });
+    await flush();
+    uploadKept(kept, "Deadlock");
+    expect(mocks.publishHighlight.mock.calls[1][3]).toEqual({ steamGame: "Deadlock", game: null });
   });
 
   it("shows saving, then uploading, then the row is done and the review states refresh", async () => {
@@ -163,7 +177,7 @@ describe("approving a suggestion runs one publish job", () => {
     jobs[0].end({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "no encoder" }, path: null });
     await flush();
     // Meanwhile the record was approved some other way.
-    mocks.getHighlights.mockImplementation(() => ok({ records: [kept] }));
+    mocks.getHighlights.mockImplementation(() => ok({ records: [kept], gags: [] }));
     await useHighlights.getState().load("rec");
     action("Could not save", "Retry");
     expect(mocks.publishHighlight).toHaveBeenCalledTimes(1);
@@ -214,7 +228,7 @@ describe("Undo of an approve", () => {
 
 describe("Upload from a kept row", () => {
   beforeEach(() => {
-    useHighlights.setState({ state: { kind: "ready", listing: { records: [kept] } as never } });
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [kept], gags: [] } as never } });
   });
 
   it("runs the publish job from the upload step with the remembered game", () => {
@@ -247,8 +261,8 @@ describe("approving a suggestion with segments", () => {
   });
 
   beforeEach(() => {
-    mocks.getHighlights.mockImplementation(() => ok({ records: [gag] }));
-    useHighlights.setState({ state: { kind: "ready", listing: { records: [gag] } as never } });
+    mocks.getHighlights.mockImplementation(() => ok({ records: [gag], gags: [] }));
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [gag], gags: [] } as never } });
     useView.setState({ durationS: 1000 });
   });
 
