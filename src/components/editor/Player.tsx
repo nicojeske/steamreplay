@@ -190,30 +190,32 @@ export function Player({ id, onInfo }: Props) {
   const ready = load.kind === "ready";
   const fps = ready ? load.info.fps : 60;
 
+  // Through the player, which also knows of a seek that is still loading.
   const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video) return;
+    const player = playerRef.current;
+    if (!player) return;
     setReverse(0);
-    if (video.paused) void video.play().catch(() => {});
-    else video.pause();
+    if (player.playing) player.pause();
+    else player.play();
   };
   const pause = () => {
     setReverse(0);
-    videoRef.current?.pause();
+    playerRef.current?.pause();
   };
   const playForward = () => {
     const video = videoRef.current;
-    if (!video) return;
+    const player = playerRef.current;
+    if (!video || !player) return;
     setReverse(0);
-    if (video.paused) {
+    if (!player.playing) {
       video.playbackRate = 1;
-      void video.play().catch(() => {});
+      player.play();
     } else {
       video.playbackRate = RATES[(RATES.indexOf(video.playbackRate) + 1) % RATES.length] ?? 1;
     }
   };
   const playBackward = () => {
-    videoRef.current?.pause();
+    playerRef.current?.pause();
     setReverse((r) => (r === 0 ? 2 : Math.min(r * 2, 8)));
   };
   const jump = (dt: number) => {
@@ -221,7 +223,7 @@ export function Player({ id, onInfo }: Props) {
     if (video) useView.getState().seek(video.currentTime + dt);
   };
   const frame = (dir: 1 | -1) => {
-    videoRef.current?.pause();
+    playerRef.current?.pause();
     jump(dir / fps);
   };
 

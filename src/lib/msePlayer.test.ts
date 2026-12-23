@@ -1,0 +1,133 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MsePlayer, type Source } from "./msePlayer";
+
+vi.mock("../bindings", () => ({ commands: { previewPlayhead: vi.fn() } }));
+vi.mock("./replay", () => ({ chunkUrl: vi.fn(), previewUrl: vi.fn() }));
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+class FakeSourceBuffer extends EventTarget {
+  updating = false;
+  mode = "";
+  timestampOffset = 0;
+  appendBuffer() {
+    queueMicrotask(() => this.dispatchEvent(new Event("updateend")));
+  }
+  remove() {
+    queueMicrotask(() => this.dispatchEvent(new Event("updateend")));
+  }
+}
+
+class FakeMediaSource extends EventTarget {
+  readyState = "open";
+  duration = 0;
+  constructor() {
+    super();
+    queueMicrotask(() => this.dispatchEvent(new Event("sourceopen")));
+  }
+  addSourceBuffer() {
+    return new FakeSourceBuffer();
+  }
+  endOfStream() {}
+}
+
+/** A video element as far as the player uses it; `play` and `pause` fire their events. */
+class FakeVideo extends EventTarget {
+  paused = true;
+  currentTime = 0;
+  error = null;
+  buffered = { length: 0, start: () => 0, end: () => 0 };
+  set src(_: string) {
+    this.paused = true;
+  }
+  play() {
+    this.paused = false;
+    this.dispatchEvent(new Event("play"));
+    return Promise.resolve();
+  }
+  pause() {
+    this.paused = true;
+  }
+  removeAttribute() {}
+  load() {}
+}
+
+const source: Source = { kind: "original", segS: 3, count: 100, mimes: ["video/mp4"], init: null, offset: 0, urls: () => ["segment"] };
+
+let video: FakeVideo;
+let player: MsePlayer;
+/** Answers the segment fetches made so far and lets the appends finish. */
+let land: () => Promise<void>;
+let now = 0;
+
+beforeEach(() => {
+  const waiting: (() => void)[] = [];
+  vi.stubGlobal("MediaSource", FakeMediaSource);
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:x", revokeObjectURL: () => {} });
+  vi.stubGlobal("fetch", () => new Promise((resolve) => waiting.push(() => resolve({ status: 200, ok: true, arrayBuffer: async () => new ArrayBuffer(0) }))));
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  now = 1000;
+  video = new FakeVideo();
+  player = new MsePlayer(video as unknown as HTMLVideoElement, { id: "rec", source, onStatus: () => {} });
+  land = async () => {
+    for (let i = 0; i < 5; i++) {
+      await flush();
+      waiting.splice(0).forEach((w) => w());
+    }
+    await flush();
+  };
+});
+
+afterEach(() => {
+  player.destroy();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** Plays at 0 s, then clicks far away, so that a new MediaSource loads. */
+const playThenJump = async () => {
+  player.seek(0);
+  await land();
+  player.play();
+  player.seek(120);
+};
+
+describe("pause while a seek loads", () => {
+  it("plays on after the seek when nothing was pressed", async () => {
+    await playThenJump();
+    expect(player.playing).toBe(true);
+    await land();
+    expect(video.paused).toBe(false);
+  });
+
+  it("holds", async () => {
+    await playThenJump();
+    player.pause();
+    expect(player.playing).toBe(false);
+    await land();
+    expect(video.paused).toBe(true);
+    expect(video.currentTime).toBe(120);
+  });
+
+  it("can be taken back before the seek lands", async () => {
+    await playThenJump();
+    player.pause();
+    player.play();
+    await land();
+    expect(video.paused).toBe(false);
+  });
+
+  it("holds when the webview starts playing again by itself after a short seek", async () => {
+    player.seek(0);
+    await land();
+    player.play();
+    player.pause();
+    now += 200;
+    void video.play();
+    expect(video.paused).toBe(true);
+    // Long after, something else (a media key) may start it.
+    now += 5000;
+    void video.play();
+    expect(video.paused).toBe(false);
+  });
+});
