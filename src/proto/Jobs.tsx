@@ -1,5 +1,5 @@
 // PROTOTYPE (#141), throwaway. The Jobs panel and status bar as decided in #139, on made-up jobs (plus the real exports).
-import { useState } from "react";
+import { useMemo } from "react";
 import { CircleAlert, CircleCheck, Clock, Cloud, Copy, ExternalLink, FolderOpen, Laugh, ListChecks, RotateCcw, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { create } from "zustand";
 import { JobRow } from "../components/exports/JobRow";
@@ -7,7 +7,11 @@ import { useProto } from "../components/editor/proto/state";
 import { Button, IconButton } from "../components/ui/Button";
 import { ProgressBar, Spinner } from "../components/ui/misc";
 import { isActive, useExports } from "../state/exports";
-import { useFireshare } from "../state/fireshare";
+import { useConnectedServer, useFireshare } from "../state/fireshare";
+import { useClipEditor } from "../state/clipEditor";
+import { useReviewStates } from "../state/reviewStates";
+import { openQueueEntry } from "../state/reviewQueue";
+import { queueOf } from "../lib/reviewState";
 import { openJobs, openMoments, setLayoutState, useLayout } from "./state";
 
 type FakeJob = { id: string; state: "running" | "queued" | "failed" | "done"; title: string; meta: string; error?: string; shared?: boolean; review?: boolean };
@@ -27,8 +31,7 @@ const useFakeJobs = create<{ jobs: FakeJob[] }>(() => ({
 const drop = (id: string) => useFakeJobs.setState((s) => ({ jobs: s.jobs.filter((j) => j.id !== id) }));
 const retry = (id: string) => useFakeJobs.setState((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, state: "queued", error: undefined } : j)) }));
 
-const REVIEW = ["Everyone loses it over the goblin's hat", "Chess club", "The merchant's sales pitch", "Last-second save", "Finale"];
-export const REVIEW_COUNT = REVIEW.length;
+export const REVIEW_COUNT = 4;
 
 export function useJobCounts() {
   const fake = useFakeJobs((s) => s.jobs);
@@ -91,14 +94,38 @@ export function JobsList() {
   );
 }
 
+export function useReviewQueue() {
+  const server = useConnectedServer();
+  const states = useReviewStates((s) => s.states);
+  const uploads = useReviewStates((s) => s.uploads);
+  return { ...useMemo(() => queueOf(uploads, states, server), [uploads, states, server]), states };
+}
+
+/** The real "To review" list. */
 export function ReviewList() {
-  const [opened, setOpened] = useState<string | null>(null);
+  const { awaiting, failed, states } = useReviewQueue();
+  const open = useClipEditor((s) => s.entry);
+  // A clip marked reviewed leaves the queue; while it is open it stays in sight.
+  const rows = open && !awaiting.some((e) => e.videoId === open.videoId) ? [open, ...awaiting] : awaiting;
   return (
     <div className="pl-jobs">
       <div className="pl-subhead">Awaiting review</div>
-      <ul className="pl-review">{REVIEW.map((t) => <li key={t}><button type="button" className={opened === t ? "is-on" : ""} onClick={() => setOpened(t)}><ListChecks size={14} /><span className="truncate">{t}</span></button></li>)}</ul>
-      <div className="pl-subhead">Transcription failed</div>
-      <ul className="pl-review"><li><button type="button"><CircleAlert size={14} /><span className="truncate">Someone's cat</span><ExternalLink size={13} /></button></li></ul>
+      <ul className="pl-review">
+        {rows.map((e) => {
+          const s = states.get(e.videoId);
+          return (
+            <li key={e.videoId}>
+              <button type="button" className={open?.videoId === e.videoId ? "is-on" : ""} title={e.title} onMouseDown={(ev) => ev.preventDefault()} onClick={() => openQueueEntry(e)}>
+                {s?.reviewState === "reviewed" ? <CircleCheck size={14} className="pl-ok" /> : <ListChecks size={14} />}
+                <span className="truncate">{e.title}</span>
+                {s?.hasCorrection && s.reviewState !== "reviewed" && <span className="faint">started</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {failed.length > 0 && <div className="pl-subhead">Transcription failed</div>}
+      <ul className="pl-review">{failed.map((e) => <li key={e.videoId}><button type="button"><CircleAlert size={14} /><span className="truncate">{e.title}</span><ExternalLink size={13} /></button></li>)}</ul>
     </div>
   );
 }
@@ -128,11 +155,12 @@ export function StatusBar() {
 
 export const JobsTabs = ({ value }: { value: "jobs" | "review" }) => {
   const { active } = useJobCounts();
+  const { awaiting } = useReviewQueue();
   const set = (jobsTab: "jobs" | "review") => setLayoutState({ jobsTab });
   return (
     <>
       <PanelTab on={value === "jobs"} onClick={() => set("jobs")} count={active}>Jobs</PanelTab>
-      <PanelTab on={value === "review"} onClick={() => set("review")} count={REVIEW_COUNT}>To review</PanelTab>
+      <PanelTab on={value === "review"} onClick={() => set("review")} count={awaiting.length}>To review</PanelTab>
     </>
   );
 };

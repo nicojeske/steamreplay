@@ -28,6 +28,7 @@ import { useUi, type InspectorTab } from "../state/ui";
 import { useView } from "../state/view";
 import { JobsList, JobsTabs, PanelTab, REVIEW_COUNT, ReviewList, StatusBar, useJobCounts } from "./Jobs";
 import { setLayoutState, useLayout } from "./state";
+import { ClipWorkspace } from "./clip/ClipWorkspace";
 import { Glow } from "./look/Glow";
 import "./layout.css";
 
@@ -45,10 +46,13 @@ export type ShellProps = {
 export function Shell(p: ShellProps) {
   const layout = useLayout((s) => s.layout);
   const rows = useLayout((s) => s.rows);
+  const clip = useClipEditor((s) => s.entry);
+  const desk = layout === "D" && clip;
   return (
     <div className={`pl pl-${layout} pl-rows-${rows}`}>
       <Glow />
-      {layout === "D" && <LayoutB {...p} top />}
+      {desk && <ClipWorkspace key={clip.videoId} p={p} entry={clip} />}
+      {layout === "D" && !desk && <LayoutB {...p} top />}
       {layout === "A" && <LayoutA {...p} />}
       {layout === "B" && <LayoutB {...p} />}
       {layout === "C" && <LayoutC {...p} />}
@@ -59,7 +63,7 @@ export function Shell(p: ShellProps) {
 
 // --- pieces -------------------------------------------------------------------------------------
 
-function Panel({ tabs, title, actions, children, className = "", style, ...rest }: { tabs?: ReactNode; title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; style?: React.CSSProperties; onPointerDown?: () => void }) {
+export function Panel({ tabs, title, actions, children, className = "", style, ...rest }: { tabs?: ReactNode; title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; style?: React.CSSProperties; onPointerDown?: () => void }) {
   return (
     <section className={`pl-panel ${className}`} style={style} {...rest}>
       {(tabs || title) && (
@@ -75,7 +79,7 @@ function Panel({ tabs, title, actions, children, className = "", style, ...rest 
   );
 }
 
-function RailButton({ label, icon, on, badge, warn, onClick, side = "right" }: { label: string; icon: ReactNode; on?: boolean; badge?: number; warn?: boolean; onClick: () => void; side?: "left" | "right" }) {
+export function RailButton({ label, icon, on, badge, warn, onClick, side = "right" }: { label: string; icon: ReactNode; on?: boolean; badge?: number; warn?: boolean; onClick: () => void; side?: "left" | "right" }) {
   return (
     <span className="pl-rail-item">
       <IconButton label={label} tooltipSide={side} icon={icon} active={on} onClick={onClick} />
@@ -84,7 +88,7 @@ function RailButton({ label, icon, on, badge, warn, onClick, side = "right" }: {
   );
 }
 
-function Title({ s }: { s: SessionSummary | undefined }) {
+export function Title({ s }: { s: SessionSummary | undefined }) {
   if (!s) return <span className="muted">No recording open</span>;
   return (
     <span className="pl-rec truncate">
@@ -93,7 +97,7 @@ function Title({ s }: { s: SessionSummary | undefined }) {
   );
 }
 
-function AppButtons({ p, side }: { p: ShellProps; side: "bottom" | "right" }) {
+export function AppButtons({ p, side }: { p: ShellProps; side: "bottom" | "right" }) {
   return (
     <>
       <IconButton label="Keyboard shortcuts" shortcut="shortcuts" tooltipSide={side} icon={<Keyboard size={17} />} onClick={p.onShortcuts} />
@@ -102,7 +106,7 @@ function AppButtons({ p, side }: { p: ShellProps; side: "bottom" | "right" }) {
   );
 }
 
-const Refresh = ({ p }: { p: ShellProps }) => (
+export const Refresh = ({ p }: { p: ShellProps }) => (
   <IconButton label="Refresh the recordings" size="sm" tooltipSide="bottom" icon={<RefreshCw size={14} className={p.loading ? "spin" : undefined} />} disabled={p.loading} onClick={p.onRefresh} />
 );
 

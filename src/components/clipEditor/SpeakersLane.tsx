@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Laugh } from "lucide-react";
 import type { Laughter } from "../../bindings";
 import { drawSpan, planGroupMove, planRetime, RETIME, turnBoundaries, type RetimeMode, type Span, type Turn, type Word } from "../../lib/correctionModel";
@@ -37,6 +37,8 @@ const DRAW_MIN_S = 0.02;
 const FIELD_W = 180;
 /** The pointer must travel this far (px) before a press becomes a drag. */
 const DRAG_PX = 3;
+/** PROTOTYPE (#143): below this zoom (px per second) words are too narrow for their text, so a turn shows its text as a whole. */
+const FAR = 75;
 /** A block dragged below the last row, onto a new Speaker. */
 const NEW_SPEAKER_COLOR = "var(--faint)";
 
@@ -85,6 +87,9 @@ type Props = {
   laughter: readonly Laughter[];
   /** The Clip's waveform, a row under the Speaker rows; `null` leaves the row out. */
   waveform: WaveformTiles | null;
+  /** PROTOTYPE (#143): what a Speaker track's header holds, and what stands below the last one. */
+  header?: (label: string, index: number) => ReactNode;
+  clock?: ReactNode;
 };
 
 /**
@@ -130,6 +135,8 @@ export function SpeakersLane({
   duration,
   laughter,
   waveform,
+  header,
+  clock,
 }: Props) {
   const { selected, range, onRange, onSelectTurn, onSelectWord, onToggleWord, onSelectIds } = selection;
   const trackRef = useRef<HTMLDivElement>(null);
@@ -417,11 +424,12 @@ export function SpeakersLane({
   const draft = drawing ?? (field && field.kind !== "word" ? field : null);
 
   return (
-    <div className="sl" aria-label="Speakers lane">
+    <div className={`sl ${pxPerSecond < FAR ? "is-far" : ""}`} aria-label="Speakers lane">
       <div className="sl-labels" style={{ height }}>
-        <div style={{ height: RULER_H }} />
+        <div className="sl-label sl-clock" style={{ height: RULER_H }}>{clock}</div>
         {labels.map((l, i) => {
           const suggestion = suggestionOf(l);
+          if (header) return <div key={l} className="sl-label" style={{ height: ROW_H, "--c": speakerColor(l) } as CSSProperties}>{header(l, i)}</div>;
           return (
             <div key={l} className="sl-label" style={{ height: ROW_H }}>
               <span style={{ visibility: i < 9 ? "visible" : "hidden" }} title={`Press ${i + 1} to move the selected words to this Speaker`}>
@@ -473,6 +481,11 @@ export function SpeakersLane({
                 background: speakerColor(tu.speaker),
               }}
             />
+          ))}
+          {pxPerSecond < FAR && !moving && turns.map((tu, k) => (tu.end - tu.start) * pxPerSecond >= 26 && (
+            <div key={`t${k}`} className="sl-turn-text" style={{ left: pct(tu.start), width: pct(tu.end - tu.start), top: layout.rowTop(rowOf(tu.speaker)) + 3 }}>
+              {tu.words.map((x) => x.text).join(" ")}
+            </div>
           ))}
           {words.map((raw) => {
             const span = live.get(raw.id);

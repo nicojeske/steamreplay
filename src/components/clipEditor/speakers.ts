@@ -1,7 +1,8 @@
 import type { Person, TranscriptSpeaker } from "../../bindings";
 import { labelNumber, suggestionFor, type Doc, type Suggestion } from "../../lib/correctionModel";
 
-const COLORS = ["var(--accent)", "var(--kind-hype)", "var(--clip)", "var(--success)", "var(--kind-funny)", "var(--kind-other)", "#e879f9", "#38bdf8", "#facc15"];
+// PROTOTYPE (#143): colours of their own, none of which means anything else (no blue, teal, amber, white).
+const COLORS = ["#b39cf5", "#f5907c", "#9bd05f", "#f08ab4", "#6fc3df", "#c9a98a", "#a3adc2", "#c98be0", "#b9bf6a"];
 
 /** A label no word has: the target of a move to a new Speaker (a drag below the last row, a turn menu entry). */
 export const NEW_SPEAKER = "+new";

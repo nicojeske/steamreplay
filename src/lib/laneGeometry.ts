@@ -127,10 +127,10 @@ export function wheelIntent(e: WheelLike): WheelIntent {
 
 // --- vertical layout of the Clip lane: px from the track's top edge ---------------------------
 
-export const RULER_H = 18;
-export const ROW_H = 44;
-export const WAVE_H = 48;
-export const LAUGH_H = 14;
+export const RULER_H = 24;
+export const ROW_H = 34;
+export const WAVE_H = 40;
+export const LAUGH_H = 20;
 const PAD = 4;
 /** Room for the track's horizontal scrollbar. */
 const SCROLLBAR = 16;

@@ -2,7 +2,7 @@ import { memo, type CSSProperties } from "react";
 import { RETIME } from "../../lib/correctionModel";
 
 /** A block sits this far in from its row's top and bottom, px. */
-export const BLOCK_INSET = 6;
+export const BLOCK_INSET = 5;
 /** The widest an edge handle gets, px; a narrow block's handles share a third of it each. */
 const HANDLE_PX = 6;
 /** A block at least this wide shows its text; a narrower one has a tooltip. */

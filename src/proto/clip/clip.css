@@ -1,0 +1,93 @@
+/* PROTOTYPE (#143), throwaway. The clip editor in the look of #142. */
+.cd { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.cd-switcher { font-family: system-ui; }
+.cd-edge { width: 6px; flex-shrink: 0; }
+.cd-upper { display: flex; flex: 1; min-height: 0; }
+.cd-upper > .is-grow { flex: 1; min-width: 0; }
+
+/* Top bars */
+.cd-crumbs { align-items: center; gap: 8px; }
+.cd-crumb { height: 24px; padding: 0 7px; border: 0; border-radius: var(--cr); background: none; color: var(--muted); font: inherit; cursor: pointer; white-space: nowrap; }
+.cd-crumb:hover { background: var(--surface-hover); color: var(--text); text-decoration: underline; }
+.cd-chip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 4px; background: var(--text); color: #1b1b1b; font-size: var(--text-xs); font-weight: 600; }
+.cd-docs { align-self: stretch; align-items: flex-end; gap: 3px; }
+.cd-doc { display: inline-flex; align-items: center; gap: 7px; max-width: 420px; height: 30px; padding: 0 11px; border: 0; border-radius: var(--panel-r) var(--panel-r) 0 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.cd-doc:hover { background: color-mix(in oklab, var(--surface-1) 45%, transparent); color: var(--text); }
+.cd-doc.is-on { background: var(--surface-1); color: var(--text); cursor: default; }
+.cd-doc svg { flex-shrink: 0; }
+.cd-doc button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; } .cd-doc button:hover { background: var(--surface-hover); color: var(--text); }
+.cd-bar { flex-direction: row; align-items: center; gap: 8px; height: 46px; padding: 0 10px 0 8px; }
+.cd-bar-title { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; } .cd-bar-title .muted { font-size: var(--text-xs); } .cd-bar-title strong { font-size: var(--text-md); }
+
+/* Review state */
+.cd-state { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
+.cd-state b { display: inline-flex; align-items: center; gap: 4px; color: var(--text); font-weight: 600; } .cd-state .is-done { color: var(--success); }
+.cd-unsure { color: var(--warn); }
+.cd-foot { display: flex; flex: none !important; flex-direction: column; gap: 8px; padding: 9px 12px 12px; border-top: 1px solid var(--border); }
+.cd-foot .btn { width: 100%; height: 34px; font-size: var(--text-md); }
+.cd .btn-primary .kbd { margin-left: 2px; }
+
+/* Transcript */
+.cd-text { display: flex; flex-direction: column; min-height: 0; }
+.cd .transcript-scroll { padding: 8px 10px; }
+.cd .transcript-turn { margin-bottom: 4px; padding-left: 9px; border-left-width: 3px; }
+.cd .transcript-turn-head .turn-speaker { height: 22px; padding-left: 0; border-color: transparent !important; background-color: transparent; font-size: var(--text-xs); }
+.cd .transcript-turn-head .turn-speaker:hover { background-color: var(--surface-hover); }
+.cd .turn-speaker:not(:hover, :focus) { background-image: none; }
+.cd .transcript-turn-seek { margin-left: auto; color: var(--faint); }
+.cd .transcript-words { line-height: 1.55; }
+.cd .transcript-word.unsure { background: var(--warn-soft); }
+.cd .transcript-word.current { background: rgb(255 255 255 / 0.24); }
+.cd-script .transcript-turn { display: grid; grid-template-columns: 178px minmax(0, 1fr); gap: 0 12px; padding-top: 2px; padding-bottom: 2px; }
+.cd-script .transcript-turn-head { flex-wrap: nowrap; align-content: start; height: 24px; }
+.cd-script .transcript-turn-head .turn-speaker { max-width: 96px; } .cd-script .transcript-turn-head .suggestion-chip, .cd-script .transcript-turn-over { display: none; }
+.cd-script .transcript-words { font-size: 14.5px; }
+.cd-script .transcript-turn.over { margin-left: 0; border-left-style: dashed; }
+.cd-script .pl-head { height: 36px; padding-right: 8px; } .cd-script .pl-head .btn-primary { height: 26px; }
+
+/* Speakers panel */
+.cd-speakers { min-height: 0; overflow-y: auto; }
+.cd-B .cd-speakers, .cd-C .cd-speakers { flex: none; max-height: 45%; border-bottom: 1px solid var(--border); }
+.cd .speaker-list { max-height: none; margin: 0; padding: 4px 10px; border: 0; }
+.cd .speaker-fold { display: none; }
+.cd .speaker-row { min-height: 30px; gap: 6px; }
+
+/* Tracks */
+.cd-lane { min-width: 0; }
+.cd .timeline-toolbar .cd-wide { width: auto !important; padding: 0 7px !important; }
+.cd .timeline-toolbar .selection-readout { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 2px 0 9px; border-radius: var(--cr); color: var(--selection); font-size: var(--text-xs); } .cd .timeline-toolbar .selection-readout .btn { width: 20px; height: 20px; }
+.cd-tracks { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; }
+.cd .sl { grid-template-columns: 150px minmax(0, 1fr); gap: 0; }
+.cd .has-controls .sl { grid-template-columns: 250px minmax(0, 1fr); }
+.cd .sl-labels { background: var(--track-head); border-right: 1px solid var(--border); }
+.cd .sl-label { box-sizing: border-box; padding: 0 6px 0 8px; border-top: 1px solid var(--border); font-size: var(--text-sm); color: var(--text); }
+.cd .sl-label.sl-clock { border-top: 0; } .cd .sl-label.faint { color: var(--muted); font-size: var(--text-xs); padding-left: 32px; }
+.cd-key { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 4px; background: var(--c); color: #161616; font-size: 11px; font-weight: 700; }
+.cd .is-anon { color: var(--muted); font-style: italic; }
+.cd-person.select { flex: 0 1 auto; width: 98px; height: 24px; padding-left: 5px; border-color: transparent !important; background-color: transparent; font-weight: 500; } .cd-person.select:not(:hover, :focus) { background-image: none; } .cd-person.select:hover { border-color: var(--border-strong) !important; }
+.cd-accept { display: inline-flex; align-items: center; gap: 3px; min-width: 0; height: 20px; padding: 0 6px 0 4px; border: 1px dashed var(--accent); border-radius: 4px; background: none; color: var(--accent); font: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; } .cd-accept:hover { background: var(--accent-soft); border-style: solid; }
+.sl-label:hover .cd-head-menu { opacity: 1; }
+.cd-menu-label { padding: 4px 8px; color: var(--muted); font-size: var(--text-xs); } .cd-dot { width: 9px; height: 9px; border-radius: 3px; }
+.cd .sl-scroller { border: 0; border-radius: 0; background: none; scrollbar-width: none; } .cd .sl-scroller::-webkit-scrollbar { display: none; }
+.cd .sl-tick { border-color: color-mix(in oklab, var(--border) 60%, transparent); } .cd .sl-tick span { top: 4px; left: 4px; color: var(--muted); font-size: 11px; }
+.cd .sl-turn { opacity: 0.16; }
+.cd .sl-block { background: var(--block-color); color: #161616; font-weight: 500; }
+.cd-words-tinted .sl-block { background: color-mix(in oklab, var(--block-color) 34%, var(--surface-1)); color: var(--text); box-shadow: inset 0 2px var(--block-color); }
+/* Unsure: only an outline, like a pending highlight, and the amber line. */
+.cd .sl-block.unsure { background: var(--surface-1); color: var(--text); box-shadow: inset 0 0 0 1px var(--block-color); } .cd .sl-block.unsure::after { height: 2px; }
+.cd .sl-block.current { box-shadow: 0 0 0 2px var(--playhead); z-index: 2; }
+.cd .sl-block.selected { outline: 2px solid var(--selection); outline-offset: 1px; z-index: 2; }
+.cd .sl-block-text { font-size: 11.5px; padding-left: 3px; }
+/* Far out: the turn's text on top, its words as a strip below; the words can still be grabbed over their full height. */
+.sl-turn-text { position: absolute; z-index: 2; box-sizing: border-box; height: 18px; padding: 0 4px; overflow: hidden; color: var(--text); font-size: 11px; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.cd .is-far .sl-turn { opacity: 0.3; }
+.cd .is-far .sl-block { background: linear-gradient(var(--block-color), var(--block-color)) bottom / 100% 6px no-repeat; box-shadow: none; }
+.cd .is-far .sl-block.unsure { background: linear-gradient(var(--warn), var(--warn)) bottom / 100% 11px no-repeat; } .cd .is-far .sl-block.unsure::after { display: none; }
+.cd .is-far .sl-block.current { background-image: linear-gradient(#fff, #fff); }
+.cd .sl-laugh { background: color-mix(in oklab, var(--spike) 45%, transparent); }
+.cd .sl-playhead { box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55); }
+.cd-whole { display: flex; flex-shrink: 0; height: 24px; border-top: 1px solid var(--border); }
+.cd-whole-head { display: flex; align-items: center; width: 150px; flex-shrink: 0; box-sizing: border-box; padding-left: 8px; border-right: 1px solid var(--border); background: var(--track-head); color: var(--muted); font-size: var(--text-xs); } .has-controls .cd-whole-head { width: 250px; }
+.cd-whole-lane { position: relative; flex: 1; min-width: 0; overflow: hidden; cursor: grab; } .cd-whole-lane > i { position: absolute; border-radius: 1px; opacity: 0.75; }
+.cd-whole-head-line { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--playhead); }
+.cd .sl-boundary::after { opacity: 0.22; width: 1px; } .cd .is-far .sl-boundary::after { opacity: 0; } .cd .is-far .sl-boundary:hover::after { opacity: 1; }

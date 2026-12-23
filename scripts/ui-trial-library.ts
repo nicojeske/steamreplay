@@ -6,6 +6,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GAGS, HOUR_S, HOUR_SUGGESTIONS, fakeMoments, prng } from "../src/components/editor/proto/fakeData.ts";
+import type { FireshareMock } from "./fireshare-mock.ts";
+import { seedClips } from "./ui-trial-clips.ts";
 import { type Seed, bin, dataDir, profile, runDir } from "./ui-driver.ts";
 
 const home = join(runDir, "home");
@@ -59,7 +61,7 @@ function makeFootage() {
   const input = own
     ? ["-stream_loop", "-1", "-t", `${MAIN_S}`, "-i", own]
     : [
-        ...["-f", "lavfi", "-i", `testsrc2=size=1280x720:rate=30:duration=${MAIN_S}`],
+        ...["-f", "lavfi", "-i", `gradients=size=1280x720:rate=30:duration=${MAIN_S}:speed=0.008:nb_colors=4:c0=0x0b1420:c1=0x6a4a8c:c2=0xc98544:c3=0x14323a`],
         // Quiet, with a loud part of 4 s every minute.
         ...["-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:duration=${MAIN_S}`],
         ...["-af", "volume='if(lt(mod(t+40,60),4),1,0.05)':eval=frame"],
@@ -160,7 +162,7 @@ function writeHourSound(file: string) {
   writeFileSync(file, pcm);
 }
 
-function seedHour(env: NodeJS.ProcessEnv) {
+function seedHour(env: NodeJS.ProcessEnv, fireshare: FireshareMock | undefined) {
   const cli = (args: string[], input?: unknown) =>
     execFileSync(bin("steamreplay-cli"), ["highlights", ...args, "--recording", HOUR_RECORDING], { encoding: "utf8", env, input: input === undefined ? undefined : JSON.stringify(input) });
   cli(["suggest", "--model", "ui-trial"], HOUR_SUGGESTIONS.map(({ status: _s, gag: _g, ...rest }) => rest));
@@ -178,6 +180,7 @@ function seedHour(env: NodeJS.ProcessEnv) {
     writeFileSync(rec.clip, "not a real clip");
   }
   writeFileSync(file, JSON.stringify(stored, null, 2));
+  if (fireshare) seedClips(file, footage, fireshare, ffmpeg);
 }
 
 /** Stands in for the programs that open links, so nothing opens on the user's desktop. */
@@ -211,7 +214,6 @@ export const seedTrialLibrary: Seed = (fireshare) => {
     join(hourDir, "session.mpd"),
   );
   rmSync(hourSound);
-  rmSync(footage);
 
   writeTimeline(main, [
     [80, "usermarker", ""],
@@ -249,6 +251,7 @@ export const seedTrialLibrary: Seed = (fireshare) => {
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify(settings));
   const env = { HOME: home, PATH: fakeOpeners() };
   suggest({ ...process.env, ...profile, ...env });
-  seedHour({ ...process.env, ...profile, ...env });
+  seedHour({ ...process.env, ...profile, ...env }, fireshare);
+  rmSync(footage);
   return env;
 };

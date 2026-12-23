@@ -34,9 +34,9 @@ import { useLaneMenu } from "./useLaneMenu";
 /** How long a short message ("No more unsure words that way") shows. */
 const FLASH_MS = 2200;
 
-const SAVE_LABEL: Partial<Record<string, string>> = { pending: "Saving…", saving: "Saving…", saved: "Saved" };
+export const SAVE_LABEL: Partial<Record<string, string>> = { pending: "Saving…", saving: "Saving…", saved: "Saved" };
 
-const REVIEW_LABEL = { awaiting_review: "Awaiting review", reviewed: "Reviewed", skipped: "Skipped" } as const;
+export const REVIEW_LABEL = { awaiting_review: "Awaiting review", reviewed: "Reviewed", skipped: "Skipped" } as const;
 
 /**
  * The clip editor (variant C): the local clip file on the stage, the transcript panel beside it,
@@ -285,7 +285,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
 }
 
 /** Review state, save state and Mark reviewed; after it, Next clip and Unmark. */
-function ReviewBar({ ed, videoId, reviewed, unsure }: { ed: ClipReviewEditor; videoId: string; reviewed: boolean; unsure: number }) {
+export function ReviewBar({ ed, videoId, reviewed, unsure }: { ed: ClipReviewEditor; videoId: string; reviewed: boolean; unsure: number }) {
   const label = ed.review?.state ? REVIEW_LABEL[ed.review.state] : null;
   const saveLabel = SAVE_LABEL[ed.save.status];
   return (
@@ -327,7 +327,7 @@ function ReviewBar({ ed, videoId, reviewed, unsure }: { ed: ClipReviewEditor; vi
 }
 
 /** The main button of a reviewed clip: opens the next one of the To review list, if one is left. */
-function NextClip({ videoId, busy }: { videoId: string; busy: boolean }) {
+export function NextClip({ videoId, busy }: { videoId: string; busy: boolean }) {
   const server = useConnectedServer();
   const uploads = useReviewStates((s) => s.uploads);
   const states = useReviewStates((s) => s.states);
@@ -347,7 +347,7 @@ function NextClip({ videoId, busy }: { videoId: string; busy: boolean }) {
   );
 }
 
-function reviewDetail(review: ClipReview | null): string | undefined {
+export function reviewDetail(review: ClipReview | null): string | undefined {
   if (!review) return undefined;
   const who = review.by ? `by ${review.by}` : review.automatic ? "automatically" : null;
   const when = review.at ? new Date(review.at).toLocaleString() : null;
@@ -355,7 +355,7 @@ function reviewDetail(review: ClipReview | null): string | undefined {
   return [who, when, saved].filter(Boolean).join(" · ") || undefined;
 }
 
-function Notices({ ed }: { ed: ClipReviewEditor }) {
+export function Notices({ ed }: { ed: ClipReviewEditor }) {
   // After a reset there is nothing left to save; the notice says so.
   const unsaved = ed.save.error !== null && ed.save.status !== "reset";
   if (!ed.notice && !unsaved && !ed.reviewError) return null;
