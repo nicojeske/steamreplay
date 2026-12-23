@@ -28,6 +28,7 @@ import { useUi, type InspectorTab } from "../state/ui";
 import { useView } from "../state/view";
 import { JobsList, JobsTabs, PanelTab, REVIEW_COUNT, ReviewList, StatusBar, useJobCounts } from "./Jobs";
 import { setLayoutState, useLayout } from "./state";
+import { Glow } from "./look/Glow";
 import "./layout.css";
 
 export type ShellProps = {
@@ -46,6 +47,7 @@ export function Shell(p: ShellProps) {
   const rows = useLayout((s) => s.rows);
   return (
     <div className={`pl pl-${layout} pl-rows-${rows}`}>
+      <Glow />
       {layout === "D" && <LayoutB {...p} top />}
       {layout === "A" && <LayoutA {...p} />}
       {layout === "B" && <LayoutB {...p} />}
@@ -86,7 +88,7 @@ function Title({ s }: { s: SessionSummary | undefined }) {
   if (!s) return <span className="muted">No recording open</span>;
   return (
     <span className="pl-rec truncate">
-      <strong>{s.gameName}</strong> <span className="muted">{formatRelativeDate(s.startedAt)}</span> <span className="faint num">{formatDuration(s.durationS)}</span>
+      <strong>{s.gameName}</strong> <span className="muted">{formatRelativeDate(s.startedAt)}</span> <span className="muted num">{formatDuration(s.durationS)}</span>
     </span>
   );
 }

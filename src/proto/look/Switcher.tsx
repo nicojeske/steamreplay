@@ -1,6 +1,6 @@
 // PROTOTYPE (#142), throwaway. The yellow bar: flips through the looks, and switches what can be mixed.
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { COLOURS, DENSITY, FONTS, GREYS, LOOKS, cycle, setLook, useLook } from "./state";
+import { COLOURS, DENSITY, FONTS, GLOW, GREYS, LOOKS, cycle, setLook, useLook } from "./state";
 import { Sheet } from "./Sheet";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/source-sans-3";
@@ -21,6 +21,7 @@ export function LookSwitcher() {
         <button aria-label="Next look" onClick={() => go(1)}><ChevronRight size={16} /></button>
         {s.look !== "0" && (
           <>
+            <button className="pl-switch-opt" onClick={() => cycle("glow", GLOW)}>Glow: {GLOW[s.glow]}</button>
             <button className="pl-switch-opt" onClick={() => cycle("greys", GREYS)}>Greys: {GREYS[s.greys]}</button>
             <button className="pl-switch-opt" onClick={() => cycle("colours", COLOURS)}>Colours: {COLOURS[s.colours]}</button>
             <button className="pl-switch-opt" onClick={() => cycle("font", FONTS)}>Font: {FONTS[s.font]}</button>
