@@ -228,14 +228,6 @@ impl Client {
         serde_json::from_str(&body).map_err(|_| status_error(status, &body))
     }
 
-    /// The token's user name.
-    pub async fn check(&self) -> AppResult<String> {
-        match self.check_token().await? {
-            TokenCheck::Connected { user } => Ok(user),
-            TokenCheck::Rejected { message } => Err(AppError::Fireshare(message)),
-        }
-    }
-
     /// The token's user name, or that the server rejected the token. Every other failure is an error.
     pub async fn check_token(&self) -> AppResult<TokenCheck> {
         let resp = self.send(self.get("/api/upload/token"), &CancellationToken::new()).await?;
@@ -789,7 +781,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         drop(listener);
-        let e = test_client(&base).check().await.unwrap_err();
+        let e = test_client(&base).check_token().await.unwrap_err();
         assert!(message(e).starts_with(&format!("Cannot reach {base}: ")));
     }
 
@@ -803,7 +795,7 @@ mod tests {
             return;
         };
         let client = Client::new(&url, &token).unwrap();
-        println!("user: {}", client.check().await.unwrap());
+        println!("user: {:?}", client.check_token().await.unwrap());
         let options = client.options().await.unwrap();
         println!("options: {options:?}");
         let meta = UploadMeta {
