@@ -6,8 +6,10 @@ import { useUi } from "../../../state/ui";
 import type { Analysis } from "../useAnalysis";
 import { HOUR_EXPORTS, HOUR_S, fakeMoments } from "./fakeData";
 
-export type VariantKey = "A" | "B" | "C" | "today";
+export type VariantKey = "D" | "E" | "A" | "B" | "C" | "today";
 export const VARIANTS: { key: VariantKey; name: string; height: number }[] = [
+  { key: "D", name: "Your mix of A and B", height: 254 },
+  { key: "E", name: "D, taller = more rows", height: 330 },
   { key: "A", name: "One track per thing", height: 262 },
   { key: "B", name: "Titles always readable", height: 300 },
   { key: "C", name: "Tracks by status", height: 290 },
@@ -18,7 +20,7 @@ const fromUrl = new URLSearchParams(location.search).get("variant") as VariantKe
 
 type Proto = { variant: VariantKey; finding: boolean; progress: number };
 export const useProto = create<Proto>(() => ({
-  variant: VARIANTS.some((v) => v.key === fromUrl) ? fromUrl! : "A",
+  variant: VARIANTS.some((v) => v.key === fromUrl) ? fromUrl! : "D",
   finding: false,
   progress: 0.4,
 }));

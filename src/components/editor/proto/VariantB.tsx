@@ -6,10 +6,10 @@ import { formatDuration } from "../../../lib/format";
 import { outerBounds } from "../../../lib/suggestions";
 import { selectHighlight, shownSegments } from "../../../state/highlights";
 import { goToMoment, useView } from "../../../state/view";
-import { KIND_ICON, Overview, StepButtons, Ticks, TrackFrame, Wave, boxesOf, markTitle, markerIcon, markerTitle, recTip, textW, useScale, useSize, type VariantProps } from "./shared";
+import { KIND_ICON, Overview, StepButtons, Ticks, TrackFrame, Wave, boxesOf, markTitle, markerIcon, markerTitle, recTip, textW, useScale, useSize, type Scale, type VariantProps } from "./shared";
 
 const HEAD = 124;
-const ROW = 23;
+export const ROW = 23;
 const [OVERVIEW, RULER, AUDIO_MIN, EXPORTS] = [26, 34, 46, 20];
 
 export function VariantB({ data }: VariantProps) {
@@ -20,26 +20,9 @@ export function VariantB({ data }: VariantProps) {
   const rowCount = Math.min(5, Math.max(1, Math.floor(room / ROW)));
   const audioH = Math.max(AUDIO_MIN, h - OVERVIEW - RULER - EXPORTS - 6 - rowCount * ROW);
 
-  // Each title takes the first row that is free at its place; without one only the block shows.
-  const ends = Array.from({ length: rowCount }, () => -Infinity);
-  const items = data.records.flatMap((r) => {
-    const b = boxesOf(shownSegments(r), sc);
-    if (!b) return [];
-    const full = Math.min(190, textW(r.title) + 30);
-    let label = Math.max(b.end - b.x, full);
-    let row = ends.findIndex((e) => e <= b.x);
-    if (row < 0) {
-      row = ends.indexOf(Math.min(...ends));
-      label = 0;
-    }
-    ends[row] = Math.max(ends[row], b.x + Math.max(label, b.end - b.x) + 6);
-    return [{ r, b, row, label }];
-  });
   const top = data.spikes.slice(0, 20);
   let lastNum = -Infinity;
   const nums = top.map((s, i) => ({ i, x: sc.x(s.startS) })).sort((a, b) => a.x - b.x).filter(({ x }) => x > -10 && x < w && x - lastNum > 24 && ((lastNum = x), true));
-  const gag = data.gagShown;
-  const members = items.filter((x) => gag?.members.includes(x.r.id));
   let flagEnd = -Infinity;
 
   return (
@@ -85,27 +68,7 @@ export function VariantB({ data }: VariantProps) {
             <StepButtons what="highlight" times={data.records.map((r) => outerBounds(r).startS)} go={(i) => selectHighlight(data.records[i])} />
           </div>
           <div className="pt-lane">
-            {members.length > 1 && (
-              <svg className="pt-gagline" width={w} height={rowCount * ROW + 4}>
-                <polyline points={members.map(({ b, row }) => `${b.x + 3},${row * ROW + 2 + ROW / 2}`).join(" ")} />
-              </svg>
-            )}
-            {items.map(({ r, b, row, label }) => {
-              const Icon = KIND_ICON[r.kind];
-              const g = data.gags.find((x) => x.members.includes(r.id));
-              return (
-                <div
-                  key={r.id}
-                  className={`pt-card ${r.status} ${r.id === data.selectedId ? "is-selected" : ""} ${gag?.members.includes(r.id) ? "in-gag" : ""}`}
-                  data-hit={`rec|${r.id}|`}
-                  data-tip={recTip(r, g)}
-                  style={{ left: b.x, top: row * ROW + 2, width: Math.max(label, b.end - b.x), height: ROW - 3, "--c": `var(--kind-${r.kind})` } as React.CSSProperties}
-                >
-                  {b.boxes.map((x, j) => <i key={j} className="pt-extent" data-hit={`rec|${r.id}|${j}`} style={{ left: x.x - b.x, width: x.w }} />)}
-                  {label > 0 && <span className="pt-label">{r.status === "kept" ? <Check size={12} /> : <Icon size={12} />} {g && <Repeat2 size={11} />} <em>{r.title}</em></span>}
-                </div>
-              );
-            })}
+            <HighlightCards data={data} sc={sc} w={w} rowCount={rowCount} />
           </div>
         </div>
         <div className="pt-row" style={{ height: audioH }}>
@@ -152,4 +115,49 @@ export function VariantB({ data }: VariantProps) {
 function Visible() {
   const span = useView((s) => s.viewEndS - s.viewStartS);
   return <span className="pt-count num">{formatDuration(span)} visible</span>;
+}
+
+export function HighlightCards({ data, sc, w, rowCount }: VariantProps & { sc: Scale; w: number; rowCount: number }) {
+  // Each title takes the first row that is free at its place; without one only the block shows.
+  const ends = Array.from({ length: rowCount }, () => -Infinity);
+  const items = data.records.flatMap((r) => {
+    const b = boxesOf(shownSegments(r), sc);
+    if (!b) return [];
+    const full = Math.min(190, textW(r.title) + 30);
+    let label = Math.max(b.end - b.x, full);
+    let row = ends.findIndex((e) => e <= b.x);
+    if (row < 0) {
+      row = ends.indexOf(Math.min(...ends));
+      label = 0;
+    }
+    ends[row] = Math.max(ends[row], b.x + Math.max(label, b.end - b.x) + 6);
+    return [{ r, b, row, label }];
+  });
+  const gag = data.gagShown;
+  const members = items.filter((x) => gag?.members.includes(x.r.id));
+  return (
+    <>
+            {members.length > 1 && (
+              <svg className="pt-gagline" width={w} height={rowCount * ROW + 4}>
+                <polyline points={members.map(({ b, row }) => `${b.x + 3},${row * ROW + 2 + ROW / 2}`).join(" ")} />
+              </svg>
+            )}
+            {items.map(({ r, b, row, label }) => {
+              const Icon = KIND_ICON[r.kind];
+              const g = data.gags.find((x) => x.members.includes(r.id));
+              return (
+                <div
+                  key={r.id}
+                  className={`pt-card ${r.status} ${r.id === data.selectedId ? "is-selected" : ""} ${gag?.members.includes(r.id) ? "in-gag" : ""}`}
+                  data-hit={`rec|${r.id}|`}
+                  data-tip={recTip(r, g)}
+                  style={{ left: b.x, top: row * ROW + 2, width: Math.max(label, b.end - b.x), height: ROW - 3, "--c": `var(--kind-${r.kind})` } as React.CSSProperties}
+                >
+                  {b.boxes.map((x, j) => <i key={j} className="pt-extent" data-hit={`rec|${r.id}|${j}`} style={{ left: x.x - b.x, width: x.w }} />)}
+                  {label > 0 && <span className="pt-label">{r.status === "kept" ? <Check size={12} /> : <Icon size={12} />} {g && <Repeat2 size={11} />} <em>{r.title}</em></span>}
+                </div>
+              );
+            })}
+    </>
+  );
 }

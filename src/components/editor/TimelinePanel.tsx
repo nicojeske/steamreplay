@@ -22,6 +22,7 @@ import { useData } from "./proto/shared";
 import { VariantA } from "./proto/VariantA";
 import { VariantB } from "./proto/VariantB";
 import { VariantC } from "./proto/VariantC";
+import { VariantD } from "./proto/VariantD";
 import { Switcher } from "./proto/Switcher";
 import "./proto/proto.css";
 
@@ -99,7 +100,9 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         <span className="toolbar-text faint hide-narrow">Drag to pan · wheel to zoom · Shift+drag to select</span>
       </div>
 
-      {protoData && variant === "A" ? (
+      {protoData && (variant === "D" || variant === "E") ? (
+        <VariantD data={protoData} stack={variant === "E"} />
+      ) : protoData && variant === "A" ? (
         <VariantA data={protoData} />
       ) : protoData && variant === "B" ? (
         <VariantB data={protoData} />
