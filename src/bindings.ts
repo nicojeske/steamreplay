@@ -8,6 +8,11 @@ export const commands = {
 	listAccounts: () => typedError<SteamAccount[], AppError>(__TAURI_INVOKE("list_accounts")),
 	/**  All sessions of all accounts, newest first. Also refreshes the game name cache. */
 	listSessions: () => typedError<SessionSummary[], AppError>(__TAURI_INVOKE("list_sessions")),
+	/**
+	 *  The status counts of those recordings `ids` that have records, for the library's cards. One
+	 *  whose highlights file can't be read is left out.
+	 */
+	getHighlightCounts: (ids: string[]) => typedError<{ [key in string]: StatusCounts }, AppError>(__TAURI_INVOKE("get_highlight_counts", { ids })),
 	getSession: (id: string) => typedError<SessionDetail, AppError>(__TAURI_INVOKE("get_session", { id })),
 	setRecordingsRootOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_recordings_root_override", { path })),
 	/**  Text for the "Copy diagnostics" button. */

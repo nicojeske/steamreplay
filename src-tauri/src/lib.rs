@@ -13,6 +13,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_discovery_info,
             commands::list_accounts,
             commands::list_sessions,
+            commands::get_highlight_counts,
             commands::get_session,
             commands::set_recordings_root_override,
             commands::get_diagnostics,
