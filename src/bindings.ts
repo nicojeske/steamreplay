@@ -541,6 +541,11 @@ export type ExportRequest = {
 	inS: number,
 	outS: number,
 	/**
+	 *  The parts of that range to export, in time order and apart from each other, joined into one
+	 *  clip. Fewer than two: the whole range.
+	 */
+	segments: Segment[],
+	/**
 	 *  The clip name (M16): the file name ([`clip_file_name`]) and the mp4 title. Blank or
 	 *  `None`: [`default_file_name`].
 	 */
@@ -556,6 +561,8 @@ export type ExportResult = {
 	path: string,
 	actualInS: number,
 	actualOutS: number,
+	/**  The parts of that range in the clip, as cut; one unless parts were joined. */
+	segments: Segment[],
 	sizeBytes: number,
 	/**  ffmpeg encoder name. */
 	encoder: string,
@@ -576,6 +583,11 @@ export type ExportedClip_Deserialize = {
 	/**  The range the clip covers, in seconds from the recording's start. */
 	inS: number,
 	outS: number,
+	/**
+	 *  The parts of that range the clip plays, joined in time order; one for a clip of the whole
+	 *  range. A Clip logged before the ledger kept them is read as having that one.
+	 */
+	segments?: Segment[],
 	mode: ExportModeKind,
 	/**  `None` for a Clip logged before the ledger kept it. */
 	preset?: ExportPreset | null,
@@ -598,6 +610,11 @@ export type ExportedClip_Serialize = {
 	/**  The range the clip covers, in seconds from the recording's start. */
 	inS: number,
 	outS: number,
+	/**
+	 *  The parts of that range the clip plays, joined in time order; one for a clip of the whole
+	 *  range. A Clip logged before the ledger kept them is read as having that one.
+	 */
+	segments: Segment[],
 	mode: ExportModeKind,
 	/**  `None` for a Clip logged before the ledger kept it. */
 	preset?: ExportPreset | null,

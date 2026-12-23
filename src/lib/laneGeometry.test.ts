@@ -9,6 +9,7 @@ import {
   limitsFor,
   menuEntries,
   menuTargetFor,
+  segmentBoxes,
   MAX_PX_PER_SECOND,
   panBy,
   pxToTime,
@@ -381,5 +382,18 @@ describe("menuEntries", () => {
     const e = menuEntries({ ...base, editable: false, target: "word", count: 1 });
     expect(e.filter((x) => !x.disabled).map((x) => x.id)).toEqual(["play"]);
     expect(menuEntries({ ...base, editable: false, target: "empty", count: 0 })[0].disabled).toBe(true);
+  });
+});
+
+describe("segmentBoxes", () => {
+  const toX = (t: number) => t * 2;
+  it("has one box per segment", () => {
+    expect(segmentBoxes([{ startS: 10, endS: 20 }, { startS: 30, endS: 45 }], toX, 4)).toEqual([
+      { x: 20, w: 20 },
+      { x: 60, w: 30 },
+    ]);
+  });
+  it("draws a short segment at the least width", () => {
+    expect(segmentBoxes([{ startS: 10, endS: 11 }], toX, 4)).toEqual([{ x: 20, w: 4 }]);
   });
 });

@@ -1,23 +1,29 @@
 import { describe, expect, it } from "vitest";
 import { ORIGINAL_OPTS } from "../bindings";
-import type { ExportedClip } from "../bindings";
+import type { ExportedClip_Serialize as ExportedClip } from "../bindings";
 import type { Job, JobStatus } from "../state/exports";
 import { MIN_MARK_PX, laneMarks, pickMark, type FinishedMark } from "./exportMarks";
 
-const clip = (over: Partial<ExportedClip>): ExportedClip => ({
-  path: "/clips/a.mp4",
-  inS: 10,
-  outS: 20,
-  mode: "fast",
-  sizeBytes: 1000,
-  finishedAt: "2026-12-12T20:00:00+01:00",
-  ...over,
-});
+const clip = (over: Partial<ExportedClip>): ExportedClip => {
+  const { inS, outS } = { inS: 10, outS: 20, ...over };
+  return {
+    path: "/clips/a.mp4",
+    gameName: "Game",
+    inS,
+    outS,
+    segments: [{ startS: inS, endS: outS }],
+    mode: "fast",
+    sizeBytes: 1000,
+    finishedAt: "2026-12-12T20:00:00+01:00",
+    removedFromRecent: false,
+    ...over,
+  };
+};
 
 const job = (status: JobStatus, over: Partial<Job> = {}, sessionId = "rec1"): Job => ({
   jobId: "j1",
   gameName: "Game",
-  export: { sessionId, inS: 30, outS: 50, name: "Ace", dir: null, opts: ORIGINAL_OPTS, preset: "original" },
+  export: { sessionId, segments: [{ startS: 30, endS: 50 }], name: "Ace", dir: null, opts: ORIGINAL_OPTS, preset: "original" },
   path: null,
   upload: null,
   defaultTitle: "t",
@@ -29,7 +35,9 @@ const job = (status: JobStatus, over: Partial<Job> = {}, sessionId = "rec1"): Jo
 describe("laneMarks with jobs", () => {
   it("makes a running job of this recording a pending mark at the requested range with its fraction", () => {
     const marks = laneMarks("rec1", [], [job({ kind: "running", phase: "export", fraction: 0.4 })]);
-    expect(marks).toEqual([{ kind: "pending", jobId: "j1", startS: 30, endS: 50, fraction: 0.4, name: "Ace", preset: "original" }]);
+    expect(marks).toEqual([
+      { kind: "pending", jobId: "j1", startS: 30, endS: 50, segments: [{ startS: 30, endS: 50 }], fraction: 0.4, name: "Ace", preset: "original" },
+    ]);
   });
 
   it("makes a queued job pending at zero", () => {
@@ -72,6 +80,22 @@ describe("laneMarks", () => {
       ["finished", 10, 20, a],
       ["finished", 100, 130.5, b],
     ]);
+  });
+
+  it("keeps the segments of a joined clip and of a joined export, from the first start to the last end", () => {
+    const segments = [
+      { startS: 10, endS: 14 },
+      { startS: 20, endS: 25 },
+    ];
+    const queued = job({ kind: "queued" });
+    const joined = { ...queued, export: queued.export && { ...queued.export, segments } };
+    const marks = laneMarks("rec1", [clip({ inS: 10, outS: 25, segments })], [joined]);
+    expect(marks.map((m) => [m.kind, m.startS, m.endS, m.segments])).toEqual([
+      ["finished", 10, 25, segments],
+      ["pending", 10, 25, segments],
+    ]);
+    // Its gap belongs to it.
+    expect(pickMark(marks.slice(0, 1), 17, 0.1)).toBe(marks[0]);
   });
 
   it("flags a clip with a share link as shared", () => {

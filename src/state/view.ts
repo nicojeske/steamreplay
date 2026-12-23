@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { NO_STEPS, type Steps } from "../lib/cuts";
 import { clampView as clampLaneView, fitView, followView, revealView, zoomAround, type LaneView } from "../lib/laneGeometry";
 
 /** Smallest visible span when zooming in. */
@@ -6,6 +7,9 @@ export const MIN_SPAN_S = 2;
 
 /** A stretch of the recording that playback jumps over, from `fromS` to `toS`. */
 export type Gap = { fromS: number; toS: number };
+
+/** An in/out selection and the stretches cut out of it, in time order. A cut can also lie outside, where an end moved over it. */
+export type CutSelection = { inS: number; outS: number; cuts: readonly Gap[] };
 
 type ViewState = {
   durationS: number;
@@ -26,6 +30,13 @@ type ViewState = {
   /** In/out selection for export, in video time. Both set or both null. */
   inS: number | null;
   outS: number | null;
+  /**
+   * The stretches cut out of the selection. What it exports is `selectionSegments` in `cutting.ts`:
+   * a suggestion that owns the selection has its own segments.
+   */
+  cuts: readonly Gap[];
+  /** The cuts of this selection that Undo and Redo go through; those of a suggestion are kept with it. */
+  cutSteps: Steps<CutSelection>;
   /** Bumped when the selection is replaced as a whole or goes with the recording, not when one end moves. */
   selectionSeq: number;
   /** The end of a half-made cut marked so far; the other one will be the playhead. Null while no cut is being made. */
@@ -65,11 +76,13 @@ type ViewState = {
   setIn: (t: number) => void;
   /** Sets the out point; the in point defaults to 0. Swaps if needed. */
   setOut: (t: number) => void;
-  /** Selects a whole new range, which cancels a half-made cut. */
-  setSelection: (a: number, b: number) => void;
+  /** Selects a whole new range, without `cuts` unless they come with it, which cancels a half-made cut. */
+  setSelection: (a: number, b: number, cuts?: readonly Gap[]) => void;
+  /** Makes the selection what a cut, an undo or a redo made of it, with the `steps` after that. */
+  editSelection: (selection: CutSelection, steps: Steps<CutSelection>) => void;
   /** Moves one end of the selection to `t` (either side of the fixed end `anchorS`), as by dragging it. */
   dragSelection: (anchorS: number, t: number) => void;
-  /** Also cancels a half-made cut. */
+  /** Its cuts go with it, also a half-made one. */
   clearSelection: () => void;
   setCutFrom: (t: number | null) => void;
   setLoop: (loop: boolean) => void;
@@ -115,6 +128,8 @@ export const useView = create<ViewState>((set, get) => ({
   playSeq: 0,
   inS: null,
   outS: null,
+  cuts: [],
+  cutSteps: NO_STEPS,
   selectionSeq: 0,
   cutFromS: null,
   loop: false,
@@ -132,6 +147,8 @@ export const useView = create<ViewState>((set, get) => ({
       follow: true,
       inS: null,
       outS: null,
+      cuts: [],
+      cutSteps: NO_STEPS,
       selectionSeq: st.selectionSeq + 1,
       cutFromS: null,
       loop: false,
@@ -166,10 +183,17 @@ export const useView = create<ViewState>((set, get) => ({
   requestPlay: () => set((st) => ({ playSeq: st.playSeq + 1 })),
   setIn: (t) => set((st) => selection(t, st.outS ?? st.durationS, st.durationS)),
   setOut: (t) => set((st) => selection(st.inS ?? 0, t, st.durationS)),
-  setSelection: (a, b) =>
-    set((st) => ({ ...selection(a, b, st.durationS), selectionSeq: st.selectionSeq + 1, cutFromS: null })),
+  setSelection: (a, b, cuts = []) =>
+    set((st) => ({
+      ...selection(a, b, st.durationS),
+      cuts,
+      cutSteps: NO_STEPS,
+      selectionSeq: st.selectionSeq + 1,
+      cutFromS: null,
+    })),
+  editSelection: ({ inS, outS, cuts }, cutSteps) => set({ inS, outS, cuts, cutSteps, cutFromS: null }),
   dragSelection: (anchorS, t) => set((st) => selection(anchorS, t, st.durationS)),
-  clearSelection: () => set({ inS: null, outS: null, cutFromS: null }),
+  clearSelection: () => set({ inS: null, outS: null, cuts: [], cutSteps: NO_STEPS, cutFromS: null }),
   setCutFrom: (cutFromS) => set({ cutFromS }),
   setLoop: (loop) => set({ loop }),
   bumpSettings: () => set((st) => ({ settingsSeq: st.settingsSeq + 1 })),

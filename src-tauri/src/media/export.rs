@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::encoders::{self, AUDIO_KBPS, EncoderChoice, Quality, VideoCodec};
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::highlights::Segment;
 use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::ChunkInventory;
@@ -29,6 +30,9 @@ pub struct ExportRequest {
     pub in_s: f64,
     #[specta(type = specta_typescript::Number)]
     pub out_s: f64,
+    /// The parts of that range to export, in time order and apart from each other, joined into one
+    /// clip. Fewer than two: the whole range.
+    pub segments: Vec<Segment>,
     /// The clip name (M16): the file name ([`clip_file_name`]) and the mp4 title. Blank or
     /// `None`: [`default_file_name`].
     pub name: Option<String>,
@@ -60,6 +64,8 @@ pub struct ExportResult {
     pub actual_in_s: f64,
     #[specta(type = specta_typescript::Number)]
     pub actual_out_s: f64,
+    /// The parts of that range in the clip, as cut; one unless parts were joined.
+    pub segments: Vec<Segment>,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// ffmpeg encoder name.

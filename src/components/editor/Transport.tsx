@@ -15,9 +15,10 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { joinedLength } from "../../lib/cuts";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
-import { cutAtPlayhead, playSelection, redoSegments, undoSegments } from "../../state/cutting";
+import { cutAtPlayhead, playSelection, redoSegments, undoSegments, useSelectionSegments } from "../../state/cutting";
 import { useUi } from "../../state/ui";
 import { useView } from "../../state/view";
 import { IconButton } from "../ui/Button";
@@ -42,6 +43,7 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
   const outS = useView((s) => s.outS);
   const loop = useView((s) => s.loop);
   const cutting = useView((s) => s.cutFromS !== null);
+  const segments = useSelectionSegments();
   const hasSelection = inS !== null && outS !== null;
 
   const setIn = () => useView.getState().setIn(useView.getState().playheadS);
@@ -100,7 +102,7 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
               <span className="mono">{formatTimecode(inS, 1)}</span>
               <span className="faint">→</span>
               <span className="mono">{formatTimecode(outS, 1)}</span>
-              <span className="selection-length num">{(outS - inS).toFixed(1)} s</span>
+              <span className="selection-length num">{joinedLength(segments ?? []).toFixed(1)} s</span>
             </>
           ) : (
             <span className="faint">No selection</span>

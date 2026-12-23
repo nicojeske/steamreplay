@@ -5,7 +5,7 @@ import { errorMessage, unwrap } from "../../lib/ipc";
 import { canPlayOriginal, MsePlayer, originalSource, transcodeSource, type PlayerStatus } from "../../lib/msePlayer";
 import { useShortcut } from "../../lib/shortcuts";
 import { useUi } from "../../state/ui";
-import { startPass } from "../../state/cutting";
+import { selectionSegments, startPass } from "../../state/cutting";
 import { followPlayhead, useView } from "../../state/view";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/misc";
@@ -154,11 +154,10 @@ export function Player({ id, onInfo }: Props) {
           schedule();
           return;
         }
-        // Loop selection: wrap when playback runs over the out point (not when a seek jumps past it).
-        const { loop, inS, outS } = useView.getState();
-        if (loop && inS !== null && outS !== null && prevT < outS && t >= outS && t - prevT < 1) {
-          lastT = inS;
-          startPass();
+        // Loop selection: wrap when playback runs over its end (not when a seek jumps past it).
+        const endS = useView.getState().loop ? selectionSegments()?.slice(-1)[0].endS : undefined;
+        if (endS !== undefined && prevT < endS && t >= endS && t - prevT < 1) {
+          lastT = startPass() ?? t;
           schedule();
           return;
         }

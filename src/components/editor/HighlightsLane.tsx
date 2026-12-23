@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { HighlightRecord } from "../../bindings";
 import { highlightedGag } from "../../lib/gagList";
+import { segmentBoxes } from "../../lib/laneGeometry";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
 import { selectHighlight, selectSegment, shownSegments, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
@@ -57,9 +58,8 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
         ctx.strokeStyle = color;
         ctx.lineWidth = selected ? 3 : 1.5;
         let prevX1: number | null = null;
-        for (const seg of segments) {
-          const x0 = toX(seg.startS);
-          const x1 = Math.max(toX(seg.endS), x0 + MIN_MARK_PX);
+        for (const { x: x0, w } of segmentBoxes(segments, toX, MIN_MARK_PX)) {
+          const x1 = x0 + w;
           // The segments of one record read as one item: a thin connector across each gap.
           if (prevX1 !== null && x0 > prevX1) ctx.fillRect(prevX1, HEIGHT / 2 - 0.5, x0 - prevX1, 1);
           prevX1 = x1;

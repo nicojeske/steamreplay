@@ -37,7 +37,7 @@ One to three **Segments** of a recording that Claude proposes as a **Highlight**
 _Avoid_: Proposed highlight, pick, candidate, rejected highlight
 
 **Segment**:
-One continuous range of a recording within a **Suggestion** or **Highlight**, such as the setup, the payoff or the reaction of one joke. A record's segments are in time order and apart from each other; its **Clip** plays them back to back, joined with a short crossfade. Claude suggests at most three, the last ending at most 3 minutes after the first starts; a person can cut a **Suggestion** into more in the app, without a limit.
+One continuous range of a recording within a **Suggestion**, a **Highlight** or an exported **Clip**, such as the setup, the payoff or the reaction of one joke. Segments are in time order and apart from each other; the **Clip** plays them back to back, joined with a short crossfade. A person makes them for an export by cutting parts out of the selection. Claude suggests at most three, the last ending at most 3 minutes after the first starts; a person can cut a **Suggestion** into more in the app, without a limit.
 _Avoid_: Part, cut, range (for a stored segment)
 
 **Running gag**:
@@ -61,7 +61,7 @@ An MP4 cut from a recording: exported by the user, saved with a highlight, or sa
 _Avoid_: Highlight, export
 
 **Clip ledger**:
-The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range, its share link, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
+The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range and the **Segments** in it, its share link, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
 _Avoid_: Export history, recent exports list
 
 **Clip transcript**:

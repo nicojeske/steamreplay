@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cutSegments, gapsBetween, leadInto } from "./cuts";
+import { cutSegments, gapsBetween, joinedLength, leadInto } from "./cuts";
 
 const seg = (startS: number, endS: number) => ({ startS, endS });
 
@@ -89,5 +89,16 @@ describe("leadInto", () => {
 
   it("is 2 s before the new end when the cut took the end away", () => {
     expect(leadInto([seg(10, 35)], 35)).toBe(33);
+  });
+});
+
+describe("joinedLength", () => {
+  it("is the length of the segments less 0.3 s per crossfade", () => {
+    expect(joinedLength([seg(10, 20)])).toBe(10);
+    expect(joinedLength([seg(10, 20), seg(30, 35), seg(40, 42)])).toBeCloseTo(16.4);
+  });
+
+  it("takes nothing off where a segment is too short to fade", () => {
+    expect(joinedLength([seg(2, 2.2), seg(10.5, 12.5), seg(20, 21)])).toBeCloseTo(2.9);
   });
 });
