@@ -1,12 +1,11 @@
-/** Seconds → `h:mm:ss` (or `m:ss` under an hour when `compact`). */
-export function formatDuration(totalSeconds: number, compact = false): string {
+/** Seconds → `m:ss`, or `h:mm:ss` from an hour on. The one way the app writes lengths and positions. */
+export function formatDuration(totalSeconds: number): string {
   const t = Math.max(0, Math.floor(totalSeconds));
   const h = Math.floor(t / 3600);
   const m = Math.floor((t % 3600) / 60);
   const s = t % 60;
   const pad = (n: number) => n.toString().padStart(2, "0");
-  if (compact && h === 0) return `${m}:${pad(s)}`;
-  return `${pad(h)}:${pad(m)}:${pad(s)}`;
+  return h === 0 ? `${m}:${pad(s)}` : `${h}:${pad(m)}:${pad(s)}`;
 }
 
 export function formatBytes(bytes: number): string {
@@ -31,7 +30,7 @@ export function formatResolution(w: number | null, h: number | null): string {
   return w && h ? `${w}×${h}` : "unknown";
 }
 
-/** Seconds → `hh:mm:ss`, with `decimals` fractional digits (for fine ruler ticks). */
+/** [`formatDuration`] with `decimals` fractional digits, rounded (for positions and fine ruler ticks). */
 export function formatTimecode(totalSeconds: number, decimals = 0): string {
   const scale = 10 ** decimals;
   const t = Math.round(Math.max(0, totalSeconds) * scale) / scale;

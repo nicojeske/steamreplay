@@ -42,7 +42,7 @@ export function TopBar({ session, loading, onRefresh, onSettings, onShortcuts }:
           <span className="crumb-sep">/</span>
           <strong className="truncate">{session.gameName}</strong>
           <span className="muted">{formatRelativeDate(session.startedAt)}</span>
-          <span className="faint num">{formatDuration(session.durationS, true)}</span>
+          <span className="faint num">{formatDuration(session.durationS)}</span>
         </span>
       )}
       <span className="spacer" />

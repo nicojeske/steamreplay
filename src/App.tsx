@@ -10,6 +10,7 @@ import { toast } from "./state/toasts";
 import { LIMITS, useUi } from "./state/ui";
 import { useView } from "./state/view";
 import { useFireshare } from "./state/fireshare";
+import { loadHighlightCounts } from "./state/highlightCounts";
 import { useReviewStatesLoading } from "./state/reviewStates";
 import { closeClipEditor, useClipEditor } from "./state/clipEditor";
 import { ClipEditor } from "./components/clipEditor/ClipEditor";
@@ -47,7 +48,9 @@ export default function App() {
   const load = useCallback(
     () =>
       Promise.all([unwrap(commands.listSessions()), unwrap(commands.getDiscoveryInfo())])
-        .then(([list, discovery]) => {
+        .then(async ([list, discovery]) => {
+          // Before the list shows, so a short recording with suggestions isn't hidden at first.
+          await loadHighlightCounts(list.map((s) => s.id));
           setSessions(list);
           setInfo(discovery);
           // Reopen the recording of the last run.
@@ -69,6 +72,14 @@ export default function App() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A gather run may have finished while the window was in the background.
+  useEffect(() => {
+    if (!sessions) return;
+    const reread = () => void loadHighlightCounts(sessions.map((s) => s.id));
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+  }, [sessions]);
 
   // One quiet update check shortly after start; offline or rate-limited is not worth a toast.
   useEffect(() => {

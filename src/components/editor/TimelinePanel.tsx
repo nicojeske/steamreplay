@@ -82,7 +82,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
           disabled={!ready}
           onClick={() => useUi.getState().set({ loudnessLane: !lane })}
         />
-        <span className="toolbar-text faint num">{span > 0 && `${formatDuration(span, true)} visible`}</span>
+        <span className="toolbar-text faint num">{span > 0 && `${formatDuration(span)} visible`}</span>
         <span className="spacer" />
         <span className="toolbar-text faint hide-narrow">Drag to pan · wheel to zoom · Shift+drag to select · double-click a moment to zoom</span>
       </div>
