@@ -354,7 +354,11 @@ export class MsePlayer {
       .then(() => this.append(gen, s))
       .catch(this.ignoreStale)
       .finally(() => {
-        if (gen === this.generation) this.loadingNext = false;
+        if (gen !== this.generation) return;
+        this.loadingNext = false;
+        // A seek to just past the segment's last frame waits for the next one, and a paused video
+        // has no `timeupdate` to ask for it. Only after an append, so a failed one is not repeated.
+        if (this.video.seeking && this.next !== s && s === this.segmentOf(this.video.currentTime)) this.topUp();
       });
   }
 

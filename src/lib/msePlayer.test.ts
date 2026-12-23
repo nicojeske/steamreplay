@@ -34,6 +34,7 @@ class FakeMediaSource extends EventTarget {
 /** A video element as far as the player uses it; `play` and `pause` fire their events. */
 class FakeVideo extends EventTarget {
   paused = true;
+  seeking = false;
   currentTime = 0;
   error = null;
   buffered = { length: 0, start: () => 0, end: () => 0 };
@@ -129,5 +130,18 @@ describe("pause while a seek loads", () => {
     now += 5000;
     void video.play();
     expect(video.paused).toBe(false);
+  });
+});
+
+describe("a paused seek to just past a segment's last frame", () => {
+  it("loads the next segment too, without which the video never gets there", async () => {
+    const urls = vi.fn((s: number) => [`segment ${s}`]);
+    player.destroy();
+    player = new MsePlayer(video as unknown as HTMLVideoElement, { id: "rec", source: { ...source, urls }, onStatus: () => {} });
+    // Segment 13 covers 39 to 42 s; its video ends a frame early.
+    video.seeking = true;
+    player.seek(41.995);
+    await land();
+    expect(urls.mock.calls.map(([s]) => s)).toEqual([13, 14]);
   });
 });
