@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::Serialize;
+use specta::Type;
 use tokio_util::sync::CancellationToken;
 
 use super::encoders::{self, Capabilities};
@@ -43,6 +45,59 @@ pub enum Target<'a> {
     Folder { dir: &'a Path, name: Option<&'a str> },
     /// Exactly this file, replacing what is there. Its folder exists.
     File { path: &'a Path, title: &'a str },
+}
+
+/// Whether an export can go into a folder the user typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportFolder {
+    Ready,
+    /// Nothing is there yet.
+    Missing,
+    /// A file is in its place, or in the place of a folder on the way to it.
+    NotAFolder,
+    /// Not a full path, so it would land wherever the app happens to run.
+    Relative,
+}
+
+pub fn check_folder(dir: &Path) -> ExportFolder {
+    if !dir.is_absolute() {
+        return ExportFolder::Relative;
+    }
+    match std::fs::metadata(dir) {
+        Ok(m) if m.is_dir() => ExportFolder::Ready,
+        Ok(_) => ExportFolder::NotAFolder,
+        // A file on the way to it.
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => ExportFolder::NotAFolder,
+        Err(_) if dir.ancestors().skip(1).any(Path::is_file) => ExportFolder::NotAFolder,
+        Err(_) => ExportFolder::Missing,
+    }
+}
+
+/// What a failed export into `dir` tells the user, in place of the system's and ffmpeg's text,
+/// which goes to the log. Messages that are already plain stay.
+pub fn plain_error(e: AppError, dir: &Path) -> AppError {
+    let ours = |m: &str| m.starts_with("the selection is too long") || m.starts_with("this ffmpeg has no");
+    let (raw, io) = match &e {
+        AppError::Io(m) => (m, true),
+        AppError::Ffmpeg(m) if !ours(m) => (m, false),
+        _ => return e,
+    };
+    log::warn!("export failed: {raw}");
+    let at = dir.display();
+    let message = match check_folder(dir) {
+        ExportFolder::Missing => format!("The export folder {at} is not there."),
+        ExportFolder::NotAFolder => format!("{at} is a file, not a folder."),
+        ExportFolder::Relative => format!("The export folder {at} is not a full path."),
+        ExportFolder::Ready if io => format!(
+            "The export couldn't read or write a file. Check that {at} can be written to and the drive has free space."
+        ),
+        ExportFolder::Ready => format!(
+            "ffmpeg couldn't write the clip. Check that {at} can be written to and the drive has free space. \
+             The log has the details."
+        ),
+    };
+    if io { AppError::Io(message) } else { AppError::Ffmpeg(message) }
 }
 
 pub struct Request<'a> {
@@ -1065,6 +1120,45 @@ pub(crate) mod tests {
             let got = duration(&paths, &out).await;
             assert!((got - 11.4).abs() <= 2.0 / FPS, "{got} s long, want 11.4 s");
         }
+    }
+
+    #[test]
+    fn the_folder_check_tells_a_folder_from_a_missing_one_and_a_file() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("clips.txt");
+        std::fs::write(&file, b"").unwrap();
+        assert_eq!(check_folder(root.path()), ExportFolder::Ready);
+        assert_eq!(check_folder(&root.path().join("gone/deeper")), ExportFolder::Missing);
+        assert_eq!(check_folder(&file), ExportFolder::NotAFolder);
+        assert_eq!(check_folder(&file.join("inside")), ExportFolder::NotAFolder);
+        assert_eq!(check_folder(Path::new("clips")), ExportFolder::Relative);
+    }
+
+    #[test]
+    fn a_failed_export_is_told_plainly() {
+        let root = tempfile::tempdir().unwrap();
+        let there = root.path();
+        let file = root.path().join("clips.txt");
+        std::fs::write(&file, b"").unwrap();
+        let say = |e, dir: &Path| plain_error(e, dir).to_string();
+        let raw = || AppError::Io("/x/v.mp4: Permission denied (os error 13)".into());
+        let told = say(raw(), there);
+        assert!(told.contains(&there.display().to_string()) && told.contains("free space"), "{told}");
+        assert!(!told.contains("os error"), "{told}");
+        let told = say(AppError::Ffmpeg("ffmpeg: Error opening output /x/a.part.mp4".into()), there);
+        assert!(told.starts_with("ffmpeg couldn't write the clip.") && !told.contains("part.mp4"), "{told}");
+        assert!(say(raw(), &there.join("gone")).contains("is not there"));
+        assert!(say(raw(), &file).contains("is a file, not a folder"));
+        // What is already plain stays as it is.
+        for plain in [
+            AppError::Ffmpeg("the selection is too long for 1 MB (0 kbit/s video); shorten it".into()),
+            AppError::Ffmpeg("this ffmpeg has no Hevc encoder".into()),
+            AppError::NotFound("the selection crosses a gap in the recording".into()),
+        ] {
+            let before = plain.to_string();
+            assert_eq!(say(plain, there), before);
+        }
+        assert!(matches!(plain_error(AppError::Cancelled, there), AppError::Cancelled));
     }
 
     #[test]

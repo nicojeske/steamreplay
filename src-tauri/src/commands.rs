@@ -19,6 +19,7 @@ use crate::jobs::gag_video::{GagVideo, Make};
 use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
 use crate::jobs::queue::{self, QueueExport, QueueJob};
 use crate::jobs::{self, ClipExporter, ClipJoiner, JobEvent, JobPhase};
+use crate::media::clip_export::ExportFolder;
 use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{self, ExportModeKind, ExportPrefs, ExportRequest};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
@@ -1140,6 +1141,26 @@ pub async fn default_export_dir(app: AppHandle, id: String) -> AppResult<PathBuf
     blocking(move || export_dir(&app, &session(&app, &id)?.summary.account_id)).await
 }
 
+/// Whether an export can go into `dir`, a folder the user typed.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_export_dir(dir: PathBuf) -> AppResult<ExportFolder> {
+    blocking(move || Ok(clip_export::check_folder(&dir))).await
+}
+
+/// Makes the missing folder `dir`, with the ones above it.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_export_dir(dir: PathBuf) -> AppResult<()> {
+    blocking(move || {
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            log::warn!("could not create {}: {e}", dir.display());
+            AppError::Io(format!("Couldn't create {}. Check the path and your rights there.", dir.display()))
+        })
+    })
+    .await
+}
+
 /// A job of the export queue: export the selection, upload a file, or both.
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -1178,6 +1199,14 @@ pub async fn run_export_job(
                     blocking(move || {
                         let detail = session(&app, &spec.id)?;
                         let dir = match spec.dir {
+                            // A typed folder is never made on the way: the user is asked first, and it
+                            // may have gone since (a drive that was taken out, before a Retry).
+                            Some(d) if clip_export::check_folder(&d) != ExportFolder::Ready => {
+                                return Err(AppError::NotFound(format!(
+                                    "The export folder {} is not there.",
+                                    d.display()
+                                )));
+                            }
                             Some(d) => d,
                             None => export_dir(&app, &detail.summary.account_id)?,
                         };

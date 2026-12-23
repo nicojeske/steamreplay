@@ -113,6 +113,10 @@ export const commands = {
 	defaultExportPath: (id: string, inS: number | null) => typedError<string, AppError>(__TAURI_INVOKE("default_export_path", { id, inS })),
 	/**  The folder an export goes to when the user does not choose one. */
 	defaultExportDir: (id: string) => typedError<string, AppError>(__TAURI_INVOKE("default_export_dir", { id })),
+	/**  Whether an export can go into `dir`, a folder the user typed. */
+	checkExportDir: (dir: string) => typedError<ExportFolder, AppError>(__TAURI_INVOKE("check_export_dir", { dir })),
+	/**  Makes the missing folder `dir`, with the ones above it. */
+	createExportDir: (dir: string) => typedError<null, AppError>(__TAURI_INVOKE("create_export_dir", { dir })),
 	/**
 	 *  Runs a job of the export queue as `job_id` (for `cancel_job`): exports the selection (re-encode) and records it in the Clip ledger, uploads the clip or file unless the server already
 	 *  has it, and attaches the share link in the Clip ledger. Progress comes down `events`; returns the
@@ -527,6 +531,15 @@ export type EncodeOpts = {
 	crop16x9: boolean,
 	target: Quality,
 };
+
+/**  Whether an export can go into a folder the user typed. */
+export type ExportFolder = "ready" | 
+/**  Nothing is there yet. */
+"missing" | 
+/**  A file is in its place, or in the place of a folder on the way to it. */
+"notAFolder" | 
+/**  Not a full path, so it would land wherever the app happens to run. */
+"relative";
 
 /**  A job of the export queue: export the selection, upload a file, or both. */
 export type ExportJobRequest = {

@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Collapsible, RadioGroup } from "radix-ui";
-import { ChevronDown, CloudUpload, FolderOpen, Scissors } from "lucide-react";
+import { Brackets, ChevronDown, CloudUpload, FolderOpen, Scissors } from "lucide-react";
 import {
   commands,
   type ExportPreset,
   type EncodeOpts,
+  type ExportFolder,
   type SessionDetail,
   type StreamInfo,
   type UploadMeta,
@@ -13,8 +14,8 @@ import {
 } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
 import { joinedLength } from "../../lib/cuts";
-import { formatTimecode } from "../../lib/format";
-import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, presetLabel, videoKbps } from "../../lib/exportPresets";
+import { formatDuration, formatTimecode } from "../../lib/format";
+import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, maxLengthS, presetLabel, videoKbps } from "../../lib/exportPresets";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
 import { useSelectionSegments } from "../../state/cutting";
 import { fileName, useExports, type Job } from "../../state/exports";
@@ -41,6 +42,12 @@ const PRESET_TEXT: Record<ExportPreset, string> = {
   custom: "Your own codec, size and target",
 };
 
+const FOLDER_TEXT: Record<Exclude<ExportFolder, "ready">, string> = {
+  missing: "This folder doesn't exist.",
+  notAFolder: "That is a file, not a folder.",
+  relative: "Enter the folder's full path.",
+};
+
 /** Selection summary, preset, output path, the Export button and this session's exports. */
 export function ExportTab({ detail }: { detail: SessionDetail }) {
   const id = detail.summary.id;
@@ -57,6 +64,8 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   const [dir, setDir] = useState("");
   /** The user typed or browsed a folder; stop replacing it with the default. */
   const [dirEdited, setDirEdited] = useState(false);
+  /** Why the last export didn't start: the typed folder, as it was checked. */
+  const [folderProblem, setFolderProblem] = useState<{ dir: string; state: Exclude<ExportFolder, "ready"> } | null>(null);
   const jobs = useExports((s) => s.jobs);
   const enqueue = useExports((s) => s.enqueue);
   const openUpload = useFireshare((s) => s.openUpload);
@@ -173,17 +182,35 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
     };
   };
 
-  const startExport = () => {
+  /**
+   * Whether the job's folder is there. The default one is made by the export itself; a typed one
+   * that isn't there is said in the tab, and nothing is exported.
+   */
+  const folderReady = async (job: NonNullable<ReturnType<typeof jobFor>>) => {
+    const folder = job.export?.dir;
+    if (!folder) return true;
+    try {
+      const state = await unwrap(commands.checkExportDir(folder));
+      setFolderProblem(state === "ready" ? null : { dir: folder, state });
+      if (state === "ready") return true;
+      useUi.getState().set({ inspectorTab: "export" });
+    } catch (e) {
+      toast.error(e);
+    }
+    return false;
+  };
+
+  const startExport = async () => {
     const job = jobFor(null);
-    if (!job) return;
+    if (!job || !(await folderReady(job))) return;
     enqueue(job);
     // The next clip gets its own name.
     setName("");
   };
 
-  const exportAndUpload = () => {
+  const exportAndUpload = async () => {
     const job = jobFor(null);
-    if (!job) return;
+    if (!job || !(await folderReady(job))) return;
     openUpload({
       gameName: job.gameName,
       defaultTitle: job.defaultTitle,
@@ -196,10 +223,28 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   };
 
   useShortcut("export", () => {
-    if (canExport) startExport();
+    if (canExport) void startExport();
     // Show why it cannot export.
     else useUi.getState().set({ inspectorTab: "export" });
   });
+
+  /** The problem of the folder in the field now; typing another one hides it. */
+  const folderState = folderProblem && dirEdited && folderProblem.dir === dir.trim() ? folderProblem.state : null;
+
+  const useDefaultFolder = () => {
+    setDirEdited(false);
+    setFolderProblem(null);
+  };
+
+  const createFolder = async (folder: string) => {
+    try {
+      await unwrap(commands.createExportDir(folder));
+      setFolderProblem(null);
+    } catch (e) {
+      // A plain message from Rust: no `io:` in front of it.
+      toast.error(e instanceof Error ? e.message : e);
+    }
+  };
 
   const sessionJobs = jobs.filter((j) => j.export?.sessionId === id);
 
@@ -220,7 +265,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
           </>
         ) : (
           <p className="muted">
-            Press <Kbd>I</Kbd> and <Kbd>O</Kbd> at the playhead, Shift+drag on the timeline, or use <Scissors size={12} /> Select on a loud
+            Press <Kbd>I</Kbd> and <Kbd>O</Kbd> at the playhead, Shift+drag on the timeline, or use <Brackets size={12} /> Select on a loud
             moment. <Kbd>{shortcutKeys("cut")}</Kbd> cuts a part out of the selection.
           </p>
         )}
@@ -249,7 +294,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
           aria-label="Clip name"
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && canExport) startExport();
+            if (e.key === "Enter" && canExport) void startExport();
           }}
         />
         <p className="hint muted">The file name and the Fireshare title.</p>
@@ -269,25 +314,43 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
               setDirEdited(true);
             }}
             title={dir}
+            // Empty means the default folder, so show which one that is.
+            onBlur={() => {
+              if (!dir.trim()) setDirEdited(false);
+            }}
           />
           <IconButton label="Choose folder…" variant="secondary" icon={<FolderOpen size={16} />} onClick={() => void browse()} />
         </div>
+        {folderState && (
+          <Callout tone="warn">
+            {FOLDER_TEXT[folderState]}
+            <div className="row">
+              {folderState === "missing" && (
+                <Button size="sm" onClick={() => void createFolder(dir.trim())}>
+                  Create it
+                </Button>
+              )}
+              <Button size="sm" onClick={useDefaultFolder}>
+                Use the default folder
+              </Button>
+            </div>
+          </Callout>
+        )}
       </section>
 
-      {tooLong && (
+      {hasSelection && tooLong && opts.target.kind === "maxSizeMb" && (
         <Callout tone="warn">
-          Too long for {opts.target.kind === "maxSizeMb" ? opts.target.mb : 0} MB ({Math.max(0, kbps ?? 0).toFixed(0)} kbit/s). Shorten the selection
-          or lower the resolution.
+          At most {formatDuration(maxLengthS(opts.target.mb), true)} fits in {opts.target.mb} MB. Shorten the selection.
         </Callout>
       )}
       {codecMissing && <Callout tone="warn">This ffmpeg cannot encode {CODEC_LABELS[opts.codec]}; choose another codec.</Callout>}
 
       <div className="export-actions">
-        <Button variant="primary" size="lg" className="export-button" icon={<Scissors size={16} />} onClick={startExport} disabled={!canExport}>
+        <Button variant="primary" size="lg" className="export-button" icon={<Scissors size={16} />} onClick={() => void startExport()} disabled={!canExport}>
           Export clip
           <Kbd>{shortcutKeys("export")}</Kbd>
         </Button>
-        <Button size="lg" className="export-button" icon={<CloudUpload size={16} />} onClick={exportAndUpload} disabled={!canExport}>
+        <Button size="lg" className="export-button" icon={<CloudUpload size={16} />} onClick={() => void exportAndUpload()} disabled={!canExport}>
           Export & upload to Fireshare
         </Button>
       </div>
