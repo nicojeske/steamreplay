@@ -10,6 +10,7 @@ import { followPlayhead, useView } from "../../state/view";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/misc";
 import { Transport } from "./Transport";
+import { videoAreaRef } from "../../state/videoArea";
 
 type Props = {
   id: string;
@@ -237,7 +238,7 @@ export function Player({ id, onInfo }: Props) {
 
   return (
     <div className="player">
-      <div className="video-frame">
+      <div className="video-frame" ref={videoAreaRef}>
         <video
           ref={videoRef}
           playsInline

@@ -6,6 +6,7 @@ import { Tip } from "../ui/Tooltip";
 import { Volume } from "../ui/Volume";
 import { laneSeek } from "./laneView";
 import { bindClipVideo, cycleRate, toggleClip, useClipPlayback } from "./playback";
+import { videoAreaRef } from "../../state/videoArea";
 
 /** Playing this long without a single decoded frame means the webview shows no picture. */
 const NO_FRAMES_S = 1.5;
@@ -122,7 +123,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
 
   return (
     <div className="player">
-      <div className="video-frame">
+      <div className="video-frame" ref={videoAreaRef}>
         <video ref={setEl} preload={preloadFor(src)} src={src} playsInline onClick={toggleClip} />
       </div>
       <div className="transport">
