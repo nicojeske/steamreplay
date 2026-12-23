@@ -155,3 +155,66 @@ describe("the export queue runs each job as one job and shows its events", () =>
     expect(status(1)).toMatchObject({ kind: "running", phase: "export" });
   });
 });
+
+describe("a failed export", () => {
+  const failed = (over: Partial<Extract<JobEnd, { kind: "failed" }>> = {}): JobEnd => ({
+    kind: "failed",
+    phase: "export",
+    error: { kind: "io", message: "The export folder /videos is not there." },
+    path: null,
+    ...over,
+  });
+  const fail = async (i = 0, over?: Parameters<typeof failed>[0]) => {
+    runs[i].end(failed(over));
+    await flush();
+  };
+  const retry = () => useExports.getState().retry(useExports.getState().jobs[0].jobId);
+
+  it("shows the plain message as it is, with Retry", async () => {
+    enqueue();
+    await fail();
+    expect(status()).toEqual({ kind: "failed", message: "The export folder /videos is not there.", path: null });
+    expect(toastTexts()).toEqual(["The export folder /videos is not there."]);
+    expect(useToasts.getState().toasts[0].actions?.map((a) => a.label)).toEqual(["Retry"]);
+  });
+
+  it("runs the same job again, once", async () => {
+    enqueue({ upload: meta });
+    await fail();
+    const action = useToasts.getState().toasts[0].actions![0];
+    action.run();
+    action.run();
+    retry();
+    expect(runs).toHaveLength(2);
+    expect(runs[1].args.slice(0, 2)).toEqual(runs[0].args.slice(0, 2));
+    expect(useExports.getState().jobs).toHaveLength(1);
+    expect(status()).toEqual({ kind: "running", phase: "export", fraction: 0 });
+  });
+
+  it("waits its turn when another job runs", async () => {
+    enqueue();
+    enqueue();
+    await fail();
+    retry();
+    expect(status(0)).toEqual({ kind: "queued" });
+    expect(runs).toHaveLength(2);
+  });
+
+  it("is not run again once cleared", async () => {
+    enqueue();
+    await fail();
+    const action = useToasts.getState().toasts[0].actions![0];
+    useExports.getState().clearFinished();
+    action.run();
+    expect(runs).toHaveLength(1);
+    expect(useExports.getState().jobs).toEqual([]);
+  });
+
+  it("leaves a failed upload to its own retry, which doesn't export again", async () => {
+    enqueue({ upload: meta });
+    await fail(0, { phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
+    expect(useToasts.getState().toasts[0].actions).toBeUndefined();
+    retry();
+    expect(runs).toHaveLength(1);
+  });
+});
