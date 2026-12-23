@@ -13,7 +13,7 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
-use super::{FireshareOptions, FolderRule, Game, Tag, UploadMeta, UploadResult, hash};
+use super::{FireshareOptions, FolderRule, Game, Tag, TokenCheck, UploadMeta, UploadResult, hash};
 use steamreplay_core::error::{AppError, AppResult, error_chain};
 use steamreplay_core::fireshare_answer::{is_web_page, status_message};
 use steamreplay_core::media::ffmpeg::ProgressFn;
@@ -230,8 +230,19 @@ impl Client {
 
     /// The token's user name.
     pub async fn check(&self) -> AppResult<String> {
+        match self.check_token().await? {
+            TokenCheck::Connected { user } => Ok(user),
+            TokenCheck::Rejected { message } => Err(AppError::Fireshare(message)),
+        }
+    }
+
+    /// The token's user name, or that the server rejected the token. Every other failure is an error.
+    pub async fn check_token(&self) -> AppResult<TokenCheck> {
         let resp = self.send(self.get("/api/upload/token"), &CancellationToken::new()).await?;
-        Ok(self.json::<CheckReply>(resp).await?.username)
+        if resp.status() == StatusCode::UNAUTHORIZED {
+            return Ok(TokenCheck::Rejected { message: TOKEN_REJECTED.into() });
+        }
+        Ok(TokenCheck::Connected { user: self.json::<CheckReply>(resp).await?.username })
     }
 
     /// Deletes this token on the server. A server without the route (404/405) keeps it.
@@ -734,6 +745,17 @@ mod tests {
             .unwrap_err();
         assert!(message(e).contains("rejected the API token"));
         assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_check_tells_a_rejected_token_from_other_failures() {
+        let (base, _) =
+            mock(vec![(200, r#"{"username":"nico"}"#), (401, "Invalid API token."), (502, "<html></html>")]).await;
+        let client = test_client(&base);
+        assert_eq!(client.check_token().await.unwrap(), TokenCheck::Connected { user: "nico".into() });
+        let rejected = client.check_token().await.unwrap();
+        assert!(matches!(&rejected, TokenCheck::Rejected { message } if message.contains("rejected the API token")));
+        assert_eq!(message(client.check_token().await.unwrap_err()), "HTTP 502");
     }
 
     #[tokio::test]

@@ -285,8 +285,8 @@ export const commands = {
 	getFireshareConfig: () => typedError<FireshareConfig, AppError>(__TAURI_INVOKE("get_fireshare_config")),
 	/**  `url`: `None` or empty clears it. `token`: `None` keeps the stored one, `""` removes it. */
 	setFireshareConfig: (url: string | null, token: string | null) => typedError<FireshareConfig, AppError>(__TAURI_INVOKE("set_fireshare_config", { url, token })),
-	/**  The user name of the stored token. */
-	fireshareCheck: () => typedError<string, AppError>(__TAURI_INVOKE("fireshare_check")),
+	/**  The user name of the stored token, or that the server rejected the token. */
+	fireshareCheck: () => typedError<TokenCheck, AppError>(__TAURI_INVOKE("fireshare_check")),
 	/**
 	 *  Starts connecting to the server at `url` (M12) and stores the URL. The user approves
 	 *  `verification_url` in the browser; `fireshare_connect_wait` then collects the token.
@@ -1152,6 +1152,9 @@ export type TitledSegments = {
 	segments: Segment[],
 	title: string,
 };
+
+/**  What a test of the connection found: the token's user, or that the server rejected the token. */
+export type TokenCheck = { kind: "connected"; user: string } | { kind: "rejected"; message: string };
 
 export type TranscriptSpeaker = {
 	/**  `speaker_0`, `speaker_1`, … */

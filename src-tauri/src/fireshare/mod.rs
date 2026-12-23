@@ -76,6 +76,14 @@ pub struct FireshareConfig {
     pub has_token: bool,
 }
 
+/// What a test of the connection found: the token's user, or that the server rejected the token.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TokenCheck {
+    Connected { user: String },
+    Rejected { message: String },
+}
+
 /// A started connection: the code to show and the page to approve it on.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
