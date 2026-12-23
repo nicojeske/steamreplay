@@ -16,6 +16,7 @@ import { errorMessage, unwrap, type Result } from "../lib/ipc";
 import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
 import { adjacent, nextPending, outerBounds, pendingInTimeOrder, trimSegments } from "../lib/suggestions";
 import { isConfigured, useFireshare } from "./fireshare";
+import { loadHighlightCounts } from "./highlightCounts";
 import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
 import { reveal, useView } from "./view";
@@ -438,8 +439,9 @@ function moveOn(recording: string, decided: HighlightRecord) {
 /** One decision at a time: a key pressed again while one runs would act on the old list. */
 let decisionInFlight = false;
 
-/** Reads `recording`'s file again if it is still the open one. */
+/** Reads `recording`'s counts again for the library, and its file if it is still the open one. */
 async function refresh(recording: string) {
+  void loadHighlightCounts([recording]);
   if (useHighlights.getState().id === recording)
     await useHighlights.getState().load(recording);
 }

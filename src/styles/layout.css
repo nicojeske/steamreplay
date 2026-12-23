@@ -159,6 +159,7 @@
 
 .library-list { flex: 1; overflow-y: auto; padding: 4px 0 var(--space-4); }
 .library-empty { padding: var(--space-5) var(--space-4); text-align: center; }
+.library-short { padding: var(--space-1) var(--space-3); font-size: var(--text-sm); }
 .game-group + .game-group { margin-top: 2px; }
 .game-header {
   position: sticky;
