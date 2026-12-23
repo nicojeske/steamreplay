@@ -1,0 +1,150 @@
+# How can an agent drive and observe the SteamReplay UI? (issue #43)
+
+2026-12-23. The setup below was built and run on the dev machine (CachyOS, KDE Wayland, NVIDIA, WebKitGTK 2.54.5, tauri-driver 2.2.0). Nothing was run on Windows, in CI or under Xvfb. **[U]** = unverified or inferred.
+
+## Recommendation
+
+**Drive the real debug app with `tauri-driver`, on a headless display, with a seeded throwaway profile.** One command does the M5 sweep (select a suggestion, `A`, Enter, the row becomes kept) in about 8 s:
+
+```sh
+(cd src-tauri && cargo build --workspace)
+node scripts/ui-check.ts            # headless
+node scripts/ui-check.ts --visible  # on your display, slowed down, about 13 s
+```
+
+Why this one:
+
+- It tests the real thing: Rust commands, `replay://`, the highlights file, the exported clip, in the webview Linux users get.
+- Keys and clicks are trusted events made by the engine, so focus and shortcuts behave as for a person. The newer in-app WebDriver plugin, which Tauri's docs now recommend, emulates them in JavaScript (section 4).
+- It needs no change to the app and no mock backend to keep in step with some 80 commands.
+
+Keep vitest for logic. For teammates' Windows machines use Playwright over CDP (see Windows).
+
+## The setup
+
+- `scripts/ui-driver.ts`: `withApp(steps)` seeds, starts everything, runs the steps, stops everything. `Page` has `click(xpath)`, `key(value)`, `js(body)` and `screenshot(name)`.
+- `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
+- Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.
+- Each run prints a temp folder with its screenshots, logs and profile, about 80 MB. It is kept so the screenshots can be read. A failed step adds `<n>-failed.png` and exits 1.
+
+How to observe: read the PNGs, read the DOM with `page.js`, and read the files on disk (`storedRecords()`).
+
+### Watching it
+
+`--visible` opens the app on the current display and pauses 0.7 s after each action. WebDriver sends events straight into the webview and never moves the system's pointer, so the script draws a yellow pointer into the page. It follows the mouse events the page receives, a ring marks each click, and a caption names each key. Moving your own mouse over the window moves it too, and your input can disturb the run. The headless run does not add any of this, so it tests the unchanged page.
+
+### What is seeded, what is faked
+
+| Part | In the run |
+|---|---|
+| Steam recording | 60 s test picture and tone in Steam's DASH layout, made with ffmpeg; `recordingsRootOverride` points at it. No Steam needed. |
+| Suggestions | Added through `steamreplay-cli highlights suggest`, the real write path |
+| Profile (settings, highlights, caches, localStorage) | `XDG_DATA_HOME` and `XDG_CACHE_HOME` point into the temp folder. The real profile stayed untouched (checked by file times). |
+| Preview, waveform, clip export | Real, nothing faked |
+| Fireshare | Not connected, so approving asks only for the title and uploads nothing. For the people and game steps, set `fireshareUrl` and `fireshareToken` in the seeded settings to a local fake server; `src-tauri/src/fireshare/test_server.rs` has the response shapes. Not built here. |
+
+The game's name still comes from the machine's own Steam library when there is one, so don't assert on it.
+
+### Evidence
+
+- Four passing runs: three headless (7 to 8 s), one visible (12.5 s). No processes or ports were left behind.
+- Negative control: with the `A` shortcut moved to another key, the check failed at "timed out waiting for the title field to take the focus" and exited 1.
+- A page in plain Chromium without mocks stays empty: `Cannot read properties of undefined (reading 'convertFileSrc')`, from `src/lib/replay.ts` at module load.
+
+### Limits
+
+- Native file dialogs, the window frame and links opened in the browser are outside the webview: not visible, not clickable.
+- Canvas content (the timeline lanes) is in the screenshots, but not in the DOM. Judge it by eye or read pixels.
+- Video frames showed up in the screenshots, both headless on KWin and visible. An earlier session saw black video here, and one of our shots was black right after a seek. So a black frame alone proves nothing; check `video.currentTime` and `readyState` as well.
+- The recording is H.264 at 720p. Steam's HEVC and 5K recordings, and their transcoding, are not covered.
+- This uses the system's WebKitGTK. The AppImage bundles an older one that WebDriver can't attach to.
+
+## Windows
+
+Untested; from the sources and the code.
+
+- **Best fit: Playwright on the real app over CDP.** Start the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`, then use `connectOverCDP` or the Playwright MCP with `--cdp-endpoint http://localhost:9222` (section 3).
+- `tauri-driver` works too, but needs an `msedgedriver` of the WebView2 runtime's major version (section 2). `Page` could be reused then; the display and process handling in `ui-driver.ts` could not.
+- **Blocker for both: the profile can't be redirected by environment.** `dirs` asks Windows' Known Folder API ([dirs-sys](https://docs.rs/crate/dirs-sys/0.5.0/source/src/lib.rs)), so a run would use the person's real settings and highlights. Use a separate Windows user or a CI runner, or add a debug-only override of the data folder to the app first.
+
+## CI
+
+Not set up. It would fit the Linux job: `webkit2gtk-driver`, `xvfb`, ffmpeg and `tauri-driver` on top of what it installs, and the debug build it already makes for the tests. `ui-driver.ts` has an Xvfb path, but it has never run. Try it by hand in a job before making it required.
+
+## The browser with mocks
+
+Useful later for fast layout work, not for verifying behaviour. It needs mocks installed before the app loads and fixture bytes for `replay://`. A green run says nothing about Rust or the IPC contract. On this machine the Playwright MCP does not start: it looks for Google Chrome, which is not installed. Installing Chrome or pointing the MCP at `/usr/bin/chromium` with `--executable-path` should fix that **[U]**.
+
+## Options compared
+
+| Option | Can catch | Cannot catch | Linux | Windows | Setup cost |
+|---|---|---|---|---|---|
+| Vite + mocked IPC + Playwright (MCP) | React logic, layout, canvas, real keys and focus | Rust, IPC contract, WebKit/WebView2 quirks, `replay://` | yes | yes | low–medium: mock backend + fixtures |
+| tauri-driver (WebDriver) | real app end to end, trusted keys | macOS, OS dialogs | yes (WebKitWebDriver) | yes (version-matched msedgedriver) | medium: seeded data, driver, client |
+| CDP to the app | real app with full Playwright / MCP | anything Linux-specific | no | yes | low on Windows: two env vars + seeded data |
+| Embedded WebDriver (wdio plugin) | real app, app logic, DOM, screenshots | native input behaviour (emulated) | yes | yes | medium: debug-only plugin + permission |
+| MCP bridge (hypothesi) | agent-friendly inspection of the real app | native input behaviour (emulated) | yes | yes | medium: plugin + `withGlobalTauri` |
+| vitest jsdom/happy-dom | component logic, key handlers | layout, canvas, media, real focus | yes | yes | low |
+| vitest browser mode | components in a real engine | whole app, Rust, the app's webview | yes | yes | low–medium |
+
+## Sources by topic
+
+### 1. IPC mocking (frontend in a plain browser)
+- `@tauri-apps/api/mocks` has `mockIPC`, `mockWindows`, `mockConvertFileSrc`, `clearMocks`. [src](https://github.com/tauri-apps/tauri/blob/dev/packages/api/src/mocks.ts)
+- Event mocking is opt-in with `shouldMockEvents`, since 2.7.0. `emitTo` is not mocked. [src](https://github.com/tauri-apps/tauri/blob/dev/packages/api/src/mocks.ts)
+- `once`/`unlisten` in the event mock were fixed later (PR #16522). [changelog](https://github.com/tauri-apps/tauri/blob/dev/packages/api/CHANGELOG.md)
+- Without Tauri there is no `window.__TAURI_INTERNALS__`. `invoke` and `convertFileSrc` read it directly, so they throw. [core.ts](https://github.com/tauri-apps/tauri/blob/dev/packages/api/src/core.ts)
+- This app calls `convertFileSrc("", "replay")` at module load (`src/lib/replay.ts`). Mocks must be installed before the app's modules load (dev-only entry or init script).
+- `mockConvertFileSrc("linux")` gives `replay://localhost/…`; `"windows"` gives `http://replay.localhost/…`. The real webview does the same. [mocks.ts](https://github.com/tauri-apps/tauri/blob/dev/packages/api/src/mocks.ts), [app.rs](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri/src/app.rs)
+- A browser cannot fetch an unknown scheme such as `replay:` (network error). [Fetch spec](https://fetch.spec.whatwg.org/#scheme-fetch)
+- **[U]** The `http://replay.localhost/` shape can be answered by Playwright `page.route` ([docs](https://playwright.dev/docs/network)) or a fake server. Or the mock can make `convertFileSrc` point at files the Vite server serves.
+- The app uses blob fetches and MSE on top of `replay://`, so video needs real fixture bytes.
+
+### 2. tauri-driver / WebDriver
+- Linux uses `WebKitWebDriver`, Windows uses `msedgedriver`. macOS has no WKWebView driver for `tauri-driver`. [docs](https://github.com/tauri-apps/tauri-docs/blob/v2/src/content/docs/develop/Tests/WebDriver/manual-setup.mdx)
+- The README still says "pre-alpha". [README](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-driver/README.md) Latest stable 2.2.0 (2026-11-28); 3.0.0-alpha.2 exists. [crates.io](https://crates.io/crates/tauri-driver/versions)
+- `tauri:options` = `application`, `args`, and on Windows `webviewOptions`. It becomes `webkitgtk:browserOptions` or `ms:edgeOptions` (`browserName: webview2`). [server.rs](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-driver/src/server.rs)
+- Linux automation is switched on by `TAURI_WEBVIEW_AUTOMATION=true`, which tauri-driver sets. [env vars](https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-cli/ENVIRONMENT_VARIABLES.md)
+- msedgedriver must match the WebView2 runtime's major version, not the Edge browser's. A mismatch fails or hangs session creation. [WDIO](https://github.com/webdriverio/desktop-mobile/blob/main/packages/tauri-service/docs/edge-webdriver-windows.md), [docs](https://github.com/tauri-apps/tauri-docs/blob/v2/src/content/docs/develop/Tests/WebDriver/manual-setup.mdx)
+- CI: Linux needs `webkit2gtk-driver` + `xvfb` and `xvfb-run`; Windows runs directly. [CI guide](https://github.com/tauri-apps/tauri-docs/blob/v2/src/content/docs/develop/Tests/WebDriver/ci.md)
+- WebDriver actions must dispatch trusted events (`isTrusted` true), like real input. [spec](https://www.w3.org/TR/webdriver2/#actions)
+- WebKitGTK synthesizes key and mouse events inside the engine. [source](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/Automation/gtk/WebAutomationSessionGtk.cpp)
+- Screenshot = the top-level page's framebuffer. No native window chrome or OS dialogs. [spec](https://www.w3.org/TR/webdriver2/#screen-capture)
+- Whether a WebKitGTK screenshot contains video frames is not documented. In our runs it did (see Limits); under Xvfb **[U]**.
+- **[U]** WebDriver has no command to emulate `prefers-*` media features; no statement found on focus under xvfb.
+
+### 3. Playwright
+- Playwright attaches to WebView2 with `connectOverCDP`, after `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=N`. Set a unique `WEBVIEW2_USER_DATA_FOLDER`. [guide](https://playwright.dev/docs/webview2)
+- The env var is **appended** to the app's own arguments. wry sets some in code, so both apply. [MS API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl#createcorewebview2environmentwithoptions), [wry](https://github.com/tauri-apps/wry/blob/dev/src/webview2/mod.rs)
+- Elevated apps ignore env/registry flags. Flags "might be removed or altered at any time". [MS](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags) I found no new restriction on this variable. **[U]**
+- The Playwright MCP has `--cdp-endpoint`, `--init-script`, and `--caps=network` for routing. [README](https://github.com/microsoft/playwright-mcp)
+- CDP is Chromium only. [connectOverCDP](https://playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp)
+- WebKitGTK has `WEBKIT_INSPECTOR_SERVER` / `WEBKIT_INSPECTOR_HTTP_SERVER` [source](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/glib/WebKitInitialize.cpp). That is WebKit's own inspector protocol, not CDP.
+- Playwright's WebKit is its own build from WebKit main with patches. It does not drive system WebKitGTK. [browsers](https://playwright.dev/docs/browsers#webkit) So: no Playwright attach to the Linux app.
+
+### 4. In-app bridges and services
+- **`@wdio/tauri-service` 2.0.0** (2026-12-19). Now the officially recommended route. [Tauri docs](https://github.com/tauri-apps/tauri-docs/blob/v2/src/content/docs/develop/Tests/WebDriver/index.mdx), [releases](https://github.com/webdriverio/desktop-mobile/releases)
+  - Default "embedded" provider: `tauri-plugin-wdio-webdriver` runs a WebDriver server inside the app. No external driver. Linux, Windows, macOS. [README](https://github.com/webdriverio/desktop-mobile/blob/main/packages/tauri-plugin-webdriver/README.md)
+  - The server starts only when `TAURI_WEBDRIVER_PORT` is set. It is plain W3C, so curl or Selenium work too. [README](https://github.com/webdriverio/desktop-mobile/blob/main/packages/tauri-plugin-webdriver/README.md)
+  - Its keys are **JS-emulated**: Tab, Enter, typing are re-implemented, clicks have no pointer/mouse events. Differences from Chrome are listed. [README](https://github.com/webdriverio/desktop-mobile/blob/main/packages/tauri-plugin-webdriver/README.md#keyboard-events)
+  - `browser.tauri.execute` / mocking also need `tauri-plugin-wdio`, `withGlobalTauri` and a frontend import. [setup](https://github.com/webdriverio/desktop-mobile/blob/main/packages/tauri-service/docs/plugin-setup.md)
+  - "Browser mode": Chrome against the Vite server with mocked IPC, no app. [docs](https://github.com/webdriverio/desktop-mobile/blob/main/packages/tauri-service/docs/browser-mode.md)
+- **`tauri-plugin-webdriver`** (Choochmeque) 0.2.5 (2026-12-15), upstream of the above, ~40 stars. Keys are JS `KeyboardEvent`s. [repo](https://github.com/Choochmeque/tauri-plugin-webdriver), [source](https://github.com/Choochmeque/tauri-plugin-webdriver/blob/main/src/platform/linux.rs)
+- **`hypothesi/mcp-server-tauri`** 0.13.3 (2026-12-03), ~345 stars. MCP server + `tauri-plugin-mcp-bridge`: screenshot, DOM, click, keys, IPC monitor. Lists Claude Code. Keys and clicks are JS-dispatched; Linux screenshot uses the WebKitGTK snapshot API. [repo](https://github.com/hypothesi/mcp-server-tauri), [key script](https://github.com/hypothesi/mcp-server-tauri/blob/main/packages/mcp-server/src/driver/scripts/index.ts)
+- **`srsholmes/tauri-playwright`** 0.4.1 (2026-06-20), ~40 stars. Playwright-like API (not real Playwright on Linux): modes `browser`, `tauri` (socket plugin), `cdp` (Windows). Needs `withGlobalTauri`. [repo](https://github.com/srsholmes/tauri-playwright)
+- **`danielraffel/tauri-webdriver`**: aimed at macOS, last push 2026-02. Not relevant. [repo](https://github.com/danielraffel/tauri-webdriver)
+- Synthetic (`dispatchEvent`) events have `isTrusted=false` and no default action. [DOM spec](https://dom.spec.whatwg.org/#dom-event-istrusted) The app's shortcuts are a `window` `keydown` listener with no trust check (`src/lib/shortcuts.ts`), so `A` should work either way **[U]**; focus, Tab and typing are where emulation differs.
+
+### 5. Component level
+- jsdom does no layout or rendering. [README](https://github.com/jsdom/jsdom#unimplemented-parts-of-the-web-platform) Media `play`/`pause`/`load` are "not implemented". [source](https://github.com/jsdom/jsdom/blob/main/lib/jsdom/living/nodes/HTMLMediaElement-impl.js) Canvas draws only with `@napi-rs/canvas` installed. [README](https://github.com/jsdom/jsdom#canvas-support)
+- Vitest says happy-dom is faster but lacks some APIs, and both only simulate a browser. [env](https://vitest.dev/guide/environment), [caveat](https://vitest.dev/guide/browser/why)
+- Testing Library `user-event` simulates interactions in the DOM; some aspects are not implemented. [intro](https://testing-library.com/docs/user-event/intro)
+- Vitest browser mode with the Playwright or WebdriverIO provider sends input through CDP/WebDriver, so canvas, focus and keys are real. The `preview` provider simulates. [interactivity](https://vitest.dev/api/browser/interactivity), [guide](https://vitest.dev/guide/browser/)
+- Browser mode tests components in Chromium/WebKit builds, not the app's webview, and still needs IPC mocks.
+
+### 6. CI
+- ubuntu-24.04 image: Chrome 158, Chromium, Edge 158 + Edge WebDriver, xvfb. No `webkit2gtk-driver` listed. [readme](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md)
+- `windows-latest` (Server 2025, VS2026): Chrome 159, Edge 159 + Edge Driver 159, `EDGEWEBDRIVER` set. [readme](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-VS2026-Readme.md)
+- The preinstalled Edge Driver matches the Edge **browser**. The image readme lists no WebView2 runtime version, so check it in the job and fetch a matching driver. **[U]** that they ever differ on the image.
+- Tauri's guide uses [msedgedriver-tool](https://github.com/chippers/msedgedriver-tool); the WDIO service's `external` provider downloads the matching driver itself.
+- Playwright: Chromium lacks some proprietary codecs; use branded `chrome`/`msedge` for media. [codecs](https://playwright.dev/docs/browsers#media-codecs) Since 1.57 it ships Chrome for Testing builds. [notes](https://playwright.dev/docs/release-notes) **[U]** whether those decode H.264. The system Chromium here says yes to H.264 and no to HEVC (`MediaSource.isTypeSupported`).

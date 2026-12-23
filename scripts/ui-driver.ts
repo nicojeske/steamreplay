@@ -1,0 +1,287 @@
+// Starts the real debug app on a synthetic recording, away from the user's profile, and drives it
+// over WebDriver. For checks such as `ui-check.ts`; see research/ui-driving.md (issue #43).
+//
+// Linux only. Needs the debug build (`cargo build --workspace` in src-tauri), ffmpeg, tauri-driver,
+// WebKitWebDriver, and kwin_wayland or Xvfb for the headless display. With `--visible` the app opens
+// on the current display instead, slowed down, with a pointer and key captions drawn into the page.
+// Everything a run writes, screenshots included, is in one temp folder that it prints and leaves behind.
+
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const bin = (name: string) => join(root, "src-tauri/target/debug", name);
+/** The debug app loads this address (`devUrl` in tauri.conf.json). */
+const VITE_PORT = 1420;
+const DRIVER_PORT = 4544;
+const NATIVE_PORT = 4545;
+/** Shown to a person: on their display, slowly, with the pointer and the keys drawn. */
+const VISIBLE = process.argv.includes("--visible");
+/** Pause after each action when `VISIBLE`, and how long the drawn pointer takes to a target (ms). */
+const PACE_MS = 700;
+const DISPLAY_SIZE = { width: 1440, height: 900 };
+
+const SESSION = "bg_1445790_20261015_210120";
+export const RECORDING_ID = `custom/bg/${SESSION}`;
+const LENGTH_S = 60;
+
+const run = mkdtempSync(join(tmpdir(), "steamreplay-ui-"));
+/** Where the app and the CLI keep their files in this run, instead of the user's folders. */
+const profile = { XDG_DATA_HOME: join(run, "data"), XDG_CACHE_HOME: join(run, "cache") };
+const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
+const children: ChildProcess[] = [];
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function until<T>(what: string, probe: () => Promise<T | null | undefined | false> | T | null | undefined | false, timeoutMs = 15_000): Promise<T> {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const got = await probe();
+    if (got) return got;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+const listening = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const s = connect({ port, host: "localhost" });
+    s.once("connect", () => (s.destroy(), resolve(true)));
+    s.once("error", () => resolve(false));
+  });
+
+/** Starts a helper in its own process group, with its output in `<name>.log`. */
+function start(name: string, cmd: string, args: string[], env: NodeJS.ProcessEnv = process.env): ChildProcess {
+  const log = openSync(join(run, `${name}.log`), "a");
+  const child = spawn(cmd, args, { cwd: root, env, detached: true, stdio: ["ignore", log, log] });
+  child.on("error", (e) => console.error(`${name}: ${e.message}`));
+  children.push(child);
+  return child;
+}
+
+function stopAll() {
+  for (const c of children.reverse()) {
+    try {
+      if (c.pid) process.kill(-c.pid, "SIGTERM");
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/** A `gamerecordings` folder with one recording in Steam's layout: test picture, tone with a loud part. */
+function seed() {
+  const recordings = join(run, "gamerecordings");
+  const dir = join(recordings, "video", SESSION);
+  mkdirSync(dir, { recursive: true });
+  // ffmpeg's dash muxer, as in `speech_recording()` of the CLI tests.
+  execFileSync("ffmpeg", [
+    ..."-hide_banner -nostdin -v error".split(" "),
+    ...["-f", "lavfi", "-i", `testsrc2=size=1280x720:rate=30:duration=${LENGTH_S}`],
+    ...["-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:duration=${LENGTH_S}`],
+    ...["-af", "volume='if(between(t,20,24),1,0.05)':eval=frame"],
+    ..."-c:v libx264 -preset ultrafast -g 90 -keyint_min 90 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -ac 2".split(" "),
+    ..."-f dash -seg_duration 3 -use_template 1 -use_timeline 0".split(" "),
+    ...["-init_seg_name", "init-stream$RepresentationID$.m4s"],
+    ...["-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s"],
+    join(dir, "session.mpd"),
+  ]);
+  mkdirSync(dataDir, { recursive: true });
+  const settings = { recordingsRootOverride: recordings, exportDirOverride: join(run, "exports") };
+  writeFileSync(join(dataDir, "settings.json"), JSON.stringify(settings));
+
+  // Through the CLI, so the highlights file is what the app really gets.
+  const suggestion = (startS: number, endS: number, title: string) => ({ startS, endS, kind: "funny", title, reason: "Seeded by ui-check", rank: 4 });
+  execFileSync(bin("steamreplay-cli"), ["highlights", "suggest", "--recording", RECORDING_ID, "--model", "ui-check"], {
+    input: JSON.stringify([suggestion(5, 12, "First seeded moment"), suggestion(18, 26, "Second seeded moment")]),
+    env: { ...process.env, ...profile },
+  });
+}
+
+export type StoredRecord = { title: string; status: string; clip?: string };
+
+/** The recording's highlights file as it is on disk now. */
+export function storedRecords(): StoredRecord[] {
+  const file = join(dataDir, "highlights", `${RECORDING_ID.replaceAll("/", "__")}.highlights.json`);
+  return (JSON.parse(readFileSync(file, "utf8")) as { records: StoredRecord[] }).records;
+}
+
+/** Env of a display nobody sees, or of the current one with `--visible`. */
+async function display(): Promise<NodeJS.ProcessEnv> {
+  if (VISIBLE) return process.env;
+  const has = (cmd: string) => (process.env.PATH ?? "").split(":").some((d) => existsSync(join(d, cmd)));
+  const { width, height } = DISPLAY_SIZE;
+  if (has("kwin_wayland")) {
+    const socket = `wl-ui-check-${process.pid}`;
+    const runtime = process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.()}`;
+    // Its own D-Bus, so it does not meet the KWin of a running desktop.
+    start("display", "dbus-run-session", ["kwin_wayland", "--virtual", "--no-lockscreen", "--width", `${width}`, "--height", `${height}`, "--socket", socket]);
+    await until("the headless KWin", () => existsSync(join(runtime, socket)));
+    const env: NodeJS.ProcessEnv = { ...process.env, WAYLAND_DISPLAY: socket, GDK_BACKEND: "wayland" };
+    delete env.DISPLAY;
+    return env;
+  }
+  if (has("Xvfb")) {
+    start("display", "Xvfb", [":97", "-screen", "0", `${width}x${height}x24`]);
+    await until("Xvfb", () => existsSync("/tmp/.X11-unix/X97"));
+    const env: NodeJS.ProcessEnv = { ...process.env, DISPLAY: ":97", GDK_BACKEND: "x11" };
+    delete env.WAYLAND_DISPLAY;
+    return env;
+  }
+  throw new Error("no headless display: install kwin or Xvfb, or pass --visible");
+}
+
+/** The key of an element reference in WebDriver JSON (fixed by the spec). */
+const ELEMENT_KEY = "element-6066-11e4-a52e-4f735466cecf";
+
+/**
+ * Page script for `--visible`: draws a pointer where the page's mouse events happen (WebDriver
+ * does not move the system's pointer) and names each key it gets. A popover, so it is above
+ * dialogs too; it takes no events itself. `arguments[0]`: the glide in ms.
+ */
+const DRAW_INPUT = `
+  const glide = arguments[0];
+  const layer = document.createElement("div");
+  layer.popover = "manual";
+  layer.setAttribute("aria-hidden", "true");
+  layer.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;margin:0;padding:0;border:0;background:none;overflow:hidden;pointer-events:none";
+  layer.innerHTML = '<svg width="28" height="28" viewBox="0 0 24 24" style="position:absolute;left:0;top:0;transform:translate(50vw,50vh);transition:transform ' + glide * 0.8 + 'ms ease-in-out;filter:drop-shadow(0 1px 3px #000)"><path d="M3 2l7 18 2.5-7.5L20 10z" fill="#ffd400" stroke="#000" stroke-width="1.5"/></svg>'
+    + '<div style="position:absolute;left:50%;bottom:48px;transform:translateX(-50%);padding:8px 18px;border-radius:8px;background:#000c;color:#ffd400;font:600 22px system-ui;opacity:0"></div>';
+  document.body.append(layer);
+  const [pointer, caption] = layer.children;
+  const onTop = () => { layer.hidePopover(); layer.showPopover(); };
+  layer.showPopover();
+  addEventListener("mousemove", (e) => { pointer.style.transform = "translate(" + (e.clientX - 3) + "px," + (e.clientY - 2) + "px)"; }, true);
+  addEventListener("mousedown", (e) => {
+    onTop();
+    const ring = document.createElement("div");
+    ring.style.cssText = "position:absolute;width:40px;height:40px;border:3px solid #ffd400;border-radius:50%;left:" + (e.clientX - 23) + "px;top:" + (e.clientY - 23) + "px";
+    layer.append(ring);
+    ring.animate([{ transform: "scale(.2)", opacity: 1 }, { transform: "scale(1.3)", opacity: 0 }], 600).finished.then(() => ring.remove());
+  }, true);
+  addEventListener("keydown", (e) => {
+    onTop();
+    const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+    caption.textContent = [...mods, e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key].join(" + ");
+    caption.animate([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], glide * 2);
+  }, true);
+`;
+
+/** The few WebDriver calls a check needs (https://www.w3.org/TR/webdriver2/). */
+export class Page {
+  readonly #session: string;
+  #shots = 0;
+
+  constructor(session: string) {
+    this.#session = session;
+  }
+
+  static async open(): Promise<Page> {
+    const capabilities = { alwaysMatch: { "tauri:options": { application: bin("steamreplay") } } };
+    const { sessionId } = await call<{ sessionId: string }>("POST", "/session", { capabilities });
+    const page = new Page(`/session/${sessionId}`);
+    if (VISIBLE) await page.js(DRAW_INPUT, PACE_MS);
+    return page;
+  }
+
+  close = () => call("DELETE", this.#session);
+
+  /** Runs `body` in the page; `args` are its `arguments`. */
+  js = <T>(body: string, ...args: unknown[]) => call<T>("POST", `${this.#session}/execute/sync`, { script: body, args });
+
+  /** Real key events for the focused element; `\uE007` is Enter, `\uE00C` Escape. */
+  async key(value: string) {
+    await this.#perform({ type: "key", id: "keys", actions: [{ type: "keyDown", value }, { type: "keyUp", value }] });
+  }
+
+  /** Moves the pointer to the middle of the element and clicks: real mouse events, hover included. */
+  async click(xpath: string) {
+    const element = await until(xpath, () => this.#find(xpath));
+    await this.js(`arguments[0].scrollIntoView({ block: "nearest" })`, { [ELEMENT_KEY]: element });
+    await this.#perform({
+      type: "pointer",
+      id: "mouse",
+      actions: [
+        { type: "pointerMove", x: 0, y: 0, origin: { [ELEMENT_KEY]: element } },
+        // The drawn pointer glides there before the button goes down.
+        { type: "pause", duration: VISIBLE ? PACE_MS : 0 },
+        { type: "pointerDown", button: 0 },
+        { type: "pointerUp", button: 0 },
+      ],
+    });
+  }
+
+  async #perform(source: object) {
+    await call("POST", `${this.#session}/actions`, { actions: [source] });
+    if (VISIBLE) await sleep(PACE_MS);
+  }
+
+  async #find(xpath: string): Promise<string | null> {
+    const found = await call<Record<string, string>[]>("POST", `${this.#session}/elements`, { using: "xpath", value: xpath });
+    return found.length > 0 ? Object.values(found[0])[0] : null;
+  }
+
+  async screenshot(name: string) {
+    const png = await call<string>("GET", `${this.#session}/screenshot`);
+    writeFileSync(join(run, `${++this.#shots}-${name}.png`), Buffer.from(png, "base64"));
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`http://127.0.0.1:${DRIVER_PORT}${path}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const { value } = (await res.json()) as { value: T & { error?: string; message?: string } };
+  if (!res.ok) throw new Error(`${method} ${path}: ${value.error}: ${value.message}`);
+  return value;
+}
+
+export function check(what: string, ok: boolean) {
+  if (!ok) throw new Error(`check failed: ${what}`);
+  console.log(`ok  ${what}`);
+}
+
+async function startApp(): Promise<Page> {
+  for (const name of ["steamreplay", "steamreplay-cli"]) {
+    if (!existsSync(bin(name))) throw new Error(`${bin(name)} is missing: run \`cargo build --workspace\` in src-tauri`);
+  }
+  for (const port of [VITE_PORT, DRIVER_PORT, NATIVE_PORT]) {
+    if (await listening(port)) throw new Error(`port ${port} is in use; is another \`pnpm dev\` or UI check running?`);
+  }
+  console.log(`run folder: ${run}`);
+  seed();
+  const env = await display();
+  start("vite", join(root, "node_modules/.bin/vite"), []);
+  const cargoBin = join(homedir(), ".cargo/bin/tauri-driver");
+  start("driver", existsSync(cargoBin) ? cargoBin : "tauri-driver", ["--port", `${DRIVER_PORT}`, "--native-port", `${NATIVE_PORT}`], { ...env, ...profile });
+  await until("vite", () => listening(VITE_PORT));
+  await until("tauri-driver", () => listening(DRIVER_PORT));
+  return Page.open();
+}
+
+/** Seeds and starts the app, runs `steps` on it and stops everything. A failure is a screenshot and exit code 1. */
+export async function withApp(steps: (page: Page) => Promise<void>) {
+  const started = Date.now();
+  // The helpers have their own process groups, so Ctrl+C does not reach them by itself.
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => (stopAll(), process.exit(130)));
+  let page: Page | undefined;
+  try {
+    page = await startApp();
+    await steps(page);
+    console.log(`passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    if (VISIBLE) await sleep(3 * PACE_MS);
+  } catch (e) {
+    await page?.screenshot("failed").catch(() => {});
+    console.error(e instanceof Error ? e.message : e);
+    process.exitCode = 1;
+  } finally {
+    await page?.close().catch(() => {});
+    stopAll();
+  }
+}
