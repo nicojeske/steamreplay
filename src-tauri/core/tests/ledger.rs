@@ -21,6 +21,7 @@ fn clip(file: &str, in_s: f64) -> ExportedClip {
         in_s,
         out_s: in_s + 12.5,
         mode: ExportModeKind::Precise,
+        preset: None,
         size_bytes: 1_234_567,
         finished_at: "2026-12-12T20:15:00+01:00".to_owned(),
         fireshare_url: Some("https://fireshare.example/w/abc".to_owned()),
@@ -96,6 +97,8 @@ fn a_log_written_before_game_names_and_the_recent_flag_still_loads() {
     let clips = ledger::clips_of(dir.path(), BG).unwrap();
     assert_eq!(clips.len(), 1);
     assert_eq!(clips[0].game_name, "");
+    assert_eq!((clips[0].mode, clips[0].preset), (ExportModeKind::Fast, None));
+    assert_eq!(paths(&ledger::recent(dir.path()).unwrap()), ["a.mp4"]);
     assert!(!clips[0].removed_from_recent);
 }
 
@@ -431,6 +434,7 @@ fn the_import_adds_an_entry_whose_clip_is_missing_from_its_log() {
             in_s: 5.0,
             out_s: 9.0,
             mode: ExportModeKind::Fast,
+            preset: None,
             size_bytes: 77,
             finished_at: "2026-11-01T18:00:00+01:00".to_owned(),
             fireshare_url: Some("https://x/w/1".to_owned()),

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ORIGINAL_OPTS } from "../bindings";
 import type { ExportedClip } from "../bindings";
 import type { Job, JobStatus } from "../state/exports";
 import { MIN_MARK_PX, laneMarks, pickMark, type FinishedMark } from "./exportMarks";
@@ -16,11 +17,11 @@ const clip = (over: Partial<ExportedClip>): ExportedClip => ({
 const job = (status: JobStatus, over: Partial<Job> = {}, sessionId = "rec1"): Job => ({
   jobId: "j1",
   gameName: "Game",
-  export: { sessionId, inS: 30, outS: 50, name: "Ace", dir: null, mode: { kind: "fast" } },
+  export: { sessionId, inS: 30, outS: 50, name: "Ace", dir: null, opts: ORIGINAL_OPTS, preset: "original" },
   path: null,
   upload: null,
   defaultTitle: "t",
-  label: "Fast",
+  label: "Original quality",
   status,
   ...over,
 });
@@ -28,7 +29,7 @@ const job = (status: JobStatus, over: Partial<Job> = {}, sessionId = "rec1"): Jo
 describe("laneMarks with jobs", () => {
   it("makes a running job of this recording a pending mark at the requested range with its fraction", () => {
     const marks = laneMarks("rec1", [], [job({ kind: "running", phase: "export", fraction: 0.4 })]);
-    expect(marks).toEqual([{ kind: "pending", jobId: "j1", startS: 30, endS: 50, fraction: 0.4, name: "Ace", mode: "fast" }]);
+    expect(marks).toEqual([{ kind: "pending", jobId: "j1", startS: 30, endS: 50, fraction: 0.4, name: "Ace", preset: "original" }]);
   });
 
   it("makes a queued job pending at zero", () => {

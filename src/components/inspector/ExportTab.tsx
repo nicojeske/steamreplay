@@ -1,21 +1,18 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Collapsible, RadioGroup } from "radix-ui";
-import { ChevronDown, CloudUpload, FolderOpen, Scissors, Zap, Gauge } from "lucide-react";
+import { ChevronDown, CloudUpload, FolderOpen, Scissors } from "lucide-react";
 import {
   commands,
-  type ExportMode,
-  type ExportModeKind,
   type ExportPreset,
   type PreciseOpts,
   type SessionDetail,
-  type Snap,
   type StreamInfo,
   type UploadMeta,
   type VideoCodec,
 } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
-import { formatBytes, formatTimecode } from "../../lib/format";
+import { formatTimecode } from "../../lib/format";
 import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, presetLabel, videoKbps } from "../../lib/exportPresets";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
 import { fileName, useExports, type Job } from "../../state/exports";
@@ -25,21 +22,15 @@ import { useUi } from "../../state/ui";
 import { useView } from "../../state/view";
 import { JobRow } from "../exports/JobRow";
 import { Button, IconButton } from "../ui/Button";
-import { Segmented } from "../ui/Segmented";
 import { Callout, Kbd } from "../ui/misc";
 
-const SNAP_DEBOUNCE_MS = 150;
+const NAME_DEBOUNCE_MS = 150;
 const HEIGHTS = [1440, 1080, 720];
 const FRAME_RATES = [60, 30];
 const CRF_MIN = 16;
 const CRF_MAX = 36;
 /** `export::MAX_NAME_CHARS`. */
 const MAX_NAME_CHARS = 120;
-
-const MODE_TEXT: Record<ExportModeKind, string> = {
-  fast: "Original quality, instant. Cuts on the 3 s chunk boundaries and keeps HEVC, which Discord and some players cannot play.",
-  precise: "Cuts on the exact frames and re-encodes. H.264 plays everywhere.",
-};
 
 const PRESET_TEXT: Record<ExportPreset, string> = {
   discord: "H.264 · 720p60 · fits 10 MB",
@@ -48,19 +39,17 @@ const PRESET_TEXT: Record<ExportPreset, string> = {
   custom: "Your own codec, size and target",
 };
 
-/** Selection summary, mode and preset, output path, the Export button and this session's exports. */
+/** Selection summary, preset, output path, the Export button and this session's exports. */
 export function ExportTab({ detail }: { detail: SessionDetail }) {
   const id = detail.summary.id;
   const video = detail.mpd?.video ?? null;
   const inS = useView((s) => s.inS);
   const outS = useView((s) => s.outS);
-  const mode = useView((s) => s.exportMode);
   const settingsSeq = useView((s) => s.settingsSeq);
-  const [preset, setPreset] = useState<ExportPreset>("discord");
-  const [opts, setOpts] = useState<PreciseOpts>(PRESETS.discord.opts);
+  const [preset, setPreset] = useState<ExportPreset>("original");
+  const [opts, setOpts] = useState<PreciseOpts>(PRESETS.original.opts);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [codecs, setCodecs] = useState<VideoCodec[] | null>(null);
-  const [snap, setSnap] = useState<Snap | null>(null);
   /** The clip name; empty gives the default name, shown as the placeholder. */
   const [name, setName] = useState("");
   const [placeholder, setPlaceholder] = useState("");
@@ -71,17 +60,14 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   const enqueue = useExports((s) => s.enqueue);
   const openUpload = useFireshare((s) => s.openUpload);
 
-  // The last used mode and precise options (again when the settings dialog may have changed them).
+  // The last used preset and options (again when the settings dialog may have changed them).
   useEffect(() => {
     let active = true;
     unwrap(commands.getExportPrefs())
       .then((p) => {
         if (!active) return;
-        useView.getState().setExportMode(p.mode ?? "fast");
-        if (p.precise) {
-          setPreset(p.precise.preset);
-          setOpts(p.precise.preset === "custom" ? p.precise.opts : PRESETS[p.precise.preset].opts);
-        }
+        setPreset(p.preset);
+        setOpts(p.preset === "custom" ? p.opts : PRESETS[p.preset].opts);
       })
       .catch(() => {})
       .finally(() => active && setPrefsLoaded(true));
@@ -92,13 +78,13 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
 
   useEffect(() => {
     if (!prefsLoaded) return;
-    unwrap(commands.setExportPrefs({ mode, precise: { preset, opts } })).catch((e: unknown) =>
+    unwrap(commands.setExportPrefs({ preset, opts })).catch((e: unknown) =>
       console.warn("could not store the export settings", e),
     );
-  }, [prefsLoaded, mode, preset, opts]);
+  }, [prefsLoaded, preset, opts]);
 
-  // Codecs this ffmpeg and GPU can encode. Only needed once Precise is chosen (it may detect the GPU).
-  const wantCodecs = mode === "precise" && codecs === null;
+  // Codecs this ffmpeg and GPU can encode (it may detect the GPU).
+  const wantCodecs = codecs === null;
   useEffect(() => {
     if (!wantCodecs) return;
     let active = true;
@@ -124,30 +110,26 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
     };
   }, [id, dirEdited, settingsSeq]);
 
-  // Snapped cut, size estimate and default file name follow the selection.
+  // The default file name follows the selection.
   useEffect(() => {
-    if (inS === null || outS === null) return;
+    if (inS === null) return;
     let active = true;
     const timer = window.setTimeout(() => {
-      unwrap(commands.exportSnap(id, inS, outS))
-        .then((s) => active && setSnap(s))
-        .catch(() => active && setSnap(null));
-      unwrap(commands.defaultExportPath(id, inS, mode === "precise"))
+      unwrap(commands.defaultExportPath(id, inS))
         .then((p) => active && setPlaceholder(fileName(p).replace(/\.mp4$/i, "")))
         .catch(() => {});
-    }, SNAP_DEBOUNCE_MS);
+    }, NAME_DEBOUNCE_MS);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [id, inS, outS, mode]);
+  }, [id, inS]);
 
   const hasSelection = inS !== null && outS !== null;
   const durS = hasSelection ? outS - inS : 0;
-  const precise = mode === "precise";
   const kbps = opts.target.kind === "maxSizeMb" ? videoKbps(opts.target.mb, durS) : null;
-  const tooLong = precise && hasSelection && kbps !== null && kbps < MIN_VIDEO_KBPS;
-  const codecMissing = precise && codecs !== null && !codecs.includes(opts.codec);
+  const tooLong = hasSelection && kbps !== null && kbps < MIN_VIDEO_KBPS;
+  const codecMissing = codecs !== null && !codecs.includes(opts.codec);
   const canExport = hasSelection && !tooLong && !codecMissing;
 
   const choosePreset = (p: ExportPreset) => {
@@ -177,17 +159,15 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
     if (inS === null || outS === null || !canExport) return null;
     const clipName = name.trim() || null;
     const folder = dirEdited && dir.trim() ? dir.trim() : null;
-    const jobMode: ExportMode = precise ? { kind: "precise", ...opts } : { kind: "fast" };
-    const label = precise ? `Precise · ${presetLabel(preset)}` : "Fast";
     const game = detail.summary.gameName;
     const title = clipName ?? defaultTitle(game, new Date(new Date(detail.summary.startedAt).getTime() + inS * 1000));
     return {
       gameName: game,
-      export: { sessionId: id, inS, outS, name: clipName, dir: folder, mode: jobMode },
+      export: { sessionId: id, inS, outS, name: clipName, dir: folder, opts, preset },
       path: null,
       upload,
       defaultTitle: title,
-      label,
+      label: presetLabel(preset),
     };
   };
 
@@ -232,14 +212,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
             </div>
             <div className="muted num">
               {durS.toFixed(1)} s
-              {!precise && snap && (
-                <>
-                  {" "}
-                  · cut {formatTimecode(snap.actualInS)} – {formatTimecode(snap.actualOutS)} ({(snap.actualOutS - snap.actualInS).toFixed(0)} s) · ~
-                  {formatBytes(snap.estBytes)}
-                </>
-              )}
-              {precise && opts.target.kind === "maxSizeMb" && !tooLong && <> · ≤ {opts.target.mb} MB</>}
+              {opts.target.kind === "maxSizeMb" && !tooLong && <> · ≤ {opts.target.mb} MB</>}
             </div>
           </>
         ) : (
@@ -251,47 +224,17 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
       </section>
 
       <section className="export-section">
-        <div className="section-label">Mode</div>
-        <Segmented
-          label="Export mode"
-          value={mode}
-          options={[
-            {
-              value: "fast",
-              label: (
-                <>
-                  <Zap size={14} /> Fast
-                </>
-              ),
-            },
-            {
-              value: "precise",
-              label: (
-                <>
-                  <Gauge size={14} /> Precise
-                </>
-              ),
-            },
-          ]}
-          onChange={(m) => useView.getState().setExportMode(m)}
-        />
-        <p className="hint muted">{MODE_TEXT[mode]}</p>
+        <div className="section-label">Preset</div>
+        <RadioGroup.Root className="preset-cards" value={preset} onValueChange={(v) => choosePreset(v as ExportPreset)} aria-label="Preset">
+          {PRESET_ORDER.map((p) => (
+            <RadioGroup.Item key={p} value={p} className="preset-card">
+              <span className="preset-name">{presetLabel(p)}</span>
+              <span className="preset-text faint">{PRESET_TEXT[p]}</span>
+            </RadioGroup.Item>
+          ))}
+        </RadioGroup.Root>
+        <AdvancedOptions opts={opts} codecs={codecs} video={video} onChange={editOpts} open={preset === "custom"} />
       </section>
-
-      {precise && (
-        <section className="export-section">
-          <div className="section-label">Preset</div>
-          <RadioGroup.Root className="preset-cards" value={preset} onValueChange={(v) => choosePreset(v as ExportPreset)} aria-label="Preset">
-            {PRESET_ORDER.map((p) => (
-              <RadioGroup.Item key={p} value={p} className="preset-card">
-                <span className="preset-name">{presetLabel(p)}</span>
-                <span className="preset-text faint">{PRESET_TEXT[p]}</span>
-              </RadioGroup.Item>
-            ))}
-          </RadioGroup.Root>
-          <AdvancedOptions opts={opts} codecs={codecs} video={video} onChange={editOpts} open={preset === "custom"} />
-        </section>
-      )}
 
       <section className="export-section">
         <div className="section-label">Name</div>
@@ -360,7 +303,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   );
 }
 
-/** Codec, size, frame rate, crop and target of a precise export. */
+/** Codec, size, frame rate, crop and target of an export. */
 function AdvancedOptions({
   opts,
   codecs,

@@ -1,6 +1,6 @@
 //! Exporting a Clip from a Recording: the one place that snaps the range, names the file, picks the
 //! encoder (with its software fallback), runs the export in a job folder, forwards progress and logs
-//! the result. The export panel (Fast copy, Precise with a preset) and a Highlight's clip on approve
+//! the result. The export panel (with a preset) and a Highlight's clip on approve
 //! (exact range, Original preset, ADR 0002) both go through [`export`]. Everything it needs comes in as
 //! arguments ([`Deps`], [`Job`]); it never reads the Tauri app handle or managed state, so tests call
 //! it with a stand-in ffmpeg.
@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use super::encoders::{self, Capabilities, EncoderChoice, VideoCodec};
-use super::export::{self, Encoding, ExportMode, ExportModeKind, ExportResult, Exported, JoinInput, Plan, Snap};
+use super::encoders::{self, Capabilities};
+use super::export::{self, Encoding, ExportResult, Exported, JoinInput, PreciseOpts, PreciseRange, Snap};
 use super::preview::Backend;
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{ClipRequest, Segment};
@@ -53,7 +53,7 @@ pub struct Request<'a> {
     /// exactly and joined to the next with a crossfade ([`join`]); Precise mode only. Fewer: the
     /// whole selection.
     pub segments: &'a [Segment],
-    pub mode: ExportMode,
+    pub opts: PreciseOpts,
     pub target: Target<'a>,
 }
 
@@ -63,12 +63,6 @@ pub struct Clip {
     pub result: ExportResult,
     /// The name the user gave it (trimmed), if any.
     pub name: Option<String>,
-    pub mode: ExportModeKind,
-}
-
-/// Whether the mode re-encodes, and so needs [`Deps::caps`] and [`Deps::backend`] to be real.
-pub fn encodes(mode: &ExportMode) -> bool {
-    matches!(mode, ExportMode::Precise(_))
 }
 
 /// `session.mpd` changed in the last few seconds: the game is still recording.
@@ -84,49 +78,36 @@ fn segment_s(detail: &SessionDetail) -> f64 {
     detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s)
 }
 
-/// The chunks that cover the selection, with an estimated file size.
+/// The chunks that cover the selection.
 pub fn snap(detail: &SessionDetail, in_s: f64, out_s: f64) -> AppResult<Snap> {
-    export::chunk_range(&detail.chunks, segment_s(detail), in_s, out_s, is_live(detail), detail.summary.size_bytes)
+    export::chunk_range(&detail.chunks, segment_s(detail), in_s, out_s, is_live(detail))
 }
 
-/// Where the file name's time comes from: the snapped in point (Fast) or `in_s` itself (Precise).
-fn name_time(detail: &SessionDetail, in_s: f64, exact: bool) -> AppResult<f64> {
+/// Where the file name's time comes from: `in_s`, within the chunks on disk.
+fn name_time(detail: &SessionDetail, in_s: f64) -> AppResult<f64> {
     let s = snap(detail, in_s, in_s)?;
-    Ok(if exact { in_s.clamp(s.actual_in_s, s.actual_out_s) } else { s.actual_in_s })
+    Ok(in_s.clamp(s.actual_in_s, s.actual_out_s))
 }
 
 /// `<dir>/<Game>_<date>.mp4` for the in point, made unique.
-pub fn default_path(detail: &SessionDetail, dir: &Path, in_s: f64, exact: bool) -> AppResult<PathBuf> {
-    let t = name_time(detail, in_s, exact)?;
+pub fn default_path(detail: &SessionDetail, dir: &Path, in_s: f64) -> AppResult<PathBuf> {
+    let t = name_time(detail, in_s)?;
     let name = export::default_file_name(&detail.summary.game_name, &detail.summary.started_at, t);
     Ok(export::dedupe(&dir.join(name)))
 }
 
-/// The encoder of a precise export, and the software one to retry with.
-struct Encoder {
-    choice: EncoderChoice,
-    fallback: Option<EncoderChoice>,
+/// The encoder of an export with `opts`, its software fallback and the source size.
+fn encoding(deps: &Deps, detail: &SessionDetail, opts: PreciseOpts) -> AppResult<Encoding> {
+    let choice = encoders::choose(deps.backend, opts.codec, &deps.caps)
+        .ok_or_else(|| AppError::Ffmpeg(format!("this ffmpeg has no {:?} encoder", opts.codec)))?;
+    let fallback = encoders::software(opts.codec, &deps.caps);
+    let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
+    Ok(Encoding { choice, fallback, opts, src })
 }
 
-fn encoder(deps: &Deps, codec: VideoCodec) -> AppResult<Encoder> {
-    let choice = encoders::choose(deps.backend, codec, &deps.caps)
-        .ok_or_else(|| AppError::Ffmpeg(format!("this ffmpeg has no {codec:?} encoder")))?;
-    Ok(Encoder { choice, fallback: encoders::software(codec, &deps.caps) })
-}
-
-/// How the snapped chunks become the clip. Returns the plan and the range the clip really covers.
-fn plan(deps: &Deps, detail: &SessionDetail, snap: &Snap, req: &Request) -> AppResult<(Plan, f64, f64)> {
-    match &req.mode {
-        ExportMode::Fast => Ok((Plan::Copy, snap.actual_in_s, snap.actual_out_s)),
-        ExportMode::Precise(opts) => {
-            let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
-            let frame_s = 1.0 / f64::from(opts.fps.unwrap_or(60).max(1));
-            let range = export::precise_range(snap, req.in_s, req.out_s, frame_s);
-            let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
-            let (a, b) = (range.actual_in_s, range.actual_out_s);
-            Ok((Plan::Encode { choice, fallback, opts: *opts, src, range }, a, b))
-        }
-    }
+/// The exact cut of `in_s..out_s` inside `snap`, at least one frame of the output long.
+fn cut(snap: &Snap, in_s: f64, out_s: f64, opts: &PreciseOpts) -> PreciseRange {
+    export::precise_range(snap, in_s, out_s, 1.0 / f64::from(opts.fps.unwrap_or(60).max(1)))
 }
 
 /// The output file, its mp4 title and the clean name the user gave.
@@ -139,7 +120,7 @@ fn output(detail: &SessionDetail, req: &Request) -> AppResult<(PathBuf, String, 
             let file = match &name {
                 Some(n) => export::clip_file_name(n),
                 None => {
-                    let t = name_time(detail, req.in_s.min(req.out_s), matches!(req.mode, ExportMode::Precise(_)))?;
+                    let t = name_time(detail, req.in_s.min(req.out_s))?;
                     export::default_file_name(&detail.summary.game_name, &detail.summary.started_at, t)
                 }
             };
@@ -158,17 +139,19 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
     }
     let snap = snap(detail, req.in_s, req.out_s)?;
     let (out, title, name) = output(detail, req)?;
-    let (plan, actual_in_s, actual_out_s) = plan(deps, detail, &snap, req)?;
+    let enc = encoding(deps, detail, req.opts)?;
+    let range = cut(&snap, req.in_s, req.out_s, &req.opts);
+    let (actual_in_s, actual_out_s) = (range.actual_in_s, range.actual_out_s);
     let started = std::time::Instant::now();
     let done = export::export(
         &deps.paths,
         &detail.summary.dir,
         &snap,
-        segment_s(detail),
+        &range,
+        &enc,
         &title,
         &out,
         &job.dir,
-        &plan,
         job.progress.clone(),
         &job.cancel,
     )
@@ -181,7 +164,6 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
         if done.fell_back { " (software fallback)" } else { "" },
         started.elapsed()
     );
-    let mode = if matches!(req.mode, ExportMode::Precise(_)) { ExportModeKind::Precise } else { ExportModeKind::Fast };
     let result = ExportResult {
         path: out,
         actual_in_s,
@@ -190,25 +172,19 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
         encoder: done.encoder,
         fell_back: done.fell_back,
     };
-    Ok(Clip { result, name, mode })
+    Ok(Clip { result, name })
 }
 
-/// The segments of `req`, each cut exactly with its Precise options and joined with a crossfade.
+/// The segments of `req`, each cut exactly with its options and joined with a crossfade.
 async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job: &Job) -> AppResult<Clip> {
-    let ExportMode::Precise(opts) = req.mode else {
-        return Err(AppError::Ffmpeg("joining segments needs a precise export".into()));
-    };
-    let frame_s = 1.0 / f64::from(opts.fps.unwrap_or(60).max(1));
     let cuts = req
         .segments
         .iter()
         .map(|s| Ok((snap(detail, s.start_s, s.end_s)?, s)))
-        .map(|r: AppResult<_>| r.map(|(snap, s)| (snap, export::precise_range(&snap, s.start_s, s.end_s, frame_s))))
+        .map(|r: AppResult<_>| r.map(|(snap, s)| (snap, cut(&snap, s.start_s, s.end_s, &req.opts))))
         .collect::<AppResult<Vec<_>>>()?;
     let (out, title, name) = output(detail, req)?;
-    let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
-    let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
-    let enc = Encoding { choice, fallback, opts, src };
+    let enc = encoding(deps, detail, req.opts)?;
     let started = std::time::Instant::now();
     let done = export::export_joined(
         &deps.paths,
@@ -241,7 +217,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
         encoder: done.encoder,
         fell_back: done.fell_back,
     };
-    Ok(Clip { result, name, mode: ExportModeKind::Precise })
+    Ok(Clip { result, name })
 }
 
 /// Writes `inputs` (each a range of a file) into `out` as one clip: each input cut exactly, joined
@@ -251,8 +227,9 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
 /// cancelled join leaves no output file.
 async fn join(deps: &Deps, inputs: &[JoinInput], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
     let opts = export::ORIGINAL_OPTS;
-    let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
-    let enc = Encoding { choice, fallback, opts, src: None };
+    let choice = encoders::choose(deps.backend, opts.codec, &deps.caps)
+        .ok_or_else(|| AppError::Ffmpeg(format!("this ffmpeg has no {:?} encoder", opts.codec)))?;
+    let enc = Encoding { choice, fallback: encoders::software(opts.codec, &deps.caps), opts, src: None };
     export::join(&deps.paths, inputs, &enc, title, out, job.progress.clone(), &job.cancel).await
 }
 
@@ -275,7 +252,7 @@ pub fn highlight_request<'a>(clip: &ClipRequest<'a>) -> Request<'a> {
         in_s: first.start_s,
         out_s: last.end_s,
         segments: clip.segments,
-        mode: ExportMode::Precise(export::ORIGINAL_OPTS),
+        opts: export::ORIGINAL_OPTS,
         target: Target::File { path: clip.out, title: clip.title },
     }
 }
@@ -283,7 +260,7 @@ pub fn highlight_request<'a>(clip: &ClipRequest<'a>) -> Request<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::export::PreciseOpts;
+    use crate::media::encoders::VideoCodec;
     use steamreplay_core::highlights::{self, Kind, Segment, Status, Suggestion, TitledSegments};
     use steamreplay_core::media::ffmpeg::FfmpegSource;
     use steamreplay_core::steam::recordings::{ChunkInventory, SessionKind, SessionSummary};
@@ -329,16 +306,17 @@ mod tests {
         }
     }
 
-    fn precise(codec: VideoCodec) -> ExportMode {
-        ExportMode::Precise(PreciseOpts { codec, ..export::ORIGINAL_OPTS })
+    fn opts(codec: VideoCodec) -> PreciseOpts {
+        PreciseOpts { codec, ..export::ORIGINAL_OPTS }
     }
 
     fn job(root: &Path) -> Job {
         Job { dir: root.join("job"), progress: Arc::new(|_| {}), cancel: CancellationToken::new() }
     }
 
-    fn fast(target: Target<'_>) -> Request<'_> {
-        Request { in_s: 1.0, out_s: 8.0, segments: &[], mode: ExportMode::Fast, target }
+    /// 1 to 8 s of the recording with the Original preset.
+    fn request(target: Target<'_>) -> Request<'_> {
+        Request { in_s: 1.0, out_s: 8.0, segments: &[], opts: export::ORIGINAL_OPTS, target }
     }
 
     /// Deps for an ffmpeg that has `encoders` and, for a hardware encoder, the CUDA backend.
@@ -356,12 +334,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let detail = recording(root.path());
         let out = root.path().join("out");
-        // Fast cuts at the chunk start (0 s); Precise names the exact in point, 1.5 s in.
-        assert_eq!(default_path(&detail, &out, 1.5, false).unwrap(), out.join("Foo_Bar_2026-10-15_21-01-20.mp4"));
-        assert_eq!(default_path(&detail, &out, 1.5, true).unwrap(), out.join("Foo_Bar_2026-10-15_21-01-21.mp4"));
+        // The exact in point, 1.5 s in, not the start of its chunk.
+        assert_eq!(default_path(&detail, &out, 1.5).unwrap(), out.join("Foo_Bar_2026-10-15_21-01-21.mp4"));
         std::fs::create_dir_all(&out).unwrap();
-        std::fs::write(out.join("Foo_Bar_2026-10-15_21-01-20.mp4"), b"").unwrap();
-        assert_eq!(default_path(&detail, &out, 1.5, false).unwrap(), out.join("Foo_Bar_2026-10-15_21-01-20_2.mp4"));
+        std::fs::write(out.join("Foo_Bar_2026-10-15_21-01-21.mp4"), b"").unwrap();
+        assert_eq!(default_path(&detail, &out, 1.5).unwrap(), out.join("Foo_Bar_2026-10-15_21-01-21_2.mp4"));
     }
 
     // The stand-in ffmpeg is a shell script, so these tests run where there is a `sh`; elsewhere
@@ -412,20 +389,20 @@ mod tests {
         async fn an_export_without_a_name_gets_the_default_file_name_and_is_made_unique() {
             let root = tempfile::tempdir().unwrap();
             let detail = recording(root.path());
-            let deps = deps(working(root.path(), "unused"), "");
+            let deps = deps(working(root.path(), "unused"), "libx265");
             let out = root.path().join("out");
             let run = || async {
                 let target = Target::Folder { dir: &out, name: Some("  ") };
-                export(&deps, &detail, &fast(target), &job(root.path())).await.unwrap()
+                export(&deps, &detail, &request(target), &job(root.path())).await.unwrap()
             };
             let first = run().await;
             let second = run().await;
-            assert_eq!(first.result.path, out.join("Foo_Bar_2026-10-15_21-01-20.mp4"));
-            assert_eq!(second.result.path, out.join("Foo_Bar_2026-10-15_21-01-20_2.mp4"));
+            assert_eq!(first.result.path, out.join("Foo_Bar_2026-10-15_21-01-21.mp4"));
+            assert_eq!(second.result.path, out.join("Foo_Bar_2026-10-15_21-01-21_2.mp4"));
             assert_eq!(first.name, None);
-            // Fast covers the whole chunks around the selection.
-            assert_eq!((first.result.actual_in_s, first.result.actual_out_s), (0.0, 9.0));
-            assert_eq!((first.result.encoder.as_str(), first.mode), ("copy", ExportModeKind::Fast));
+            // The selection itself, not the whole chunks around it.
+            assert_eq!((first.result.actual_in_s, first.result.actual_out_s), (1.0, 8.0));
+            assert_eq!(first.result.encoder, "libx265");
             assert!(first.result.size_bytes > 0);
         }
 
@@ -435,11 +412,11 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let ffmpeg = working(root.path(), "unused");
             let detail = recording(root.path());
-            let deps = deps(ffmpeg.clone(), "");
+            let deps = deps(ffmpeg.clone(), "libx265");
             let out = root.path().join("out");
             let run = || async {
                 let target = Target::Folder { dir: &out, name: Some(" Ace: on Inferno ") };
-                export(&deps, &detail, &fast(target), &job(root.path())).await.unwrap()
+                export(&deps, &detail, &request(target), &job(root.path())).await.unwrap()
             };
             let (first, second) = (run().await, run().await);
             assert_eq!(first.result.path, out.join("Ace on Inferno.mp4"));
@@ -456,7 +433,7 @@ mod tests {
         async fn progress_runs_to_one() {
             let root = tempfile::tempdir().unwrap();
             let detail = recording(root.path());
-            let deps = deps(working(root.path(), "unused"), "");
+            let deps = deps(working(root.path(), "unused"), "libx265");
             let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
             let job = Job {
                 progress: {
@@ -466,7 +443,7 @@ mod tests {
                 ..job(root.path())
             };
             let out = root.path().join("out");
-            export(&deps, &detail, &fast(Target::Folder { dir: &out, name: None }), &job).await.unwrap();
+            export(&deps, &detail, &request(Target::Folder { dir: &out, name: None }), &job).await.unwrap();
             let seen = seen.lock().unwrap();
             assert_eq!(seen.last(), Some(&1.0));
             assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
@@ -484,12 +461,11 @@ mod tests {
                 in_s: 1.0,
                 out_s: 8.0,
                 segments: &[],
-                mode: precise(VideoCodec::Hevc),
+                opts: opts(VideoCodec::Hevc),
                 target: Target::Folder { dir: &out, name: Some("clip") },
             };
             let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
             assert_eq!((clip.result.encoder.as_str(), clip.result.fell_back), ("libx265", true));
-            assert_eq!(clip.mode, ExportModeKind::Precise);
             assert_eq!((clip.result.actual_in_s, clip.result.actual_out_s), (1.0, 8.0));
             assert!(clip.result.path.is_file());
             let calls = calls(&ffmpeg);
@@ -509,7 +485,7 @@ mod tests {
                 in_s: 1.0,
                 out_s: 8.0,
                 segments: &[],
-                mode: precise(VideoCodec::Hevc),
+                opts: opts(VideoCodec::Hevc),
                 target: Target::Folder { dir: &out, name: None },
             };
             let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
@@ -528,7 +504,7 @@ mod tests {
                 in_s: 1.0,
                 out_s: 8.0,
                 segments: &[],
-                mode: precise(VideoCodec::Hevc),
+                opts: opts(VideoCodec::Hevc),
                 target: Target::Folder { dir: &out, name: Some("clip") },
             };
             let err = export(&deps, &detail, &req, &job(root.path())).await.unwrap_err();
@@ -542,7 +518,7 @@ mod tests {
         async fn a_cancelled_export_leaves_no_output_file() {
             let root = tempfile::tempdir().unwrap();
             let detail = recording(root.path());
-            let deps = deps(stub(root.path(), "echo partial > \"$last\"\nexec sleep 30"), "");
+            let deps = deps(stub(root.path(), "echo partial > \"$last\"\nexec sleep 30"), "libx265");
             let job = job(root.path());
             let cancel = job.cancel.clone();
             tokio::spawn(async move {
@@ -550,7 +526,7 @@ mod tests {
                 cancel.cancel();
             });
             let out = root.path().join("out");
-            let err = export(&deps, &detail, &fast(Target::Folder { dir: &out, name: Some("clip") }), &job)
+            let err = export(&deps, &detail, &request(Target::Folder { dir: &out, name: Some("clip") }), &job)
                 .await
                 .unwrap_err();
             assert!(matches!(err, AppError::Cancelled), "{err:?}");
@@ -1019,15 +995,18 @@ mod tests {
             in_s: 1.5,
             out_s: 7.2,
             segments: &[],
-            mode: ExportMode::Precise(export::ORIGINAL_OPTS),
+            opts: export::ORIGINAL_OPTS,
             target: Target::File { path: Path::new("clip.mp4"), title: "t" },
         };
         let snap = snap(&detail, 1.5, 7.2).unwrap();
-        let (plan, a, b) = plan(&deps, &detail, &snap, &req).unwrap();
-        let Plan::Encode { choice, fallback, opts, range, .. } = plan else { panic!("a highlight clip is re-encoded") };
-        assert_eq!((choice.encoder.as_str(), fallback.map(|f| f.encoder)), ("hevc_nvenc", Some("libx265".into())));
-        assert_eq!(opts, export::ORIGINAL_OPTS);
-        assert_eq!((a, b), (1.5, 7.2));
+        let enc = encoding(&deps, &detail, req.opts).unwrap();
+        let range = cut(&snap, req.in_s, req.out_s, &req.opts);
+        assert_eq!(
+            (enc.choice.encoder.as_str(), enc.fallback.map(|f| f.encoder)),
+            ("hevc_nvenc", Some("libx265".into()))
+        );
+        assert_eq!(enc.opts, export::ORIGINAL_OPTS);
+        assert_eq!((range.actual_in_s, range.actual_out_s), (1.5, 7.2));
         assert!((range.offset_s - 1.5).abs() < 1e-9 && (range.duration_s - 5.7).abs() < 1e-9);
     }
 }

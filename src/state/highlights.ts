@@ -285,16 +285,6 @@ useView.subscribe((s, prev) => {
   if (s.selectionSeq !== prev.selectionSeq) keepTrim(prev);
 });
 
-/**
- * True while the selected suggestion (or ignored record) owns the in/out selection, that is the
- * selection still overlaps it: approving cuts exactly that range, so the timeline shows no
- * Fast-export snap.
- */
-export function suggestionOwnsSelection(): boolean {
-  const r = selectedRecord();
-  return r !== undefined && r.status !== "kept" && savedSegments(r) !== null;
-}
-
 /** Selects `r` with `segments` under review; the in/out selection is segment `active`, or their outer range. */
 function review(r: HighlightRecord, segments: readonly Segment[], active: number | null = null) {
   const { startS, endS } = active === null ? outerBounds({ segments }) : segments[active];

@@ -30,7 +30,6 @@ function zoomSelection() {
 export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; analysis: Analysis }) {
   const { status, tiles, params, spikes, detector } = analysis;
   const follow = useView((s) => s.follow);
-  const exportMode = useView((s) => s.exportMode);
   const hasSelection = useView((s) => s.inS !== null);
   const span = useView((s) => s.viewEndS - s.viewStartS);
   const lane = useUi((s) => s.loudnessLane);
@@ -85,9 +84,6 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         />
         <span className="toolbar-text faint num">{span > 0 && `${formatDuration(span, true)} visible`}</span>
         <span className="spacer" />
-        {exportMode === "fast" && hasSelection && (
-          <span className="toolbar-text faint">Fast export cuts on the {segS} s chunks (dashed lines)</span>
-        )}
         <span className="toolbar-text faint hide-narrow">Drag to pan · wheel to zoom · Shift+drag to select · double-click a moment to zoom</span>
       </div>
 

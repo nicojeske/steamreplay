@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
 use crate::fireshare::{UploadMeta, UploadResult};
 use crate::media::clip_export::{Request, Target};
-use crate::media::export::{ExportMode, ExportResult};
+use crate::media::export::{ExportModeKind, ExportPreset, ExportResult, PreciseOpts};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::ledger::{self, ExportedClip};
 
@@ -22,7 +22,9 @@ pub struct QueueExport {
     /// The clip name; `None` or blank: the default file name.
     pub name: Option<String>,
     pub dir: PathBuf,
-    pub mode: ExportMode,
+    pub opts: PreciseOpts,
+    /// The preset `opts` come from, for the Clip ledger.
+    pub preset: ExportPreset,
 }
 
 /// One job of the export queue.
@@ -89,8 +91,8 @@ async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &U
 /// the file is written).
 async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
-    let QueueExport { exporter, recording, game_name, in_s, out_s, name, dir, mode } = spec;
-    let req = Request { in_s, out_s, segments: &[], mode, target: Target::Folder { dir: &dir, name: name.as_deref() } };
+    let QueueExport { exporter, recording, game_name, in_s, out_s, name, dir, opts, preset } = spec;
+    let req = Request { in_s, out_s, segments: &[], opts, target: Target::Folder { dir: &dir, name: name.as_deref() } };
     let clip = exporter.export(&req, &ctx.export_job()).await?;
     let ExportResult { path, actual_in_s, actual_out_s, size_bytes, .. } = &clip.result;
     let logged = ExportedClip {
@@ -99,7 +101,8 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         game_name,
         in_s: *actual_in_s,
         out_s: *actual_out_s,
-        mode: clip.mode,
+        mode: ExportModeKind::Precise,
+        preset: Some(preset),
         size_bytes: *size_bytes,
         finished_at: chrono::Local::now().to_rfc3339(),
         fireshare_url: None,
@@ -147,7 +150,8 @@ mod tests {
             out_s: 8.0,
             name: Some("ace".into()),
             dir: dir.join("out"),
-            mode: ExportMode::Fast,
+            opts: crate::media::export::ORIGINAL_OPTS,
+            preset: ExportPreset::Original,
         }
     }
 
@@ -168,6 +172,7 @@ mod tests {
             (&logged[0].path, logged[0].name.as_deref(), logged[0].game_name.as_str()),
             (&result.path, Some("ace"), "Deadlock")
         );
+        assert_eq!(logged[0].preset, Some(ExportPreset::Original));
         assert_eq!(logged[0].fireshare_url, None);
         let events = events.lock().unwrap();
         assert!(events.iter().all(|e| matches!(e, JobEvent::Running { phase: JobPhase::Export, .. })), "{events:?}");

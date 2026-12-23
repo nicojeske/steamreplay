@@ -3,9 +3,8 @@ import type { Gap, Marker, Spike } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { tickStep } from "../../lib/laneGeometry";
 import { useHoverFrame } from "../../lib/hoverFrames";
-import { snapSelection } from "../../lib/selection";
 import type { WaveformTiles } from "../../lib/waveform";
-import { suggestionOwnsSelection, useHighlights } from "../../state/highlights";
+import { useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
 import { useView, zoomToRange } from "../../state/view";
 
@@ -90,7 +89,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
   useEffect(() => {
     draw.current = () => {
       const canvas = canvasRef.current;
-      const { tiles, spikes, markers, gaps, segS, width: w, height } = props.current;
+      const { tiles, spikes, markers, gaps, width: w, height } = props.current;
       if (!canvas || w === 0) return;
       const HEIGHT = Math.max(height, MAIN_TOP + MIN_MAIN_H);
       const MAIN_H = HEIGHT - MAIN_TOP;
@@ -103,7 +102,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const c = readColors(canvas);
-      const { durationS, viewStartS, viewEndS, playheadS, selectedSpike, inS, outS, cutFromS, exportMode } = useView.getState();
+      const { durationS, viewStartS, viewEndS, playheadS, selectedSpike, inS, outS, cutFromS } = useView.getState();
       ctx.clearRect(0, 0, w, HEIGHT);
       if (durationS <= 0) return;
 
@@ -168,30 +167,12 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
       }
       ctx.restore();
 
-      // Selection: the band and solid in/out edges. A fast export cuts at chunk boundaries, shown
-      // as a lighter band with dashed ghost edges; not while a suggestion owns the selection, as
-      // approving it cuts exactly the band.
+      // Selection: the band and solid in/out edges.
       if (inS !== null && outS !== null) {
         const top = OVERVIEW_H + RULER_H;
         const h = FLAGS_H + MAIN_H;
         ctx.save();
         ctx.fillStyle = c.selection;
-        if (exportMode === "fast" && !suggestionOwnsSelection()) {
-          const [g0, g1] = snapSelection(inS, outS, segS, durationS);
-          ctx.globalAlpha = 0.08;
-          ctx.fillRect(toX(g0), top, toX(g1) - toX(g0), h);
-          ctx.globalAlpha = 1;
-          ctx.strokeStyle = c.selection;
-          ctx.setLineDash([4, 3]);
-          for (const t of [g0, g1]) {
-            const x = Math.round(toX(t)) + 0.5;
-            ctx.beginPath();
-            ctx.moveTo(x, top);
-            ctx.lineTo(x, top + h);
-            ctx.stroke();
-          }
-          ctx.setLineDash([]);
-        }
         ctx.globalAlpha = 0.2;
         ctx.fillRect(toX(inS), top, Math.max(1, toX(outS) - toX(inS)), h);
         ctx.globalAlpha = 1;
