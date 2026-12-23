@@ -6,7 +6,7 @@ import { joinedLength } from "../../lib/cuts";
 import { formatBytes, formatRelativeDate, formatTimecode } from "../../lib/format";
 import { presetLabel } from "../../lib/exportPresets";
 import { unwrap } from "../../lib/ipc";
-import { isActive, useExports } from "../../state/exports";
+import { isActive, recentBeside, useExports } from "../../state/exports";
 import { defaultTitle } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { FireshareActions } from "../fireshare/FireshareActions";
@@ -62,9 +62,13 @@ export function ExportsMenu() {
   );
 }
 
-/** The last exports of any session, kept across restarts. Missing files are greyed out. */
+/**
+ * The last exports of any session, kept across restarts, without those listed above as jobs.
+ * Missing files are greyed out.
+ */
 function RecentExports({ onOpenEditor }: { onOpenEditor: () => void }) {
   const seq = useExports((s) => s.recentSeq);
+  const jobs = useExports((s) => s.jobs);
   const [entries, setEntries] = useState<RecentEntry[] | null>(null);
   const [reload, setReload] = useState(0);
 
@@ -78,7 +82,8 @@ function RecentExports({ onOpenEditor }: { onOpenEditor: () => void }) {
     };
   }, [seq, reload]);
 
-  if (!entries?.length) return null;
+  const shown = recentBeside(entries ?? [], jobs);
+  if (!shown.length) return null;
 
   const remove = async (path: string) => {
     try {
@@ -93,7 +98,7 @@ function RecentExports({ onOpenEditor }: { onOpenEditor: () => void }) {
     <section className="recent-exports">
       <h4>Recent</h4>
       <ul className="job-list">
-        {entries.map(({ entry: e, exists }) => (
+        {shown.map(({ recording, entry: e, exists }) => (
           <li
             key={e.path}
             className={`job ${exists ? "" : "job-missing"}`}
@@ -114,6 +119,7 @@ function RecentExports({ onOpenEditor }: { onOpenEditor: () => void }) {
                 <FireshareActions
                   path={e.path}
                   url={e.fireshareUrl ?? null}
+                  clip={{ recording, segments: e.segments }}
                   gameName={e.gameName}
                   defaultTitle={e.name ?? defaultTitle(e.gameName, new Date(e.finishedAt))}
                 />

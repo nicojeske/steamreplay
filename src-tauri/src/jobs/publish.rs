@@ -510,7 +510,7 @@ mod tests {
         let dir = data.path().to_owned();
         let once = std::sync::Once::new();
         ctx.report = Arc::new(move |e| {
-            if matches!(e, JobEvent::Running { phase: JobPhase::Upload, fraction } if fraction > 0.0) {
+            if matches!(e, JobEvent::Running { phase: JobPhase::Upload, fraction, .. } if fraction > 0.0) {
                 once.call_once(|| {
                     highlights::unapprove(&dir, RECORDING, "h1").unwrap();
                 });
@@ -597,7 +597,7 @@ mod tests {
 
     async fn wait_for(rx: &mut tokio::sync::mpsc::UnboundedReceiver<JobEvent>, phase: JobPhase) {
         while let Some(e) = rx.recv().await {
-            if matches!(e, JobEvent::Running { phase: p, fraction } if p == phase && (phase == JobPhase::Export || fraction > 0.0))
+            if matches!(e, JobEvent::Running { phase: p, fraction, .. } if p == phase && (phase == JobPhase::Export || fraction > 0.0))
             {
                 return;
             }

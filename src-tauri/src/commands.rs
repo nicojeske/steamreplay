@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
-    ReviewStates, SpeakerList, TranscriptSpeaker, UploadMeta,
+    ReviewStates, SpeakerList, TokenCheck, TranscriptSpeaker, UploadMeta,
 };
 use crate::jobs::gag_video::{GagVideo, Make};
 use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
@@ -1303,6 +1303,15 @@ pub async fn set_export_dir_override(app: AppHandle, path: Option<PathBuf>) -> A
     write_setting(&app, EXPORT_DIR_KEY, path.map(|p| p.to_string_lossy().into_owned()))
 }
 
+/// Every logged clip of a recording with whether its file exists, hidden ones too: what a new export
+/// is compared with.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_export_files(id: String) -> AppResult<Vec<RecentEntry>> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || ledger::clips_with_files(&dir, &id)).await
+}
+
 /// The newest 20 exported clips of all recordings, newest first, with whether each file still exists.
 #[tauri::command]
 #[specta::specta]
@@ -1342,11 +1351,11 @@ pub async fn set_fireshare_config(
     fireshare::config::set(&app, url, token)
 }
 
-/// The user name of the stored token.
+/// The user name of the stored token, or that the server rejected the token.
 #[tauri::command]
 #[specta::specta]
-pub async fn fireshare_check(app: AppHandle) -> AppResult<String> {
-    fireshare_client(&app)?.check().await
+pub async fn fireshare_check(app: AppHandle) -> AppResult<TokenCheck> {
+    fireshare_client(&app)?.check_token().await
 }
 
 #[tauri::command]

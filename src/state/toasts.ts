@@ -30,6 +30,6 @@ export const toast = {
     useToasts.setState((s) => ({ toasts: s.toasts.map((t) => (t.id === id ? { ...t, kind: "success", text, actions } : t)) }));
     return id;
   },
-  info: (text: string) => push("info", text),
+  info: (text: string, actions?: ToastAction[]) => push("info", text, actions),
   dismiss: (id: number) => useToasts.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 };

@@ -48,6 +48,9 @@ pub enum JobEvent {
         phase: JobPhase,
         #[specta(type = specta_typescript::Number)]
         fraction: f64,
+        /// The clip an export-queue job exported, said once as its upload starts.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        exported: Option<PathBuf>,
     },
     /// The job ended well.
     Done {
@@ -71,7 +74,7 @@ pub enum JobEvent {
 
 impl JobEvent {
     fn running(phase: JobPhase, fraction: f64) -> Self {
-        Self::Running { phase, fraction }
+        Self::Running { phase, fraction, exported: None }
     }
 
     /// The end of a job that stopped in `phase` with `error`.

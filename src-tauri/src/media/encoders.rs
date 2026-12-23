@@ -2,12 +2,12 @@
 
 use std::collections::HashSet;
 
-use serde::{Deserialize, Serialize};
-use specta::Type;
 use tokio_util::sync::CancellationToken;
 
 use super::preview::Backend;
 use steamreplay_core::error::{AppError, AppResult};
+// Defined in core because the export log stores them.
+pub use steamreplay_core::ledger::{Quality, VideoCodec};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 
 /// Audio bitrate of a precise export, in kbit/s.
@@ -63,44 +63,6 @@ async fn list(paths: &FfmpegPaths, what: &str, cancel: &CancellationToken) -> St
             String::new()
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum VideoCodec {
-    H264,
-    Hevc,
-    Av1,
-}
-
-impl VideoCodec {
-    pub const ALL: [VideoCodec; 3] = [Self::H264, Self::Hevc, Self::Av1];
-
-    fn prefix(self) -> &'static str {
-        match self {
-            Self::H264 => "h264",
-            Self::Hevc => "hevc",
-            Self::Av1 => "av1",
-        }
-    }
-
-    fn software(self) -> &'static str {
-        match self {
-            Self::H264 => "libx264",
-            Self::Hevc => "libx265",
-            Self::Av1 => "libsvtav1",
-        }
-    }
-}
-
-/// Size or quality target of a precise export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum Quality {
-    /// Constant quality; lower is better. Mapped to each encoder's own scale.
-    Crf { q: u8 },
-    /// Average bitrate chosen so the file stays below `mb` megabytes.
-    MaxSizeMb { mb: u32 },
 }
 
 /// The encoder a precise export runs with.

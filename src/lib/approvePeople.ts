@@ -1,9 +1,28 @@
-import type { GuessedPerson, Tag } from "../bindings";
+import { commands, type GuessedPerson, type Segment, type Tag } from "../bindings";
+import { unwrap } from "./ipc";
+
+/** What a clip plays of its recording: the range its people are guessed in. */
+export type ClipRange = { recording: string; segments: readonly Segment[] };
 
 /**
- * The tag names the approve picker starts with ticked. The offered tags that match a guessed
- * person (by tag id, or failing that by name), else the offered tags named in `last` (the people
- * of the last approval). A guessed person whose tag isn't offered is dropped.
+ * What the people picker reads for its starting ticks: the people of the last approval or upload,
+ * and those guessed in `range`. The guesses come from the cache only, never from Fireshare; without
+ * a known range there are none. Neither read can fail: a picker that can't read one starts without it.
+ */
+export async function loadPeople(range: ClipRange | null): Promise<{ last: string[]; guessed: GuessedPerson[] }> {
+  const [last, guessed] = await Promise.all([
+    unwrap(commands.getFireshareLastPeople()).catch((): string[] => []),
+    range
+      ? unwrap(commands.getGuessedPeople(range.recording, [...range.segments])).catch((): GuessedPerson[] => [])
+      : [],
+  ]);
+  return { last, guessed };
+}
+
+/**
+ * The tag names a people picker starts with ticked. The offered tags that match a guessed person
+ * (by tag id, or failing that by name), else the offered tags named in `last` (the people of the
+ * last approval or upload). A guessed person whose tag isn't offered is dropped.
  */
 export function initialPeople(
   offered: readonly Tag[],
@@ -18,4 +37,9 @@ export function initialPeople(
     ),
   );
   return fromGuesses.length > 0 ? fromGuesses : names((t) => last.includes(t.name));
+}
+
+/** The tag a number key toggles: `1`–`9` name the first nine offered tags. */
+export function tagOfKey(offered: readonly Tag[], key: string): Tag | undefined {
+  return /^[1-9]$/.test(key) ? offered[Number(key) - 1] : undefined;
 }

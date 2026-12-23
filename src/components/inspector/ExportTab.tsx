@@ -9,17 +9,16 @@ import {
   type ExportFolder,
   type SessionDetail,
   type StreamInfo,
-  type UploadMeta,
   type VideoCodec,
 } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
-import { joinedLength } from "../../lib/cuts";
+import { cutsLabel, joinedLength } from "../../lib/cuts";
 import { formatDuration, formatTimecode } from "../../lib/format";
 import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, maxLengthS, presetLabel, videoKbps } from "../../lib/exportPresets";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
 import { useSelectionSegments } from "../../state/cutting";
-import { fileName, useExports, type Job } from "../../state/exports";
-import { defaultTitle, useFireshare } from "../../state/fireshare";
+import { clipOfJob, fileName, useExports, type NewExport } from "../../state/exports";
+import { defaultTitle } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { useUi } from "../../state/ui";
 import { useView } from "../../state/view";
@@ -68,8 +67,8 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   const [folderProblem, setFolderProblem] = useState<{ dir: string; state: Exclude<ExportFolder, "ready"> } | null>(null);
   const folderCallout = useRef<HTMLDivElement>(null);
   const jobs = useExports((s) => s.jobs);
-  const enqueue = useExports((s) => s.enqueue);
-  const openUpload = useFireshare((s) => s.openUpload);
+  const exportClip = useExports((s) => s.exportClip);
+  const uploadExport = useExports((s) => s.exportAndUpload);
 
   // The last used preset and options (again when the settings dialog may have changed them).
   useEffect(() => {
@@ -167,7 +166,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   };
 
   /** The job for the current selection and settings, or `null` if it cannot export. */
-  const jobFor = (upload: UploadMeta | null): Omit<Job, "jobId" | "status"> | null => {
+  const jobFor = (): NewExport | null => {
     if (!segments || !canExport) return null;
     const clipName = name.trim() || null;
     const folder = dirEdited && dir.trim() ? dir.trim() : null;
@@ -176,8 +175,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
     return {
       gameName: game,
       export: { sessionId: id, segments, name: clipName, dir: folder, opts, preset },
-      path: null,
-      upload,
+      upload: null,
       defaultTitle: title,
       label: presetLabel(preset),
     };
@@ -187,8 +185,8 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
    * Whether the job's folder is there. The default one is made by the export itself; a typed one
    * that isn't there is said in the tab, and nothing is exported.
    */
-  const folderReady = async (job: NonNullable<ReturnType<typeof jobFor>>) => {
-    const folder = job.export?.dir;
+  const folderReady = async (job: NewExport) => {
+    const folder = job.export.dir;
     if (!folder) return true;
     try {
       const state = await unwrap(commands.checkExportDir(folder));
@@ -201,26 +199,19 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
     return false;
   };
 
+  /** The next clip gets its own name; one typed meanwhile stays. */
+  const clearName = (used: string | null) => setName((n) => ((n.trim() || null) === used ? "" : n));
+
   const startExport = async () => {
-    const job = jobFor(null);
+    const job = jobFor();
     if (!job || !(await folderReady(job))) return;
-    enqueue(job);
-    // The next clip gets its own name.
-    setName("");
+    await exportClip(job, () => clearName(job.export.name));
   };
 
   const exportAndUpload = async () => {
-    const job = jobFor(null);
+    const job = jobFor();
     if (!job || !(await folderReady(job))) return;
-    openUpload({
-      gameName: job.gameName,
-      defaultTitle: job.defaultTitle,
-      submitLabel: "Export & upload",
-      onSubmit: (upload) => {
-        enqueue({ ...job, upload });
-        setName("");
-      },
-    });
+    await uploadExport(job, () => clearName(job.export.name));
   };
 
   useShortcut("export", () => {
@@ -250,7 +241,8 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   // Its buttons are the way on, and it opens below the fold.
   useEffect(() => folderCallout.current?.scrollIntoView({ block: "nearest" }), [folderProblem]);
 
-  const sessionJobs = jobs.filter((j) => j.export?.sessionId === id);
+  // Also the upload of a clip of this recording that was already exported.
+  const sessionJobs = jobs.filter((j) => clipOfJob(j)?.recording === id);
 
   return (
     <div className="export-tab">
@@ -263,7 +255,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
             </div>
             <div className="muted num">
               {durS.toFixed(1)} s
-              {segments.length > 1 && <> · {segments.length === 2 ? "1 cut" : `${segments.length - 1} cuts`}</>}
+              {segments.length > 1 && <> · {cutsLabel(segments)}</>}
               {opts.target.kind === "maxSizeMb" && !tooLong && <> · ≤ {opts.target.mb} MB</>}
             </div>
           </>
