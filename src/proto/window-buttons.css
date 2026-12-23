@@ -1,0 +1,6 @@
+.pl-top { padding-right: 0 !important; user-select: none; }
+.wb { display: flex; align-self: stretch; margin-left: 6px; }
+.wb button { display: grid; place-items: center; width: 44px; border: 0; background: none; color: var(--text); }
+.wb button:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.wb .wb-close:hover { background: #c42b1c; color: #fff; }
+.pl-switcher { top: auto !important; bottom: 30px !important; opacity: 0.35; } .pl-switcher:hover { opacity: 1; }
