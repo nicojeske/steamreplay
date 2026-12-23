@@ -39,6 +39,7 @@ const widgetKeys: Match = () => false;
 
 const DEFS = [
   { id: "clipPlayPause", keys: "Space", action: "Play / pause the clip", group: "Clip editor", match: inClipEditor(plain(" ")) },
+  { id: "clipMute", keys: "M", action: "Mute / unmute", group: "Clip editor", match: inClipEditor(plain("m")) },
   { id: "nextUnsure", keys: "J", action: "Next unsure word: select it and seek to just before it", group: "Clip editor", match: inClipEditor(plain("j")) },
   { id: "prevUnsure", keys: "K", action: "Previous unsure word", group: "Clip editor", match: inClipEditor(plain("k")) },
   { id: "moveToSpeaker", keys: "1–9", action: "Move the selected words to Speaker n", group: "Clip editor", match: inClipEditor(digit) },
@@ -48,7 +49,7 @@ const DEFS = [
   { id: "redoEdit", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo the edit an undo took back (saved like any edit)", group: "Clip editor", match: inClipEditor(redoKeys) },
   { id: "nudgeWords", keys: "Alt+← / Alt+→", action: "Nudge the selected words 10 ms (with Shift 50 ms); a run of nudges is one undo step", group: "Clip editor", match: inClipEditor(altArrow(false)) },
   { id: "nudgeWordEnd", keys: "Alt+Ctrl+← / Alt+Ctrl+→", action: "Nudge only the end of the one selected word (with Shift 50 ms)", group: "Clip editor", match: inClipEditor(altArrow(true)) },
-  { id: "editSelectedWord", keys: "Enter", action: "Edit the one selected word's text on the lane", group: "Clip editor", match: inClipEditor(plain("enter")) },
+  { id: "editSelectedWord", keys: "Enter", action: "Edit the one selected word's text, in the transcript or on the lane, wherever it was selected", group: "Clip editor", match: inClipEditor(plain("enter")) },
   { id: "deleteWords", keys: "Delete / Backspace", action: "Delete the selected words (one undo step)", group: "Clip editor", match: inClipEditor(deleteKeys) },
   { id: "clipEscape", keys: "Esc", action: "Clear the selection; with none, close the editor", group: "Clip editor", match: inClipEditor(plain("escape")) },
   { id: "clipZoom", keys: "+ / −", action: "Zoom the lane in / out", group: "Clip editor", match: widgetKeys },
@@ -61,7 +62,7 @@ const DEFS = [
   { id: "laneBoundary", keys: "Drag a turn boundary", action: "Move words across it", group: "Clip editor", match: widgetKeys },
   { id: "laneMarquee", keys: "Shift+drag", action: "Select the words a rectangle touches", group: "Clip editor", match: widgetKeys },
   { id: "laneToggle", keys: "Shift+click", action: "Add a word to the selection or take it out", group: "Clip editor", match: widgetKeys },
-  { id: "laneDoubleClick", keys: "Double-click a word", action: "Edit its text on the lane", group: "Clip editor", match: widgetKeys },
+  { id: "laneDoubleClick", keys: "Double-click a word", action: "Edit its text, on the lane or in the transcript", group: "Clip editor", match: widgetKeys },
   { id: "laneRightClick", keys: "Right-click", action: "Menu on a word, a selection or empty row space: Edit text, Delete, Move to Speaker, Insert word after, Play these words, Add word here", group: "Clip editor", match: widgetKeys },
   { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it); Tab / Shift+Tab: the next / previous word; Esc cancels", group: "Clip editor", match: widgetKeys },
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
@@ -113,6 +114,11 @@ export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string;
 
 export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
 
+/** The shortcut `e` stands for right now: the first of the table that matches. */
+export function shortcutFor(e: KeyboardEvent): ShortcutId | undefined {
+  return DEFS.find((d) => d.match(e))?.id;
+}
+
 export function shortcutKeys(id: ShortcutId): string {
   return DEFS.find((d) => d.id === id)?.keys ?? "";
 }
@@ -162,9 +168,9 @@ function onKeyDown(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || isTyping(e.target) || dialogOpen()) return;
   // On a card or row, Space never scrolls its list, also while there is nothing to play.
   if (e.key === " " && isRow(e.target)) e.preventDefault();
-  const def = DEFS.find((d) => d.match(e));
-  if (!def || widgetOwns(e.target, e.key)) return;
-  const list = handlers.get(def.id);
+  const id = shortcutFor(e);
+  if (!id || widgetOwns(e.target, e.key)) return;
+  const list = handlers.get(id);
   const handler = list?.[list.length - 1];
   if (!handler || handler(e) === false) return;
   e.preventDefault();
