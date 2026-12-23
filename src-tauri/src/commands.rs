@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
-    ReviewStates, SpeakerList, TranscriptSpeaker, UploadMeta,
+    ReviewStates, SpeakerList, TokenCheck, TranscriptSpeaker, UploadMeta,
 };
 use crate::jobs::gag_video::{GagVideo, Make};
 use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
@@ -1342,11 +1342,11 @@ pub async fn set_fireshare_config(
     fireshare::config::set(&app, url, token)
 }
 
-/// The user name of the stored token.
+/// The user name of the stored token, or that the server rejected the token.
 #[tauri::command]
 #[specta::specta]
-pub async fn fireshare_check(app: AppHandle) -> AppResult<String> {
-    fireshare_client(&app)?.check().await
+pub async fn fireshare_check(app: AppHandle) -> AppResult<TokenCheck> {
+    fireshare_client(&app)?.check_token().await
 }
 
 #[tauri::command]

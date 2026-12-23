@@ -263,9 +263,11 @@ mod tests {
         let c = wait(&p, &CancellationToken::new()).await.unwrap();
         println!("connected as {} with {}…", c.username, &c.secret[..12]);
         let client = super::super::Client::new(&url, &c.secret).unwrap();
-        assert_eq!(client.check().await.unwrap(), c.username);
+        let user = super::super::TokenCheck::Connected { user: c.username.clone() };
+        assert_eq!(client.check_token().await.unwrap(), user);
         client.revoke().await.unwrap();
-        assert!(client.check().await.is_err(), "the token still works after revoke");
+        let after = client.check_token().await.unwrap();
+        assert!(matches!(after, super::super::TokenCheck::Rejected { .. }), "the token still works after revoke");
     }
 
     #[test]

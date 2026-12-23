@@ -29,7 +29,7 @@ fn clip_error(status: StatusCode, body: &str) -> AppError {
         return AppError::CorrectionReset(text.unwrap_or_else(|| "The correction was reset.".into()));
     }
     match (status.as_u16(), text) {
-        (401, _) => status_error(status, body),
+        (401 | 413, _) => status_error(status, body),
         (400..=499, Some(text)) => AppError::Fireshare(text),
         // A refusal with no message of Fireshare's: the account, not the server version, is the problem.
         (403, None) => AppError::Fireshare("This Fireshare account may not edit this clip.".into()),

@@ -605,6 +605,10 @@
 .upload-field .input,
 .upload-field .select { width: 100%; color: var(--text); font-size: var(--text-md); }
 .upload-field .hint-text { font-size: var(--text-xs); }
+.upload-range { color: var(--text); font-size: var(--text-md); }
+.upload-form:focus { outline: none; }
+.upload-people:focus { outline: none; }
+.upload-people:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--focus); outline-offset: 4px; }
 .tag-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .tag-chip {
   height: 26px;

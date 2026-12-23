@@ -65,6 +65,11 @@ export function joinedLength(segments: readonly Segment[]): number {
   return lengths.reduce((sum, length) => sum + length, 0) - CROSSFADE_S * fades;
 }
 
+/** "1 cut", "2 cuts": the cuts between two or more segments. */
+export function cutsLabel(segments: readonly Segment[]): string {
+  return segments.length === 2 ? "1 cut" : `${segments.length - 1} cuts`;
+}
+
 /**
  * Where to play from to hear the join that a cut starting at `cutS` left in `segments`: 2 s of
  * them before it, gaps not counted, or their start.
