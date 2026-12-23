@@ -18,7 +18,7 @@ export const GLOW = { colour: "the recording's colour", picture: "its picture, b
 
 type State = { glow: keyof typeof GLOW; look: LookKey; font: keyof typeof FONTS; greys: keyof typeof GREYS; colours: keyof typeof COLOURS; density: keyof typeof DENSITY; sheet: boolean };
 const q = new URLSearchParams(location.search).get("look") as LookKey | null;
-export const useLook = create<State>(() => ({ look: LOOKS.some((l) => l.key === q) ? q! : "D", glow: "colour", font: "plex", greys: "neutral", colours: "sorted", density: "compact", sheet: false }));
+export const useLook = create<State>(() => ({ look: LOOKS.some((l) => l.key === q) ? q! : "D", glow: "panels", font: "plex", greys: "neutral", colours: "sorted", density: "compact", sheet: false }));
 
 function apply(s: State) {
   const d = document.documentElement.dataset;

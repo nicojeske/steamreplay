@@ -265,7 +265,7 @@
 .pl { position: relative; isolation: isolate; }
 .lk-glow { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; }
 .lk-glow.is-colour { background: radial-gradient(ellipse 560px 340px at 150px 0, var(--glow), transparent); }
-.lk-glow i { position: absolute; inset: -80px; background-size: 100% 100%; opacity: 0.42; }
+.lk-glow i { position: absolute; inset: -80px; background-size: 100% 100%; }
 :root[data-glow="panels"][data-proto][data-look] .pl-panel:not(.pl-player) { background: color-mix(in oklab, var(--surface-1) 84%, transparent); }
 :root[data-glow="panels"][data-proto][data-look] :is(.pl-panel .library, .timeline-panel, .game-header, .pl-head, .pt-variant, .pt-row, .pt-lane, .pt-head, .export-actions) { background-color: transparent; }
 :root[data-glow="panels"][data-proto][data-look] .game-header { position: static; }
