@@ -4,6 +4,7 @@ import type { Laughter } from "../../bindings";
 import { drawSpan, planGroupMove, planRetime, RETIME, turnBoundaries, type RetimeMode, type Span, type Turn, type Word } from "../../lib/correctionModel";
 import { formatDuration } from "../../lib/format";
 import {
+  ADD_H,
   gestureFor,
   LAUGH_H,
   laneLayout,
@@ -90,6 +91,7 @@ type Props = {
   /** PROTOTYPE (#143): what a Speaker track's header holds, and what stands below the last one. */
   header?: (label: string, index: number) => ReactNode;
   clock?: ReactNode;
+  below?: ReactNode;
 };
 
 /**
@@ -137,6 +139,7 @@ export function SpeakersLane({
   waveform,
   header,
   clock,
+  below,
 }: Props) {
   const { selected, range, onRange, onSelectTurn, onSelectWord, onToggleWord, onSelectIds } = selection;
   const trackRef = useRef<HTMLDivElement>(null);
@@ -445,6 +448,7 @@ export function SpeakersLane({
             </div>
           );
         })}
+        <div className="sl-label sl-add" style={{ height: ADD_H }}>{below}</div>
         {waveform && (
           <div className="sl-label faint" style={{ height: WAVE_H }}>
             Audio
@@ -467,6 +471,7 @@ export function SpeakersLane({
           {labels.map((l, i) => (
             <div key={l} className="sl-row" style={{ top: RULER_H + i * ROW_H, height: ROW_H }} />
           ))}
+          <div className={`sl-row sl-add-row ${moving ? (moving.row === labels.length ? "is-over" : "is-ready") : ""}`} style={{ top: layout.rowsEnd, height: ADD_H }}>{moving && <span>Drop here for a new Speaker</span>}</div>
           {turns.map((tu, k) => (
             <div
               key={k}

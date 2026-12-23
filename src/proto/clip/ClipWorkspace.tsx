@@ -3,6 +3,7 @@
 //   B  A review desk: a clip bar on top holds everything about the clip, the To review list replaces the library, tracks run under the transcript.
 //   C  Text first: a small video beside a wide transcript, tracks over the full width, recording and clip as two tabs in the top bar.
 // All edits, keys and gestures are the real ones; the hooks are those of `ClipEditor`.
+//   D  The chosen mix: C, but Library and Jobs stay as they were, with B's clip bar; Add Speaker is a row under the last Speaker.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
 import { ArrowLeft, AudioLines, Check, ChevronRight, ExternalLink, Library as LibraryIcon, ListTodo, MoreHorizontal, Redo2, RotateCcw, ScrollText, Sparkles, SquarePlay, Undo2, UserRoundPlus, UsersRound, VideoOff, X } from "lucide-react";
@@ -85,12 +86,14 @@ export function ClipWorkspace({ p, entry }: { p: ShellProps; entry: QueueEntry }
   const { variant, words } = useDesk();
   const toggleLeft = () => {
     const s = useDesk.getState();
-    if (s.variant === "A") setLayoutState((l) => ({ aLibrary: !l.aLibrary }));
+    if (s.variant === "A" || s.variant === "D") setLayoutState((l) => ({ aLibrary: !l.aLibrary }));
     if (s.variant === "B") setDesk({ bLeft: s.bLeft === "library" ? "review" : "library" });
     if (s.variant === "C") setDesk({ cLeft: s.cLeft === "library" ? null : "library" });
   };
   useShortcut("library", toggleLeft);
-  const Variant = { A: VariantA, B: VariantB, C: VariantC }[variant];
+  // Opening a clip shows its list; a collapsed Jobs panel stays collapsed.
+  useEffect(() => setLayoutState({ jobsTab: "review" }), []);
+  const Variant = { D: VariantD, A: VariantA, B: VariantB, C: VariantC }[variant];
   return (
     <div className={`cd cd-${variant} cd-words-${words}`}>
       <Variant p={p} c={c} />
@@ -278,7 +281,6 @@ function Lane({ c, toolbar }: { c: C; toolbar?: ReactNode }) {
           {controls && c.doc && (
             <>
               {pending > 0 && <Button size="sm" variant="ghost" className="cd-wide" icon={<Sparkles size={13} />} onClick={() => c.ed.apply((d) => acceptAll(d, c.ed.suggestions))}>Accept {pending === 1 ? "the name" : `${pending} names`}</Button>}
-              <Button size="sm" variant="ghost" className="cd-wide" icon={<UserRoundPlus size={13} />} onClick={() => c.ed.apply(addSpeaker)}>Add Speaker</Button>
             </>
           )}
         </div>
@@ -288,7 +290,7 @@ function Lane({ c, toolbar }: { c: C; toolbar?: ReactNode }) {
               words={c.words} turns={c.turns} labels={c.labels} nameOf={c.nameOf} suggestionOf={c.suggestionOf} selection={c.selection}
               onRetime={c.editing.onRetime} onMoveWords={c.editing.onMoveWords} onDraw={c.editing.onDraw} onEditWord={c.editing.editWordOnLane} onContextMenu={c.laneMenu.onLaneMenu}
               field={c.editable ? c.editing.field : null} onFieldDone={c.editing.onFieldDone} editable={c.editable} onSeek={seekClip} onBoundary={c.editing.onBoundary}
-              duration={c.duration} laughter={c.laughter} waveform={c.waveform} clock={<Clock />} header={(l, i) => <Header c={c} l={l} i={i} controls={controls} />}
+              duration={c.duration} laughter={c.laughter} waveform={c.waveform} clock={<Clock />} below={<button type="button" className="cd-add" disabled={!c.editable} title="A Speaker for a voice Scribe missed. Words dropped on this row get a new Speaker too." onMouseDown={(e) => e.preventDefault()} onClick={() => c.ed.apply(addSpeaker)}><UserRoundPlus size={14} /> Add Speaker</button>} header={(l, i) => <Header c={c} l={l} i={i} controls={controls} />}
             />
           )}
         </div>
@@ -302,6 +304,72 @@ const Logo = () => <><img src="/icon.svg" alt="" width={20} height={20} /><stron
 const recordingName = (p: ShellProps) => (p.detail ? `${p.detail.summary.gameName}, ${formatRelativeDate(p.detail.summary.startedAt)}` : null);
 
 const LibraryPanel = ({ p }: { p: ShellProps }) => <Panel title="Library" actions={<Refresh p={p} />} className="is-grow"><Library sessions={p.sessions} selectedId={null} onSelect={p.onSelect} /></Panel>;
+
+/** Back, title, state, undo, and the main button: everything about the clip as a whole. */
+function ClipBar({ p, c }: { p: ShellProps; c: C }) {
+  const { awaiting } = useReviewQueue();
+  return (
+    <div className="pl-panel cd-bar">
+      <Button size="sm" icon={<ArrowLeft size={14} />} title="Esc" onClick={c.close}>{p.detail ? "Recording" : "Close"}</Button>
+      <span className="cd-bar-title"><strong className="truncate">{c.entry.title}</strong><span className="muted truncate">Clip{p.detail ? ` · ${recordingName(p)}` : ""} · {awaiting.length} left to review</span></span>
+      <State c={c} />
+      <span className="toolbar-sep" />
+      <UndoRedo c={c} /><More c={c} />
+      <MainButton c={c} />
+    </div>
+  );
+}
+
+// --- D ------------------------------------------------------------------------------------------
+
+function VariantD({ p, c }: { p: ShellProps; c: C }) {
+  const s = useLayout();
+  const d = useDesk();
+  const { active, failed } = useJobCounts();
+  const own = d.speakers === "panel";
+  const upper = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(1100);
+  useEffect(() => {
+    const observer = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    observer.observe(upper.current!);
+    return () => observer.disconnect();
+  }, []);
+  const textW = Math.round(width * d.textShare);
+  return (
+    <>
+      <header className="pl-top"><Logo /><span className="spacer" /><AppButtons p={p} side="bottom" /></header>
+      <div className="pl-row">
+        <nav className="pl-rail">
+          <RailButton label="Library" icon={<LibraryIcon size={18} />} on={s.aLibrary} onClick={() => setLayoutState({ aLibrary: !s.aLibrary })} />
+          <RailButton label="Jobs" icon={<ListTodo size={18} />} on={s.aJobs} badge={failed || active} warn={failed > 0} onClick={() => setLayoutState({ aJobs: !s.aJobs })} />
+        </nav>
+        {(s.aLibrary || s.aJobs) && (
+          <>
+            <div className="pl-col" style={{ width: s.left }}>
+              {s.aLibrary && <LibraryPanel p={p} />}
+              {s.aLibrary && s.aJobs && <Splitter axis="y" invert label="Resize Jobs" value={s.jobsH} min={90} max={560} onChange={(jobsH) => setLayoutState({ jobsH })} />}
+              {s.aJobs && <Panel tabs={<JobsTabs value={s.jobsTab} />} className={s.aLibrary ? "" : "is-grow"} style={s.aLibrary ? { height: s.jobsH } : undefined}>{s.jobsTab === "jobs" ? <JobsList /> : <ReviewList />}</Panel>}
+            </div>
+            <Splitter axis="x" label="Resize the library" value={s.left} min={220} max={420} onChange={(left) => setLayoutState({ left })} />
+          </>
+        )}
+        <div className="pl-col is-center">
+          <ClipBar p={p} c={c} />
+          <div className="pl-gap" />
+          <div className="cd-upper" ref={upper}>
+            <section className="pl-panel is-grow pl-player"><Stage c={c} /></section>
+            <Splitter axis="x" invert label="Resize the transcript" value={textW} min={320} max={Math.round(width * 0.7)} onChange={(w) => setDesk({ textShare: w / width })} />
+            <div className="pl-col" style={{ width: textW }}>
+              <Panel className="is-grow cd-script" tabs={<PanelTab on onClick={() => {}} count={c.words.length}>Transcript</PanelTab>}>{own && <Speakers c={c} />}<Text c={c} /></Panel>
+            </div>
+          </div>
+          <Lane c={c} />
+        </div>
+        <span className="cd-edge" />
+      </div>
+    </>
+  );
+}
 
 // --- A ------------------------------------------------------------------------------------------
 
@@ -378,7 +446,6 @@ function VariantB({ p, c }: { p: ShellProps; c: C }) {
   const s = useLayout();
   const d = useDesk();
   const { active, failed } = useJobCounts();
-  const { awaiting } = useReviewQueue();
   const own = d.speakers === "panel";
   return (
     <>
@@ -393,14 +460,7 @@ function VariantB({ p, c }: { p: ShellProps; c: C }) {
         </div>
         <Splitter axis="x" label="Resize the left side" value={s.left} min={220} max={420} onChange={(left) => setLayoutState({ left })} />
         <div className="pl-col is-center">
-          <div className="pl-panel cd-bar">
-            <Button size="sm" icon={<ArrowLeft size={14} />} title="Esc" onClick={c.close}>{p.detail ? "Recording" : "Close"}</Button>
-            <span className="cd-bar-title"><strong className="truncate">{c.entry.title}</strong><span className="muted truncate">Clip{p.detail ? ` · ${recordingName(p)}` : ""} · {awaiting.length} left to review</span></span>
-            <State c={c} />
-            <span className="toolbar-sep" />
-            <UndoRedo c={c} /><More c={c} />
-            <MainButton c={c} />
-          </div>
+          <ClipBar p={p} c={c} />
           <div className="pl-gap" />
           <div className="cd-upper">
             <section className="pl-panel is-grow pl-player"><Stage c={c} /></section>

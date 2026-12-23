@@ -129,6 +129,8 @@ export function wheelIntent(e: WheelLike): WheelIntent {
 
 export const RULER_H = 24;
 export const ROW_H = 34;
+/** PROTOTYPE (#143): the row under the last Speaker that adds one, by its button or by dropping words on it. */
+export const ADD_H = 26;
 export const WAVE_H = 40;
 export const LAUGH_H = 20;
 const PAD = 4;
@@ -159,7 +161,7 @@ export type LaneLayout = {
  */
 export function laneLayout(rowCount: number, rows: { wave?: boolean } = {}): LaneLayout {
   const rowsEnd = RULER_H + rowCount * ROW_H;
-  const waveY = rowsEnd;
+  const waveY = rowsEnd + ADD_H;
   const laughY = waveY + (rows.wave ? WAVE_H : 0);
   const trackHeight = laughY + LAUGH_H + PAD;
   return { rowCount, rowTop: (i) => RULER_H + i * ROW_H, rowsEnd, waveY, laughY, trackHeight, height: trackHeight + SCROLLBAR };
