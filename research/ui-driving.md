@@ -26,6 +26,7 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 - `scripts/fireshare-mock.ts`: a fake Fireshare the app can be connected to (see below).
 - `scripts/ui-check-fireshare.ts`: approving with people, game and upload, a refused upload, and the transcript editor, in about 9 s.
 - `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
+- `scripts/ui-trial.ts` and `ui-trial-library.ts`: the app kept open on a larger made-up library, for walking through it by hand (see "A trial run").
 - Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.
 - Each run prints a temp folder with its screenshots, logs and profile, about 80 MB. It is kept so the screenshots can be read. A failed step adds `<n>-failed.png` and exits 1.
 
@@ -66,6 +67,26 @@ await withApp(steps, { fireshare });
 - "Open" and Connect hand a link to the system's browser, which may open a tab on your desktop. The mock's pages are harmless, but avoid these buttons in headless runs.
 
 The repo's opt-in live tests (`live_review`, `live_speakers`, `live_upload`, `live_connect`) pass against it, so its answers fit the real client. It imitates Fireshare from this repo's code and tests, not from the server itself: a green run doesn't prove the real server behaves the same. One known difference: taking a confirmed name off a Speaker does not bring its old suggestion back.
+
+### A trial run
+
+For exploring the app step by step, instead of one scripted check. First used for the UX trial run behind issue #121.
+
+```sh
+TMPDIR=/var/tmp node scripts/ui-trial.ts --visible     # ready after about 11 s; run it in the background
+curl -s --data-binary @- http://127.0.0.1:4999/ <<'JS'
+await page.click(recording(MAIN_RECORDING)); await page.click(tab("Highlights"));
+await key("n"); await shot("next"); log(await toasts());
+JS
+```
+
+- **Library:** eight recordings and a Steam clip in a fake Steam folder. They cover two accounts, a very long name, an unnamed game, a silent recording, lost chunks, a broken manifest and an emptied session. The main recording has markers, ten suggestions and a running gag. Fireshare is the mock, already connected; to walk the connect flow, disconnect in the settings first.
+- **`TMPDIR=/var/tmp`:** a run writes about 600 MB, and `/tmp` is in RAM on many machines. Delete the printed run folder when done.
+- **`TRIAL_FOOTAGE=<video>`** replaces the test picture, looped to 12 minutes. Use it to judge moments, laughs or the look of the player. The made-up tone has no laughs.
+- **`answer(…)` ends with its step**, also when the step throws. Wait inside the step until the app has shown the failure; an approve first exports for some seconds.
+- **Links** the app opens are written to `openedLinks` instead of a browser.
+- **Clip editor:** dev builds play clips from `replay://`, the AppImage from a blob, and the two behave differently (#121, F2). `page.js("document.querySelector('.clip-editor video').dispatchEvent(new Event('error'))")` switches the open editor to the blob, until the app restarts.
+- **Real recordings**, for scale: set `recordingsRootOverride` in a separate profile, leave Fireshare unconnected, and compare a checksum of the folder's file list before and after.
 
 ### Evidence
 

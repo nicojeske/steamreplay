@@ -14,8 +14,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FireshareMock } from "./fireshare-mock.ts";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const bin = (name: string) => join(root, "src-tauri/target/debug", name);
+export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+export const bin = (name: string) => join(root, "src-tauri/target/debug", name);
 /** The debug app loads this address (`devUrl` in tauri.conf.json). */
 const VITE_PORT = 1420;
 const DRIVER_PORT = 4544;
@@ -30,13 +30,14 @@ const SESSION = "bg_1445790_20261015_210120";
 export const RECORDING_ID = `custom/bg/${SESSION}`;
 const LENGTH_S = 60;
 
-const runDir = mkdtempSync(join(tmpdir(), "steamreplay-ui-"));
+/** Everything this run writes. `TMPDIR` moves it; `/tmp` is often in RAM. */
+export const runDir = mkdtempSync(join(tmpdir(), "steamreplay-ui-"));
 /** Where the app and the CLI keep their files in this run, instead of the user's folders. */
-const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache") };
-const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
+export const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache") };
+export const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
 const children: ChildProcess[] = [];
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function until<T>(what: string, probe: () => Promise<T | null | undefined | false> | T | null | undefined | false, timeoutMs = 15_000): Promise<T> {
   const end = Date.now() + timeoutMs;
@@ -74,8 +75,11 @@ function stopAll() {
   }
 }
 
+/** Fills the profile before the app starts; returns env the app gets on top. For a library other than the default one. */
+export type Seed = (fireshare: FireshareMock | undefined) => NodeJS.ProcessEnv;
+
 /** A `gamerecordings` folder with one recording in Steam's layout: test picture, tone with a loud part. */
-function seed(fireshare: FireshareMock | undefined) {
+function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessEnv {
   const recordings = join(runDir, "gamerecordings");
   const dir = join(recordings, "video", SESSION);
   mkdirSync(dir, { recursive: true });
@@ -105,13 +109,14 @@ function seed(fireshare: FireshareMock | undefined) {
     input: JSON.stringify([suggestion(5, 12, "First seeded moment"), suggestion(18, 26, "Second seeded moment")]),
     env: { ...process.env, ...profile },
   });
+  return {};
 }
 
 export type StoredRecord = { title: string; status: string; clip?: string; people: string[]; fireshareUrl?: string };
 
-/** The recording's highlights file as it is on disk now. */
-export function storedRecords(): StoredRecord[] {
-  const file = join(dataDir, "highlights", `${RECORDING_ID.replaceAll("/", "__")}.highlights.json`);
+/** A recording's highlights file as it is on disk now. */
+export function storedRecords(recording = RECORDING_ID): StoredRecord[] {
+  const file = join(dataDir, "highlights", `${recording.replaceAll("/", "__")}.highlights.json`);
   return (JSON.parse(readFileSync(file, "utf8")) as { records: StoredRecord[] }).records;
 }
 
@@ -197,14 +202,14 @@ export class Page {
 
   /** Real key events for the focused element; `\uE007` is Enter, `\uE00C` Escape. */
   async key(value: string) {
-    await this.#perform({ type: "key", id: "keys", actions: [{ type: "keyDown", value }, { type: "keyUp", value }] });
+    await this.perform({ type: "key", id: "keys", actions: [{ type: "keyDown", value }, { type: "keyUp", value }] });
   }
 
   /** Moves the pointer to the middle of the element and clicks: real mouse events, hover included. */
   async click(xpath: string) {
     const element = await until(xpath, () => this.#find(xpath));
     await this.js(`arguments[0].scrollIntoView({ block: "nearest" })`, { [ELEMENT_KEY]: element });
-    await this.#perform({
+    await this.perform({
       type: "pointer",
       id: "mouse",
       actions: [
@@ -217,7 +222,8 @@ export class Page {
     });
   }
 
-  async #perform(source: object) {
+  /** Runs one WebDriver input source, for what `key` and `click` don't cover: drags, key combinations. */
+  async perform(source: object) {
     await webDriver("POST", `${this.#session}/actions`, { actions: [source] });
     if (VISIBLE) await sleep(PACE_MS);
   }
@@ -250,7 +256,7 @@ export function check(what: string, ok: boolean) {
   console.log(`ok  ${what}`);
 }
 
-async function startApp(fireshare: FireshareMock | undefined): Promise<Page> {
+async function startApp(fireshare: FireshareMock | undefined, seed: Seed): Promise<Page> {
   for (const name of ["steamreplay", "steamreplay-cli"]) {
     if (!existsSync(bin(name))) throw new Error(`${bin(name)} is missing: run \`cargo build --workspace\` in src-tauri`);
   }
@@ -258,11 +264,11 @@ async function startApp(fireshare: FireshareMock | undefined): Promise<Page> {
     if (await listening(port)) throw new Error(`port ${port} is in use; is another \`pnpm dev\` or UI check running?`);
   }
   console.log(`run folder: ${runDir}`);
-  seed(fireshare);
+  const seeded = seed(fireshare);
   const env = await display();
   start("vite", join(root, "node_modules/.bin/vite"), []);
   const cargoBin = join(homedir(), ".cargo/bin/tauri-driver");
-  start("driver", existsSync(cargoBin) ? cargoBin : "tauri-driver", ["--port", `${DRIVER_PORT}`, "--native-port", `${NATIVE_PORT}`], { ...env, ...profile });
+  start("driver", existsSync(cargoBin) ? cargoBin : "tauri-driver", ["--port", `${DRIVER_PORT}`, "--native-port", `${NATIVE_PORT}`], { ...env, ...profile, ...seeded });
   await until("vite", () => listening(VITE_PORT));
   await until("tauri-driver", () => listening(DRIVER_PORT));
   return Page.open();
@@ -271,14 +277,15 @@ async function startApp(fireshare: FireshareMock | undefined): Promise<Page> {
 /**
  * Seeds and starts the app, runs `steps` on it and stops everything. A failure is a screenshot and
  * exit code 1. With `fireshare` the app starts connected to that mock, else it is not connected.
+ * `seed` replaces the default library of one recording.
  */
-export async function withApp(steps: (page: Page) => Promise<void>, { fireshare }: { fireshare?: FireshareMock } = {}) {
+export async function withApp(steps: (page: Page) => Promise<void>, { fireshare, seed = seedOneRecording }: { fireshare?: FireshareMock; seed?: Seed } = {}) {
   const started = Date.now();
   // The helpers have their own process groups, so Ctrl+C or a closed terminal does not reach them by itself.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => (stopAll(), process.exit(130)));
   let page: Page | undefined;
   try {
-    page = await startApp(fireshare);
+    page = await startApp(fireshare, seed);
     await steps(page);
     console.log(`passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     if (VISIBLE) await sleep(3 * PACE_MS);
