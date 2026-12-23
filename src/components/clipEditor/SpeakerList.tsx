@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Check, Sparkles, UserRoundPlus } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Sparkles, UserRoundPlus } from "lucide-react";
 import type { Person } from "../../bindings";
 import { acceptAll, addSpeaker, mergeSpeakers, setPerson, suggestionFor, type Doc, type OnClash, type Suggestion } from "../../lib/correctionModel";
 import { Button, IconButton } from "../ui/Button";
@@ -19,6 +19,9 @@ type Props = {
   apply: (op: (doc: Doc) => Doc) => void;
   /** Flashes why a Merge was refused (the two Speakers' words overlap). */
   onClash: OnClash;
+  /** Folded to one line with the Speakers' names. */
+  folded: boolean;
+  onFold: (folded: boolean) => void;
 };
 
 /**
@@ -30,14 +33,30 @@ const leave = (e: ChangeEvent<HTMLSelectElement>) => e.currentTarget.blur();
 /**
  * The compact Speaker list: one line per Speaker with its number for 1–9, a Person picker that
  * names it ("Speaker n" while anonymous), Fireshare's suggestion with Accept (or why there is none)
- * and Merge… (asks which Person stays); Accept all and Add Speaker above.
+ * and Merge… (asks which Person stays); Accept all and Add Speaker above. Folded, it is one line
+ * with the names, which unfolds on a click.
  */
-export function SpeakerList({ doc, labels, persons, suggestions, isAddedInEditor, nameOf, personName, apply, onClash }: Props) {
+export function SpeakerList({ doc, labels, persons, suggestions, isAddedInEditor, nameOf, personName, apply, onClash, folded, onFold }: Props) {
   const pending = labels.filter((l) => suggestionFor(doc, suggestions, l)).length;
+  if (folded) {
+    const names = labels.map(nameOf).join(", ");
+    return (
+      <section className="speaker-list" aria-label="Speakers">
+        <button type="button" className="speaker-fold" aria-expanded={false} title={names} onClick={() => onFold(false)}>
+          <ChevronRight size={13} aria-hidden />
+          <span className="section-label">Speakers</span>
+          <span className="speaker-fold-names truncate">{names}</span>
+        </button>
+      </section>
+    );
+  }
   return (
     <section className="speaker-list" aria-label="Speakers">
       <div className="speaker-list-head">
-        <span className="section-label">Speakers</span>
+        <button type="button" className="speaker-fold" aria-expanded title="Fold the speaker list" onClick={() => onFold(true)}>
+          <ChevronDown size={13} aria-hidden />
+          <span className="section-label">Speakers</span>
+        </button>
         <span className="spacer" />
         <Button
           size="sm"

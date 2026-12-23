@@ -166,6 +166,12 @@ export function useClipReview(videoId: string) {
     reload.current = load;
   }, [load]);
 
+  /** Retry after a failed load: the failure is gone while the clip loads again. */
+  const retryLoad = useCallback(() => {
+    setLoadError(null);
+    load();
+  }, [load]);
+
   useEffect(() => {
     alive.current = true;
     load();
@@ -300,6 +306,7 @@ export function useClipReview(videoId: string) {
     suggestions,
     isAddedInEditor: addedInEditor,
     loadError,
+    retryLoad,
     doc: session?.doc ?? null,
     canUndo: session !== null && canUndo(session),
     canRedo: session !== null && canRedo(session),

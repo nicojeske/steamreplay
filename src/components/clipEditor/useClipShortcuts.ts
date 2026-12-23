@@ -57,7 +57,7 @@ export function useClipShortcuts(args: Args) {
     (e) => {
       const label = labels[Number(e.key) - 1] as string | undefined;
       if (!label) return setFlash(`No Speaker ${e.key}`);
-      if (!selected.size) return setFlash("Select words on the Speakers lane first");
+      if (!selected.size) return setFlash("Select words first");
       const moving = words.filter((w) => selected.has(w.id) && w.speaker !== label).length;
       if (!moving) return setFlash(`Already ${nameOf(label)}`);
       if (apply((d) => moveWords(d, [...selected], label, onClash))) setFlash(`${moving} word(s) → ${nameOf(label)}`);
@@ -67,7 +67,7 @@ export function useClipShortcuts(args: Args) {
   useShortcut(
     "splitSpeaker",
     () => {
-      if (!selected.size) return setFlash("Select words on the Speakers lane first");
+      if (!selected.size) return setFlash("Select words first");
       if (apply((d) => splitWords(d, [...selected], onClash))) setFlash(`Split ${selected.size} word(s) into a new Speaker`);
     },
     editable,
