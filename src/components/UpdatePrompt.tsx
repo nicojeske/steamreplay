@@ -16,7 +16,8 @@ export function UpdatePrompt({ update, onLater }: { update: Update; onLater: () 
     await waitForExports();
     setPhase({ kind: "installing", fraction: null });
     try {
-      await installUpdate(update, (fraction) => setPhase({ kind: "installing", fraction }));
+      const installed = await installUpdate(update, (fraction) => setPhase({ kind: "installing", fraction }));
+      if (!installed) setPhase({ kind: "ask" });
     } catch (e) {
       setPhase({ kind: "failed", message: errorMessage(e) });
     }

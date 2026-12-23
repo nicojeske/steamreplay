@@ -12,6 +12,7 @@ import {
   type UploadMeta,
   type UploadResult,
 } from "../bindings";
+import type { ClipRange } from "../lib/approvePeople";
 import { errorMessage } from "../lib/ipc";
 import { jobError, runJob } from "../lib/jobs";
 import { isConfigured, useFireshare } from "./fireshare";
@@ -47,8 +48,11 @@ export type Job = {
   export: ExportSpec | null;
   /** Upload this file (upload-only jobs). */
   path: string | null;
-  /** The recording an upload-only job's file was exported from, when known: its export log gets the link. */
-  recording?: string;
+  /**
+   * What an upload-only job's file plays, when known: its recording's export log gets the link, and
+   * a retry guesses the people in it.
+   */
+  clip?: ClipRange | null;
   /** Upload to Fireshare after the export. */
   upload: UploadMeta | null;
   /** The title the upload dialog suggests. */
@@ -64,6 +68,8 @@ type ExportsState = {
   recentSeq: number;
   enqueue: (job: Omit<Job, "jobId" | "status">) => void;
   cancel: (jobId: string) => void;
+  /** Runs a job whose export failed again; nothing for any other job, or one that is gone. */
+  retry: (jobId: string) => void;
   clearFinished: () => void;
 };
 
@@ -71,6 +77,9 @@ export const isActive = (j: Job) => j.status.kind === "queued" || j.status.kind 
 
 /** An export or upload is queued or running. The updater waits for this before it installs. */
 export const selectBusy = (s: ExportsState) => s.jobs.some(isActive);
+
+/** The export of this job failed, so there is no file yet and running it again is safe. */
+export const canRetry = (j: Job) => j.status.kind === "failed" && j.status.path === null && j.export !== null;
 
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
@@ -91,17 +100,24 @@ export async function copyLink(url: string) {
   }
 }
 
+/** What the job's file plays, when known: the job's own selection, or what an upload was given. */
+export const clipOfJob = (job: Job): ClipRange | null =>
+  job.export ? { recording: job.export.sessionId, segments: job.export.segments } : (job.clip ?? null);
+
 /**
- * Opens the upload dialog for a file; the upload then runs as a job of the queue. Without a
- * Fireshare setup the dialog shows the way to the settings.
+ * Opens the upload dialog for a file; the upload then runs as a job of the queue. `clip`: what the
+ * file plays, `null` when the Clip ledger doesn't say. Without a Fireshare setup the dialog shows
+ * the way to the settings.
  */
-export function requestUpload(path: string, gameName: string, defaultTitle: string, recording?: string) {
+export function requestUpload(path: string, gameName: string, defaultTitle: string, clip: ClipRange | null) {
   useFireshare.getState().openUpload({
     gameName,
     defaultTitle,
     submitLabel: "Upload",
+    clip,
+    isNewExport: false,
     onSubmit: (upload) =>
-      useExports.getState().enqueue({ gameName, export: null, path, recording, upload, defaultTitle, label: "Upload" }),
+      useExports.getState().enqueue({ gameName, export: null, path, clip, upload, defaultTitle, label: "Upload" }),
   });
 }
 
@@ -113,7 +129,7 @@ function toExportRequest({ sessionId, segments, name, dir, opts, preset }: Expor
 const toRequest = (job: Job): ExportJobRequest => ({
   export: job.export && toExportRequest(job.export),
   path: job.path,
-  recording: job.recording ?? null,
+  recording: job.clip?.recording ?? null,
   upload: job.upload,
 });
 
@@ -142,9 +158,13 @@ export const useExports = create<ExportsState>((set, get) => {
     if (end.kind === "cancelled") {
       update(job.jobId, { kind: "cancelled" });
     } else if (end.kind === "failed") {
-      const error = jobError(end);
-      update(job.jobId, { kind: "failed", message: errorMessage(error), path: end.path });
-      toast.error(error);
+      // A failed export comes with a plain message from Rust: no `kind:` in front of it.
+      const exportFailed = end.phase === "export";
+      const error = exportFailed ? end.error.message : jobError(end);
+      const message = exportFailed ? end.error.message : errorMessage(error);
+      update(job.jobId, { kind: "failed", message, path: end.path });
+      const failed = get().jobs.find((j) => j.jobId === job.jobId);
+      toast.error(error, failed && canRetry(failed) ? [{ label: "Retry", run: () => get().retry(job.jobId) }] : undefined);
     } else {
       const path = end.export?.path ?? job.path ?? "";
       const upload = end.upload;
@@ -152,7 +172,7 @@ export const useExports = create<ExportsState>((set, get) => {
       if (!upload) {
         const actions: ToastAction[] = [{ label: "Show in folder", run: () => void revealItemInDir(path).catch(toast.error) }];
         if (isConfigured(useFireshare.getState().config)) {
-          actions.push({ label: "Upload to Fireshare", run: () => requestUpload(path, job.gameName, job.defaultTitle, exportSpec?.sessionId) });
+          actions.push({ label: "Upload to Fireshare", run: () => requestUpload(path, job.gameName, job.defaultTitle, clipOfJob(job)) });
         }
         toast.success(`Exported ${fileName(path)}`, actions);
       } else {
@@ -186,6 +206,12 @@ export const useExports = create<ExportsState>((set, get) => {
       const job = get().jobs.find((j) => j.jobId === jobId);
       if (job?.status.kind === "queued") update(jobId, { kind: "cancelled" });
       else if (job?.status.kind === "running") void commands.cancelJob(jobId);
+    },
+    retry: (jobId) => {
+      const job = get().jobs.find((j) => j.jobId === jobId);
+      if (!job || !canRetry(job)) return;
+      update(jobId, { kind: "queued" });
+      pump();
     },
     clearFinished: () => set((s) => ({ jobs: s.jobs.filter(isActive) })),
   };

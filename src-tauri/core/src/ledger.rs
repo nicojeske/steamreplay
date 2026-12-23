@@ -87,6 +87,8 @@ pub struct ExportedClip {
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentEntry {
+    /// The recording id the clip was exported from.
+    pub recording: String,
     pub entry: ExportedClip,
     /// The file is still there (false also when its drive is not connected).
     pub exists: bool,
@@ -253,15 +255,21 @@ pub fn attach_link(data_dir: &Path, clip_path: &Path, recording: Option<&str>, u
 /// exists. A Clip removed from Recent is left out of those, not replaced by an older one; a file exported to again shows its newest Clip once.
 pub fn recent(data_dir: &Path) -> AppResult<Vec<RecentEntry>> {
     let finished = |c: &ExportedClip| DateTime::<FixedOffset>::parse_from_rfc3339(&c.finished_at).ok();
-    let mut clips: Vec<ExportedClip> = all_logged(data_dir)?.into_iter().flat_map(|(_, clips)| clips).collect();
+    let mut clips: Vec<(String, ExportedClip)> = all_logged(data_dir)?
+        .into_iter()
+        .flat_map(|(id, clips)| clips.into_iter().map(move |c| (id.clone(), c)))
+        .collect();
     // Unreadable times count as the oldest; the sort is stable, so equal times keep their log order.
-    clips.sort_by_key(|c| Reverse(finished(c)));
+    clips.sort_by_key(|(_, c)| Reverse(finished(c)));
     let mut seen = std::collections::HashSet::new();
-    clips.retain(|c| seen.insert(c.path.clone()));
+    clips.retain(|(_, c)| seen.insert(c.path.clone()));
     // The newest Clips first, then those removed from Recent: removing one shrinks the list.
     clips.truncate(RECENT_LIMIT);
-    clips.retain(|c| !c.removed_from_recent);
-    Ok(clips.into_iter().map(|entry| RecentEntry { exists: entry.path.is_file(), entry }).collect())
+    clips.retain(|(_, c)| !c.removed_from_recent);
+    Ok(clips
+        .into_iter()
+        .map(|(recording, entry)| RecentEntry { recording, exists: entry.path.is_file(), entry })
+        .collect())
 }
 
 /// Hides the Clips at `clip_path` from Recent exports. They stay in their Recording's log.

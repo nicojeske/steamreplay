@@ -20,8 +20,8 @@ const REVIEW_BATCH: usize = 500;
 const CORRECTION_RESET: &str = "correction_reset";
 
 /// What a non-success answer of a clip's Transcript or review route means. Fireshare's own message
-/// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset refusal is
-/// its own kind.
+/// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset refusal and
+/// a failure of the server itself (5xx) are their own kinds.
 fn clip_error(status: StatusCode, body: &str) -> AppError {
     let reply = serde_json::from_str::<ServerMessage>(body).ok();
     let text = reply.as_ref().and_then(|m| m.error.clone().or_else(|| m.message.clone()));
@@ -29,14 +29,23 @@ fn clip_error(status: StatusCode, body: &str) -> AppError {
         return AppError::CorrectionReset(text.unwrap_or_else(|| "The correction was reset.".into()));
     }
     match (status.as_u16(), text) {
-        (401, _) => status_error(status, body),
+        (401 | 413, _) => status_error(status, body),
         (400..=499, Some(text)) => AppError::Fireshare(text),
         // A refusal with no message of Fireshare's: the account, not the server version, is the problem.
         (403, None) => AppError::Fireshare("This Fireshare account may not edit this clip.".into()),
         (404 | 405, None) => {
             AppError::Fireshare("This Fireshare has no transcript review. Update it to review transcripts here.".into())
         }
+        (500..=599, _) => unavailable(status_error(status, body)),
         _ => status_error(status, body),
+    }
+}
+
+/// `e`, which came from the network or from a failing server, as the kind that says so.
+fn unavailable(e: AppError) -> AppError {
+    match e {
+        AppError::Fireshare(message) => AppError::Unavailable(message),
+        e => e,
     }
 }
 
@@ -279,9 +288,9 @@ impl Client {
 
     /// Sends a clip-route request; the answer's body if it succeeded, else the matching error.
     async fn clip_send(&self, req: RequestBuilder) -> AppResult<String> {
-        let resp = self.send(req, &CancellationToken::new()).await?;
+        let resp = self.send(req, &CancellationToken::new()).await.map_err(unavailable)?;
         let status = resp.status();
-        let body = resp.text().await.map_err(|e| self.unreachable(&e))?;
+        let body = resp.text().await.map_err(|e| unavailable(self.unreachable(&e)))?;
         if !status.is_success() {
             return Err(clip_error(status, &body));
         }
@@ -666,6 +675,20 @@ mod tests {
             mock(vec![(409, r#"{"error": "The correction was reset.", "code": "correction_reset"}"#)]).await;
         let e = test_client(&base).save_correction("ab12", &save_body(Some("c1"))).await.unwrap_err();
         assert!(matches!(&e, AppError::CorrectionReset(m) if m == "The correction was reset."), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn a_failing_or_unreachable_server_is_its_own_error_kind() {
+        // Status 0: the connection is closed without an answer.
+        let (base, _) = mock(vec![(502, "Bad gateway"), (503, r#"{"error": "Busy."}"#), (0, "")]).await;
+        let client = test_client(&base);
+        for e in [
+            client.save_correction("ab12", &save_body(None)).await.unwrap_err(),
+            client.set_speaker_person("ab12", "speaker_0", Some(3)).await.unwrap_err(),
+            client.save_correction("ab12", &save_body(None)).await.unwrap_err(),
+        ] {
+            assert!(matches!(&e, AppError::Unavailable(_)), "{e:?}");
+        }
     }
 
     #[tokio::test]

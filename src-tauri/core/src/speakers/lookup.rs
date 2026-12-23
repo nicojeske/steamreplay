@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Connection, Excerpt, GuessedLine, Person, Skip, Window};
 use crate::error::{AppError, AppResult, error_chain};
+use crate::fireshare_answer::status_message;
 
 const ROUTE: &str = "/api/voices/identify";
 
@@ -96,9 +97,7 @@ impl Client {
             401 | 403 => Some(Skip::Rejected),
             404 | 405 => Some(Skip::NoRoute),
             503 => Some(Skip::Unavailable),
-            _ => {
-                Some(Skip::ServerError(format!("HTTP {status}: {}", body.trim().chars().take(200).collect::<String>())))
-            }
+            _ => Some(Skip::ServerError(status_message(status, &body))),
         };
         if let Some(skip) = skip {
             return Ok(Err(skip));

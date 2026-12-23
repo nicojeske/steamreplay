@@ -93,7 +93,7 @@ function RecentExports({ onOpenEditor }: { onOpenEditor: () => void }) {
     <section className="recent-exports">
       <h4>Recent</h4>
       <ul className="job-list">
-        {entries.map(({ entry: e, exists }) => (
+        {entries.map(({ recording, entry: e, exists }) => (
           <li
             key={e.path}
             className={`job ${exists ? "" : "job-missing"}`}
@@ -114,6 +114,7 @@ function RecentExports({ onOpenEditor }: { onOpenEditor: () => void }) {
                 <FireshareActions
                   path={e.path}
                   url={e.fireshareUrl ?? null}
+                  clip={{ recording, segments: e.segments }}
                   gameName={e.gameName}
                   defaultTitle={e.name ?? defaultTitle(e.gameName, new Date(e.finishedAt))}
                 />

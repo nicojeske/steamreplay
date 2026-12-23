@@ -8,7 +8,8 @@ import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { Callout } from "../ui/misc";
 
-type Check = { ok: true; user: string } | { ok: false; message: string } | "checking" | null;
+/** `rejected`: the server rejected the stored token, so connecting again is the way out. */
+type Check = { ok: true; user: string } | { ok: false; message: string; rejected?: boolean } | "checking" | null;
 
 /** One wait at a time; a new Connect cancels the previous one in Rust. */
 const CONNECT_JOB = "fireshare-connect";
@@ -27,7 +28,10 @@ export function FireshareSection() {
   const test = async () => {
     setCheck("checking");
     try {
-      setCheck({ ok: true, user: await unwrap(commands.fireshareCheck()) });
+      const found = await unwrap(commands.fireshareCheck());
+      setCheck(
+        found.kind === "connected" ? { ok: true, user: found.user } : { ok: false, message: found.message, rejected: true },
+      );
     } catch (e) {
       setCheck({ ok: false, message: errorMessage(e) });
     }
@@ -47,7 +51,18 @@ export function FireshareSection() {
     };
   }, []);
 
+  const connected = isConfigured(config);
+  const urlChanged = url.trim() !== (config?.url ?? "");
+  const dirty = urlChanged || token.trim() !== "";
+  const rejected = !!check && check !== "checking" && !check.ok && !!check.rejected;
+  /** Connect is offered: no server yet, another address, or the token was rejected. */
+  const offerConnect = !connected || urlChanged || rejected;
+  const canConnect = offerConnect && !!url.trim() && connecting === null;
+
   const connect = async () => {
+    const before = check;
+    /** A failed or cancelled try leaves the stored token as rejected as it was. */
+    const stillRejected = rejected && !urlChanged;
     setConnecting("starting");
     setCheck(null);
     try {
@@ -61,7 +76,9 @@ export function FireshareSection() {
       setUrl(c.url ?? "");
       setCheck({ ok: true, user });
     } catch (e) {
-      if (!(e instanceof IpcError && e.kind === "cancelled")) setCheck({ ok: false, message: errorMessage(e) });
+      if (!(e instanceof IpcError && e.kind === "cancelled")) {
+        setCheck({ ok: false, message: errorMessage(e), rejected: stillRejected });
+      } else if (stillRejected) setCheck(before);
       // The URL was stored by the start.
       await useFireshare.getState().loadConfig().catch(() => undefined);
     } finally {
@@ -96,10 +113,6 @@ export function FireshareSection() {
     }
   };
 
-  const connected = isConfigured(config);
-  const urlChanged = url.trim() !== (config?.url ?? "");
-  const dirty = urlChanged || token.trim() !== "";
-
   return (
     <>
       <Field
@@ -111,6 +124,9 @@ export function FireshareSection() {
           className="input wide-input"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.repeat && canConnect) void connect();
+          }}
           placeholder="https://"
           spellCheck={false}
           aria-label="Fireshare server URL"
@@ -118,9 +134,9 @@ export function FireshareSection() {
         />
       </Field>
       <div className="row settings-actions">
-        {(!connected || urlChanged) && (
-          <Button variant="primary" onClick={() => void connect()} disabled={!url.trim() || connecting !== null}>
-            Connect
+        {offerConnect && (
+          <Button variant="primary" onClick={() => void connect()} disabled={!canConnect}>
+            {connected && !urlChanged ? "Connect again" : "Connect"}
           </Button>
         )}
         {connected && !urlChanged && (

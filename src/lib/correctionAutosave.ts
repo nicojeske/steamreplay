@@ -1,19 +1,22 @@
 import type { CorrectionSave } from "../bindings";
 import type { SaveBody } from "./correctionModel";
-import { errorMessage, IpcError } from "./ipc";
+import { createSaver, type SaverState } from "./saver";
 
 /**
- * Debounced autosave of a Correction, as in Fireshare's web editor (`correctionAutosave.js`). Every
+ * Debounced autosave of a Correction, after Fireshare's web editor (`correctionAutosave.js`). Every
  * save is whole; it says which Correction it extends (`null` starts one). One save is in flight at a
  * time, so a save made after a Correction was started extends the id that start returned.
  *
  * Fireshare refuses a save that extends a Correction that no longer exists (reverted, or replaced
  * by a forced re-run) with the `correctionReset` error kind: the saver stops and calls `onReset`.
+ *
+ * Where it differs from the web editor, which forgets a save once it is sent: a failed save is kept
+ * until it or a newer one is stored, it is repeated by itself after network and server errors, and
+ * its error stays in the state until then (see `saver.ts`). Repeating a start is safe: Fireshare
+ * overwrites a Correction it already has when `extends` is `null`.
  */
 
-export type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error" | "reset";
-
-export type SaveState = { status: SaveStatus; error: string | null; correctionId: string | null };
+export type SaveState = SaverState & { correctionId: string | null };
 
 type Options = {
   /** Stores a save; resolves with the Correction's id. */
@@ -25,82 +28,18 @@ type Options = {
   onReset?: () => void;
 };
 
-/** Fireshare's message for a refusal (missing edit rights, malformed save), else what went wrong. */
-const refusalMessage = (e: unknown) => (e instanceof IpcError ? e.message : errorMessage(e)) || "Could not save the correction.";
-
-export function createAutosaver({ send, correctionId, delay = 1500, onChange = () => {}, onReset = () => {} }: Options) {
+export function createAutosaver({ send, correctionId, delay = 1500, onChange = () => {}, onReset }: Options) {
   let id = correctionId;
-  /** The newest body not yet sent. */
-  let waiting: SaveBody | null = null;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let inFlight = false;
-  let state: SaveState = { status: "idle", error: null, correctionId: id };
-  let waiters: ((s: SaveState) => void)[] = [];
-
-  const idle = () => !inFlight && !waiting;
-  const notify = () => {
-    if (!idle()) return;
-    waiters.forEach((resolve) => resolve(state));
-    waiters = [];
-  };
-  const set = (patch: Partial<SaveState>) => {
-    state = { ...state, ...patch, correctionId: id };
-    onChange(state);
-  };
-
-  const fire = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
-    if (inFlight || !waiting || state.status === "reset") return;
-    const body: CorrectionSave = { extends: id, ...waiting };
-    waiting = null;
-    inFlight = true;
-    set({ status: "saving", error: null });
-    send(body).then(
-      (meta) => {
-        inFlight = false;
-        id = meta.id;
-        if (waiting) {
-          set({ status: "pending" });
-          fire();
-        } else set({ status: "saved" });
-        notify();
-      },
-      (e: unknown) => {
-        inFlight = false;
-        if (e instanceof IpcError && e.kind === "correctionReset") {
-          waiting = null;
-          set({ status: "reset", error: refusalMessage(e) });
-          onReset();
-        } else set({ status: "error", error: refusalMessage(e) });
-        notify();
-      },
-    );
-  };
-
-  return {
-    /** An edit happened; `body` is the whole doc to save. */
-    edit(body: SaveBody) {
-      if (state.status === "reset") return;
-      waiting = body;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(fire, delay);
-      if (!inFlight) set({ status: "pending" });
+  const saver = createSaver<SaveBody>({
+    send: async (body) => {
+      id = (await send({ extends: id, ...body })).id;
     },
-    /** Sends a waiting edit now (the editor is closing, or a review action needs it stored). */
-    flush() {
-      fire();
-    },
-    /** Resolves with the state once nothing is waiting or in flight (call `flush()` first). */
-    settled: (): Promise<SaveState> => (idle() ? Promise.resolve(state) : new Promise((resolve) => waiters.push(resolve))),
-    state: () => state,
-    /** True while an edit is not yet stored. */
-    dirty: () => waiting !== null || inFlight,
-    dispose() {
-      if (timer) clearTimeout(timer);
-      timer = null;
-    },
-  };
+    merge: (_older, newer) => newer,
+    delay,
+    onChange: (state) => onChange({ ...state, correctionId: id }),
+    onReset,
+  });
+  return { ...saver, state: (): SaveState => ({ ...saver.state(), correctionId: id }) };
 }
 
 export type Autosaver = ReturnType<typeof createAutosaver>;

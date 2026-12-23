@@ -10,9 +10,11 @@ import { toast } from "./state/toasts";
 import { LIMITS, useUi } from "./state/ui";
 import { useView } from "./state/view";
 import { useFireshare } from "./state/fireshare";
+import { loadHighlightCounts } from "./state/highlightCounts";
 import { useReviewStatesLoading } from "./state/reviewStates";
 import { closeClipEditor, useClipEditor } from "./state/clipEditor";
 import { ClipEditor } from "./components/clipEditor/ClipEditor";
+import { LeaveQuestion } from "./components/clipEditor/LeaveQuestion";
 import { Editor } from "./components/editor/Editor";
 import { Library } from "./components/library/Library";
 import { SettingsDialog } from "./components/settings/SettingsDialog";
@@ -46,7 +48,9 @@ export default function App() {
   const load = useCallback(
     () =>
       Promise.all([unwrap(commands.listSessions()), unwrap(commands.getDiscoveryInfo())])
-        .then(([list, discovery]) => {
+        .then(async ([list, discovery]) => {
+          // Before the list shows, so a short recording with suggestions isn't hidden at first.
+          await loadHighlightCounts(list.map((s) => s.id));
           setSessions(list);
           setInfo(discovery);
           // Reopen the recording of the last run.
@@ -69,6 +73,14 @@ export default function App() {
     void load();
   }, [load]);
 
+  // A gather run may have finished while the window was in the background.
+  useEffect(() => {
+    if (!sessions) return;
+    const reread = () => void loadHighlightCounts(sessions.map((s) => s.id));
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+  }, [sessions]);
+
   // One quiet update check shortly after start; offline or rate-limited is not worth a toast.
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -80,8 +92,8 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const select = (id: string) => {
-    closeClipEditor();
+  const select = async (id: string) => {
+    if (!(await closeClipEditor())) return;
     setSelectedId(id);
     useUi.getState().set({ lastSessionId: id });
   };
@@ -147,7 +159,7 @@ export default function App() {
         <div className={`workspace ${libraryCollapsed || noRecordings ? "no-library" : ""}`}>
           {!libraryCollapsed && !noRecordings && (
             <>
-              <Library sessions={sessions} selectedId={selectedId} onSelect={select} />
+              <Library sessions={sessions} selectedId={selectedId} onSelect={(id) => void select(id)} />
               <Splitter
                 axis="x"
                 label="Resize the library"
@@ -159,10 +171,11 @@ export default function App() {
             </>
           )}
           <main className="main">
-            {noRecordings ? (
-              <Onboarding info={info} onChoose={() => setSettingsOpen(true)} />
-            ) : clipEntry ? (
+            {/* First, so that a library that turns up empty doesn't take the open clip away. */}
+            {clipEntry ? (
               <ClipEditor key={clipEntry.videoId} entry={clipEntry} />
+            ) : noRecordings ? (
+              <Onboarding info={info} onChoose={() => setSettingsOpen(true)} />
             ) : visibleDetail ? (
               <Editor key={visibleDetail.summary.id} detail={visibleDetail} />
             ) : selectedId ? (
@@ -171,7 +184,7 @@ export default function App() {
               </div>
             ) : (
               <EmptyState icon={<MousePointerClick size={30} />} title="Pick a recording" className="stage-empty">
-                <p className="muted">Choose a recording or clip in the library to watch it, find the loud moments and cut a clip.</p>
+                <p className="muted">Choose a recording or clip in the library to watch it, find the moments and cut a clip.</p>
                 <dl className="hint-keys">
                   {HINTS.map((id) => {
                     const s = SHORTCUTS.find((x) => x.id === id);
@@ -204,6 +217,7 @@ export default function App() {
           onUpdate={setUpdate}
         />
         <UploadDialog />
+        <LeaveQuestion />
         <ShortcutsOverlay open={shortcutsOpen} onClose={() => useShortcutsOverlay.getState().set(false)} />
         <Toasts>{update && <UpdatePrompt update={update} onLater={() => setUpdate(null)} />}</Toasts>
       </div>

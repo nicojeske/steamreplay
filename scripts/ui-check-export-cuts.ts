@@ -134,6 +134,8 @@ async function cutAndExport(page: Page) {
 
   // The same selection again, now with an upload.
   await page.click(`//button[contains(.,"Export & upload")]`);
+  const sent = await until("the range in the dialog", () => page.js<string | null>(`return document.querySelector(".upload-range")?.textContent`));
+  check(`the dialog shows the range it sends: ${sent}`, sent.includes(`${length} · 2 cuts`));
   await page.click(`//*[@role="dialog"]//button[@type="submit"][not(@disabled)]`);
   const uploaded = await until("the uploaded clip in the ledger", () => ledger().find((e) => e.fireshareUrl), 30_000);
   check("one upload arrived, and its link is in the ledger", fireshare.uploads.length === 1 && uploaded.fireshareUrl === `${fireshare.url}/w/${fireshare.uploads[0].videoId}`);

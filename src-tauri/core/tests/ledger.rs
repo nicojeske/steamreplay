@@ -204,6 +204,16 @@ fn recent_carries_the_game_and_link_and_whether_the_file_exists() {
 }
 
 #[test]
+fn a_recent_entry_names_the_recording_its_clip_is_from() {
+    let dir = tempfile::tempdir().unwrap();
+    ledger::record(dir.path(), "1/bg/bg_one", &finished("a.mp4", 1)).unwrap();
+    ledger::record(dir.path(), "1/clips/clip_two", &finished("b.mp4", 2)).unwrap();
+
+    let of: Vec<_> = ledger::recent(dir.path()).unwrap().into_iter().map(|r| r.recording).collect();
+    assert_eq!(of, ["1/clips/clip_two", "1/bg/bg_one"]);
+}
+
+#[test]
 fn exporting_to_the_same_file_again_shows_it_once_with_the_newest_entry() {
     let dir = tempfile::tempdir().unwrap();
     ledger::record(dir.path(), BG, &ExportedClip { name: Some("old".to_owned()), ..finished("same.mp4", 1) }).unwrap();

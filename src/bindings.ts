@@ -8,6 +8,11 @@ export const commands = {
 	listAccounts: () => typedError<SteamAccount[], AppError>(__TAURI_INVOKE("list_accounts")),
 	/**  All sessions of all accounts, newest first. Also refreshes the game name cache. */
 	listSessions: () => typedError<SessionSummary[], AppError>(__TAURI_INVOKE("list_sessions")),
+	/**
+	 *  The status counts of those recordings `ids` that have records, for the library's cards. One
+	 *  whose highlights file can't be read is left out.
+	 */
+	getHighlightCounts: (ids: string[]) => typedError<{ [key in string]: StatusCounts }, AppError>(__TAURI_INVOKE("get_highlight_counts", { ids })),
 	getSession: (id: string) => typedError<SessionDetail, AppError>(__TAURI_INVOKE("get_session", { id })),
 	setRecordingsRootOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_recordings_root_override", { path })),
 	/**  Text for the "Copy diagnostics" button. */
@@ -113,6 +118,10 @@ export const commands = {
 	defaultExportPath: (id: string, inS: number | null) => typedError<string, AppError>(__TAURI_INVOKE("default_export_path", { id, inS })),
 	/**  The folder an export goes to when the user does not choose one. */
 	defaultExportDir: (id: string) => typedError<string, AppError>(__TAURI_INVOKE("default_export_dir", { id })),
+	/**  Whether an export can go into `dir`, a folder the user typed. */
+	checkExportDir: (dir: string) => typedError<ExportFolder, AppError>(__TAURI_INVOKE("check_export_dir", { dir })),
+	/**  Makes the missing folder `dir`, with the ones above it. */
+	createExportDir: (dir: string) => typedError<null, AppError>(__TAURI_INVOKE("create_export_dir", { dir })),
 	/**
 	 *  Runs a job of the export queue as `job_id` (for `cancel_job`): exports the selection (re-encode) and records it in the Clip ledger, uploads the clip or file unless the server already
 	 *  has it, and attaches the share link in the Clip ledger. Progress comes down `events`; returns the
@@ -285,8 +294,8 @@ export const commands = {
 	getFireshareConfig: () => typedError<FireshareConfig, AppError>(__TAURI_INVOKE("get_fireshare_config")),
 	/**  `url`: `None` or empty clears it. `token`: `None` keeps the stored one, `""` removes it. */
 	setFireshareConfig: (url: string | null, token: string | null) => typedError<FireshareConfig, AppError>(__TAURI_INVOKE("set_fireshare_config", { url, token })),
-	/**  The user name of the stored token. */
-	fireshareCheck: () => typedError<string, AppError>(__TAURI_INVOKE("fireshare_check")),
+	/**  The user name of the stored token, or that the server rejected the token. */
+	fireshareCheck: () => typedError<TokenCheck, AppError>(__TAURI_INVOKE("fireshare_check")),
 	/**
 	 *  Starts connecting to the server at `url` (M12) and stores the URL. The user approves
 	 *  `verification_url` in the browser; `fireshare_connect_wait` then collects the token.
@@ -364,7 +373,7 @@ export type AppError = {
 	message: string,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "correctionReset" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "fireshare" | "model" | "conflict" | "correctionReset" | "unavailable" | "cancelled";
 
 /**
  *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
@@ -527,6 +536,15 @@ export type EncodeOpts = {
 	crop16x9: boolean,
 	target: Quality,
 };
+
+/**  Whether an export can go into a folder the user typed. */
+export type ExportFolder = "ready" | 
+/**  Nothing is there yet. */
+"missing" | 
+/**  A file is in its place, or in the place of a folder on the way to it. */
+"notAFolder" | 
+/**  Not a full path, so it would land wherever the app happens to run. */
+"relative";
 
 /**  A job of the export queue: export the selection, upload a file, or both. */
 export type ExportJobRequest = {
@@ -993,6 +1011,8 @@ export type RecentEntry = RecentEntry_Serialize | RecentEntry_Deserialize;
 
 /**  An entry of Recent exports. */
 export type RecentEntry_Deserialize = {
+	/**  The recording id the clip was exported from. */
+	recording: string,
 	entry: ExportedClip_Deserialize,
 	/**  The file is still there (false also when its drive is not connected). */
 	exists: boolean,
@@ -1000,6 +1020,8 @@ export type RecentEntry_Deserialize = {
 
 /**  An entry of Recent exports. */
 export type RecentEntry_Serialize = {
+	/**  The recording id the clip was exported from. */
+	recording: string,
 	entry: ExportedClip_Serialize,
 	/**  The file is still there (false also when its drive is not connected). */
 	exists: boolean,
@@ -1152,6 +1174,9 @@ export type TitledSegments = {
 	segments: Segment[],
 	title: string,
 };
+
+/**  What a test of the connection found: the token's user, or that the server rejected the token. */
+export type TokenCheck = { kind: "connected"; user: string } | { kind: "rejected"; message: string };
 
 export type TranscriptSpeaker = {
 	/**  `speaker_0`, `speaker_1`, … */

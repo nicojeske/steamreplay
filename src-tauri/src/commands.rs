@@ -1,6 +1,6 @@
 //! Thin `#[tauri::command]` wrappers. The work happens in `steam/` and `media/`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,12 +13,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
-    ReviewStates, SpeakerList, TranscriptSpeaker, UploadMeta,
+    ReviewStates, SpeakerList, TokenCheck, TranscriptSpeaker, UploadMeta,
 };
 use crate::jobs::gag_video::{GagVideo, Make};
 use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
 use crate::jobs::queue::{self, QueueExport, QueueJob};
 use crate::jobs::{self, ClipExporter, ClipJoiner, JobEvent, JobPhase};
+use crate::media::clip_export::ExportFolder;
 use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{self, ExportModeKind, ExportPrefs, ExportRequest};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
@@ -90,6 +91,15 @@ pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
         Ok(recordings::list_sessions(&info.accounts, &names))
     })
     .await
+}
+
+/// The status counts of those recordings `ids` that have records, for the library's cards. One
+/// whose highlights file can't be read is left out.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_highlight_counts(ids: Vec<String>) -> AppResult<BTreeMap<String, highlights::StatusCounts>> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || Ok(highlights::counts_of(&dir, &ids))).await
 }
 
 #[tauri::command]
@@ -1140,6 +1150,26 @@ pub async fn default_export_dir(app: AppHandle, id: String) -> AppResult<PathBuf
     blocking(move || export_dir(&app, &session(&app, &id)?.summary.account_id)).await
 }
 
+/// Whether an export can go into `dir`, a folder the user typed.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_export_dir(dir: PathBuf) -> AppResult<ExportFolder> {
+    blocking(move || Ok(clip_export::check_folder(&dir))).await
+}
+
+/// Makes the missing folder `dir`, with the ones above it.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_export_dir(dir: PathBuf) -> AppResult<()> {
+    blocking(move || {
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            log::warn!("could not create {}: {e}", dir.display());
+            AppError::Io(format!("Couldn't create {}. Check the path and your rights there.", dir.display()))
+        })
+    })
+    .await
+}
+
 /// A job of the export queue: export the selection, upload a file, or both.
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -1178,6 +1208,14 @@ pub async fn run_export_job(
                     blocking(move || {
                         let detail = session(&app, &spec.id)?;
                         let dir = match spec.dir {
+                            // A typed folder is never made on the way: the user is asked first, and it
+                            // may have gone since (a drive that was taken out, before a Retry).
+                            Some(d) if clip_export::check_folder(&d) != ExportFolder::Ready => {
+                                return Err(AppError::NotFound(format!(
+                                    "The export folder {} is not there.",
+                                    d.display()
+                                )));
+                            }
                             Some(d) => d,
                             None => export_dir(&app, &detail.summary.account_id)?,
                         };
@@ -1304,11 +1342,11 @@ pub async fn set_fireshare_config(
     fireshare::config::set(&app, url, token)
 }
 
-/// The user name of the stored token.
+/// The user name of the stored token, or that the server rejected the token.
 #[tauri::command]
 #[specta::specta]
-pub async fn fireshare_check(app: AppHandle) -> AppResult<String> {
-    fireshare_client(&app)?.check().await
+pub async fn fireshare_check(app: AppHandle) -> AppResult<TokenCheck> {
+    fireshare_client(&app)?.check_token().await
 }
 
 #[tauri::command]

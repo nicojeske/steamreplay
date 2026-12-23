@@ -22,6 +22,8 @@ type Prefs = {
   /** App ids of the collapsed game groups in the library. */
   collapsedGames: string[];
   kindFilter: KindFilter;
+  /** Leave background recordings under 1 minute out of the library. */
+  hideShort: boolean;
   detectionOpen: boolean;
   loudnessLane: boolean;
   momentsFilter: MomentsFilter;
@@ -58,6 +60,7 @@ const DEFAULTS: Prefs = {
   lastSessionId: null,
   collapsedGames: [],
   kindFilter: "all",
+  hideShort: true,
   detectionOpen: false,
   loudnessLane: false,
   momentsFilter: "all",

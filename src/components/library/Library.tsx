@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
-import type { SessionSummary } from "../../bindings";
+import type { SessionSummary, StatusCounts } from "../../bindings";
 import { formatBytes, formatDuration, formatRelativeDate } from "../../lib/format";
+import { isShortAndIdle, pendingKeptText } from "../../lib/library";
+import { useHighlightCounts } from "../../state/highlightCounts";
 import { useUi, type KindFilter } from "../../state/ui";
 import { Segmented } from "../ui/Segmented";
 import { Badge } from "../ui/misc";
@@ -44,15 +46,18 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
   const kind = useUi((s) => s.kindFilter);
   const collapsed = useUi((s) => s.collapsedGames);
   const toggleGame = useUi((s) => s.toggleGame);
+  const hideShort = useUi((s) => s.hideShort);
+  const counts = useHighlightCounts((s) => s.counts);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const groups = useMemo(() => {
+  const { groups, shortCount } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = (sessions ?? []).filter(
       (s) => (kind === "all" || s.kind === kind) && (!q || s.gameName.toLowerCase().includes(q) || s.appId === q),
     );
-    return groupByGame(filtered);
-  }, [sessions, query, kind]);
+    const short = new Set(filtered.filter((s) => isShortAndIdle(s, selectedId, counts[s.id])));
+    return { groups: groupByGame(hideShort ? filtered.filter((s) => !short.has(s)) : filtered), shortCount: short.size };
+  }, [sessions, query, kind, selectedId, counts, hideShort]);
 
   // Searching opens every group, so matches are not hidden.
   const isOpen = (g: Group) => query.trim() !== "" || !collapsed.includes(g.appId);
@@ -99,6 +104,15 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
 
       <ReviewQueue />
 
+      {shortCount > 0 && (
+        <p className="library-short muted">
+          {shortCount} under 1 min {hideShort ? "hidden" : "shown"} ·{" "}
+          <button type="button" className="link-button" onClick={() => useUi.getState().set({ hideShort: !hideShort })}>
+            {hideShort ? "Show" : "Hide"}
+          </button>
+        </p>
+      )}
+
       <div className="library-list" ref={listRef} role="listbox" aria-label="Recordings" onKeyDown={onKeyDown}>
         {sessions === null &&
           Array.from({ length: 6 }, (_, i) => (
@@ -110,7 +124,7 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
               </span>
             </div>
           ))}
-        {sessions !== null && groups.length === 0 && <p className="library-empty muted">No recordings match.</p>}
+        {sessions !== null && groups.length === 0 && !(hideShort && shortCount > 0) && <p className="library-empty muted">No recordings match.</p>}
         {groups.map((g) => {
           const open = isOpen(g);
           return (
@@ -124,7 +138,7 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
               </button>
               {open &&
                 g.sessions.map((s) => (
-                  <SessionCard key={s.id} s={s} selected={s.id === selectedId} tabbable={s.id === focusId} onSelect={onSelect} />
+                  <SessionCard key={s.id} s={s} counts={counts[s.id]} selected={s.id === selectedId} tabbable={s.id === focusId} onSelect={onSelect} />
                 ))}
             </section>
           );
@@ -136,16 +150,19 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
 
 function SessionCard({
   s,
+  counts,
   selected,
   tabbable,
   onSelect,
 }: {
   s: SessionSummary;
+  counts: StatusCounts | undefined;
   selected: boolean;
   tabbable: boolean;
   onSelect: (id: string) => void;
 }) {
   const empty = s.durationS === 0;
+  const waiting = pendingKeptText(counts);
   return (
     <div
       className={`session-card ${selected ? "selected" : ""}`}
@@ -153,9 +170,10 @@ function SessionCard({
       aria-selected={selected}
       tabIndex={tabbable ? 0 : -1}
       data-id={s.id}
+      data-row
       onClick={() => onSelect(s.id)}
       onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (e.key === "Enter") {
           e.preventDefault();
           onSelect(s.id);
         }
@@ -165,14 +183,15 @@ function SessionCard({
       <span className="card-text">
         <span className="card-title">
           <span className="truncate">{formatRelativeDate(s.startedAt)}</span>
+        </span>
+        <span className="card-meta">
+          <span title="Length">{formatDuration(s.durationS)}</span>
+          {s.markerCount > 0 && <span title="Markers">◆ {s.markerCount}</span>}
+          <span title="Size on disk">{formatBytes(s.sizeBytes)}</span>
           {s.kind === "clip" && <Badge tone="clip">Clip</Badge>}
           {empty && <Badge tone="warn">Empty</Badge>}
         </span>
-        <span className="card-meta">
-          <span title="Length">{formatDuration(s.durationS, true)}</span>
-          {s.markerCount > 0 && <span title="Markers">◆ {s.markerCount}</span>}
-          <span title="Size on disk">{formatBytes(s.sizeBytes)}</span>
-        </span>
+        {waiting && <span className="card-meta">{waiting}</span>}
       </span>
     </div>
   );

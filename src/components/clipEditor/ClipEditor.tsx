@@ -83,10 +83,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { wave: waveform !== null }), editorHeight)));
 
   const reviewed = ed.review?.state === "reviewed";
-  /** Stores the last edit, then leaves. */
-  const close = useCallback(() => {
-    void ed.flushed().finally(() => closeClipEditor(entry.videoId));
-  }, [ed, entry.videoId]);
+  const close = () => void closeClipEditor();
 
   useClipShortcuts({
     ed,
@@ -307,7 +304,9 @@ function reviewDetail(review: ClipReview | null): string | undefined {
 }
 
 function Notices({ ed }: { ed: ClipReviewEditor }) {
-  if (!ed.notice && ed.save.status !== "error" && !ed.reviewError && !ed.loadError) return null;
+  // After a reset there is nothing left to save; the notice says so.
+  const unsaved = ed.save.error !== null && ed.save.status !== "reset";
+  if (!ed.notice && !unsaved && !ed.reviewError && !ed.loadError) return null;
   return (
     <div className="clip-notices">
       {ed.notice && (
@@ -318,7 +317,14 @@ function Notices({ ed }: { ed: ClipReviewEditor }) {
           </button>
         </Callout>
       )}
-      {ed.save.status === "error" && <Callout tone="danger">Not saved: {ed.save.error}</Callout>}
+      {unsaved && (
+        <Callout tone="danger">
+          Not saved: {ed.save.error}{" "}
+          <button type="button" className="link-button" disabled={ed.save.status === "saving"} onClick={ed.retry}>
+            Retry
+          </button>
+        </Callout>
+      )}
       {ed.reviewError && <Callout tone="danger">{ed.reviewError}</Callout>}
       {ed.loadError && <Callout tone="danger">Could not load the transcript: {ed.loadError}</Callout>}
     </div>
