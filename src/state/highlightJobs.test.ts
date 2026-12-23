@@ -145,6 +145,11 @@ describe("approving a suggestion runs one publish job", () => {
     expect(toastTexts()).toEqual(["Approved “Ace!”"]);
   });
 
+  it("shows the segments and title being saved while it runs", () => {
+    confirmApprove(suggestion, "Ace!", null);
+    expect(inFlight()).toMatchObject([{ id: "h1", saved: { segments: [{ startS: 12, endS: 18 }], title: "Ace!" } }]);
+  });
+
   it("says approved when the job ends kept without an upload", async () => {
     confirmApprove(suggestion, "Ace!", null);
     jobs[0].end({ kind: "done", record: kept, export: null, upload: null });

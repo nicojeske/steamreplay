@@ -52,3 +52,6 @@ export function formatRelativeDate(iso: string, now = new Date()): string {
   const date = d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: sameYear ? undefined : "numeric" });
   return `${date}, ${time}`;
 }
+
+/** The last part of a path, Windows or Unix. */
+export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;

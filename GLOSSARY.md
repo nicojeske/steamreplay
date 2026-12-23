@@ -60,6 +60,10 @@ _Avoid_: Category, type, tag
 An MP4 cut from a recording: exported by the user, saved with a highlight, or saved in Steam by the user. A highlight's clip outlives its recording.
 _Avoid_: Highlight, export
 
+**Clipped**:
+Said of a **Moment** or a selection when at least half of its length is in **Clips** of its recording: **Highlights** and exported **Clips**, including ones still being made.
+_Avoid_: Covered, exported, done
+
 **Clip ledger**:
 The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range and the **Segments** in it, the encode options it was made with, its share link, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
 _Avoid_: Export history, recent exports list

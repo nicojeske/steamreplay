@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Gap, Marker, Spike } from "../../bindings";
+import { clippedText } from "../../lib/clipped";
 import { formatTimecode } from "../../lib/format";
 import { segmentBoxes, tickStep } from "../../lib/laneGeometry";
 import { useHoverFrame } from "../../lib/hoverFrames";
 import type { WaveformTiles } from "../../lib/waveform";
+import type { ClippedMoments } from "../../state/clippedMoments";
 import { selectionSegments } from "../../state/cutting";
 import { dragNewSelection, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
@@ -14,6 +16,8 @@ type Props = {
   id: string;
   tiles: WaveformTiles;
   spikes: Spike[];
+  /** Which of `spikes` are clipped, and by what. */
+  clipped: ClippedMoments;
   markers: Marker[];
   gaps: Gap[];
   /** Chunk length: the export cuts on these boundaries. */
@@ -31,6 +35,8 @@ const MIN_TICK_PX = 90;
 const DRAG_THRESHOLD_PX = 3;
 /** How close the pointer must be to a selection edge to grab it. */
 const EDGE_GRAB_PX = 5;
+/** How strong the band of a moment is. A clipped one is fainter, but the selected one always stands out. */
+const BAND_ALPHA = { plain: 0.16, selected: 0.32, clipped: 0.07, clippedSelected: 0.24 };
 
 type Colors = Record<"wave" | "rms" | "text" | "muted" | "border" | "accent" | "spike" | "playhead" | "warn" | "clip" | "panel" | "selection", string>;
 
@@ -59,8 +65,8 @@ function markerColor(kind: string, c: Colors): string {
   return c.clip;
 }
 
-/** The pointer over the timeline: the time under it, and the marker or spike text, if any. */
-type Hover = { x: number; y: number; t: number; text: string | null } | null;
+/** The pointer over the timeline: the time under it, the marker or spike text, if any, and the clips of a clipped spike. */
+type Hover = { x: number; y: number; t: number; text: string | null; clips?: readonly string[] | null } | null;
 
 type Drag =
   | { kind: "main"; startX: number; startView: [number, number]; moved: boolean }
@@ -68,7 +74,7 @@ type Drag =
   /** Moves one end of the selection; `anchorS` is the fixed end. `drawn` for a new selection (Shift+drag), not a dragged edge. */
   | { kind: "select"; anchorS: number; drawn?: boolean };
 
-export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
+export function Timeline({ id, tiles, spikes, clipped, markers, gaps, segS }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(0);
@@ -79,9 +85,9 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
   const drag = useRef<Drag | null>(null);
   const frame = useRef(0);
   // Kept in refs so the draw function and native listeners always see current values.
-  const props = useRef({ tiles, spikes, markers, gaps, segS, width, height });
+  const props = useRef({ tiles, spikes, clipped, markers, gaps, segS, width, height });
   useEffect(() => {
-    props.current = { tiles, spikes, markers, gaps, segS, width, height };
+    props.current = { tiles, spikes, clipped, markers, gaps, segS, width, height };
   });
 
   // --- drawing -------------------------------------------------------------------------------
@@ -90,7 +96,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
   useEffect(() => {
     draw.current = () => {
       const canvas = canvasRef.current;
-      const { tiles, spikes, markers, gaps, width: w, height } = props.current;
+      const { tiles, spikes, clipped, markers, gaps, width: w, height } = props.current;
       if (!canvas || w === 0) return;
       const HEIGHT = Math.max(height, MAIN_TOP + MIN_MAIN_H);
       const MAIN_H = HEIGHT - MAIN_TOP;
@@ -206,13 +212,15 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
         const x0 = toX(s.startS);
         const x1 = toX(s.endS);
         if (x1 < 0 || x0 > w) return;
-        ctx.globalAlpha = i === selectedSpike ? 0.32 : 0.16;
+        const isClipped = !!clipped[i];
+        if (i === selectedSpike) ctx.globalAlpha = isClipped ? BAND_ALPHA.clippedSelected : BAND_ALPHA.selected;
+        else ctx.globalAlpha = isClipped ? BAND_ALPHA.clipped : BAND_ALPHA.plain;
         ctx.fillStyle = c.spike;
         ctx.fillRect(x0, MAIN_TOP, Math.max(1, x1 - x0), MAIN_H);
         ctx.globalAlpha = 1;
         if (x1 - x0 > 16 || i < 20) {
           ctx.fillStyle = c.spike;
-          ctx.fillText(`#${i + 1}`, Math.max(x0, 0) + 3, MAIN_TOP + 3);
+          ctx.fillText(`${isClipped ? "✓ " : ""}#${i + 1}`, Math.max(x0, 0) + 3, MAIN_TOP + 3);
         }
       });
 
@@ -258,7 +266,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
 
   useEffect(() => {
     schedule.current();
-  }, [tiles, spikes, markers, gaps, segS, width, height]);
+  }, [tiles, spikes, clipped, markers, gaps, segS, width, height]);
 
   useEffect(() => {
     const redraw = schedule.current;
@@ -409,6 +417,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     e.currentTarget.style.cursor = edgeAt(x, y) !== null ? "ew-resize" : "";
     const hoverT = y < OVERVIEW_H ? (x / w) * durationS : timeAtX(x);
     let text: string | null = null;
+    let clips: readonly string[] | null = null;
     if (y >= OVERVIEW_H + RULER_H) {
       const t = hoverT;
       const pxS = (viewEndS - viewStartS) / w;
@@ -420,10 +429,11 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
         if (i >= 0) {
           const s = props.current.spikes[i];
           text = `#${i + 1} · ${formatTimecode(s.startS)} · ${(s.endS - s.startS).toFixed(1)} s · score ${s.score.toFixed(1)}`;
+          clips = props.current.clipped[i] ?? null;
         }
       }
     }
-    setHover(durationS > 0 ? { x, y, t: Math.min(Math.max(0, hoverT), durationS), text } : null);
+    setHover(durationS > 0 ? { x, y, t: Math.min(Math.max(0, hoverT), durationS), text, clips } : null);
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -487,6 +497,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
             <span className="mono">{formatTimecode(hover.t, 1)}</span>
             {hover.text && <span className="truncate">{hover.text}</span>}
           </div>
+          {hover.clips && <div className="timeline-frame-clips">{clippedText(hover.clips)}</div>}
         </div>
       )}
     </div>

@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef } from "react";
-import { AudioWaveform, Brackets, Flag, Laugh, Play, RotateCcw, TriangleAlert } from "lucide-react";
+import { AudioWaveform, Brackets, Check, Flag, Laugh, Play, RotateCcw, TriangleAlert } from "lucide-react";
 import type { Marker, SessionDetail, Spike } from "../../bindings";
+import { clippedText } from "../../lib/clipped";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
+import { useClippedMoments } from "../../state/clippedMoments";
 import { useUi, type MomentsFilter, type MomentsSort } from "../../state/ui";
 import { goToMarker, goToMoment, momentInTime, selectMoment, useView } from "../../state/view";
 import { Button, IconButton } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
+import { Tip } from "../ui/Tooltip";
 import { EmptyState, ProgressBar } from "../ui/misc";
 import type { Analysis } from "../editor/useAnalysis";
 import { Detection } from "./Detection";
@@ -88,6 +91,19 @@ const SORTS: { value: MomentsSort; label: string }[] = [
   { value: "time", label: "Time" },
 ];
 
+/** The check on the row of a clipped moment; its tooltip names the clips. Keeps its place on the other rows. */
+function ClippedCheck({ names }: { names: readonly string[] | null }) {
+  if (!names) return <span className="moment-check" />;
+  const text = clippedText(names);
+  return (
+    <Tip label={text}>
+      <span className="moment-check" role="img" aria-label={text}>
+        <Check size={14} aria-hidden />
+      </span>
+    </Tip>
+  );
+}
+
 /** Laughs (or loud moments) and Steam markers in one list, with the detection tuning on top. */
 export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analysis: Analysis }) {
   const { spikes, params, busy, detector } = analysis;
@@ -96,6 +112,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
   const selected = useView((s) => s.selectedSpike);
   const filter = useUi((s) => s.momentsFilter);
   const sort = useUi((s) => s.momentsSort);
+  const clipped = useClippedMoments(detail.summary.id, spikes);
   const listRef = useRef<HTMLUListElement>(null);
   const maxScore = useMemo(() => Math.max(1e-6, ...spikes.map((s) => s.score)), [spikes]);
 
@@ -169,7 +186,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
               <li
                 key={`l${it.rank}-${it.spike.startS}`}
                 data-rank={it.rank}
-                className={`moment loud ${it.rank === selected ? "selected" : ""}`}
+                className={`moment loud ${it.rank === selected ? "selected" : ""} ${clipped[it.rank] ? "clipped" : ""}`}
                 {...activate(() => goTo(spikes, it.rank))}
               >
                 <MomentIcon size={15} className="moment-icon" aria-hidden />
@@ -182,6 +199,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
                 >
                   <span style={{ width: `${(it.spike.score / maxScore) * 100}%` }} />
                 </span>
+                <ClippedCheck names={clipped[it.rank]} />
                 <span className="moment-actions">
                   <IconButton
                     label="Select for export"
