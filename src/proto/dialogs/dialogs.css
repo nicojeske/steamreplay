@@ -80,7 +80,7 @@
 }
 :root[data-proto][data-look] :is(.popover, .tooltip, .toast) { border: 1px solid var(--border-strong); background: var(--surface-2); box-shadow: 0 8px 28px rgb(0 0 0 / 0.55); }
 :root[data-proto][data-look] .popover { border-radius: 8px; } .popover .popover-header { background: inherit; }
-:root[data-proto][data-look][data-pop="glass"] :is(.popover, .tooltip, .toast) { background: color-mix(in oklab, var(--surface-2) 78%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+:root[data-proto][data-look][data-pop="glass"] :is(.popover, .tooltip, .toast) { background: color-mix(in oklab, var(--surface-2) 86%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 :root[data-proto][data-look] {
   .menu-item { height: 26px; padding: 0 8px; border-radius: 5px; } .menu-item[data-highlighted] { background: var(--accent-fill); color: #fff; } .menu-item.danger[data-highlighted] { background: color-mix(in oklab, var(--danger) 30%, var(--surface-1)); }
   /* --- toasts -------------------------------------------------------------------------------------- */

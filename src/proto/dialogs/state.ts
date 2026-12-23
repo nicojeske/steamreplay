@@ -1,4 +1,5 @@
 // PROTOTYPE (#150), throwaway. Where settings, upload, approve picker, shortcuts, the leave question and toasts live.
+//   D  The chosen mix.
 // Three sets, via `?dialogs=` or the yellow bar; each piece can also be switched alone.
 //   A  Dialogs stay dialogs: in the middle over a dark layer; the picker in its row; toasts over the video.
 //   B  Part of the window: settings fill it, upload takes the Export panel, toasts are a line in the status bar.
@@ -16,8 +17,9 @@ export const OPTIONS = {
 } as const;
 type Options = typeof OPTIONS;
 export type Places = { [K in keyof Options]: keyof Options[K] };
-export type SetKey = "A" | "B" | "C";
+export type SetKey = "D" | "A" | "B" | "C";
 export const SETS: { key: SetKey; name: string; places: Places }[] = [
+  { key: "D", name: "The chosen mix", places: { settings: "dialog", upload: "dialog", approve: "form", shortcuts: "sheet", leave: "dialog", toasts: "video", pop: "glass" } },
   { key: "A", name: "Dialogs stay dialogs", places: { settings: "dialog", upload: "dialog", approve: "steps", shortcuts: "dialog", leave: "dialog", toasts: "video", pop: "solid" } },
   { key: "B", name: "Part of the window", places: { settings: "page", upload: "panel", approve: "form", shortcuts: "sheet", leave: "popover", toasts: "status", pop: "solid" } },
   { key: "C", name: "Where you clicked", places: { settings: "sheet", upload: "popover", approve: "popover", shortcuts: "sheet", leave: "popover", toasts: "top", pop: "glass" } },
