@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Collapsible, RadioGroup } from "radix-ui";
-import { Brackets, ChevronDown, CloudUpload, FolderOpen, Scissors } from "lucide-react";
+import { Collapsible, Popover, RadioGroup } from "radix-ui";
+import { Brackets, ChevronDown, SlidersHorizontal, CloudUpload, FolderOpen, Scissors } from "lucide-react";
 import {
   commands,
   type ExportPreset,
@@ -48,7 +48,7 @@ const FOLDER_TEXT: Record<Exclude<ExportFolder, "ready">, string> = {
 };
 
 /** Selection summary, preset, output path, the Export button and this session's exports. */
-export function ExportTab({ detail }: { detail: SessionDetail }) {
+export function ExportTab({ detail, form }: { detail: SessionDetail; form?: "cards" | "rows" | "bar" }) {
   const id = detail.summary.id;
   const video = detail.mpd?.video ?? null;
   const segments = useSelectionSegments();
@@ -245,8 +245,72 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   // Also the upload of a clip of this recording that was already exported.
   const sessionJobs = jobs.filter((j) => clipOfJob(j)?.recording === id);
 
+  // PROTOTYPE (#141): the same form as label/value rows (B) and as one strip under the video (C).
+  const presetSelect = (
+    <select className="select" aria-label="Preset" value={preset} title={PRESET_TEXT[preset]} onChange={(e) => choosePreset(e.target.value as ExportPreset)}>
+      {PRESET_ORDER.map((p) => <option key={p} value={p}>{presetLabel(p)}</option>)}
+    </select>
+  );
+  const nameInput = (
+    <input className="input" value={name} maxLength={MAX_NAME_CHARS} placeholder={placeholder || "Clip name"} aria-label="Clip name" title="The file name and the Fireshare title" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && canExport) void startExport(); }} />
+  );
+  const folderRow = (
+    <div className="path-row">
+      <input className="input mono" value={dir} spellCheck={false} aria-label="Export folder" title={dir} onChange={(e) => { setDir(e.target.value); setDirEdited(true); }} onBlur={() => { if (!dir.trim()) setDirEdited(false); }} />
+      <IconButton label="Choose folder…" variant="secondary" icon={<FolderOpen size={15} />} onClick={() => void browse()} />
+    </div>
+  );
+  const notice = (
+    <>
+      {folderState && <Callout tone="warn">{FOLDER_TEXT[folderState]} <Button size="sm" onClick={chooseDefaultFolder}>Use the default folder</Button></Callout>}
+      {hasSelection && tooLong && opts.target.kind === "maxSizeMb" && <Callout tone="warn">At most {formatDuration(maxLengthS(opts.target.mb))} fits in {opts.target.mb} MB. Shorten the selection.</Callout>}
+      {codecMissing && <Callout tone="warn">This ffmpeg cannot encode {CODEC_LABELS[opts.codec]}; choose another codec.</Callout>}
+    </>
+  );
+  const cuts = segments && segments.length > 1 ? ` · ${cutsLabel(segments)}` : "";
+  if (form === "rows")
+    return (
+      <div className="export-tab is-rows">
+        <div className="ex-row">
+          <span className="muted">Selection</span>
+          {segments ? <span className="num"><span className="mono">{formatTimecode(segments[0].startS, 1)} → {formatTimecode(segments[segments.length - 1].endS, 1)}</span> · {durS.toFixed(1)} s{cuts}</span> : <span className="faint">None: <Kbd>I</Kbd> <Kbd>O</Kbd> or Shift+drag</span>}
+        </div>
+        <div className="ex-row"><span className="muted">Preset</span>{presetSelect}</div>
+        <div className="ex-row"><span className="muted">Name</span>{nameInput}</div>
+        <div className="ex-row"><span className="muted">Folder</span>{folderRow}</div>
+        <AdvancedOptions opts={opts} codecs={codecs} video={video} onChange={editOpts} open={preset === "custom"} />
+        {notice}
+        <div className="export-actions">
+          <Button variant="primary" size="lg" icon={<Scissors size={15} />} onClick={() => void startExport()} disabled={!canExport}>Export clip <Kbd>{shortcutKeys("export")}</Kbd></Button>
+          <Button size="lg" icon={<CloudUpload size={15} />} onClick={() => void exportAndUpload()} disabled={!canExport} title="Export & upload to Fireshare">Export & upload</Button>
+        </div>
+      </div>
+    );
+  if (form === "bar")
+    return (
+      <div className="export-tab is-bar">
+        {notice}
+        <div className="ex-bar">
+          {nameInput}
+          {presetSelect}
+          <Popover.Root>
+            <Popover.Trigger asChild><Button title={`Folder and advanced options · ${dir}`} icon={<SlidersHorizontal size={14} />}>Folder, options</Button></Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content className="popover ex-pop" side="top" sideOffset={8}>
+                <div className="section-label">Folder</div>
+                {folderRow}
+                <AdvancedOptions opts={opts} codecs={codecs} video={video} onChange={editOpts} open />
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+          <Button variant="primary" icon={<Scissors size={14} />} onClick={() => void startExport()} disabled={!canExport}>Export{hasSelection ? ` ${durS.toFixed(1)} s` : ""} <Kbd>{shortcutKeys("export")}</Kbd></Button>
+          <Button icon={<CloudUpload size={14} />} onClick={() => void exportAndUpload()} disabled={!canExport} title="Export & upload to Fireshare">Export & upload</Button>
+        </div>
+      </div>
+    );
+
   return (
-    <div className="export-tab">
+    <div className={`export-tab ${form === "cards" ? "is-cards" : ""}`}>
       <section className="card selection-card">
         <div className="card-label">Selection</div>
         {segments ? (
@@ -354,7 +418,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
         </Button>
       </div>
 
-      {sessionJobs.length > 0 && (
+      {!form && sessionJobs.length > 0 && (
         <section className="export-section">
           <div className="section-label">This recording</div>
           <ul className="job-list">

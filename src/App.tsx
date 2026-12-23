@@ -26,6 +26,9 @@ import { UpdatePrompt } from "./components/UpdatePrompt";
 import { Button } from "./components/ui/Button";
 import { EmptyState, Kbd, Spinner } from "./components/ui/misc";
 import { Splitter } from "./components/ui/Splitter";
+import { useLayout } from "./proto/state";
+import { Shell } from "./proto/Shell";
+import { LayoutSwitcher } from "./proto/Switcher";
 
 /** Shown on the empty stage. */
 const HINTS = ["playPause", "nextSpike", "setIn", "export", "shortcuts"] as const;
@@ -135,8 +138,10 @@ export default function App() {
 
   useShortcut("shortcuts", () => openShortcuts());
   useShortcut("settings", () => setSettingsOpen(true));
-  useShortcut("library", () => useUi.getState().set({ libraryCollapsed: !useUi.getState().libraryCollapsed }));
+  useShortcut("library", () => useUi.getState().set({ libraryCollapsed: !useUi.getState().libraryCollapsed }), useLayout((s) => s.layout) === "today");
 
+  // PROTOTYPE (#141): three layouts of the main window beside today's.
+  const layout = useLayout((s) => s.layout);
   const visibleDetail = detail && detail.summary.id === selectedId ? detail : null;
   const noRecordings = sessions !== null && sessions.length === 0;
   const style = {
@@ -148,6 +153,10 @@ export default function App() {
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
       <div className="app" style={style}>
+        <LayoutSwitcher />
+        {layout !== "today" ? (
+          <Shell sessions={sessions} selectedId={selectedId} detail={visibleDetail} loading={loading || sessions === null} onSelect={(id) => void select(id)} onRefresh={refresh} onSettings={() => setSettingsOpen(true)} onShortcuts={() => openShortcuts()} />
+        ) : (<>
         <TopBar
           session={visibleDetail?.summary ?? null}
           loading={loading || sessions === null}
@@ -204,6 +213,7 @@ export default function App() {
             )}
           </main>
         </div>
+        </>)}
 
         <SettingsDialog
           open={settingsOpen}

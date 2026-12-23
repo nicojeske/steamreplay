@@ -10,7 +10,7 @@ import { goToMarker, goToMoment, useView } from "../../../state/view";
 import { KIND_ICON, Overview, StepButtons, Ticks, TrackFrame, Wave, boxesOf, markTitle, markerIcon, markerTitle, recTip, textW, useScale, useSize, type VariantProps } from "./shared";
 import { HighlightCards, ROW } from "./VariantB";
 
-const HEAD = 180;
+const HEAD = 150;
 const AUDIO = 62;
 type Track = "highlights" | "exports" | "moments" | "markers";
 

@@ -20,7 +20,7 @@ const fromUrl = new URLSearchParams(location.search).get("variant") as VariantKe
 
 type Proto = { variant: VariantKey; finding: boolean; progress: number };
 export const useProto = create<Proto>(() => ({
-  variant: VARIANTS.some((v) => v.key === fromUrl) ? fromUrl! : "D",
+  variant: VARIANTS.some((v) => v.key === fromUrl) ? fromUrl! : "E",
   finding: false,
   progress: 0.4,
 }));

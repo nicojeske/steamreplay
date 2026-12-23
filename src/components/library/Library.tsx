@@ -7,6 +7,7 @@ import { useHighlightCounts } from "../../state/highlightCounts";
 import { useUi, type KindFilter } from "../../state/ui";
 import { Segmented } from "../ui/Segmented";
 import { Badge } from "../ui/misc";
+import { useLayout } from "../../proto/state";
 import { ReviewQueue } from "./ReviewQueue";
 import { Thumbnail } from "./Thumbnail";
 
@@ -102,7 +103,7 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
         <Segmented label="Kind" size="sm" value={kind} options={KINDS} onChange={(k) => useUi.getState().set({ kindFilter: k })} />
       </div>
 
-      <ReviewQueue />
+      {useLayout((s) => s.layout) === "today" && <ReviewQueue />}
 
       {shortCount > 0 && (
         <p className="library-short muted">

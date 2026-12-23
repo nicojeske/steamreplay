@@ -23,7 +23,8 @@ import { VariantA } from "./proto/VariantA";
 import { VariantB } from "./proto/VariantB";
 import { VariantC } from "./proto/VariantC";
 import { VariantD } from "./proto/VariantD";
-import { Switcher } from "./proto/Switcher";
+import { SelectionControls } from "./Transport";
+import { useLayout } from "../../proto/state";
 import "./proto/proto.css";
 
 const ZOOM_STEP = 1.6;
@@ -51,6 +52,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
 
   // PROTOTYPE (#140): three variants of the timeline, switchable via `?variant=` and the yellow bar.
   const variant = useProto((s) => s.variant);
+  const selectionHere = useLayout((s) => s.layout) === "A";
   const protoData = useData(detail, analysis);
 
   useShortcut("zoomIn", () => zoomBy(1 / ZOOM_STEP));
@@ -61,7 +63,6 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
 
   return (
     <section className="timeline-panel" aria-label="Timeline">
-      <Switcher />
       <div className="timeline-toolbar">
         <IconButton label="Zoom out" shortcut="zoomOut" size="sm" icon={<ZoomOut size={16} />} onClick={() => zoomBy(ZOOM_STEP)} />
         <IconButton label="Zoom in" shortcut="zoomIn" size="sm" icon={<ZoomIn size={16} />} onClick={() => zoomBy(1 / ZOOM_STEP)} />
@@ -95,6 +96,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
           disabled={!ready}
           onClick={() => useUi.getState().set({ loudnessLane: !lane })}
         />
+        {selectionHere && <><span className="toolbar-sep" /><SelectionControls ready size="sm" /></>}
         <span className="toolbar-text faint num">{span > 0 && `${formatDuration(span)} visible`}</span>
         <span className="spacer" />
         <span className="toolbar-text faint hide-narrow">Drag to pan · wheel to zoom · Shift+drag to select</span>
