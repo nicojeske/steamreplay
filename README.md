@@ -81,7 +81,7 @@ The Rust code is a workspace: the app in `src-tauri`, the Tauri-free `steamrepla
 
 **Gathering highlights with Claude Code.** Install the CLI as above (again after pulling CLI changes), fetch the models with `pnpm fetch-model` and `pnpm fetch-asr-model`, and check that `steamreplay-cli info` finds ffmpeg, `laughterModel`, `asrModel` and `vadModel`. Then open Claude Code in the repo and type `/gather-highlights`, optionally with a hint such as `Friday` or `again <game>`. The skill (`.claude/skills/gather-highlights`) starts one `highlight-reader` subagent (`.claude/agents`, on Opus) per recording. The permission allow rules live in `.claude/settings.json`.
 
-Every push to `main` runs the checks on Linux and Windows and builds the Windows installer as a workflow artifact (`.github/workflows/build.yml`). That build also warms the Rust cache that the Windows release job restores.
+Every push to `main` runs the checks on Linux and Windows and, in a job of its own, builds the app for release on both, with the Windows installer as a workflow artifact (`.github/workflows/build.yml`). The release builds also save the Rust caches that the release workflow restores.
 
 ## Releasing
 

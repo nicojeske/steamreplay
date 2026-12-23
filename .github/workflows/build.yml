@@ -16,11 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux runs the checks only. Windows also builds the installer: that release build
-          # warms the Rust cache that release.yml restores (same shared key).
           - os: ubuntu-24.04
           - os: windows-latest
-            bundles: nsis
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -76,7 +73,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test
         working-directory: src-tauri
-        run: cargo test --workspace
+        # All failures in one run: by default the first failing test binary hides the rest.
+        run: cargo test --workspace --no-fail-fast
       - name: bindings.ts is up to date
         if: runner.os == 'Linux'
         run: git diff --exit-code -- src/bindings.ts
@@ -85,10 +83,65 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test:web
 
-      - name: tauri build
+  # The release build of the app, on the same images as release.yml. It saves the Rust cache that
+  # release.yml restores (same shared key; tags cannot read each other's caches). A job of its own,
+  # because the cache is only saved when the job succeeds: a failing test must not stop that.
+  release-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            args: --no-bundle
+          - os: windows-latest
+            args: --bundles nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: release-${{ matrix.os }}
+
+      - run: pnpm install --frozen-lockfile
+      - name: Cache ffmpeg sidecar
         if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: |
+            src-tauri/binaries
+            src-tauri/resources/ffmpeg/LICENSE.txt
+          key: ffmpeg-${{ hashFiles('scripts/fetch-ffmpeg.ts') }}
+      - name: Fetch ffmpeg sidecar
+        if: runner.os == 'Windows'
+        run: pnpm fetch-ffmpeg
+      - name: Cache laughter model
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/resources/models/mn10_as.onnx
+          key: model-${{ hashFiles('scripts/fetch-model.ts') }}
+      - name: Fetch laughter model
+        run: pnpm fetch-model
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: tauri build
         # No signing key here; updater artifacts are only built by release.yml.
-        run: pnpm tauri build --bundles ${{ matrix.bundles }} --config src-tauri/tauri.ci.conf.json
+        run: pnpm tauri build ${{ matrix.args }} --config src-tauri/tauri.ci.conf.json
 
       - name: Upload Windows installer
         if: runner.os == 'Windows'

@@ -50,7 +50,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          shared-key: ${{ runner.os }}
+          shared-key: release-${{ matrix.os }}
           save-if: false
 
       - run: pnpm install --frozen-lockfile
