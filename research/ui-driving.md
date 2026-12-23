@@ -98,9 +98,9 @@ JS
 
 - Native file dialogs, the window frame and links opened in the browser are outside the webview: not visible, not clickable.
 - Canvas content (the timeline lanes) is in the screenshots, but not in the DOM. Judge it by eye or read pixels.
-- Video frames showed up in the screenshots, both headless on KWin and visible. An earlier session saw black video here, and one of our shots was black right after a seek. So a black frame alone proves nothing; check `video.currentTime` and `readyState` as well.
+- Screenshots do show video. A black picture is therefore a clue, not a limit of the tool: look at the window, or ask the person watching. Known causes: test footage whose pixels aren't square (`sample_aspect_ratio` not 1:1; WebKitGTK stayed black while `currentTime` and `readyState` looked fine), a preview still being prepared, and a seek that hangs (#121, F2).
 - The recording is H.264 at 720p. Steam's HEVC and 5K recordings, and their transcoding, are not covered.
-- This uses the system's WebKitGTK. The AppImage bundles an older one that WebDriver can't attach to.
+- This uses the system's WebKitGTK. The AppImage bundles its own (Ubuntu 26.04's since v0.10.3), which WebDriver can't attach to. It still refuses `replay://` in a video element, so its clip editor plays from a blob (checked in v0.10.3).
 
 ## Windows
 
