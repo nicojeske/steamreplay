@@ -491,7 +491,8 @@ pub fn speech_recording() -> Option<&'static Path> {
             .args(["-f", "dash", "-seg_duration", "3", "-use_template", "1", "-use_timeline", "0"])
             .args(["-init_seg_name", "init-stream$RepresentationID$.m4s"])
             .args(["-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s"])
-            .arg(dir.join("out.mpd"))
+            // `/` only: with `\` ffmpeg's dash muxer does not find the folder and writes the chunks to the current one.
+            .arg(dir.join("out.mpd").to_str().unwrap().replace('\\', "/"))
             .status()
             .unwrap();
         assert!(status.success(), "ffmpeg could not make the test recording");

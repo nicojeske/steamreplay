@@ -208,7 +208,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
     let (out, title, name) = output(detail, req)?;
     let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
     let src = detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
-    let enc = Encoding { choice, fallback, opts, src, input_fps: None };
+    let enc = Encoding { choice, fallback, opts, src };
     let started = std::time::Instant::now();
     let done = export::export_joined(
         &deps.paths,
@@ -248,18 +248,11 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
 /// to the next in order with a crossfade of [`export::CROSSFADE_S`] in picture and sound (a cut
 /// where an input is shorter than that), re-encoded with the Original preset, the hardware encoder
 /// falling back to software. Progress through `job` covers the joined length; a failed or
-/// cancelled join leaves no output file. `input_fps`: see [`Encoding::input_fps`].
-async fn join(
-    deps: &Deps,
-    inputs: &[JoinInput],
-    input_fps: Option<u32>,
-    title: &str,
-    out: &Path,
-    job: &Job,
-) -> AppResult<Exported> {
+/// cancelled join leaves no output file.
+async fn join(deps: &Deps, inputs: &[JoinInput], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
     let opts = export::ORIGINAL_OPTS;
     let Encoder { choice, fallback } = encoder(deps, opts.codec)?;
-    let enc = Encoding { choice, fallback, opts, src: None, input_fps };
+    let enc = Encoding { choice, fallback, opts, src: None };
     export::join(&deps.paths, inputs, &enc, title, out, job.progress.clone(), &job.cancel).await
 }
 
@@ -269,13 +262,7 @@ pub async fn join_clips(deps: &Deps, clips: &[PathBuf], title: &str, out: &Path,
     for clip in clips {
         inputs.push(JoinInput::of_file(clip, 0.0, export::file_duration(&deps.paths, clip, &job.cancel).await?));
     }
-    // Clips made at different times can differ in frame rate and timebase, which the crossfade
-    // refuses: every input is brought to the rate of the first clip.
-    let fps = match clips.first() {
-        Some(first) => Some(export::file_fps(&deps.paths, first, &job.cancel).await?),
-        None => None,
-    };
-    join(deps, &inputs, fps, title, out, job).await
+    join(deps, &inputs, title, out, job).await
 }
 
 /// The export of a Highlight's clip (ADR 0002): the segments [`steamreplay_core::highlights::approve`]
@@ -625,9 +612,11 @@ mod tests {
             assert!(call.contains("title=Ace!"), "{call}");
         }
 
-        /// An ffmpeg (and ffprobe) for joined exports: it answers a start time of 0, then runs `body`.
+        /// An ffmpeg (and ffprobe) for joined exports: it answers a start time of 0 and 60 frames per
+        /// second, then runs `body`.
         fn joining(root: &Path, body: &str) -> PathBuf {
-            stub(root, &format!("case \" $* \" in *format=start_time*) echo 0.000000; exit 0;; esac\n{body}"))
+            let probes = "*format=start_time*) echo 0.000000; exit 0;; *stream=avg_frame_rate*) echo 60/1; exit 0;;";
+            stub(root, &format!("case \" $* \" in {probes} esac\n{body}"))
         }
 
         /// The encodes `ffmpeg` ran, without the probes.
@@ -797,6 +786,9 @@ mod tests {
             std::fs::remove_dir_all(&dir).unwrap();
             std::fs::create_dir_all(&dir).unwrap();
             let mpd = dir.join("out.mpd");
+            // With `/` only: ffmpeg's dash muxer looks for nothing else when it takes the folder for
+            // the chunks from this path, and writes them to the current folder if it finds none.
+            let mpd_arg = mpd.to_str().unwrap().replace('\\', "/");
             let mut args = film();
             #[rustfmt::skip]
             args.extend([
@@ -804,7 +796,7 @@ mod tests {
                 "-f", "dash", "-seg_duration", "3", "-use_template", "1", "-use_timeline", "0",
                 "-init_seg_name", "init-stream$RepresentationID$.m4s",
                 "-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s",
-                mpd.to_str().unwrap(),
+                &mpd_arg,
             ].map(str::to_owned));
             run(paths, &args.iter().map(String::as_str).collect::<Vec<_>>()).await;
             std::fs::remove_file(mpd).unwrap();
@@ -962,7 +954,7 @@ mod tests {
             // 1–4 s of the first clip, then 17–21 s of the second.
             let inputs = [JoinInput::of_file(&clips[0], 1.0, 3.0), JoinInput::of_file(&clips[1], 17.0, 4.0)];
             let out = root.path().join("gag/video.mp4");
-            let done = join(&deps, &inputs, None, "Gag", &out, &job(root.path())).await.unwrap();
+            let done = join(&deps, &inputs, "Gag", &out, &job(root.path())).await.unwrap();
             assert_eq!((done.encoder.as_str(), done.fell_back), ("libx265", false));
             let got = duration(&paths, &out).await;
             assert!((got - 6.7).abs() <= 1.0 / FPS, "{got} s long, want 6.7 s");

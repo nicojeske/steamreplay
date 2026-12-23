@@ -310,19 +310,16 @@ pub struct Encoding {
     pub fallback: Option<EncoderChoice>,
     pub opts: PreciseOpts,
     pub src: Option<(u32, u32)>,
-    /// The constant frame rate every input is brought to before they are joined, which `xfade`
-    /// needs them to share; `None` leaves them as they are (the inputs of one recording share theirs).
-    pub input_fps: Option<u32>,
 }
 
 /// Everything after `ffmpeg_command(paths, true)` for `inputs` cut exactly, joined in order with
 /// `xfade` and `acrossfade` (or `concat` where an input is too short to fade), encoded as `enc`
-/// says into `out`.
+/// says into `out`. Every input is brought to the constant frame rate `fps` first.
 pub fn join_args(
     choice: &EncoderChoice,
     opts: &PreciseOpts,
     src: Option<(u32, u32)>,
-    input_fps: Option<u32>,
+    fps: u32,
     inputs: &[JoinInput],
     title: &str,
     out: &Path,
@@ -351,9 +348,11 @@ pub fn join_args(
         let (v, a, d) = (at(&p.video), at(&p.audio), p.duration_s);
         let (vs, as_) = (p.video_start_s, p.audio_start_s);
         // One timebase for every input: xfade refuses inputs whose timebases differ, as clips made
-        // at different times can have.
-        let fps = input_fps.map_or_else(String::new, |n| format!(",fps={n}"));
-        graph.push(format!("[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS{fps},settb=AVTB[v{i}]"));
+        // at different times can have. It also needs a constant frame rate, which `setpts` drops in
+        // ffmpeg 7.1 (the build bundled on Windows), so `fps` comes after it, never before.
+        graph.push(format!(
+            "[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS,fps={fps},settb=AVTB[v{i}]"
+        ));
         graph.push(format!("[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS[a{i}]"));
     }
     let (mut v, mut a) = ("v0".to_owned(), "a0".to_owned());
@@ -588,8 +587,8 @@ pub async fn export_joined(
 }
 
 /// Writes `inputs` cut exactly and joined in order with a crossfade ([`join_args`]) into `out`,
-/// encoded as `enc` says; a hardware encoder that fails is retried with the software one.
-/// Progress covers the joined length. A failed or cancelled join leaves no output file.
+/// encoded as `enc` says, all at the first input's frame rate; a hardware encoder that fails is
+/// retried with the software one. Progress covers the joined length. A failed or cancelled join leaves no output file.
 pub async fn join(
     paths: &FfmpegPaths,
     inputs: &[JoinInput],
@@ -599,13 +598,14 @@ pub async fn join(
     progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Exported> {
-    if inputs.is_empty() {
+    let Some(first) = inputs.first() else {
         return Err(AppError::NotFound("nothing to join".into()));
-    }
+    };
+    let fps = file_fps(paths, &first.video, cancel).await?;
     let part = part_path(out);
     let _cleanup = Cleanup { job_dir: None, part: part.clone() };
     create_parent(out).await?;
-    let args = |c: &EncoderChoice| join_args(c, &enc.opts, enc.src, enc.input_fps, inputs, title, &part);
+    let args = |c: &EncoderChoice| join_args(c, &enc.opts, enc.src, fps, inputs, title, &part);
     let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
         encode_with_fallback(paths, choices, args, joined_duration(inputs), &part, progress.clone(), cancel).await?;
@@ -635,7 +635,7 @@ pub async fn file_duration(paths: &FfmpegPaths, file: &Path, cancel: &Cancellati
 }
 
 /// The average frame rate of the video of `file`, rounded to a whole number of frames per second.
-pub async fn file_fps(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken) -> AppResult<u32> {
+async fn file_fps(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken) -> AppResult<u32> {
     let mut cmd = ffmpeg::ffprobe_command(paths);
     cmd.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of", "csv=p=0"])
         .arg(file);
