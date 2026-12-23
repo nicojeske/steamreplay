@@ -76,6 +76,10 @@ _Avoid_: Overlap (on its own), interruption
 A video assembled from several highlights, possibly from several recordings. A gag video is the Recap of one **Running gag**, made from its kept members' **Clips**.
 _Avoid_: Montage, compilation, highlight reel
 
+**Job**:
+One piece of work SteamReplay does in the background that makes a **Clip** or a gag video, sends one to Fireshare, or both. It runs on when another recording is opened. Finding a recording's **Moments** is not a job, nor is a **Clip transcript** being made on Fireshare.
+_Avoid_: Task, process, export (for the work itself)
+
 **Label**:
 A person's rating of a moment (good, meh, bad, or missed) used to measure and improve detection.
 _Avoid_: Annotation, rating (as a noun for the stored thing)
