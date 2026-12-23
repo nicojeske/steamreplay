@@ -26,11 +26,15 @@ type ViewState = {
   /** In/out selection for export, in video time. Both set or both null. */
   inS: number | null;
   outS: number | null;
+  /** Bumped when the selection is replaced as a whole or goes with the recording, not when one end moves. */
+  selectionSeq: number;
+  /** The end of a half-made cut marked so far; the other one will be the playhead. Null while no cut is being made. */
+  cutFromS: number | null;
   /** While playing, wrap from the out point back to the in point. */
   loop: boolean;
   /**
    * Gaps that playback jumps over, in time order: between the segments of the suggestion just
-   * selected. Any other seek clears them.
+   * selected, cut or played as the selection. Any other seek clears them.
    */
   skips: readonly Gap[];
   /** Bumped when the settings dialog closes; panels reload what it may have changed. */
@@ -61,8 +65,13 @@ type ViewState = {
   setIn: (t: number) => void;
   /** Sets the out point; the in point defaults to 0. Swaps if needed. */
   setOut: (t: number) => void;
+  /** Selects a whole new range, which cancels a half-made cut. */
   setSelection: (a: number, b: number) => void;
+  /** Moves one end of the selection to `t` (either side of the fixed end `anchorS`), as by dragging it. */
+  dragSelection: (anchorS: number, t: number) => void;
+  /** Also cancels a half-made cut. */
   clearSelection: () => void;
+  setCutFrom: (t: number | null) => void;
   setLoop: (loop: boolean) => void;
   bumpSettings: () => void;
   bumpCache: () => void;
@@ -106,12 +115,14 @@ export const useView = create<ViewState>((set, get) => ({
   playSeq: 0,
   inS: null,
   outS: null,
+  selectionSeq: 0,
+  cutFromS: null,
   loop: false,
   skips: [],
   settingsSeq: 0,
   cacheSeq: 0,
   reset: (durationS) =>
-    set({
+    set((st) => ({
       durationS,
       playheadS: 0,
       viewStartS: 0,
@@ -121,9 +132,11 @@ export const useView = create<ViewState>((set, get) => ({
       follow: true,
       inS: null,
       outS: null,
+      selectionSeq: st.selectionSeq + 1,
+      cutFromS: null,
       loop: false,
       skips: [],
-    }),
+    })),
   setDuration: (durationS) =>
     set((st) => {
       const whole = st.viewStartS <= 0 && st.viewEndS >= st.durationS - 1e-6;
@@ -153,8 +166,11 @@ export const useView = create<ViewState>((set, get) => ({
   requestPlay: () => set((st) => ({ playSeq: st.playSeq + 1 })),
   setIn: (t) => set((st) => selection(t, st.outS ?? st.durationS, st.durationS)),
   setOut: (t) => set((st) => selection(st.inS ?? 0, t, st.durationS)),
-  setSelection: (a, b) => set((st) => selection(a, b, st.durationS)),
-  clearSelection: () => set({ inS: null, outS: null }),
+  setSelection: (a, b) =>
+    set((st) => ({ ...selection(a, b, st.durationS), selectionSeq: st.selectionSeq + 1, cutFromS: null })),
+  dragSelection: (anchorS, t) => set((st) => selection(anchorS, t, st.durationS)),
+  clearSelection: () => set({ inS: null, outS: null, cutFromS: null }),
+  setCutFrom: (cutFromS) => set({ cutFromS }),
   setLoop: (loop) => set({ loop }),
   bumpSettings: () => set((st) => ({ settingsSeq: st.settingsSeq + 1 })),
   bumpCache: () => set((st) => ({ cacheSeq: st.cacheSeq + 1 })),
@@ -198,13 +214,4 @@ export function reveal(t: number) {
   const v = current();
   const next = revealView(v, t, limits(useView.getState().durationS));
   if (next !== v) show(next);
-}
-
-/** Plays the selection from its in point, looping. */
-export function playSelection() {
-  const view = useView.getState();
-  if (view.inS === null) return;
-  view.setLoop(true);
-  view.seek(view.inS);
-  view.requestPlay();
 }

@@ -25,6 +25,7 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 - `scripts/ui-driver.ts`: `withApp(steps)` seeds, starts everything, runs the steps, stops everything. `Page` has `click(xpath)`, `key(value)`, `js(body)` and `screenshot(name)`.
 - `scripts/fireshare-mock.ts`: a fake Fireshare the app can be connected to (see below).
 - `scripts/ui-check-fireshare.ts`: approving with people, game and upload, a refused upload, and the transcript editor, in about 9 s.
+- `scripts/ui-check-cuts.ts`: cutting twice out of a suggestion, playing across the join, undo, and the approved clip compared with the recording, in about 12 s.
 - `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
 - `scripts/ui-trial.ts` and `ui-trial-library.ts`: the app kept open on a larger made-up library, for walking through it by hand (see "A trial run").
 - Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.

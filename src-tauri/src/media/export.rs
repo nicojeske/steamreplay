@@ -322,7 +322,11 @@ pub fn join_args(
         graph.push(format!(
             "[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS,fps={fps},settb=AVTB[v{i}]"
         ));
-        graph.push(format!("[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS[a{i}]"));
+        // The sound of the last chunk can end before its picture. Padded to the full length, else
+        // every later segment's sound would come that much too early.
+        graph.push(format!(
+            "[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS,apad=whole_dur={d:.6}[a{i}]"
+        ));
     }
     let (mut v, mut a) = ("v0".to_owned(), "a0".to_owned());
     let mut length = inputs.first().map_or(0.0, |p| p.duration_s);

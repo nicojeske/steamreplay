@@ -76,6 +76,8 @@ beforeEach(() => {
     selectedId: suggestion.id,
     approvingId: suggestion.id,
     inFlight: [],
+    draft: null,
+    edits: {},
   });
   useView.setState({ durationS: 100 });
   useView.getState().setSelection(12, 18);

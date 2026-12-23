@@ -1,0 +1,407 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { HighlightRecord, Segment } from "../bindings";
+import type { JobEnd } from "../lib/jobs";
+
+const mocks = vi.hoisted(() => ({
+  publishHighlight: vi.fn(),
+  undoHighlightApprove: vi.fn(),
+  ignoreHighlight: vi.fn(),
+  restoreHighlight: vi.fn(),
+  getHighlights: vi.fn(),
+}));
+vi.mock("../bindings", () => ({ commands: mocks }));
+vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class {
+    onmessage: (e: unknown) => void = () => {};
+  },
+}));
+vi.mock("./reviewStates", () => ({ refreshReviewStates: vi.fn() }));
+
+import { cutAtPlayhead, playSelection, redoSegments, startPass, undoSegments } from "./cutting";
+import {
+  confirmApprove,
+  dropSegment,
+  ignoreSelected,
+  mergeSegments,
+  savedSegments,
+  selectHighlight,
+  selectSegment,
+  shownSegments,
+  stepHighlight,
+  useHighlights,
+} from "./highlights";
+import { useToasts } from "./toasts";
+import { useView } from "./view";
+
+const ok = <T>(data: T) => Promise.resolve({ status: "ok" as const, data });
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const seg = (startS: number, endS: number): Segment => ({ startS, endS });
+
+const record = (id: string, segments: Segment[], over: Partial<HighlightRecord> = {}): HighlightRecord => ({
+  id,
+  recording: "rec",
+  segments,
+  kind: "funny",
+  title: id,
+  reason: "why",
+  rank: 3,
+  status: "suggested",
+  model: "m",
+  createdAt: "2026-12-12T00:00:00Z",
+  ...over,
+});
+
+const joke = record("joke", [seg(100, 160)]);
+const gag = record("gag", [seg(200, 230), seg(250, 270), seg(300, 310)]);
+const view = () => useView.getState();
+const toastTexts = () => useToasts.getState().toasts.map((t) => t.text);
+
+/** The highlights file: what the next read returns. */
+let onDisk: HighlightRecord[];
+let endJob: (e: JobEnd) => void;
+
+/** Cuts from `a` to `b` with the key. */
+function cut(a: number, b: number) {
+  view().setPlayhead(a);
+  cutAtPlayhead();
+  view().setPlayhead(b);
+  cutAtPlayhead();
+}
+
+beforeEach(() => {
+  for (const m of Object.values(mocks)) m.mockReset();
+  onDisk = [joke, gag];
+  mocks.getHighlights.mockImplementation(() => ok({ records: onDisk, gags: [] }));
+  mocks.publishHighlight.mockImplementation(() => new Promise((resolve) => (endJob = (e) => resolve({ status: "ok", data: e }))));
+  useHighlights.setState({
+    id: "rec",
+    state: { kind: "ready", listing: { records: onDisk, gags: [] } as never },
+    selectedId: null,
+    draft: null,
+    edits: {},
+    approvingId: null,
+    inFlight: [],
+  });
+  view().reset(1000);
+  useToasts.setState({ toasts: [] });
+});
+
+describe("cutting a suggestion", () => {
+  it("marks one end first, which changes nothing yet, then takes the stretch out", () => {
+    selectHighlight(joke);
+    view().setPlayhead(120);
+    cutAtPlayhead();
+    expect(view().cutFromS).toBe(120);
+    expect(savedSegments(joke)).toEqual([seg(100, 160)]);
+    view().setPlayhead(130);
+    cutAtPlayhead();
+    expect(view()).toMatchObject({ cutFromS: null, inS: 100, outS: 160 });
+    expect(savedSegments(joke)).toEqual([seg(100, 120), seg(130, 160)]);
+  });
+
+  it("takes the ends in reverse order", () => {
+    selectHighlight(joke);
+    cut(130, 120);
+    expect(savedSegments(joke)).toEqual([seg(100, 120), seg(130, 160)]);
+  });
+
+  it("cuts more than two parts out", () => {
+    selectHighlight(joke);
+    for (const [a, b] of [[105, 110], [120, 125], [130, 135], [150, 155]]) cut(a, b);
+    expect(savedSegments(joke)).toEqual([seg(100, 105), seg(110, 120), seg(125, 130), seg(135, 150), seg(155, 160)]);
+  });
+
+  it("keeps an earlier trim", () => {
+    selectHighlight(joke);
+    view().setIn(110);
+    view().setOut(150);
+    cut(120, 130);
+    expect(savedSegments(joke)).toEqual([seg(110, 120), seg(130, 150)]);
+    expect(view()).toMatchObject({ inS: 110, outS: 150 });
+  });
+
+  it("keeps the trim of one segment and then has the whole record selected", () => {
+    selectSegment(gag, 1);
+    view().setIn(255);
+    cut(210, 220);
+    expect(savedSegments(gag)).toEqual([seg(200, 210), seg(220, 230), seg(255, 270), seg(300, 310)]);
+    expect(view()).toMatchObject({ inS: 200, outS: 310 });
+  });
+
+  it("works on an ignored suggestion", () => {
+    const ignored = { ...joke, status: "ignored" as const };
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [ignored], gags: [] } as never } });
+    selectHighlight(ignored);
+    cut(120, 130);
+    expect(savedSegments(ignored)).toEqual([seg(100, 120), seg(130, 160)]);
+  });
+
+  it("refuses a cut outside or one that leaves nothing with a hint, and keeps the mark", () => {
+    selectHighlight(joke);
+    cut(10, 20);
+    expect(view().cutFromS).toBe(10);
+    view().setPlayhead(500);
+    cutAtPlayhead();
+    expect(toastTexts()).toEqual(["The cut doesn't touch this suggestion", "The cut would leave nothing of this suggestion"]);
+    expect(savedSegments(joke)).toEqual([seg(100, 160)]);
+    expect(view().cutFromS).toBe(10);
+  });
+
+  it("hints when there is nothing to cut and marks nothing", () => {
+    cutAtPlayhead();
+    const kept = { ...joke, status: "kept" as const };
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [kept], gags: [] } as never } });
+    selectHighlight(kept);
+    cutAtPlayhead();
+    expect(toastTexts()).toEqual(["Nothing to cut: select a pending or ignored suggestion", "Nothing to cut: select a pending or ignored suggestion"]);
+    selectHighlight(joke);
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [joke], gags: [] } as never } });
+    view().setSelection(400, 500);
+    cutAtPlayhead();
+    expect(toastTexts()[2]).toBe("Selection is outside this suggestion");
+    expect(view().cutFromS).toBeNull();
+  });
+});
+
+describe("a half-made cut", () => {
+  beforeEach(() => {
+    selectHighlight(joke);
+    view().setPlayhead(120);
+    cutAtPlayhead();
+  });
+
+  it("survives trimming", () => {
+    view().setIn(105);
+    view().dragSelection(105, 155);
+    expect(view().cutFromS).toBe(120);
+  });
+
+  it("is cancelled by selecting something else", () => {
+    selectHighlight(gag);
+    expect(view().cutFromS).toBeNull();
+    cutAtPlayhead();
+    view().setSelection(1, 2);
+    expect(view().cutFromS).toBeNull();
+  });
+
+  it("is cancelled by opening another recording", () => {
+    view().reset(500);
+    expect(view().cutFromS).toBeNull();
+  });
+});
+
+describe("playback", () => {
+  it("starts 2 s before the new join and skips every gap", () => {
+    selectHighlight(gag);
+    const plays = view().playSeq;
+    cut(210, 220);
+    expect(view()).toMatchObject({
+      seekTarget: 208,
+      playSeq: plays + 1,
+      skips: [
+        { fromS: 210, toS: 220 },
+        { fromS: 230, toS: 250 },
+        { fromS: 270, toS: 300 },
+      ],
+    });
+  });
+
+  it("“Play the selection” skips the gaps on every pass, also after a seek", () => {
+    selectHighlight(joke);
+    cut(120, 130);
+    view().seek(125);
+    expect(view().skips).toEqual([]);
+    playSelection();
+    expect(view()).toMatchObject({ loop: true, seekTarget: 100, skips: [{ fromS: 120, toS: 130 }] });
+    view().skipGap(119.9, 120.1);
+    startPass();
+    expect(view()).toMatchObject({ seekTarget: 100, skips: [{ fromS: 120, toS: 130 }] });
+  });
+
+  it("goes on inside what is left after a drop", () => {
+    selectHighlight(gag);
+    view().setPlayhead(255);
+    dropSegment(gag, 1);
+    expect(view()).toMatchObject({ seekTarget: 300, playheadS: 300, skips: [{ fromS: 230, toS: 300 }] });
+    view().setPlayhead(305);
+    dropSegment(gag, 1);
+    expect(view()).toMatchObject({ seekTarget: 200, skips: [] });
+  });
+
+  it("stays where it is after a drop of another segment", () => {
+    selectHighlight(gag);
+    view().setPlayhead(205);
+    const seeks = view().seekSeq;
+    dropSegment(gag, 1);
+    expect(view()).toMatchObject({ playheadS: 205, seekSeq: seeks, skips: [{ fromS: 230, toS: 300 }] });
+  });
+});
+
+describe("undo and redo", () => {
+  it("go back and forth over a cut, a drop and a merge, trims included", () => {
+    selectHighlight(gag);
+    view().setIn(205);
+    cut(215, 220);
+    const afterCut = [seg(205, 215), seg(220, 230), seg(250, 270), seg(300, 310)];
+    dropSegment(gag, 3);
+    view().setOut(265);
+    const trimmed = [seg(205, 215), seg(220, 230), seg(250, 265)];
+    mergeSegments(gag);
+    expect(savedSegments(gag)).toEqual([seg(205, 265)]);
+
+    undoSegments();
+    expect(savedSegments(gag)).toEqual(trimmed);
+    undoSegments();
+    expect(savedSegments(gag)).toEqual(afterCut);
+    undoSegments();
+    expect(savedSegments(gag)).toEqual([seg(205, 230), seg(250, 270), seg(300, 310)]);
+    expect(undoSegments()).toBe(false);
+
+    redoSegments();
+    expect(savedSegments(gag)).toEqual(afterCut);
+    redoSegments();
+    expect(savedSegments(gag)).toEqual(trimmed);
+    redoSegments();
+    expect(savedSegments(gag)).toEqual([seg(205, 265)]);
+    expect(redoSegments()).toBe(false);
+  });
+
+  it("do nothing for in/out changes alone", () => {
+    selectHighlight(joke);
+    view().setIn(110);
+    expect(undoSegments()).toBe(false);
+    expect(view().inS).toBe(110);
+  });
+
+  it("forget what was undone once something else is cut", () => {
+    selectHighlight(joke);
+    cut(120, 130);
+    undoSegments();
+    cut(140, 150);
+    expect(redoSegments()).toBe(false);
+    expect(savedSegments(joke)).toEqual([seg(100, 140), seg(150, 160)]);
+  });
+});
+
+describe("kept edits", () => {
+  it("a trim, a cut and their undo steps survive N then P", () => {
+    selectHighlight(joke);
+    cut(120, 130);
+    view().setOut(150);
+    stepHighlight(1);
+    expect(useHighlights.getState().selectedId).toBe("gag");
+    expect(shownSegments(joke)).toEqual([seg(100, 120), seg(130, 150)]);
+    stepHighlight(-1);
+    expect(savedSegments(joke)).toEqual([seg(100, 120), seg(130, 150)]);
+    expect(view()).toMatchObject({ inS: 100, outS: 150, skips: [{ fromS: 120, toS: 130 }] });
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 160)]);
+  });
+
+  it("survive a moment being selected in between", () => {
+    selectHighlight(joke);
+    view().setIn(110);
+    view().setSelection(400, 410);
+    expect(shownSegments(joke)).toEqual([seg(110, 160)]);
+    selectHighlight(joke);
+    expect(view()).toMatchObject({ inS: 110, outS: 160 });
+  });
+
+  it("survive reading the file again and opening another recording", async () => {
+    selectHighlight(joke);
+    cut(120, 130);
+    view().setOut(150);
+    await useHighlights.getState().load("rec");
+    expect(savedSegments(joke)).toEqual([seg(100, 120), seg(130, 150)]);
+    view().reset(1000);
+    await useHighlights.getState().load("other");
+    expect(shownSegments(joke)).toEqual(joke.segments);
+    await useHighlights.getState().load("rec");
+    expect(shownSegments(joke)).toEqual([seg(100, 120), seg(130, 150)]);
+  });
+
+  it("are gone after an ignore, also after its Undo", async () => {
+    selectHighlight(joke);
+    cut(120, 130);
+    view().setOut(150);
+    mocks.ignoreHighlight.mockImplementation(() => {
+      onDisk = [{ ...joke, status: "ignored" }, gag];
+      return ok(onDisk[0]);
+    });
+    mocks.restoreHighlight.mockImplementation(() => {
+      onDisk = [joke, gag];
+      return ok(joke);
+    });
+    ignoreSelected();
+    await flush();
+    expect(useHighlights.getState().selectedId).toBe("gag");
+    expect(shownSegments(joke)).toEqual([seg(100, 160)]);
+    useToasts.getState().toasts[0].actions?.[0].run();
+    await flush();
+    expect(savedSegments(joke)).toEqual([seg(100, 160)]);
+    expect(undoSegments()).toBe(false);
+  });
+
+  it("are gone after ignoring the last pending suggestion, which stays selected", async () => {
+    onDisk = [joke];
+    useHighlights.setState({ state: { kind: "ready", listing: { records: onDisk, gags: [] } as never } });
+    selectHighlight(joke);
+    cut(120, 130);
+    view().setOut(150);
+    mocks.ignoreHighlight.mockImplementation(() => {
+      onDisk = [{ ...joke, status: "ignored" }];
+      return ok(onDisk[0]);
+    });
+    ignoreSelected();
+    await flush();
+    expect(savedSegments(onDisk[0])).toEqual([seg(100, 160)]);
+    expect(view()).toMatchObject({ inS: 100, outS: 160 });
+  });
+});
+
+describe("approving a cut suggestion", () => {
+  const cutUp = [seg(100, 110), seg(115, 120), seg(130, 140), seg(145, 160)];
+  beforeEach(() => {
+    selectHighlight(joke);
+    cut(110, 115);
+    cut(120, 130);
+    cut(140, 145);
+    confirmApprove(joke, "Joke", null);
+  });
+
+  it("saves the cut segments, and the edits are gone", async () => {
+    expect(mocks.publishHighlight.mock.calls[0][2]).toMatchObject({ saved: { segments: cutUp } });
+    const kept = { ...joke, segments: cutUp, status: "kept" as const };
+    onDisk = [kept, gag];
+    endJob({ kind: "done", record: kept, export: null, upload: null });
+    await flush();
+    expect(useHighlights.getState().edits).toEqual({});
+    selectHighlight(kept);
+    expect(undoSegments()).toBe(false);
+  });
+
+  it("puts the earlier segments back on Undo", async () => {
+    mocks.undoHighlightApprove.mockReturnValue(ok(null));
+    useToasts.getState().toasts[0].actions?.[0].run();
+    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "joke", { segments: [seg(100, 160)], title: "joke" });
+    await flush();
+    expect(savedSegments(joke)).toEqual([seg(100, 160)]);
+    expect(undoSegments()).toBe(false);
+  });
+
+  it("keeps the edits when the clip could not be saved", async () => {
+    endJob({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "no encoder" }, path: null });
+    await flush();
+    selectHighlight(joke);
+    expect(savedSegments(joke)).toEqual(cutUp);
+  });
+
+  it("can't be cut while its clip is being saved", () => {
+    selectHighlight(joke);
+    view().setPlayhead(105);
+    cutAtPlayhead();
+    expect(view().cutFromS).toBeNull();
+    expect(undoSegments()).toBe(false);
+    expect(toastTexts()).toContain("Its clip is already being saved");
+  });
+});

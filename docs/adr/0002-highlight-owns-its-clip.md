@@ -6,6 +6,8 @@ Steam rotates background recordings out (the M14/M15 labelled sessions' videos a
 
 **Amended 2026-12-19:** a highlight is 1 to 3 segments (spec #97): a joke's setup and its payoff can sit apart in the recording, with dead talk between them. The clip is the saved segments: each cut exactly with the Original preset, joined in time order with a crossfade of 0.3 s in picture and sound, so it is about 0.3 s shorter than the segments for each join. A segment shorter than the crossfade is cut in without one. A highlight of one segment is exported exactly as before.
 
+**Amended 2026-12-23:** 3 segments is Claude's limit, checked where suggestions come in through the CLI (with the 180 s from the first start to the last end). A person can cut parts out of a suggestion in the app before approving it (spec #123), into any number of segments; the clip joins them all in the same way. A cut leaves no piece shorter than the crossfade.
+
 ## Considered Options
 
 - **Metadata only, preserve footage later**: cheaper and never fails on ffmpeg, but a gaming night's highlights can quietly lose their footage.

@@ -5,6 +5,7 @@ import { errorMessage, unwrap } from "../../lib/ipc";
 import { canPlayOriginal, MsePlayer, originalSource, transcodeSource, type PlayerStatus } from "../../lib/msePlayer";
 import { useShortcut } from "../../lib/shortcuts";
 import { useUi } from "../../state/ui";
+import { startPass } from "../../state/cutting";
 import { followPlayhead, useView } from "../../state/view";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/misc";
@@ -157,7 +158,7 @@ export function Player({ id, onInfo }: Props) {
         const { loop, inS, outS } = useView.getState();
         if (loop && inS !== null && outS !== null && prevT < outS && t >= outS && t - prevT < 1) {
           lastT = inS;
-          useView.getState().seek(inS);
+          startPass();
           schedule();
           return;
         }

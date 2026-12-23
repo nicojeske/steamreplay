@@ -137,7 +137,7 @@ describe("selecting a record with segments", () => {
   });
 
   beforeEach(() => {
-    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null });
+    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null, edits: {} });
     useView.setState({ durationS: 1000, skips: [] });
   });
 
@@ -190,7 +190,7 @@ describe("trimming one segment of a suggestion", () => {
   });
 
   beforeEach(() => {
-    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null });
+    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null, edits: {} });
     useView.setState({ durationS: 1000, skips: [] });
     useToasts.setState({ toasts: [] });
   });
@@ -281,7 +281,7 @@ describe("dropping and merging segments", () => {
   });
 
   beforeEach(() => {
-    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null });
+    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null, edits: {} });
     useView.setState({ durationS: 1000, skips: [] });
   });
 

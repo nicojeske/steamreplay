@@ -20,9 +20,9 @@ use crate::steam::recordings::file_stem;
 /// The file format version this build reads and writes.
 pub const VERSION: u32 = 2;
 
-/// Most segments a record can have.
+/// Most segments a suggestion can come with. A person can cut it into more in the app.
 pub const MAX_SEGMENTS: usize = 3;
-/// Most seconds from the first segment's start to the last segment's end.
+/// Most seconds from the first segment's start to the last segment's end of a suggestion as it comes in.
 pub const MAX_SPAN_S: f64 = 180.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -60,7 +60,8 @@ pub struct HighlightRecord {
     pub id: String,
     /// The recording id this record belongs to.
     pub recording: String,
-    /// 1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other.
+    /// At least one range, in time order and apart from each other. Claude suggests at most
+    /// [`MAX_SEGMENTS`]; a person can cut a suggestion into more before approving it.
     pub segments: Vec<Segment>,
     pub kind: Kind,
     pub title: String,
@@ -323,7 +324,7 @@ fn range_of(
 /// Segments whose gap is no wider than this (1 ms) touch: a time is not known more exactly.
 const TOUCH_TOLERANCE_S: f64 = 0.001;
 
-/// Checks the limits of a record's segments: 1 to [`MAX_SEGMENTS`], in time order, neither
+/// Checks the limits of a new suggestion's segments: 1 to [`MAX_SEGMENTS`], in time order, neither
 /// overlapping nor touching (touching ranges are one segment), the last ending at most
 /// [`MAX_SPAN_S`] after the first starts. The error names the broken limit.
 fn check_segments(segments: &[Segment]) -> Result<(), String> {
