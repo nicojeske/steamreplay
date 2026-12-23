@@ -153,9 +153,10 @@ function SessionCard({
       aria-selected={selected}
       tabIndex={tabbable ? 0 : -1}
       data-id={s.id}
+      data-row
       onClick={() => onSelect(s.id)}
       onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (e.key === "Enter") {
           e.preventDefault();
           onSelect(s.id);
         }

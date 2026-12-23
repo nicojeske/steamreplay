@@ -77,13 +77,13 @@ const DEFS = [
   { id: "nextFrame", keys: ".", action: "Next frame", group: "Navigation", match: symbol(".") },
   { id: "nextHighlight", keys: "N", action: "Next suggestion (Highlights tab)", group: "Navigation", match: onHighlights(plain("n")) },
   { id: "prevHighlight", keys: "P", action: "Previous suggestion (Highlights tab)", group: "Navigation", match: onHighlights(plain("p")) },
-  { id: "nextSpike", keys: "N", action: "Next loud moment by rank", group: "Navigation", match: plain("n") },
-  { id: "prevSpike", keys: "P", action: "Previous loud moment by rank", group: "Navigation", match: plain("p") },
-  { id: "nextSpikeTime", keys: "Shift+N", action: "Next loud moment in time", group: "Navigation", match: plain("n", true) },
-  { id: "prevSpikeTime", keys: "Shift+P", action: "Previous loud moment in time", group: "Navigation", match: plain("p", true) },
+  { id: "nextSpike", keys: "N", action: "Next moment by rank", group: "Navigation", match: plain("n") },
+  { id: "prevSpike", keys: "P", action: "Previous moment by rank", group: "Navigation", match: plain("p") },
+  { id: "nextSpikeTime", keys: "Shift+N", action: "Next moment in time", group: "Navigation", match: plain("n", true) },
+  { id: "prevSpikeTime", keys: "Shift+P", action: "Previous moment in time", group: "Navigation", match: plain("p", true) },
   { id: "setIn", keys: "I", action: "Set the in point at the playhead", group: "Selection", match: plain("i") },
   { id: "setOut", keys: "O", action: "Set the out point at the playhead", group: "Selection", match: plain("o") },
-  { id: "selectSpike", keys: "S", action: "Select the current loud moment", group: "Selection", match: plain("s") },
+  { id: "selectSpike", keys: "S", action: "Select the current moment", group: "Selection", match: plain("s") },
   { id: "cut", keys: "C", action: "Cut a part out of the selection (the suggestion's or your own): mark one end at the playhead, then the other", group: "Selection", match: plain("c") },
   { id: "undoCut", keys: "Ctrl+Z", action: "Undo the last cut, drop or merge", group: "Selection", match: ctrl("z") },
   { id: "redoCut", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo it", group: "Selection", match: redoKeys },
@@ -132,10 +132,12 @@ const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"
 
 /**
  * Keys a focused widget handles itself: a focused slider owns the arrows, a button focused with
- * the keyboard owns Space. A tab or row that was just clicked does not, so Space still plays.
+ * the keyboard owns Space. A tab that was just clicked does not, so Space still plays.
+ * A card or list row (`data-row`) owns Enter alone, however it got the focus.
  */
 function widgetOwns(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false;
+  if (target.hasAttribute("data-row")) return key === "Enter";
   const role = target.getAttribute("role");
   if (role === "slider" || role === "separator") return ARROWS.includes(key);
   if (!target.matches(":focus-visible")) return false;
