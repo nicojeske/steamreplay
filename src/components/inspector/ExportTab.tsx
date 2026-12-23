@@ -12,7 +12,7 @@ import {
   type VideoCodec,
 } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
-import { joinedLength } from "../../lib/cuts";
+import { cutsLabel, joinedLength } from "../../lib/cuts";
 import { formatTimecode } from "../../lib/format";
 import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, presetLabel, videoKbps } from "../../lib/exportPresets";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
@@ -216,7 +216,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
             </div>
             <div className="muted num">
               {durS.toFixed(1)} s
-              {segments.length > 1 && <> · {segments.length === 2 ? "1 cut" : `${segments.length - 1} cuts`}</>}
+              {segments.length > 1 && <> · {cutsLabel(segments)}</>}
               {opts.target.kind === "maxSizeMb" && !tooLong && <> · ≤ {opts.target.mb} MB</>}
             </div>
           </>
