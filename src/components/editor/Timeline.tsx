@@ -36,7 +36,7 @@ const DRAG_THRESHOLD_PX = 3;
 /** How close the pointer must be to a selection edge to grab it. */
 const EDGE_GRAB_PX = 5;
 /** How strong the band of a moment is. A clipped one is fainter, but the selected one always stands out. */
-const BAND_ALPHA = { plain: 0.16, selected: 0.32, clipped: 0.07, clippedSelected: 0.24 };
+const BAND_ALPHA = { plain: 0.16, selected: 0.32, clipped: 0.08, clippedSelected: 0.24 };
 
 type Colors = Record<"wave" | "rms" | "text" | "muted" | "border" | "accent" | "spike" | "playhead" | "warn" | "clip" | "panel" | "selection", string>;
 

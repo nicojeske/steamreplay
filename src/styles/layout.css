@@ -479,7 +479,8 @@
 .moment-title { flex: 1; }
 .moment-check { display: flex; align-items: center; flex-shrink: 0; width: 14px; height: 100%; color: var(--text); }
 /* A clipped moment steps back until it is pointed at or selected. */
-.moment.clipped > :not(.moment-check, .moment-actions) { opacity: 0.5; }
+.moment.loud > :not(.moment-actions) { transition: opacity 0.1s; }
+.moment.clipped > :not(.moment-check, .moment-actions) { opacity: 0.55; }
 .moment.clipped:is(:hover, .selected, :focus-within) > :not(.moment-actions) { opacity: 1; }
 .score { flex: 1; height: 4px; min-width: 30px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
 .score > span { display: block; height: 100%; border-radius: 2px; background: var(--spike); opacity: 0.75; }
