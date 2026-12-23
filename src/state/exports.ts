@@ -68,6 +68,8 @@ type ExportsState = {
   recentSeq: number;
   enqueue: (job: Omit<Job, "jobId" | "status">) => void;
   cancel: (jobId: string) => void;
+  /** Runs a job whose export failed again; nothing for any other job, or one that is gone. */
+  retry: (jobId: string) => void;
   clearFinished: () => void;
 };
 
@@ -75,6 +77,9 @@ export const isActive = (j: Job) => j.status.kind === "queued" || j.status.kind 
 
 /** An export or upload is queued or running. The updater waits for this before it installs. */
 export const selectBusy = (s: ExportsState) => s.jobs.some(isActive);
+
+/** The export of this job failed, so there is no file yet and running it again is safe. */
+export const canRetry = (j: Job) => j.status.kind === "failed" && j.status.path === null && j.export !== null;
 
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
@@ -153,9 +158,13 @@ export const useExports = create<ExportsState>((set, get) => {
     if (end.kind === "cancelled") {
       update(job.jobId, { kind: "cancelled" });
     } else if (end.kind === "failed") {
-      const error = jobError(end);
-      update(job.jobId, { kind: "failed", message: errorMessage(error), path: end.path });
-      toast.error(error);
+      // A failed export comes with a plain message from Rust: no `kind:` in front of it.
+      const exportFailed = end.phase === "export";
+      const error = exportFailed ? end.error.message : jobError(end);
+      const message = exportFailed ? end.error.message : errorMessage(error);
+      update(job.jobId, { kind: "failed", message, path: end.path });
+      const failed = get().jobs.find((j) => j.jobId === job.jobId);
+      toast.error(error, failed && canRetry(failed) ? [{ label: "Retry", run: () => get().retry(job.jobId) }] : undefined);
     } else {
       const path = end.export?.path ?? job.path ?? "";
       const upload = end.upload;
@@ -197,6 +206,12 @@ export const useExports = create<ExportsState>((set, get) => {
       const job = get().jobs.find((j) => j.jobId === jobId);
       if (job?.status.kind === "queued") update(jobId, { kind: "cancelled" });
       else if (job?.status.kind === "running") void commands.cancelJob(jobId);
+    },
+    retry: (jobId) => {
+      const job = get().jobs.find((j) => j.jobId === jobId);
+      if (!job || !canRetry(job)) return;
+      update(jobId, { kind: "queued" });
+      pump();
     },
     clearFinished: () => set((s) => ({ jobs: s.jobs.filter(isActive) })),
   };
