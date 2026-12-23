@@ -13,11 +13,11 @@ import {
 } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
 import { cutsLabel, joinedLength } from "../../lib/cuts";
-import { formatDuration, formatTimecode } from "../../lib/format";
+import { fileName, formatDuration, formatTimecode } from "../../lib/format";
 import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, maxLengthS, presetLabel, videoKbps } from "../../lib/exportPresets";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
 import { useSelectionSegments } from "../../state/cutting";
-import { clipOfJob, fileName, useExports, type NewExport } from "../../state/exports";
+import { clipOfJob, useExports, type NewExport } from "../../state/exports";
 import { defaultTitle } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { useUi } from "../../state/ui";

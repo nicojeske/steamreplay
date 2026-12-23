@@ -32,7 +32,8 @@ export type HighlightsState =
 /**
  * A publish job of a record still under way: its clip exporting (`saving`) or uploading to Fireshare
  * (`uploading`), with progress (0..1). `jobId` is the job whose events it shows; `undone` once the dev
- * pressed Undo, which then puts things right.
+ * pressed Undo, which then puts things right. `saved`: what an approval saves, which the selection and
+ * the title field can make differ from the record; not set for an upload only.
  */
 export type InFlight = {
   recording: string;
@@ -41,6 +42,7 @@ export type InFlight = {
   phase: "saving" | "uploading";
   fraction: number;
   undone?: boolean;
+  saved?: TitledSegments;
 };
 
 /**
@@ -697,7 +699,7 @@ function approve(
       run: () => void undoApprove(recording, r, before, saved.title),
     },
   ];
-  startInFlight({ recording, id: r.id, jobId, phase: "saving", fraction: 0 });
+  startInFlight({ recording, id: r.id, jobId, phase: "saving", fraction: 0, saved });
   const toastId = toast.success(`Saving “${saved.title}”…`, undo);
   // Still offers Undo, which now restores the record.
   const approved = () =>

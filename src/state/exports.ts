@@ -14,6 +14,7 @@ import {
   type UploadResult,
 } from "../bindings";
 import type { ClipRange } from "../lib/approvePeople";
+import { fileName } from "../lib/format";
 import { errorMessage, unwrap } from "../lib/ipc";
 import { jobError, runJob } from "../lib/jobs";
 import { sameExport, sameRequest } from "../lib/sameExport";
@@ -115,8 +116,6 @@ export function recentBeside<T extends { entry: { path: string } }>(recent: read
   const listed = new Set(jobs.map(listedFile));
   return recent.filter((r) => !listed.has(r.entry.path));
 }
-
-export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
 /** "Copy link" and "Open" for a share link. */
 export function linkActions(url: string): ToastAction[] {

@@ -1,8 +1,8 @@
 import { CircleAlert, CircleCheck, Clock, RotateCcw, X } from "lucide-react";
 import { joinedLength } from "../../lib/cuts";
-import { formatBytes, formatTimecode } from "../../lib/format";
+import { fileName, formatBytes, formatTimecode } from "../../lib/format";
 import { outerBounds } from "../../lib/suggestions";
-import { canRetry, clipOfJob, fileName, requestUpload, useExports, type Job } from "../../state/exports";
+import { canRetry, clipOfJob, requestUpload, useExports, type Job } from "../../state/exports";
 import { FireshareActions } from "../fireshare/FireshareActions";
 import { PathActions } from "../PathActions";
 import { IconButton } from "../ui/Button";

@@ -40,7 +40,7 @@ export function trimSegments(
 }
 
 /** `segments` in time order, with those that overlap or touch joined into one. */
-function joined(segments: readonly Segment[]): Segment[] {
+export function joined(segments: readonly Segment[]): Segment[] {
   const out: Segment[] = [];
   for (const s of [...segments].sort((a, b) => a.startS - b.startS)) {
     const prev = out[out.length - 1];
