@@ -124,7 +124,7 @@ export function TranscriptPanel({
                 <div className="transcript-turn-head">
                   <select
                     className="select speaker-select turn-speaker"
-                    aria-label={`Speaker of the turn at ${formatDuration(tu.start, true)}`}
+                    aria-label={`Speaker of the turn at ${formatDuration(tu.start)}`}
                     title="Move this turn to another Speaker"
                     value={tu.speaker}
                     disabled={!editable}
@@ -144,7 +144,7 @@ export function TranscriptPanel({
                   {over !== null && <span className="muted transcript-turn-over">· over {nameOf(over)}</span>}
                   <button type="button" className="link-button transcript-turn-seek" onClick={() => onSelectTurn(tu)} title="Select this turn and seek">
                     {suggestion && <span className="suggestion-chip">{suggestion}</span>}
-                    <span className="mono faint">{formatDuration(tu.start, true)}</span>
+                    <span className="mono faint">{formatDuration(tu.start)}</span>
                   </button>
                   <LineMenu editable={editable} onPlay={() => onPlay(tu.start, tu.end)} onDelete={() => onDeleteLine(tu.words.map((w) => w.id))} />
                 </div>
