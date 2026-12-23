@@ -1,0 +1,22 @@
+/* PROTOTYPE (#149), throwaway. */
+.sm-switcher { opacity: 1 !important; bottom: 2px !important; font-family: system-ui; font-size: 11.5px; }
+.sm-switcher span { min-width: 0 !important; padding: 0 4px; } .sm-switcher em { font-style: normal; min-width: 158px; text-align: center; }
+.sm-switcher button { height: 18px !important; } .sm-switcher .pl-switch-opt { padding: 0 7px !important; }
+
+/* B: a hidden panel over the rest */
+.sm-float { position: absolute; z-index: 20; top: 0; bottom: 0; display: flex; flex-direction: column; filter: drop-shadow(0 6px 22px rgb(0 0 0 / 0.65)); }
+.sm-float.is-left { left: 42px; width: 300px; } .sm-float.is-right { right: 42px; width: 360px; }
+.sm-float > .pl-panel { background: #1b1b1b !important; border: 1px solid var(--border-strong); }
+.pl .library { overflow-x: hidden; } .pl .library * { scrollbar-gutter: auto; }
+.pl-panel.is-folded { flex: none !important; height: 32px !important; }
+
+/* What does not fit any more */
+.pl-grid-b, .pl-col.is-center { container: middle / inline-size; }
+.pl .transport { flex-wrap: nowrap !important; overflow: hidden; }
+.sm-tight .timeline-toolbar .toolbar-text, .sm-tight .timeline-toolbar .hide-narrow { display: none; }
+.sm-tight .timeline-toolbar .selection-length { display: none; }
+.cd .is-narrow .has-controls .sl { grid-template-columns: 200px minmax(0, 1fr); } .cd .is-narrow .has-controls .cd-whole-head { width: 200px; }
+.cd .is-narrow .cd-accept .cd-pct { display: none; } .cd .is-narrow .cd-person.select { width: 84px; }
+.cd .is-narrow .cd-bar .cd-wide-only { display: none; }
+.sm-tracks-toggle { width: auto !important; padding: 0 8px !important; }
+.pl .export-tab { container: form / inline-size; } @container form (max-width: 330px) { .export-tab .export-actions .kbd { display: none; } .export-tab.is-rows .export-actions .btn { min-width: 0; padding: 0 5px; } }

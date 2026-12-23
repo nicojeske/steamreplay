@@ -6,7 +6,7 @@
 //   D  The chosen mix: C, but Library and Jobs stay as they were, with B's clip bar; Add Speaker is a row under the last Speaker.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, AudioLines, Check, ChevronRight, ExternalLink, Library as LibraryIcon, ListTodo, MoreHorizontal, Redo2, RotateCcw, ScrollText, Sparkles, SquarePlay, Undo2, UserRoundPlus, UsersRound, VideoOff, X } from "lucide-react";
+import { ArrowLeft, AudioLines, Check, ChevronDown, ChevronRight, ChevronUp, ExternalLink, Library as LibraryIcon, ListTodo, MoreHorizontal, Redo2, RotateCcw, ScrollText, Sparkles, SquarePlay, Undo2, UserRoundPlus, UsersRound, VideoOff, X } from "lucide-react";
 import { ClipStage } from "../../components/clipEditor/ClipStage";
 import { NextClip, Notices, REVIEW_LABEL, reviewDetail, SAVE_LABEL } from "../../components/clipEditor/ClipEditor";
 import { LaneContextMenu } from "../../components/clipEditor/LaneContextMenu";
@@ -39,6 +39,9 @@ import { openInFireshare } from "../../state/reviewQueue";
 import { JobsList, JobsTabs, PanelTab, ReviewList, useJobCounts, useReviewQueue } from "../Jobs";
 import { AppButtons, Panel, RailButton, Refresh, type ShellProps } from "../Shell";
 import { setLayoutState, useLayout } from "../state";
+import { WindowButtons } from "../WindowButtons";
+import { LeftColumn, LeftFloat, LeftRail } from "../Shell";
+import { pickLeft, setSmall, useFit, type Fit } from "../small/fit";
 import { setDesk, useDesk } from "./state";
 
 const FLASH_MS = 2200;
@@ -86,13 +89,13 @@ export function ClipWorkspace({ p, entry }: { p: ShellProps; entry: QueueEntry }
   const { variant, words } = useDesk();
   const toggleLeft = () => {
     const s = useDesk.getState();
-    if (s.variant === "A" || s.variant === "D") setLayoutState((l) => ({ aLibrary: !l.aLibrary }));
+    if (s.variant === "A") setLayoutState((l) => ({ aLibrary: !l.aLibrary }));
     if (s.variant === "B") setDesk({ bLeft: s.bLeft === "library" ? "review" : "library" });
     if (s.variant === "C") setDesk({ cLeft: s.cLeft === "library" ? null : "library" });
   };
-  useShortcut("library", toggleLeft);
+  useShortcut("library", toggleLeft, variant !== "D");
   // Opening a clip shows its list; a collapsed Jobs panel stays collapsed.
-  useEffect(() => setLayoutState({ jobsTab: "review" }), []);
+  useEffect(() => { setLayoutState({ jobsTab: "review" }); setSmall({ float: null, side: "right" }); }, []);
   const Variant = { D: VariantD, A: VariantA, B: VariantB, C: VariantC }[variant];
   return (
     <div className={`cd cd-${variant} cd-words-${words}`}>
@@ -211,7 +214,7 @@ function Header({ c, l, i, controls }: { c: C; l: string; i: number; controls: b
       </select>
       {mine === null && suggestion && (
         <button type="button" className="cd-accept" title={`Fireshare's voice model suggests ${suggestion.name} (${percent(suggestion.score)}). Click to accept.`} onMouseDown={(e) => e.preventDefault()} onClick={() => ed.apply((d) => setPerson(d, l, suggestion.personId))}>
-          <Check size={12} />{suggestion.name}? {percent(suggestion.score)}
+          <Check size={12} />{suggestion.name}? <span className="cd-pct">{percent(suggestion.score)}</span>
         </button>
       )}
       <span className="spacer" />
@@ -262,10 +265,11 @@ function laneFit(c: C) {
   return laneLayout(Math.max(1, c.labels.length), { wave: c.waveform !== null }).trackHeight + 32 + 24 + (useDesk.getState().speakers === "headers" ? 4 : 0);
 }
 
-function Lane({ c, toolbar }: { c: C; toolbar?: ReactNode }) {
+function Lane({ c, toolbar, f }: { c: C; toolbar?: ReactNode; f?: Fit }) {
   const controls = useDesk((s) => s.speakers) === "headers";
   const stored = useDesk((s) => s.laneH);
-  const height = Math.min(stored ?? laneFit(c), Math.round(window.innerHeight * 0.6));
+  const folded = !!f?.tracksFolded;
+  const height = folded ? 35 + 24 : Math.min(stored ?? laneFit(c), f?.laneMax ?? Infinity, Math.round(window.innerHeight * 0.6));
   const n = c.selection.selected.size;
   const pending = c.doc ? c.labels.filter((l) => suggestionFor(c.doc!, c.ed.suggestions, l)).length : 0;
   return (
@@ -273,6 +277,7 @@ function Lane({ c, toolbar }: { c: C; toolbar?: ReactNode }) {
       <Splitter axis="y" invert label="Resize the Speaker tracks" value={height} min={150} max={Math.round(window.innerHeight * 0.6)} onChange={(laneH) => setDesk({ laneH })} />
       <section className={`pl-panel cd-lane ${controls ? "has-controls" : ""}`} style={{ height }} aria-label="Speakers lane">
         <div className="timeline-toolbar">
+          {f?.way === "C" && f.low && <Button size="sm" variant="ghost" className="sm-tracks-toggle" icon={folded ? <ChevronUp size={14} /> : <ChevronDown size={14} />} onClick={() => setSmall({ tracksOpen: folded })}>Speakers</Button>}
           <LaneViewButtons />
           {toolbar}
           {n > 0 && <span className="selection-readout">{n} {n === 1 ? "word" : "words"}<IconButton label="Clear the selection" size="sm" icon={<X size={13} />} onClick={() => c.selection.onRange(null)} /></span>}
@@ -284,7 +289,7 @@ function Lane({ c, toolbar }: { c: C; toolbar?: ReactNode }) {
             </>
           )}
         </div>
-        <div className="cd-tracks">
+        <div className="cd-tracks" hidden={folded}>
           {c.doc && (
             <SpeakersLane
               words={c.words} turns={c.turns} labels={c.labels} nameOf={c.nameOf} suggestionOf={c.suggestionOf} selection={c.selection}
@@ -323,48 +328,30 @@ function ClipBar({ p, c }: { p: ShellProps; c: C }) {
 // --- D ------------------------------------------------------------------------------------------
 
 function VariantD({ p, c }: { p: ShellProps; c: C }) {
-  const s = useLayout();
   const d = useDesk();
-  const { active, failed } = useJobCounts();
-  const own = d.speakers === "panel";
-  const upper = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(1100);
-  useEffect(() => {
-    const observer = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
-    observer.observe(upper.current!);
-    return () => observer.disconnect();
-  }, []);
-  const textW = Math.round(width * d.textShare);
+  const f = useFit(false, true);
+  useShortcut("library", () => pickLeft(f, "library"));
+  const width = f.center;
+  const textW = Math.max(Math.min(300, width / 2), Math.round(width * d.textShare));
   return (
     <>
-      <header className="pl-top"><Logo /><span className="spacer" /><AppButtons p={p} side="bottom" /></header>
+      <header className="pl-top" data-tauri-drag-region="deep"><Logo /><span className="spacer" /><AppButtons p={p} side="bottom" /><WindowButtons /></header>
       <div className="pl-row">
-        <nav className="pl-rail">
-          <RailButton label="Library" icon={<LibraryIcon size={18} />} on={s.aLibrary} onClick={() => setLayoutState({ aLibrary: !s.aLibrary })} />
-          <RailButton label="Jobs" icon={<ListTodo size={18} />} on={s.aJobs} badge={failed || active} warn={failed > 0} onClick={() => setLayoutState({ aJobs: !s.aJobs })} />
-        </nav>
-        {(s.aLibrary || s.aJobs) && (
-          <>
-            <div className="pl-col" style={{ width: s.left }}>
-              {s.aLibrary && <LibraryPanel p={p} />}
-              {s.aLibrary && s.aJobs && <Splitter axis="y" invert label="Resize Jobs" value={s.jobsH} min={90} max={560} onChange={(jobsH) => setLayoutState({ jobsH })} />}
-              {s.aJobs && <Panel tabs={<JobsTabs value={s.jobsTab} />} className={s.aLibrary ? "" : "is-grow"} style={s.aLibrary ? { height: s.jobsH } : undefined}>{s.jobsTab === "jobs" ? <JobsList /> : <ReviewList />}</Panel>}
-            </div>
-            <Splitter axis="x" label="Resize the library" value={s.left} min={220} max={420} onChange={(left) => setLayoutState({ left })} />
-          </>
-        )}
-        <div className="pl-col is-center">
+        <LeftRail f={f} />
+        {f.left && <><LeftColumn p={p} f={f} selectedId={null} /><Splitter axis="x" label="Resize the library" value={f.L} min={220} max={420} onChange={(left) => setLayoutState({ left })} /></>}
+        <div className={`pl-col is-center cd-mid ${width < 960 ? "is-narrow" : ""}`}>
           <ClipBar p={p} c={c} />
           <div className="pl-gap" />
-          <div className="cd-upper" ref={upper}>
+          <div className="cd-upper">
             <section className="pl-panel is-grow pl-player"><Stage c={c} /></section>
-            <Splitter axis="x" invert label="Resize the transcript" value={textW} min={320} max={Math.round(width * 0.7)} onChange={(w) => setDesk({ textShare: w / width })} />
+            <Splitter axis="x" invert label="Resize the transcript" value={textW} min={300} max={Math.round(width * 0.7)} onChange={(w) => setDesk({ textShare: w / width })} />
             <div className="pl-col" style={{ width: textW }}>
-              <Panel className="is-grow cd-script" tabs={<PanelTab on onClick={() => {}} count={c.words.length}>Transcript</PanelTab>}>{own && <Speakers c={c} />}<Text c={c} /></Panel>
+              <Panel className="is-grow cd-script" tabs={<PanelTab on onClick={() => {}} count={c.words.length}>Transcript</PanelTab>}><Text c={c} /></Panel>
             </div>
           </div>
-          <Lane c={c} />
+          <Lane c={c} f={f} />
         </div>
+        <LeftFloat p={p} f={f} selectedId={null} />
         <span className="cd-edge" />
       </div>
     </>

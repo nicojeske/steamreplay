@@ -31,6 +31,7 @@ import { setLayoutState, useLayout } from "./state";
 import { ClipWorkspace } from "./clip/ClipWorkspace";
 import { Glow } from "./look/Glow";
 import { WindowButtons } from "./WindowButtons";
+import { inTop, leftLit, pickLeft, pickRight, setSmall, useFit, type Fit } from "./small/fit";
 import "./layout.css";
 
 export type ShellProps = {
@@ -53,7 +54,7 @@ export function Shell(p: ShellProps) {
     <div className={`pl pl-${layout} pl-rows-${rows}`}>
       <Glow />
       {desk && <ClipWorkspace key={clip.videoId} p={p} entry={clip} />}
-      {layout === "D" && !desk && <LayoutB {...p} top />}
+      {layout === "D" && !desk && <LayoutD {...p} />}
       {layout === "A" && <LayoutA {...p} />}
       {layout === "B" && <LayoutB {...p} />}
       {layout === "C" && <LayoutC {...p} />}
@@ -235,6 +236,176 @@ function RecordingA({ detail }: { detail: SessionDetail }) {
           <Keep on={tab === "info"}><InfoTab detail={detail} preview={r.preview} /></Keep>
         </Panel>
       </div>
+    </>
+  );
+}
+
+// --- D, in every window size (#149) -------------------------------------------------------------
+
+/** Library and Jobs, docked at the left. */
+export function LeftColumn({ p, f, selectedId }: { p: ShellProps; f: Fit; selectedId: string | null }) {
+  const s = useLayout();
+  const lib = s.aLibrary, jobs = s.aJobs;
+  const libFolded = f.oneLeft && f.leftOpen !== "library";
+  const jobsFolded = f.oneLeft && f.leftOpen !== "jobs";
+  const onSelect = (id: string) => { p.onSelect(id); setSmall({ side: "right" }); };
+  const unfold = (leftOpen: "library" | "jobs") => () => setSmall({ leftOpen });
+  return (
+    <div className="pl-col" style={{ width: f.L }}>
+      {lib && <Panel title="Library" actions={libFolded ? <IconButton label="Unfold" size="sm" icon={<ChevronDown size={15} />} onClick={unfold("library")} /> : <Refresh p={p} />} className={libFolded ? "is-folded" : "is-grow"}><Library sessions={p.sessions} selectedId={selectedId} onSelect={onSelect} /></Panel>}
+      {lib && jobs && (f.oneLeft ? <div className="pl-gap" /> : <Splitter axis="y" invert label="Resize Jobs" value={f.jobsH} min={90} max={560} onChange={(jobsH) => setLayoutState({ jobsH })} />)}
+      {jobs && <Panel tabs={<span style={{ display: "contents" }} onClickCapture={jobsFolded ? unfold("jobs") : undefined}><JobsTabs value={s.jobsTab} /></span>} actions={jobsFolded && <IconButton label="Unfold" size="sm" icon={<ChevronUp size={15} />} onClick={unfold("jobs")} />} className={jobsFolded ? "is-folded" : lib && !f.oneLeft ? "" : "is-grow"} style={lib && !f.oneLeft ? { height: f.jobsH } : undefined}>{s.jobsTab === "jobs" ? <JobsList /> : <ReviewList />}</Panel>}
+    </div>
+  );
+}
+
+const closeFloat = () => setSmall({ float: null });
+const FloatClose = () => <IconButton label="Close" shortcut="clearSelection" size="sm" icon={<X size={14} />} onClick={closeFloat} />;
+
+/** B: closes on a click beside it, on Esc, and when a recording or clip is picked. */
+export function Float({ side, children }: { side: "left" | "right"; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      const t = e.target as Element;
+      if (!ref.current?.contains(t) && !t.closest(".pl-rail, .popover, .modal-overlay, .sm-switcher, [role=menu]")) closeFloat();
+    };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { closeFloat(); e.stopPropagation(); e.preventDefault(); } };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("keydown", esc, true);
+    return () => { window.removeEventListener("pointerdown", down, true); window.removeEventListener("keydown", esc, true); };
+  }, []);
+  return <div ref={ref} className={`sm-float is-${side}`}>{children}</div>;
+}
+export function LeftFloat({ p, f, selectedId }: { p: ShellProps; f: Fit; selectedId: string | null }) {
+  const jobsTab = useLayout((s) => s.jobsTab);
+  if (!f.floatLeft) return null;
+  return (
+    <Float side="left">
+      {f.float === "library"
+        ? <Panel className="is-grow" title="Library" actions={<><Refresh p={p} /><FloatClose /></>}><Library sessions={p.sessions} selectedId={selectedId} onSelect={(id) => { p.onSelect(id); closeFloat(); }} /></Panel>
+        : <Panel className="is-grow" tabs={<JobsTabs value={jobsTab} />} actions={<FloatClose />}>{jobsTab === "jobs" ? <JobsList /> : <ReviewList />}</Panel>}
+    </Float>
+  );
+}
+export function LeftRail({ f }: { f: Fit }) {
+  const { active, failed } = useJobCounts();
+  return (
+    <nav className="pl-rail">
+      <RailButton label="Library" icon={<LibraryIcon size={18} />} on={leftLit(f, "library")} onClick={() => pickLeft(f, "library")} />
+      <RailButton label="Jobs" icon={<ListTodo size={18} />} on={leftLit(f, "jobs")} badge={failed || active} warn={failed > 0} onClick={() => pickLeft(f, "jobs")} />
+    </nav>
+  );
+}
+
+function LayoutD(p: ShellProps) {
+  const f = useFit(!!p.detail, false);
+  useShortcut("library", () => pickLeft(f, "library"));
+  return (
+    <>
+      <header className="pl-top" data-tauri-drag-region="deep">
+        <img src="/icon.svg" alt="" width={20} height={20} />
+        <strong>SteamReplay</strong>
+        <span className="pl-top-mid"><Title s={p.detail?.summary} /></span>
+        <AppButtons p={p} side="bottom" />
+        <WindowButtons />
+      </header>
+      <div className={`pl-row ${f.center < 700 ? "sm-tight" : ""}`}>
+        <LeftRail f={f} />
+        {f.left && <><LeftColumn p={p} f={f} selectedId={p.selectedId} /><Splitter axis="x" label="Resize the library" value={f.L} min={220} max={Math.min(420, f.L + Math.max(0, f.center - 560))} onChange={(left) => setLayoutState({ left })} /></>}
+        {p.detail ? <RecordingD key={p.detail.summary.id} detail={p.detail} f={f} /> : <div className="pl-col is-center" style={{ marginRight: 6 }}><Middle p={p} /></div>}
+        <LeftFloat p={p} f={f} selectedId={p.selectedId} />
+        {p.detail && <RightRailD f={f} />}
+      </div>
+    </>
+  );
+}
+
+function RightRailD({ f }: { f: Fit }) {
+  const s = useLayout();
+  const pending = useShownHighlights();
+  const show = f.right || f.floatRight;
+  const lit = f.floatRight
+    ? { highlights: f.float === "highlights", moments: f.float === "moments", export: f.float === "export", info: f.float === "info" }
+    : { highlights: show && !f.topFolded && s.bTop === "highlights", moments: show && !f.topFolded && s.bTop === "moments", export: show && !f.exportFolded && s.bBottom === "export", info: show && !f.exportFolded && s.bBottom === "info" };
+  const item = (t: keyof typeof lit, label: string, icon: ReactNode, badge?: number) => <RailButton side="left" label={label} icon={icon} on={lit[t]} badge={badge} onClick={() => pickRight(f, t, lit[t])} />;
+  return (
+    <nav className="pl-rail">
+      {item("highlights", "Highlights", <Sparkles size={18} />, pending)}
+      {item("moments", "Moments", <Laugh size={18} />)}
+      <hr />
+      {item("export", "Export", <Scissors size={18} />)}
+      {item("info", "Info", <Info size={18} />)}
+    </nav>
+  );
+}
+
+function RecordingD({ detail, f }: { detail: SessionDetail; f: Fit }) {
+  const r = useRecording(detail);
+  const s = useLayout();
+  const pending = useShownHighlights();
+  const selected = useSelected();
+  const connected = useFireshare((c) => isConfigured(c.config));
+  useOwnExport((t) => pickRight(f, t, false), s.bTop);
+  const bottom = r.media ? s.bBottom : "info";
+  const folded = r.media && f.exportFolded && !f.floatRight;
+  const top = !f.floatRight || inTop(f.float!);
+  const low = !f.floatRight || !inTop(f.float!);
+  const open = (bBottom: "export" | "info") => pickRight(f, bBottom, false);
+  const openTop = (bTop: "highlights" | "moments") => { setLayoutState({ bTop }); setSmall({ rightOpen: "top" }); if (f.floatRight) setSmall({ float: bTop }); };
+  const fold = () => {
+    if (f.way === "C" && f.low) return setSmall({ rightOpen: folded ? "bottom" : "top" });
+    if (f.crowded) return setSmall({ exportForced: folded });
+    setLayoutState({ exportFolded: !folded });
+  };
+  const both = !f.floatRight && !folded && !f.topFolded;
+  const right = (
+    <>
+      <Panel
+        className={f.topFolded && !f.floatRight ? "is-folded" : "is-grow"}
+        style={top ? undefined : { display: "none" }}
+        actions={f.floatRight ? <FloatClose /> : f.topFolded && <IconButton label="Unfold" size="sm" icon={<ChevronDown size={15} />} onClick={() => setSmall({ rightOpen: "top" })} />}
+        tabs={
+          <>
+            <PanelTab on={s.bTop === "highlights"} count={pending} onClick={() => openTop("highlights")}>Highlights</PanelTab>
+            <PanelTab on={s.bTop === "moments"} onClick={() => openTop("moments")}>Moments</PanelTab>
+          </>
+        }
+      >
+        {s.bTop === "highlights" && <div className="pl-scroll"><HighlightsTab detail={detail} /></div>}
+        <Keep on={s.bTop === "moments"}><MomentsTab detail={detail} analysis={r.analysis} /></Keep>
+      </Panel>
+      {!f.floatRight && (both ? <Splitter axis="y" invert label="Resize Export" value={f.exportH} min={150} max={560} onChange={(exportH) => setLayoutState({ exportH })} /> : <div className="pl-gap" />)}
+      <Panel
+        className={folded ? "is-folded" : both ? "" : "is-grow"}
+        style={{ ...(low ? {} : { display: "none" }), ...(both ? { height: f.exportH } : {}) }}
+        actions={
+          <>
+            {folded && <Button size="sm" variant="primary" disabled={!selected} onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }))}>{connected ? "Export & upload" : "Export clip"}</Button>}
+            {f.floatRight ? <FloatClose /> : !(f.topFolded && f.way === "C") && <IconButton label={folded ? "Unfold" : "Fold: Highlights get the full height"} size="sm" icon={folded ? <ChevronUp size={15} /> : <ChevronDown size={15} />} onClick={fold} />}
+          </>
+        }
+        tabs={
+          <>
+            <PanelTab on={bottom === "export" && !folded} dot={selected} onClick={() => open("export")}>Export</PanelTab>
+            <PanelTab on={bottom === "info" && !folded} onClick={() => open("info")}>Info</PanelTab>
+          </>
+        }
+      >
+        <Keep on={bottom === "export"}><ExportTab detail={detail} form="rows" uploadFirst /></Keep>
+        <Keep on={bottom === "info"}><InfoTab detail={detail} preview={r.preview} /></Keep>
+      </Panel>
+    </>
+  );
+  return (
+    <>
+      <div className="pl-col is-center">
+        <section className="pl-panel is-grow pl-player">{r.player}</section>
+        <Splitter axis="y" invert label="Resize the timeline" value={f.timelineH} min={170} max={timelineMax()} onChange={(timelineH) => setLayoutState({ timelineH })} />
+        <section className="pl-panel pl-timeline" style={{ height: f.timelineH }}><TimelinePanel detail={r.detail} analysis={r.analysis} /></section>
+      </div>
+      {f.right && <Splitter axis="x" invert label="Resize the right side" value={f.R - 16} min={284} max={Math.min(560, f.R - 16 + Math.max(0, f.center - 560))} onChange={(right) => setLayoutState({ right })} />}
+      {f.floatRight ? <Float side="right">{right}</Float> : <div className="pl-col" style={{ width: f.R }} hidden={!f.right}>{right}</div>}
     </>
   );
 }

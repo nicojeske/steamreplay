@@ -28,7 +28,7 @@ import { EmptyState, Kbd, Spinner } from "./components/ui/misc";
 import { Splitter } from "./components/ui/Splitter";
 import { useLayout } from "./proto/state";
 import { Shell } from "./proto/Shell";
-import { ClipSwitcher } from "./proto/clip/Switcher";
+import { SmallSwitcher } from "./proto/small/Switcher";
 
 /** Shown on the empty stage. */
 const HINTS = ["playPause", "nextSpike", "setIn", "export", "shortcuts"] as const;
@@ -153,7 +153,7 @@ export default function App() {
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
       <div className="app" style={style}>
-        <ClipSwitcher />
+        <SmallSwitcher />
         {layout !== "today" ? (
           <Shell sessions={sessions} selectedId={selectedId} detail={visibleDetail} loading={loading || sessions === null} onSelect={(id) => void select(id)} onRefresh={refresh} onSettings={() => setSettingsOpen(true)} onShortcuts={() => openShortcuts()} />
         ) : (<>
