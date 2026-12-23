@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Collapsible, RadioGroup } from "radix-ui";
 import { Brackets, ChevronDown, CloudUpload, FolderOpen, Scissors } from "lucide-react";
@@ -66,6 +66,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   const [dirEdited, setDirEdited] = useState(false);
   /** Why the last export didn't start: the typed folder, as it was checked. */
   const [folderProblem, setFolderProblem] = useState<{ dir: string; state: Exclude<ExportFolder, "ready"> } | null>(null);
+  const folderCallout = useRef<HTMLDivElement>(null);
   const jobs = useExports((s) => s.jobs);
   const enqueue = useExports((s) => s.enqueue);
   const openUpload = useFireshare((s) => s.openUpload);
@@ -231,7 +232,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   /** The problem of the folder in the field now; typing another one hides it. */
   const folderState = folderProblem && dirEdited && folderProblem.dir === dir.trim() ? folderProblem.state : null;
 
-  const useDefaultFolder = () => {
+  const chooseDefaultFolder = () => {
     setDirEdited(false);
     setFolderProblem(null);
   };
@@ -245,6 +246,9 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
       toast.error(e instanceof Error ? e.message : e);
     }
   };
+
+  // Its buttons are the way on, and it opens below the fold.
+  useEffect(() => folderCallout.current?.scrollIntoView({ block: "nearest" }), [folderProblem]);
 
   const sessionJobs = jobs.filter((j) => j.export?.sessionId === id);
 
@@ -322,19 +326,21 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
           <IconButton label="Choose folder…" variant="secondary" icon={<FolderOpen size={16} />} onClick={() => void browse()} />
         </div>
         {folderState && (
-          <Callout tone="warn">
-            {FOLDER_TEXT[folderState]}
-            <div className="row">
-              {folderState === "missing" && (
-                <Button size="sm" onClick={() => void createFolder(dir.trim())}>
-                  Create it
+          <div ref={folderCallout}>
+            <Callout tone="warn">
+              {FOLDER_TEXT[folderState]}
+              <div className="row">
+                {folderState === "missing" && (
+                  <Button size="sm" onClick={() => void createFolder(dir.trim())}>
+                    Create it
+                  </Button>
+                )}
+                <Button size="sm" onClick={chooseDefaultFolder}>
+                  Use the default folder
                 </Button>
-              )}
-              <Button size="sm" onClick={useDefaultFolder}>
-                Use the default folder
-              </Button>
-            </div>
-          </Callout>
+              </div>
+            </Callout>
+          </div>
         )}
       </section>
 
