@@ -70,6 +70,13 @@ export function ApproveRow({
     if (step === "game") gameRef.current?.focus();
   }, [step]);
 
+  // The picker with its key hints stays in sight, also when the people arrive and make it taller.
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    rootRef.current?.closest("li")?.scrollIntoView({ block: "nearest" });
+    rootRef.current?.scrollIntoView({ block: "nearest" });
+  }, [step, options.status]);
+
   const confirm = () =>
     confirmApprove(
       r,
@@ -113,7 +120,7 @@ export function ApproveRow({
   };
 
   return (
-    <div className="highlight-approve" onClick={(e) => e.stopPropagation()}>
+    <div className="highlight-approve" ref={rootRef} onClick={(e) => e.stopPropagation()}>
       {step === "title" ? (
         <form
           className="highlight-approve-title"
