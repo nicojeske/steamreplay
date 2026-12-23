@@ -65,8 +65,7 @@ type Hover = { x: number; y: number; t: number; text: string | null } | null;
 type Drag =
   | { kind: "main"; startX: number; startView: [number, number]; moved: boolean }
   | { kind: "overview"; grabOffsetS: number }
-  /** Shift+drag makes a new selection; dragging an edge moves it. `anchorS` is the fixed end. */
-  /** Moving an end of the selection from `anchorS`; `drawn` for a new one (Shift+drag). */
+  /** Moves one end of the selection; `anchorS` is the fixed end. `drawn` for a new selection (Shift+drag), not a dragged edge. */
   | { kind: "select"; anchorS: number; drawn?: boolean };
 
 export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
