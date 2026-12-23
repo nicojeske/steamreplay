@@ -96,10 +96,9 @@
 .pl .moments-controls { padding: 6px 8px 6px 12px; }
 .pl .highlights { padding: 0 4px 8px; }
 .pl .highlight { padding: 5px 8px; }
-.pl-short .highlight:not(.selected) .highlight-reason, .pl-short .highlight:not(.selected) .highlight-quote { display: none; }
-.pl-short .highlight:not(.selected) .highlight-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pl-short .highlight.gag-header:not(:hover, .selected) .highlight-actions { display: none; }
-.pl-short .highlight.status-kept:not(:hover, .selected) .highlight-actions { display: none; }
+.pl-rows-short .highlight:not(.selected) .highlight-reason, .pl-rows-short .highlight:not(.selected) .highlight-quote { display: none; }
+.pl-rows-short .highlight:not(.selected) .highlight-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl:not(.pl-rows-today) .highlight:not(.selected, :focus-within) .highlight-actions { display: none; }
 
 /* Export: the buttons stay in sight */
 .pl .export-tab.is-cards, .pl .export-tab.is-rows { min-height: 100%; padding: 12px 12px 0; gap: 12px; }
@@ -132,5 +131,13 @@
 .pl-switcher .pl-switch-opt { padding: 0 9px; background: #111; color: #ffd400; }
 
 :root:not([data-proto]) .pl-switcher { top: 6px; bottom: auto; }
-.pl-A .timeline-toolbar .transport-group { flex-shrink: 0; }
+:is(.pl-A, .pl-D) .timeline-toolbar .transport-group { flex-shrink: 0; }
 .pl-A .timeline-toolbar .toolbar-text { display: none; }
+.pl-gap { height: 6px; flex-shrink: 0; }
+.is-folded > .pl-body { display: none; } .is-folded > .pl-head { border: 0; }
+.is-folded .btn-primary { height: 24px; }
+
+.is-first { order: -1; }
+.pl-rail hr { width: 20px; margin: 4px 0; border: 0; border-top: 1px solid var(--border-strong); }
+.pl-grid-b.has-rail { margin-right: 0; }
+.pl-grid-b.left-full { grid-template-areas: "left sl player sr right" "left sl st sr right" "left sl tl sr right"; }

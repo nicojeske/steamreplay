@@ -3,7 +3,7 @@
 //   B  No top bar, one rail; Highlights and Export both always in sight; the timeline runs under the library.
 //   C  The library is a flyout; Highlights have a full-height column; Export is a strip under the video.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Info, Keyboard, Laugh, Library as LibraryIcon, ListTodo, MousePointerClick, PanelRight, RefreshCw, Scissors, Settings, Sparkles, VideoOff, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Info, Keyboard, Laugh, Library as LibraryIcon, ListTodo, MousePointerClick, PanelRight, RefreshCw, Scissors, Settings, Sparkles, VideoOff, X } from "lucide-react";
 import type { PreviewInfo, SessionDetail, SessionSummary } from "../bindings";
 import { ClipEditor } from "../components/clipEditor/ClipEditor";
 import { Player } from "../components/editor/Player";
@@ -15,7 +15,7 @@ import { HighlightsTab } from "../components/inspector/HighlightsTab";
 import { InfoTab } from "../components/inspector/InfoTab";
 import { MomentsTab } from "../components/inspector/MomentsTab";
 import { Library } from "../components/library/Library";
-import { IconButton } from "../components/ui/Button";
+import { Button, IconButton } from "../components/ui/Button";
 import { EmptyState, Spinner } from "../components/ui/misc";
 import { Splitter } from "../components/ui/Splitter";
 import { formatDuration, formatRelativeDate } from "../lib/format";
@@ -23,6 +23,7 @@ import { useShortcut } from "../lib/shortcuts";
 import { useClipEditor } from "../state/clipEditor";
 import { useLoadExportedClips } from "../state/exportedClips";
 import { useHighlights, useLoadHighlights } from "../state/highlights";
+import { isConfigured, useFireshare } from "../state/fireshare";
 import { useUi, type InspectorTab } from "../state/ui";
 import { useView } from "../state/view";
 import { JobsList, JobsTabs, PanelTab, REVIEW_COUNT, ReviewList, StatusBar, useJobCounts } from "./Jobs";
@@ -42,9 +43,10 @@ export type ShellProps = {
 
 export function Shell(p: ShellProps) {
   const layout = useLayout((s) => s.layout);
-  const short = useLayout((s) => s.shortRows);
+  const rows = useLayout((s) => s.rows);
   return (
-    <div className={`pl pl-${layout} ${short ? "pl-short" : ""}`}>
+    <div className={`pl pl-${layout} pl-rows-${rows}`}>
+      {layout === "D" && <LayoutB {...p} top />}
       {layout === "A" && <LayoutA {...p} />}
       {layout === "B" && <LayoutB {...p} />}
       {layout === "C" && <LayoutC {...p} />}
@@ -231,23 +233,44 @@ function RecordingA({ detail }: { detail: SessionDetail }) {
 
 // --- B ------------------------------------------------------------------------------------------
 
-function LayoutB(p: ShellProps) {
+function LayoutB({ top, ...p }: ShellProps & { top?: boolean }) {
   const s = useLayout();
   const clip = useClipEditor((c) => c.entry);
   const { active, failed } = useJobCounts();
-  const toggle = (t: "library" | "jobs") => setLayoutState({ bLeft: (t === "library" ? s.bLeft === "library" : s.bLeft === "jobs" || s.bLeft === "review") ? null : t });
+  const toggle = (t: "library" | "jobs") => top ? setLayoutState(t === "library" ? { aLibrary: !s.aLibrary } : { aJobs: !s.aJobs }) : setLayoutState({ bLeft: (t === "library" ? s.bLeft === "library" : s.bLeft === "jobs" || s.bLeft === "review") ? null : t });
   useShortcut("library", () => toggle("library"));
+  const left = top ? s.aLibrary || s.aJobs : s.bLeft !== null;
+  const open = p.detail && !clip;
   return (
+    <>
+    {top && (
+      <header className="pl-top">
+        <img src="/icon.svg" alt="" width={20} height={20} />
+        <strong>SteamReplay</strong>
+        <span className="pl-top-mid"><Title s={p.detail?.summary} /></span>
+        <AppButtons p={p} side="bottom" />
+      </header>
+    )}
     <div className="pl-row">
       <nav className="pl-rail">
-        <img src="/icon.svg" alt="SteamReplay" width={24} height={24} />
-        <RailButton label="Library" icon={<LibraryIcon size={18} />} on={s.bLeft === "library"} onClick={() => toggle("library")} />
-        <RailButton label="Jobs" icon={<ListTodo size={18} />} on={s.bLeft === "jobs" || s.bLeft === "review"} badge={failed || active} warn={failed > 0} onClick={() => toggle("jobs")} />
+        {!top && <img src="/icon.svg" alt="SteamReplay" width={24} height={24} />}
+        <RailButton label="Library" icon={<LibraryIcon size={18} />} on={top ? s.aLibrary : s.bLeft === "library"} onClick={() => toggle("library")} />
+        <RailButton label="Jobs" icon={<ListTodo size={18} />} on={top ? s.aJobs : s.bLeft === "jobs" || s.bLeft === "review"} badge={failed || active} warn={failed > 0} onClick={() => toggle("jobs")} />
         <span className="spacer" />
-        <AppButtons p={p} side="right" />
+        {!top && <AppButtons p={p} side="right" />}
       </nav>
-      <div className={`pl-grid-b ${s.bLeft ? "" : "no-left"} ${s.bRight && p.detail && !clip ? "" : "no-right"}`} style={{ "--l": `${s.left}px`, "--r": `${s.right + 16}px`, "--t": `${p.detail && !clip ? s.timelineH : 0}px` } as React.CSSProperties}>
-        {s.bLeft && (
+      <div className={`pl-grid-b ${top ? "has-rail" : ""} ${top && s.leftFull ? "left-full" : ""} ${left ? "" : "no-left"} ${s.bRight && p.detail && !clip ? "" : "no-right"}`} style={{ "--l": `${s.left}px`, "--r": `${s.right + 16}px`, "--t": `${p.detail && !clip ? s.timelineH : 0}px` } as React.CSSProperties}>
+        {top && left && (
+          <>
+            <div className="b-left pl-col">
+              {s.aLibrary && <Panel title="Library" actions={<Refresh p={p} />} className="is-grow"><Library sessions={p.sessions} selectedId={p.selectedId} onSelect={p.onSelect} /></Panel>}
+              {s.aLibrary && s.aJobs && <Splitter axis="y" invert label="Resize Jobs" value={s.jobsH} min={90} max={560} onChange={(jobsH) => setLayoutState({ jobsH })} />}
+              {s.aJobs && <Panel tabs={<JobsTabs value={s.jobsTab} />} className={s.aLibrary ? "" : "is-grow"} style={s.aLibrary ? { height: s.jobsH } : undefined}>{s.jobsTab === "jobs" ? <JobsList /> : <ReviewList />}</Panel>}
+            </div>
+            <div className="b-sl"><Splitter axis="x" label="Resize the library" value={s.left} min={220} max={420} onChange={(left) => setLayoutState({ left })} /></div>
+          </>
+        )}
+        {!top && s.bLeft && (
           <>
             <Panel
               className="b-left"
@@ -265,9 +288,32 @@ function LayoutB(p: ShellProps) {
             <div className="b-sl"><Splitter axis="x" label="Resize the library" value={s.left} min={220} max={420} onChange={(left) => setLayoutState({ left })} /></div>
           </>
         )}
-        {p.detail && !clip ? <RecordingB key={p.detail.summary.id} detail={p.detail} /> : <div className="b-player pl-col"><Middle p={p} /></div>}
+        {p.detail && !clip ? <RecordingB key={p.detail.summary.id} detail={p.detail} top={top} /> : <div className="b-player pl-col"><Middle p={p} /></div>}
       </div>
+      {top && open && <RightRail />}
     </div>
+    </>
+  );
+}
+
+/** A lit icon closes the right side; any other opens its panel. */
+function RightRail() {
+  const s = useLayout();
+  const pending = useShownHighlights();
+  const lit = { highlights: s.bRight && s.bTop === "highlights", moments: s.bRight && s.bTop === "moments", export: s.bRight && !s.exportFolded && s.bBottom === "export", info: s.bRight && !s.exportFolded && s.bBottom === "info" };
+  const pick = (t: keyof typeof lit) => {
+    if (lit[t]) setLayoutState({ bRight: false });
+    else if (t === "highlights" || t === "moments") setLayoutState({ bRight: true, bTop: t });
+    else setLayoutState({ bRight: true, bBottom: t, exportFolded: false });
+  };
+  return (
+    <nav className="pl-rail">
+      <RailButton side="left" label="Highlights" icon={<Sparkles size={18} />} on={lit.highlights} badge={pending} onClick={() => pick("highlights")} />
+      <RailButton side="left" label="Moments" icon={<Laugh size={18} />} on={lit.moments} onClick={() => pick("moments")} />
+      <hr />
+      <RailButton side="left" label="Export" icon={<Scissors size={18} />} on={lit.export} onClick={() => pick("export")} />
+      <RailButton side="left" label="Info" icon={<Info size={18} />} on={lit.info} onClick={() => pick("info")} />
+    </nav>
   );
 }
 
@@ -286,16 +332,19 @@ function useOwnExport(show: (t: "export" | "info") => void, list: "highlights" |
   }, [tab, list]);
 }
 
-function RecordingB({ detail }: { detail: SessionDetail }) {
+function RecordingB({ detail, top }: { detail: SessionDetail; top?: boolean }) {
   const r = useRecording(detail);
   const s = useLayout();
   const pending = useShownHighlights();
   const selected = useSelected();
   useOwnExport((bBottom) => setLayoutState({ bRight: true, bBottom }), s.bTop);
   const bottom = r.media ? s.bBottom : "info";
+  const connected = useFireshare((f) => isConfigured(f.config));
+  const folded = !!top && r.media && s.exportFolded;
+  const open = (bBottom: "export" | "info") => setLayoutState({ bBottom, exportFolded: false });
   return (
     <>
-      <Panel className="b-player pl-player" title={<Title s={detail.summary} />} actions={<IconButton label={s.bRight ? "Hide the right side" : "Show the right side"} size="sm" tooltipSide="bottom" icon={<PanelRight size={16} />} active={s.bRight} onClick={() => setLayoutState({ bRight: !s.bRight })} />}>{r.player}</Panel>
+      <Panel className="b-player pl-player" title={top ? undefined : <Title s={detail.summary} />} actions={<IconButton label={s.bRight ? "Hide the right side" : "Show the right side"} size="sm" tooltipSide="bottom" icon={<PanelRight size={16} />} active={s.bRight} onClick={() => setLayoutState({ bRight: !s.bRight })} />}>{r.player}</Panel>
       {r.media && <div className="b-st"><TimelineSplit /></div>}
       {r.media && <div className="b-timeline"><Timeline r={r} /></div>}
       {s.bRight && <div className="b-sr"><Splitter axis="x" invert label="Resize the right side" value={s.right} min={300} max={560} onChange={(right) => setLayoutState({ right })} /></div>}
@@ -314,20 +363,26 @@ function RecordingB({ detail }: { detail: SessionDetail }) {
               {s.bTop === "highlights" && <div className="pl-scroll"><HighlightsTab detail={detail} /></div>}
               <Keep on={s.bTop === "moments"}><MomentsTab detail={detail} analysis={r.analysis} /></Keep>
             </Panel>
-            <Splitter axis="y" invert label="Resize Export" value={s.exportH} min={180} max={560} onChange={(exportH) => setLayoutState({ exportH })} />
+            {folded ? <div className="pl-gap" /> : <Splitter axis="y" invert label="Resize Export" value={s.exportH} min={180} max={560} onChange={(exportH) => setLayoutState({ exportH })} />}
           </>
         )}
         <Panel
-          className={r.media ? "" : "is-grow"}
-          style={r.media ? { height: s.exportH } : undefined}
+          className={`${r.media ? "" : "is-grow"} ${folded ? "is-folded" : ""}`}
+          style={r.media ? { height: folded ? 32 : s.exportH } : undefined}
+          actions={top && r.media && (
+            <>
+              {folded && <Button size="sm" variant="primary" disabled={!selected} onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }))}>{connected ? "Export & upload" : "Export clip"}</Button>}
+              <IconButton label={folded ? "Unfold" : "Fold: Highlights get the full height"} size="sm" icon={folded ? <ChevronUp size={15} /> : <ChevronDown size={15} />} onClick={() => setLayoutState({ exportFolded: !folded })} />
+            </>
+          )}
           tabs={
             <>
-              {r.media && <PanelTab on={bottom === "export"} dot={selected} onClick={() => setLayoutState({ bBottom: "export" })}>Export</PanelTab>}
-              <PanelTab on={bottom === "info"} onClick={() => setLayoutState({ bBottom: "info" })}>Info</PanelTab>
+              {r.media && <PanelTab on={bottom === "export" && !folded} dot={selected} onClick={() => open("export")}>Export</PanelTab>}
+              <PanelTab on={bottom === "info" && !folded} onClick={() => open("info")}>Info</PanelTab>
             </>
           }
         >
-          {r.media && <Keep on={bottom === "export"}><ExportTab detail={detail} form="rows" /></Keep>}
+          {r.media && <Keep on={bottom === "export"}><ExportTab detail={detail} form="rows" uploadFirst={top} /></Keep>}
           <Keep on={bottom === "info"}><InfoTab detail={detail} preview={r.preview} /></Keep>
         </Panel>
       </div>

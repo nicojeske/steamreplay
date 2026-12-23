@@ -68,7 +68,7 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
         <Volume shortcut="mute" />
       </div>
 
-      {layout !== "A" && <SelectionControls ready={ready} />}
+      {layout !== "A" && layout !== "D" && <SelectionControls ready={ready} />}
     </div>
   );
 }

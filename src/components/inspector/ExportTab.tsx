@@ -18,7 +18,7 @@ import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, m
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
 import { useSelectionSegments } from "../../state/cutting";
 import { clipOfJob, fileName, useExports, type NewExport } from "../../state/exports";
-import { defaultTitle } from "../../state/fireshare";
+import { defaultTitle, isConfigured, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { useUi } from "../../state/ui";
 import { useView } from "../../state/view";
@@ -48,7 +48,10 @@ const FOLDER_TEXT: Record<Exclude<ExportFolder, "ready">, string> = {
 };
 
 /** Selection summary, preset, output path, the Export button and this session's exports. */
-export function ExportTab({ detail, form }: { detail: SessionDetail; form?: "cards" | "rows" | "bar" }) {
+export function ExportTab({ detail, form, uploadFirst: wantUpload }: { detail: SessionDetail; form?: "cards" | "rows" | "bar"; uploadFirst?: boolean }) {
+  // The upload is the main button and has Ctrl+E while Fireshare is connected.
+  const connected = useFireshare((s) => isConfigured(s.config));
+  const uploadFirst = wantUpload && connected;
   const id = detail.summary.id;
   const video = detail.mpd?.video ?? null;
   const segments = useSelectionSegments();
@@ -215,7 +218,7 @@ export function ExportTab({ detail, form }: { detail: SessionDetail; form?: "car
   };
 
   useShortcut("export", () => {
-    if (canExport) void startExport();
+    if (canExport) void (uploadFirst ? exportAndUpload() : startExport());
     // Show why it cannot export.
     else useUi.getState().set({ inspectorTab: "export" });
   });
@@ -281,8 +284,8 @@ export function ExportTab({ detail, form }: { detail: SessionDetail; form?: "car
         <AdvancedOptions opts={opts} codecs={codecs} video={video} onChange={editOpts} open={preset === "custom"} />
         {notice}
         <div className="export-actions">
-          <Button variant="primary" size="lg" icon={<Scissors size={15} />} onClick={() => void startExport()} disabled={!canExport}>Export clip <Kbd>{shortcutKeys("export")}</Kbd></Button>
-          <Button size="lg" icon={<CloudUpload size={15} />} onClick={() => void exportAndUpload()} disabled={!canExport} title="Export & upload to Fireshare">Export & upload</Button>
+          <Button variant={uploadFirst ? "secondary" : "primary"} size="lg" icon={<Scissors size={15} />} onClick={() => void startExport()} disabled={!canExport}>Export clip {!uploadFirst && <Kbd>{shortcutKeys("export")}</Kbd>}</Button>
+          <Button variant={uploadFirst ? "primary" : "secondary"} className={uploadFirst ? "is-first" : ""} size="lg" icon={<CloudUpload size={15} />} onClick={() => void exportAndUpload()} disabled={!canExport} title="Export & upload to Fireshare">Export & upload {uploadFirst && <Kbd>{shortcutKeys("export")}</Kbd>}</Button>
         </div>
       </div>
     );

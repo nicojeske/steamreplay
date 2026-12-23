@@ -3,8 +3,9 @@ import { create } from "zustand";
 import { useProto } from "../components/editor/proto/state";
 import { useUi } from "../state/ui";
 
-export type LayoutKey = "A" | "B" | "C" | "today";
+export type LayoutKey = "D" | "A" | "B" | "C" | "today";
 export const LAYOUTS: { key: LayoutKey; name: string }[] = [
+  { key: "D", name: "The chosen mix" },
   { key: "A", name: "Like the reference" },
   { key: "B", name: "Highlights and Export side by side" },
   { key: "C", name: "Highlights first, library tucked away" },
@@ -16,8 +17,12 @@ export type JobsTab = "jobs" | "review";
 
 type State = {
   layout: LayoutKey;
-  /** Highlight rows without the reason, until selected. */
-  shortRows: boolean;
+  /** Highlight rows: all as today; the reason, but buttons only when selected; or neither until selected. */
+  rows: "today" | "reason" | "short";
+  /** D: Export folded to its header, so Highlights get the full height. */
+  exportFolded: boolean;
+  /** D: the left column runs down to the status bar, beside the timeline instead of above it. */
+  leftFull: boolean;
   // A
   aLibrary: boolean;
   aJobs: boolean;
@@ -45,8 +50,10 @@ type State = {
 const fromUrl = new URLSearchParams(location.search).get("layout") as LayoutKey | null;
 
 export const useLayout = create<State>(() => ({
-  layout: LAYOUTS.some((l) => l.key === fromUrl) ? fromUrl! : "A",
-  shortRows: true,
+  layout: LAYOUTS.some((l) => l.key === fromUrl) ? fromUrl! : "D",
+  rows: "reason",
+  exportFolded: false,
+  leftFull: true,
   aLibrary: true,
   aJobs: true,
   aRight: true,
@@ -60,8 +67,8 @@ export const useLayout = create<State>(() => ({
   jobsTab: "jobs",
   left: 264,
   right: 344,
-  jobsH: 250,
-  exportH: 330,
+  jobsH: 190,
+  exportH: 296,
   timelineH: 315,
   highlightsW: 344,
   sideW: 300,
@@ -87,7 +94,7 @@ apply(useLayout.getState().layout);
 /** Opens the Jobs panel on a tab, wherever the layout keeps it. */
 export function openJobs(tab: JobsTab) {
   const { layout } = useLayout.getState();
-  if (layout === "A") setLayoutState({ aJobs: true, jobsTab: tab });
+  if (layout === "A" || layout === "D") setLayoutState({ aJobs: true, jobsTab: tab });
   if (layout === "B") setLayoutState({ bLeft: tab, jobsTab: tab });
   if (layout === "C") setLayoutState({ cSide: "jobs", jobsTab: tab });
 }
@@ -95,7 +102,7 @@ export function openJobs(tab: JobsTab) {
 export function openMoments() {
   const { layout } = useLayout.getState();
   if (layout === "A") setLayoutState({ aRight: true });
-  if (layout === "B") setLayoutState({ bRight: true, bTop: "moments" });
+  if (layout === "B" || layout === "D") setLayoutState({ bRight: true, bTop: "moments" });
   if (layout === "C") setLayoutState({ cSide: "moments" });
   useUi.getState().set({ inspectorTab: "moments" });
 }

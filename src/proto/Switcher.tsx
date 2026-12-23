@@ -5,7 +5,8 @@ import { LAYOUTS, setLayout, setLayoutState, useLayout } from "./state";
 
 export function LayoutSwitcher() {
   const layout = useLayout((s) => s.layout);
-  const short = useLayout((s) => s.shortRows);
+  const leftFull = useLayout((s) => s.leftFull);
+  const rows = useLayout((s) => s.rows);
   const finding = useProto((s) => s.finding);
   if (!import.meta.env.DEV) return null;
   const i = LAYOUTS.findIndex((l) => l.key === layout);
@@ -16,7 +17,8 @@ export function LayoutSwitcher() {
       <button aria-label="Previous layout" onClick={() => go(-1)}><ChevronLeft size={16} /></button>
       <span><b>{layout === "today" ? "–" : layout}</b> {LAYOUTS[i].name}</span>
       <button aria-label="Next layout" onClick={() => go(1)}><ChevronRight size={16} /></button>
-      {layout !== "today" && <button className="pl-switch-opt" onClick={() => setLayoutState({ shortRows: !short })}>Highlight rows: {short ? "short" : "full"}</button>}
+      {layout !== "today" && <button className="pl-switch-opt" onClick={() => setLayoutState({ rows: rows === "reason" ? "today" : rows === "today" ? "short" : "reason" })}>Rows: {{ reason: "reason, buttons when selected", today: "everything, as today", short: "title only" }[rows]}</button>}
+      {layout === "D" && <button className="pl-switch-opt" onClick={() => setLayoutState({ leftFull: !leftFull })}>Timeline: {leftFull ? "beside the library" : "under the library"}</button>}
       <button className="pl-switch-opt" onClick={() => useProto.setState({ finding: !finding })}>{finding ? "Finding laughs" : "Laughs found"}</button>
     </div>
   );

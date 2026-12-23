@@ -52,7 +52,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
 
   // PROTOTYPE (#140): three variants of the timeline, switchable via `?variant=` and the yellow bar.
   const variant = useProto((s) => s.variant);
-  const selectionHere = useLayout((s) => s.layout) === "A";
+  const selectionHere = useLayout((s) => s.layout === "A" || s.layout === "D");
   const protoData = useData(detail, analysis);
 
   useShortcut("zoomIn", () => zoomBy(1 / ZOOM_STEP));
