@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{FireshareOptions, FolderRule, Game, Tag, UploadMeta, UploadResult, hash};
 use steamreplay_core::error::{AppError, AppResult, error_chain};
+use steamreplay_core::fireshare_answer::{is_web_page, status_message};
 use steamreplay_core::media::ffmpeg::ProgressFn;
 
 /// Chunk size of an upload. Small enough for a reverse proxy's default body limit.
@@ -32,14 +33,20 @@ pub struct Client {
     retry_delays: Vec<Duration>,
 }
 
-/// `https://clips.example.com/` → `https://clips.example.com`. A scheme is required.
+/// `clips.example.com/` → `https://clips.example.com`. An address without a scheme gets
+/// `https://`; one typed with `http://` stays as it is.
 pub fn normalize_url(raw: &str) -> AppResult<String> {
-    let url = raw.trim().trim_end_matches('/');
+    let typed = raw.trim().trim_end_matches('/');
+    let lower = typed.to_ascii_lowercase();
+    let url = if lower.contains("://") || lower.starts_with("http:") || lower.starts_with("https:") {
+        typed.to_owned()
+    } else {
+        format!("https://{}", typed.trim_start_matches('/'))
+    };
     let lower = url.to_ascii_lowercase();
-    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
-    match rest {
-        Some(host) if !host.is_empty() => Ok(url.to_owned()),
-        _ => Err(AppError::Fireshare("Start the URL with https:// or http://".into())),
+    match lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) {
+        Some(host) if !host.is_empty() => Ok(url),
+        _ => Err(AppError::Fireshare("Enter the server's address, such as https://clips.example.com".into())),
     }
 }
 
@@ -56,23 +63,21 @@ pub fn chunk_plan(size: u64, chunk: u64) -> AppResult<Vec<(u64, u64)>> {
     Ok((0..size.div_ceil(chunk)).map(|i| (i * chunk, chunk.min(size - i * chunk))).collect())
 }
 
+/// What a 401 means.
+const TOKEN_REJECTED: &str =
+    "Fireshare rejected the API token. It may have been deleted, or its account was disabled or lost its permissions.";
+
 /// What a non-success answer means for the user.
 pub fn status_error(status: StatusCode, body: &str) -> AppError {
     let msg = match status.as_u16() {
-        401 => {
-            "Fireshare rejected the API token. It may have been deleted, or its account was disabled or lost its permissions."
-                .into()
-        }
+        401 => TOKEN_REJECTED.into(),
         403..=405 => "This server has no API token routes. Is it Fireshare 1.8 or newer?".into(),
         415 => "Fireshare says the file has no video stream.".into(),
-        400 => serde_json::from_str::<ServerMessage>(body)
+        400 if !body.trim().is_empty() && !is_web_page(body) => serde_json::from_str::<ServerMessage>(body)
             .ok()
             .and_then(|m| m.message.or(m.error))
             .unwrap_or_else(|| body.trim().to_owned()),
-        _ => {
-            let text: String = body.trim().chars().take(200).collect();
-            format!("HTTP {}: {text}", status.as_u16())
-        }
+        code => status_message(code, body),
     };
     AppError::Fireshare(msg)
 }
@@ -476,13 +481,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_urls() {
-        assert_eq!(normalize_url(" https://clips.example.com// ").unwrap(), "https://clips.example.com");
-        assert_eq!(normalize_url("http://192.168.1.5:8080").unwrap(), "http://192.168.1.5:8080");
-        assert_eq!(normalize_url("HTTPS://Clips.example.com/").unwrap(), "HTTPS://Clips.example.com");
-        assert!(normalize_url("clips.example.com").is_err());
-        assert!(normalize_url("https://").is_err());
-        assert!(normalize_url("").is_err());
+    fn completes_a_server_address() {
+        for (typed, stored) in [
+            ("clips.example.com", "https://clips.example.com"),
+            ("  clips.example.com/  ", "https://clips.example.com"),
+            ("192.168.1.5:8080", "https://192.168.1.5:8080"),
+            ("localhost:8080/fireshare/", "https://localhost:8080/fireshare"),
+            ("//clips.example.com", "https://clips.example.com"),
+            ("http://192.168.1.5:8080", "http://192.168.1.5:8080"),
+            ("http://clips.example.com/fireshare", "http://clips.example.com/fireshare"),
+            (" https://clips.example.com// ", "https://clips.example.com"),
+            ("HTTPS://Clips.example.com/", "HTTPS://Clips.example.com"),
+        ] {
+            assert_eq!(normalize_url(typed).unwrap(), stored, "{typed:?}");
+        }
+        for refused in ["", "   ", "/", "https://", "http://", "https:clips.example.com", "ftp://clips.example.com"] {
+            assert!(normalize_url(refused).is_err(), "{refused:?}");
+        }
     }
 
     #[test]
@@ -522,6 +537,39 @@ mod tests {
         let long = "x".repeat(500);
         let m = message(status_error(StatusCode::BAD_GATEWAY, &long));
         assert!(m.starts_with("HTTP 502: ") && m.len() == "HTTP 502: ".len() + 200);
+        assert_eq!(
+            message(status_error(StatusCode::INTERNAL_SERVER_ERROR, r#"{"error":"boom"}"#)),
+            r#"HTTP 500: {"error":"boom"}"#
+        );
+    }
+
+    /// What nginx answers when a file is over its `client_max_body_size`.
+    const PROXY_PAGE: &str = "<html>\r\n<head><title>413 Request Entity Too Large</title></head>\r\n<body>\r\n\
+        <center><h1>413 Request Entity Too Large</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>";
+
+    #[test]
+    fn a_file_too_large_for_the_server_is_said_in_words() {
+        for body in [PROXY_PAGE, "", "Request Entity Too Large", r#"{"error":"too big"}"#] {
+            assert_eq!(
+                message(status_error(StatusCode::PAYLOAD_TOO_LARGE, body)),
+                "The file is too large for the server (413)",
+                "{body:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_web_page_is_never_shown() {
+        let page = "\u{feff}  <!DOCTYPE html>\n<html lang=\"en\"><head></head><body>Bad gateway</body></html>";
+        for (status, body) in [
+            (StatusCode::BAD_GATEWAY, page),
+            (StatusCode::BAD_REQUEST, page),
+            (StatusCode::OK, page),
+            (StatusCode::INTERNAL_SERVER_ERROR, PROXY_PAGE),
+        ] {
+            assert_eq!(message(status_error(status, body)), format!("HTTP {}", status.as_u16()), "{status}");
+        }
+        assert_eq!(message(status_error(StatusCode::BAD_GATEWAY, "  ")), "HTTP 502");
     }
 
     fn clip() -> (tempfile::TempDir, PathBuf) {
@@ -660,6 +708,19 @@ mod tests {
             .unwrap();
         assert!(r.duplicate);
         assert_eq!(r.url, format!("{base}/w/abc"));
+    }
+
+    #[tokio::test]
+    async fn an_upload_the_proxy_refuses_as_too_large_says_so() {
+        let (base, seen) = mock(vec![(200, r#"{"exists":false}"#), (413, "<html>413 nginx</html>")]).await;
+        let (_dir, path) = clip();
+        let progress: ProgressFn = Arc::new(|_| {});
+        let e = test_client(&base)
+            .upload(&path, &UploadMeta::default(), &progress, &CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert_eq!(message(e), "The file is too large for the server (413)");
+        assert_eq!(seen.lock().unwrap().len(), 2, "not retried");
     }
 
     #[tokio::test]

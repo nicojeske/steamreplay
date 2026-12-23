@@ -5,6 +5,7 @@ pub mod app;
 pub mod asr;
 pub mod context;
 pub mod error;
+pub mod fireshare_answer;
 pub mod gag_video;
 pub mod highlights;
 pub mod ledger;
