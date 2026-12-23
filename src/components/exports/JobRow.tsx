@@ -35,7 +35,7 @@ export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
             <>
               {s.result && (
                 <>
-                  {(s.result.actualOutS - s.result.actualInS).toFixed(spec?.mode.kind === "fast" ? 0 : 1)} s · {formatBytes(s.result.sizeBytes)} ·{" "}
+                  {(s.result.actualOutS - s.result.actualInS).toFixed(1)} s · {formatBytes(s.result.sizeBytes)} ·{" "}
                   {s.result.encoder}
                   {s.result.fellBack && (
                     <span className="warn" title="The hardware encoder failed (e.g. the GPU's session limit while Steam records)">

@@ -34,7 +34,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_preview_settings,
             commands::set_preview_settings,
             commands::clear_preview_cache,
-            commands::export_snap,
             commands::default_export_path,
             commands::default_export_dir,
             commands::run_export_job,

@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import type { ExportModeKind } from "../bindings";
 import { clampView as clampLaneView, fitView, followView, revealView, zoomAround, type LaneView } from "../lib/laneGeometry";
 
 /** Smallest visible span when zooming in. */
@@ -34,8 +33,6 @@ type ViewState = {
    * selected. Any other seek clears them.
    */
   skips: readonly Gap[];
-  /** Fast cuts at chunk boundaries (the timeline draws them), Precise on the exact frames. Kept across sessions. */
-  exportMode: ExportModeKind;
   /** Bumped when the settings dialog closes; panels reload what it may have changed. */
   settingsSeq: number;
   /** Bumped after the caches were cleared; the open session analyses again. */
@@ -67,7 +64,6 @@ type ViewState = {
   setSelection: (a: number, b: number) => void;
   clearSelection: () => void;
   setLoop: (loop: boolean) => void;
-  setExportMode: (mode: ExportModeKind) => void;
   bumpSettings: () => void;
   bumpCache: () => void;
 };
@@ -112,7 +108,6 @@ export const useView = create<ViewState>((set, get) => ({
   outS: null,
   loop: false,
   skips: [],
-  exportMode: "fast",
   settingsSeq: 0,
   cacheSeq: 0,
   reset: (durationS) =>
@@ -161,7 +156,6 @@ export const useView = create<ViewState>((set, get) => ({
   setSelection: (a, b) => set((st) => selection(a, b, st.durationS)),
   clearSelection: () => set({ inS: null, outS: null }),
   setLoop: (loop) => set({ loop }),
-  setExportMode: (exportMode) => set({ exportMode }),
   bumpSettings: () => set((st) => ({ settingsSeq: st.settingsSeq + 1 })),
   bumpCache: () => set((st) => ({ cacheSeq: st.cacheSeq + 1 })),
 }));

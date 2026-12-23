@@ -224,16 +224,6 @@ export function shownSegments(r: HighlightRecord): readonly Segment[] {
   return draft ? (savedSegments(r) ?? draft.segments) : r.segments;
 }
 
-/**
- * True while the selected suggestion (or ignored record) owns the in/out selection, that is the
- * selection still overlaps it: approving cuts exactly that range, so the timeline shows no
- * Fast-export snap.
- */
-export function suggestionOwnsSelection(): boolean {
-  const r = selectedRecord();
-  return r !== undefined && r.status !== "kept" && savedSegments(r) !== null;
-}
-
 /** The gaps between `segments`, which playback of them skips. */
 const gapsBetween = (segments: readonly Segment[]): Gap[] =>
   segments.slice(1).map((s, i) => ({ fromS: segments[i].endS, toS: s.startS }));

@@ -20,7 +20,7 @@ use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
 use crate::jobs::queue::{self, QueueExport, QueueJob};
 use crate::jobs::{self, ClipExporter, ClipJoiner, JobEvent, JobPhase};
 use crate::media::encoders::{self, Capabilities, VideoCodec};
-use crate::media::export::{ExportPrefs, ExportRequest, Snap};
+use crate::media::export::{self, ExportModeKind, ExportRequest, PrecisePrefs};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::{MediaState, clip_export, review_clip, thumbs};
 use steamreplay_core::app as app_dirs;
@@ -712,7 +712,7 @@ pub async fn publish_highlight(
                     let (app, id) = (app.clone(), recording.clone());
                     blocking(move || session(&app, &id)).await?
                 };
-                let deps = clip_deps(&app, &state, &preview, &detail, true).await?;
+                let deps = clip_deps(&app, &state, &preview, &detail).await?;
                 Some(Approval { exporter: Arc::new(ClipExporter { deps, detail }), expected, saved, people })
             }
             None => None,
@@ -762,7 +762,7 @@ pub async fn publish_gag_video(
             // The video is made from the clips, so the recording may be gone; its machine's encoders
             // and GPU family still come from it when it is there.
             let deps = match detail {
-                Ok(detail) => clip_deps(&app, &state, &preview, &detail, true).await?,
+                Ok(detail) => clip_deps(&app, &state, &preview, &detail).await?,
                 Err(_) => {
                     let paths = ffmpeg_paths(&app, &state).await?;
                     let caps = capabilities(&state, &paths).await;
@@ -799,20 +799,15 @@ pub async fn undo_highlight_approve(
     publishing.undo(&dir, &recording, &highlight, &before).await
 }
 
-/// What the clip export module needs of this machine: the ffmpeg and, when the export encodes
-/// (`encodes`), its encoders and the GPU family of the preview backend. Detecting those is slow, so
-/// a stream copy skips it.
+/// What the clip export module needs of this machine: the ffmpeg, its encoders and the GPU family of
+/// the preview backend.
 async fn clip_deps(
     app: &AppHandle,
     state: &MediaState,
     preview: &PreviewState,
     detail: &SessionDetail,
-    encodes: bool,
 ) -> AppResult<clip_export::Deps> {
     let paths = ffmpeg_paths(app, state).await?;
-    if !encodes {
-        return Ok(clip_export::Deps { paths, caps: Arc::new(Capabilities::default()), backend: Backend::Software });
-    }
     let caps = capabilities(state, &paths).await;
     let backend = preview_backend(app, preview, state, &paths, &detail.summary.dir, detail.chunks.first).await;
     Ok(clip_export::Deps { paths, caps, backend })
@@ -1126,21 +1121,14 @@ fn export_dir(app: &AppHandle, account_id: &str) -> AppResult<PathBuf> {
         .map_err(|e| AppError::Io(format!("no export folder: {e}")))
 }
 
-/// Where the selection is cut, plus an estimated file size.
-#[tauri::command]
-#[specta::specta]
-pub async fn export_snap(app: AppHandle, id: String, in_s: f64, out_s: f64) -> AppResult<Snap> {
-    blocking(move || clip_export::snap(&session(&app, &id)?, in_s, out_s)).await
-}
-
 /// `<export folder>/<Game>_<date>.mp4` for the in point, made unique.
 #[tauri::command]
 #[specta::specta]
-pub async fn default_export_path(app: AppHandle, id: String, in_s: f64, exact: bool) -> AppResult<PathBuf> {
+pub async fn default_export_path(app: AppHandle, id: String, in_s: f64) -> AppResult<PathBuf> {
     blocking(move || {
         let detail = session(&app, &id)?;
         let dir = export_dir(&app, &detail.summary.account_id)?;
-        clip_export::default_path(&detail, &dir, in_s, exact)
+        clip_export::default_path(&detail, &dir, in_s)
     })
     .await
 }
@@ -1166,8 +1154,7 @@ pub struct ExportJobRequest {
     pub upload: Option<UploadMeta>,
 }
 
-/// Runs a job of the export queue as `job_id` (for `cancel_job`): exports the selection (stream copy
-/// or re-encode) and records it in the Clip ledger, uploads the clip or file unless the server already
+/// Runs a job of the export queue as `job_id` (for `cancel_job`): exports the selection (re-encode) and records it in the Clip ledger, uploads the clip or file unless the server already
 /// has it, and attaches the share link in the Clip ledger. Progress comes down `events`; returns the
 /// end event (never an error).
 #[tauri::command]
@@ -1198,7 +1185,7 @@ pub async fn run_export_job(
                     })
                     .await?
                 };
-                let deps = clip_deps(&app, &state, &preview, &detail, clip_export::encodes(&spec.mode)).await?;
+                let deps = clip_deps(&app, &state, &preview, &detail).await?;
                 Some(QueueExport {
                     recording: spec.id,
                     game_name: detail.summary.game_name.clone(),
@@ -1206,7 +1193,8 @@ pub async fn run_export_job(
                     out_s: spec.out_s,
                     name: spec.name,
                     dir,
-                    mode: spec.mode,
+                    opts: spec.opts,
+                    preset: spec.preset,
                     exporter: Arc::new(ClipExporter { deps, detail }),
                 })
             }
@@ -1245,18 +1233,19 @@ pub async fn get_export_capabilities(
 const EXPORT_MODE_KEY: &str = "exportMode";
 const EXPORT_PRECISE_KEY: &str = "exportPrecise";
 
-/// The last used export mode, preset and custom options.
+/// The preset and custom options the next export starts with ([`export::starting_prefs`]).
 #[tauri::command]
 #[specta::specta]
-pub async fn get_export_prefs(app: AppHandle) -> AppResult<ExportPrefs> {
-    Ok(ExportPrefs { mode: read_setting(&app, EXPORT_MODE_KEY), precise: read_setting(&app, EXPORT_PRECISE_KEY) })
+pub async fn get_export_prefs(app: AppHandle) -> AppResult<PrecisePrefs> {
+    Ok(export::starting_prefs(read_setting(&app, EXPORT_MODE_KEY), read_setting(&app, EXPORT_PRECISE_KEY)))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn set_export_prefs(app: AppHandle, prefs: ExportPrefs) -> AppResult<()> {
-    write_setting(&app, EXPORT_MODE_KEY, prefs.mode)?;
-    write_setting(&app, EXPORT_PRECISE_KEY, prefs.precise)
+pub async fn set_export_prefs(app: AppHandle, prefs: PrecisePrefs) -> AppResult<()> {
+    write_setting(&app, EXPORT_PRECISE_KEY, Some(prefs))?;
+    // What the removed Fast mode left; without it the stored preset counts from now on.
+    write_setting::<ExportModeKind>(&app, EXPORT_MODE_KEY, None)
 }
 
 #[tauri::command]

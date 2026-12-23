@@ -1,4 +1,4 @@
-import type { ExportModeKind, ExportedClip } from "../bindings";
+import type { ExportPreset, ExportedClip } from "../bindings";
 import type { Job } from "../state/exports";
 
 /** Marks are drawn at least this wide, so a short clip stays visible and clickable at any zoom. */
@@ -27,7 +27,7 @@ export type PendingMark = {
   fraction: number;
   /** `null`: the default name. */
   name: string | null;
-  mode: ExportModeKind;
+  preset: ExportPreset;
 };
 
 /** What the Exports lane draws. */
@@ -58,7 +58,7 @@ export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: read
       endS: j.export.outS,
       fraction: j.status.kind === "running" ? j.status.fraction : 0,
       name: j.export.name,
-      mode: j.export.mode.kind,
+      preset: j.export.preset,
     });
   }
   return [...finished, ...pending];
