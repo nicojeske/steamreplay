@@ -19,6 +19,11 @@ type Props = {
   labels: readonly string[];
   editable: boolean;
   onSelectTurn: (turn: Turn) => void;
+  /** A click on a word. */
+  onSelectWord: (word: Word) => void;
+  /** The word whose text field is open here; a double-click or Enter opens it. */
+  editing: string | null;
+  setEditing: (id: string | null) => void;
   /** Moves the turn's words to Speaker `label`, or to a new Speaker with `null`. */
   onMoveTurn: (turn: Turn, label: string | null) => void;
   onSeek: (t: number) => void;
@@ -48,6 +53,9 @@ export function TranscriptPanel({
   labels,
   editable,
   onSelectTurn,
+  onSelectWord,
+  editing,
+  setEditing,
   onMoveTurn,
   onSeek,
   onEdit,
@@ -64,7 +72,6 @@ export function TranscriptPanel({
   const inPanelOrder = useMemo(() => turns.flatMap((tu) => tu.words), [turns]);
   const boxRef = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
-  const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState<{ index: number; from: number; to: number } | null>(null); // where a new line is being added
 
   const scrollTo = (id: string | null) => {
@@ -75,9 +82,13 @@ export function TranscriptPanel({
     const r = el.getBoundingClientRect();
     if (r.top < b.top + 8 || r.bottom > b.bottom - 40) box.scrollTop += r.top - b.top - box.clientHeight / 3;
   };
+  /** The word just clicked: its own seek must not scroll, or a second click would land on another word. */
+  const clicked = useRef<string | null>(null);
   useEffect(() => {
+    if (clicked.current !== null && currentIds.includes(clicked.current)) return;
+    clicked.current = null;
     if (follow) scrollTo(currentId);
-  }, [currentId, follow]);
+  }, [currentId, currentIds, follow]);
   const stop = () => setFollow(false);
 
   // The slot before line `k` (`k === turns.length`: after the last): the "+ line" target, or the row being filled in.
@@ -169,9 +180,10 @@ export function TranscriptPanel({
                         className={`transcript-word ${w.unsure ? "unsure" : ""} ${w.touched ? "edited" : ""} ${w.added ? "added" : ""} ${current.has(w.id) ? "current" : ""} ${selected.has(w.id) ? "selected" : ""}`}
                         title={w.unsure ? "Scribe was unsure about this word" : w.touched ? "Corrected" : undefined}
                         onClick={() => {
-                          setEditing(w.id);
-                          onSeek(w.start);
+                          clicked.current = w.id;
+                          onSelectWord(w);
                         }}
+                        onDoubleClick={() => editable && setEditing(w.id)}
                       >
                         {w.text}
                       </span>

@@ -12,8 +12,10 @@ export type ClipSelection = {
   onRange: (range: Range | null) => void;
   /** Selects the turn's own words (never another Speaker's Crosstalk) and seeks to it. */
   onSelectTurn: (turn: Turn) => void;
-  /** A click on a word: selects it and seeks to it. */
-  onSelectWord: (word: Word) => void;
+  /** A click on a word, on the lane or (`inTranscript`) in the transcript: selects it and seeks to it. */
+  onSelectWord: (word: Word, inTranscript?: boolean) => void;
+  /** The selection is the word clicked in the transcript: Enter edits it there, not on the lane. */
+  inTranscript: boolean;
   /** Shift+click: adds the word to the selection or takes it out. */
   onToggleWord: (word: Word) => void;
   /** Selects exactly the words `ids` (a rectangle). */
@@ -21,7 +23,8 @@ export type ClipSelection = {
 };
 
 export function useClipSelection(words: readonly Word[]): ClipSelection {
-  const [rawRange, setRawRange] = useState<Range | null>(null);
+  const [{ range: rawRange, inTranscript }, setState] = useState<{ range: Range | null; inTranscript: boolean }>({ range: null, inTranscript: false });
+  const setRawRange = useCallback((range: Range | null) => setState({ range, inTranscript: false }), []);
   const selected = useMemo(() => selectedIds(words, rawRange), [words, rawRange]);
   // A selection of words that are gone (an undo, a delete) is none; a time range may be empty.
   const range = rawRange && (rawRange.id !== undefined || rawRange.ids) && !selected.size ? null : rawRange;
@@ -30,13 +33,13 @@ export function useClipSelection(words: readonly Word[]): ClipSelection {
       setRawRange(idsRange(words, tu.words.map((w) => w.id)));
       seekClip(tu.start);
     },
-    [words],
+    [words, setRawRange],
   );
-  const onSelectWord = useCallback((w: Word) => {
-    setRawRange(wordRange(w));
+  const onSelectWord = useCallback((w: Word, inTranscript = false) => {
+    setState({ range: wordRange(w), inTranscript });
     seekClip(w.start);
   }, []);
-  const onToggleWord = useCallback((w: Word) => setRawRange((r) => toggleWord(words, r, w)), [words]);
-  const onSelectIds = useCallback((ids: string[]) => setRawRange(idsRange(words, ids)), [words]);
-  return { selected, range, onRange: setRawRange, onSelectTurn, onSelectWord, onToggleWord, onSelectIds };
+  const onToggleWord = useCallback((w: Word) => setState((s) => ({ range: toggleWord(words, s.range, w), inTranscript: false })), [words]);
+  const onSelectIds = useCallback((ids: string[]) => setRawRange(idsRange(words, ids)), [words, setRawRange]);
+  return { selected, range, inTranscript, onRange: setRawRange, onSelectTurn, onSelectWord, onToggleWord, onSelectIds };
 }

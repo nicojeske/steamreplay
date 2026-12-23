@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { formatTimecode } from "../../lib/format";
 import { IconButton } from "../ui/Button";
+import { Tip } from "../ui/Tooltip";
+import { Volume } from "../ui/Volume";
 import { laneSeek } from "./laneView";
-import { bindClipVideo, toggleClip, useClipPlayback } from "./playback";
+import { bindClipVideo, cycleRate, toggleClip, useClipPlayback } from "./playback";
 
 /** Playing this long without a single decoded frame means the webview shows no picture. */
 const NO_FRAMES_S = 1.5;
@@ -44,6 +46,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
   const t = useClipPlayback((s) => s.t);
   const playing = useClipPlayback((s) => s.playing);
   const duration = useClipPlayback((s) => s.duration);
+  const rate = useClipPlayback((s) => s.rate);
 
   useEffect(() => {
     if (!el) return;
@@ -68,7 +71,8 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
         const played = el.currentTime - since.t;
         const fps = (frames - since.frames) / played;
         if (played > NO_FRAMES_S && frames === since.frames) unplayable("decode", "no video frames decoded");
-        else if (played > SLOW_WINDOW_S && fps < MIN_FPS) unplayable("slow", `${fps.toFixed(0)} frames per second`);
+        // Sped up, a player drops frames that it would show at 1×.
+        else if (el.playbackRate <= 1 && played > SLOW_WINDOW_S && fps < MIN_FPS) unplayable("slow", `${fps.toFixed(0)} frames per second`);
       }
       if (!el.paused) frame = requestAnimationFrame(tick);
     };
@@ -95,6 +99,8 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
       if (el.videoWidth === 0) unplayable("decode", "no video track decoded");
     };
     const onError = () => unplayable("load", el.error?.message || `media error ${el.error?.code ?? "?"}`);
+    const onRateChange = () => !el.paused && mark();
+    el.addEventListener("ratechange", onRateChange);
     el.addEventListener("play", onPlay);
     el.addEventListener("pause", onPause);
     el.addEventListener("seeked", onSeeked);
@@ -103,6 +109,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
     el.addEventListener("error", onError);
     return () => {
       cancelAnimationFrame(frame);
+      el.removeEventListener("ratechange", onRateChange);
       el.removeEventListener("play", onPlay);
       el.removeEventListener("pause", onPause);
       el.removeEventListener("seeked", onSeeked);
@@ -131,6 +138,12 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
           <span className="timecode mono">
             {formatTimecode(t, 2)} <span className="faint">/ {formatTimecode(duration)}</span>
           </span>
+          <Tip label="Playback speed">
+            <button type="button" className="rate-pill mono" aria-label="Playback speed" onMouseDown={(e) => e.preventDefault()} onClick={cycleRate}>
+              {rate}×
+            </button>
+          </Tip>
+          <Volume shortcut="clipMute" />
         </div>
       </div>
     </div>

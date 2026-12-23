@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClipReviewState, ReviewState, StepStatus, UploadedClip } from "../bindings";
-import { chipOf, entryOfUrl, groupQueue, hasTranscript, queueOf, shouldPoll, videoIdOf } from "./reviewState";
+import { chipOf, entryOfUrl, groupQueue, hasTranscript, nextToReview, queueOf, shouldPoll, videoIdOf } from "./reviewState";
 
 const state = (
   scribeStatus: StepStatus | null,
@@ -143,6 +143,52 @@ describe("queueOf", () => {
   it("lists a clip uploaded twice once, and nothing with no server", () => {
     expect(queueOf([up("aa", true), up("aa", true)], states, server).awaiting).toHaveLength(1);
     expect(queueOf([up("aa", true)], states, null)).toEqual({ awaiting: [], failed: [] });
+  });
+});
+
+describe("nextToReview", () => {
+  const server = "https://clips.example.com";
+  const up = (id: string, exists = true): UploadedClip => ({
+    kind: "export",
+    recording: "rec",
+    title: id,
+    clipPath: exists ? `/x/${id}.mp4` : null,
+    exists,
+    url: `${server}/w/${id}`,
+  });
+  const awaiting = (id: string) => [id, state("done", "awaiting_review", false, id)] as const;
+  const states = new Map([
+    awaiting("a1"),
+    awaiting("a2"), // its file is gone
+    ["a3", state("failed", null, false, "a3")],
+    ["a4", state("done", "reviewed", false, "a4")],
+    awaiting("a5"),
+  ]);
+  const uploads = [up("a1"), up("a2", false), up("a3"), up("a4"), up("a5")];
+  const next = (videoId: string, list = uploads, s = states) => nextToReview(list, s, server, videoId)?.videoId ?? null;
+
+  it("is the next clip of the queue, passing over clips that can't be edited here", () => {
+    expect(next("a1")).toBe("a5");
+    expect(next("a4")).toBe("a5");
+  });
+
+  it("goes back to the top after the last clip, while any is left", () => {
+    expect(next("a5")).toBe("a1");
+  });
+
+  it("is nothing once only the open clip and uneditable ones are left", () => {
+    const rest = uploads.filter((u) => u.title !== "a5");
+    // The open clip may still count as awaiting: the states are read again after the review.
+    expect(next("a1", rest)).toBeNull();
+    expect(next("a4", [up("a4"), up("a2", false), up("a3")])).toBeNull();
+  });
+
+  it("is the first of the queue for a clip that isn't in it", () => {
+    expect(next("ffff")).toBe("a1");
+  });
+
+  it("is nothing with no server connected", () => {
+    expect(nextToReview(uploads, states, null, "a1")).toBeNull();
   });
 });
 
