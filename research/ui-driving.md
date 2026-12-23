@@ -23,6 +23,8 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 ## The setup
 
 - `scripts/ui-driver.ts`: `withApp(steps)` seeds, starts everything, runs the steps, stops everything. `Page` has `click(xpath)`, `key(value)`, `js(body)` and `screenshot(name)`.
+- `scripts/fireshare-mock.ts`: a fake Fireshare the app can be connected to (see below).
+- `scripts/ui-check-fireshare.ts`: approving with people, game and upload, a refused upload, and the transcript editor, in about 9 s.
 - `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
 - Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.
 - Each run prints a temp folder with its screenshots, logs and profile, about 80 MB. It is kept so the screenshots can be read. A failed step adds `<n>-failed.png` and exits 1.
@@ -42,9 +44,28 @@ How to observe: read the PNGs, read the DOM with `page.js`, and read the files o
 | Profile (settings, highlights, caches, localStorage) | `XDG_DATA_HOME` and `XDG_CACHE_HOME` point into the temp folder. The real profile stayed untouched (checked by file times). |
 | Preview, clip export | Real, nothing faked |
 | Analysis | Real. The loudness pass finishes and gives one moment. The laughter model then starts but is cancelled when the short run ends; a check of laughs must wait for it. It needs `pnpm fetch-model`; without it the app stays with loudness. |
-| Fireshare | Not connected, so approving asks only for the title and uploads nothing. For the people and game steps, set `fireshareUrl` and `fireshareToken` in the seeded settings to a local fake server; `src-tauri/src/fireshare/test_server.rs` has the response shapes. Not built here. |
+| Fireshare | Not connected by default, so approving asks only for the title and uploads nothing. With `withApp(steps, { fireshare })` it is the mock, on a local port; the real server is never called. |
 
 The game's name still comes from the machine's own Steam library when there is one, so don't assert on it.
+
+### The Fireshare mock
+
+```ts
+const fireshare = await mockFireshare({ tags: [{ id: 12, name: "Ben", color: null }] });   // start data; all optional
+fireshare.answer("POST /api/upload/token/chunked", { status: 400, body: { error: "The disk is full." } });
+fireshare.answer("GET /api/clips/*/context", { delayMs: 3000 }, { times: 1 });             // slow once, then normal
+await withApp(steps, { fireshare });
+```
+
+- It has every route SteamReplay calls and keeps state: an uploaded clip is there afterwards, with a sample transcript awaiting review. `uploadedClip` changes that, for example to a clip still transcribing.
+- `answer(route, …)` replaces a route's answer (status, body, headers), delays it or drops the connection, for good, `times` times, or until the function it returns is called. It also takes a function of the request.
+- `fireshare.requests`, `requestsTo(route)`, `uploads` and `clips` show what arrived and what the server now holds.
+- Upload errors: the app retries 5xx and dropped connections for 13 s before it shows them. Use a 4xx to see an error at once.
+- The state of a transcribing clip is read again only every 30 s, or after another upload.
+- Speaker guesses in the picker come from a cache that `steamreplay-cli` fills. The mock answers that lookup with "nobody"; script `POST /api/voices/identify` for matches.
+- "Open" and Connect hand a link to the system's browser, which may open a tab on your desktop. The mock's pages are harmless, but avoid these buttons in headless runs.
+
+The repo's opt-in live tests (`live_review`, `live_speakers`, `live_upload`, `live_connect`) pass against it, so its answers fit the real client. It imitates Fireshare from this repo's code and tests, not from the server itself: a green run doesn't prove the real server behaves the same. One known difference: taking a confirmed name off a Speaker does not bring its old suggestion back.
 
 ### Evidence
 
@@ -74,7 +95,7 @@ Not set up. It would fit the Linux job: `webkit2gtk-driver`, `xvfb`, ffmpeg and 
 
 ## The browser with mocks
 
-Useful later for fast layout work, not for verifying behaviour. It needs mocks installed before the app loads. All four parts must be faked there: fixture bytes for `replay://` (or no video), canned answers for the waveform and moments commands, an in-memory highlights store that turns a row kept, and the Fireshare commands. A green run says nothing about Rust or the IPC contract. On this machine the Playwright MCP does not start: it looks for Google Chrome, which is not installed. Installing Chrome or pointing the MCP at `/usr/bin/chromium` with `--executable-path` should fix that **[U]**.
+Useful later for fast layout work, not for verifying behaviour. It needs mocks installed before the app loads. All four parts must be faked there: fixture bytes for `replay://` (or no video), canned answers for the waveform and moments commands, an in-memory highlights store that turns a row kept, and the Fireshare commands. A green run says nothing about Rust or the IPC contract. The Playwright MCP needs Google Chrome (`/opt/google/chrome/chrome`; on Arch the AUR package `google-chrome`). It was missing here at first and works since it was installed.
 
 ## Options compared
 
@@ -150,4 +171,4 @@ Useful later for fast layout work, not for verifying behaviour. It needs mocks i
 - `windows-latest` (Server 2025, VS2026): Chrome 159, Edge 159 + Edge Driver 159, `EDGEWEBDRIVER` set. [readme](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-VS2026-Readme.md)
 - The preinstalled Edge Driver matches the Edge **browser**. The image readme lists no WebView2 runtime version, so check it in the job and fetch a matching driver. **[U]** that they ever differ on the image.
 - Tauri's guide uses [msedgedriver-tool](https://github.com/chippers/msedgedriver-tool); the WDIO service's `external` provider downloads the matching driver itself.
-- Playwright: Chromium lacks some proprietary codecs; use branded `chrome`/`msedge` for media. [codecs](https://playwright.dev/docs/browsers#media-codecs) Since 1.57 it ships Chrome for Testing builds. [notes](https://playwright.dev/docs/release-notes) **[U]** whether those decode H.264. The system Chromium here says yes to H.264 and no to HEVC (`MediaSource.isTypeSupported`).
+- Playwright: Chromium lacks some proprietary codecs; use branded `chrome`/`msedge` for media. [codecs](https://playwright.dev/docs/browsers#media-codecs) Since 1.57 it ships Chrome for Testing builds. [notes](https://playwright.dev/docs/release-notes) **[U]** whether those decode H.264. The system Chromium and Google Chrome here say yes to H.264 and no to HEVC (`MediaSource.isTypeSupported`).

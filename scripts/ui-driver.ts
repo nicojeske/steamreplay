@@ -1,5 +1,5 @@
 // Starts the real debug app on a synthetic recording, away from the user's profile, and drives it
-// over WebDriver. For checks such as `ui-check.ts`; see research/ui-driving.md (issue #43).
+// over WebDriver. For checks such as `ui-check.ts` and `ui-check-fireshare.ts`; see research/ui-driving.md (issue #43).
 //
 // Linux only. Needs the debug build (`cargo build --workspace` in src-tauri), ffmpeg, tauri-driver,
 // WebKitWebDriver, and kwin_wayland or Xvfb for the headless display. With `--visible` the app opens
@@ -12,6 +12,7 @@ import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { FireshareMock } from "./fireshare-mock.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const bin = (name: string) => join(root, "src-tauri/target/debug", name);
@@ -74,7 +75,7 @@ function stopAll() {
 }
 
 /** A `gamerecordings` folder with one recording in Steam's layout: test picture, tone with a loud part. */
-function seed() {
+function seed(fireshare: FireshareMock | undefined) {
   const recordings = join(runDir, "gamerecordings");
   const dir = join(recordings, "video", SESSION);
   mkdirSync(dir, { recursive: true });
@@ -91,7 +92,11 @@ function seed() {
     join(dir, "session.mpd"),
   ]);
   mkdirSync(dataDir, { recursive: true });
-  const settings = { recordingsRootOverride: recordings, exportDirOverride: join(runDir, "exports") };
+  const settings = {
+    recordingsRootOverride: recordings,
+    exportDirOverride: join(runDir, "exports"),
+    ...(fireshare && { fireshareUrl: fireshare.url, fireshareToken: fireshare.token }),
+  };
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify(settings));
 
   // Through the CLI, so the highlights file is what the app really gets.
@@ -102,7 +107,7 @@ function seed() {
   });
 }
 
-export type StoredRecord = { title: string; status: string; clip?: string };
+export type StoredRecord = { title: string; status: string; clip?: string; people: string[]; fireshareUrl?: string };
 
 /** The recording's highlights file as it is on disk now. */
 export function storedRecords(): StoredRecord[] {
@@ -245,7 +250,7 @@ export function check(what: string, ok: boolean) {
   console.log(`ok  ${what}`);
 }
 
-async function startApp(): Promise<Page> {
+async function startApp(fireshare: FireshareMock | undefined): Promise<Page> {
   for (const name of ["steamreplay", "steamreplay-cli"]) {
     if (!existsSync(bin(name))) throw new Error(`${bin(name)} is missing: run \`cargo build --workspace\` in src-tauri`);
   }
@@ -253,7 +258,7 @@ async function startApp(): Promise<Page> {
     if (await listening(port)) throw new Error(`port ${port} is in use; is another \`pnpm dev\` or UI check running?`);
   }
   console.log(`run folder: ${runDir}`);
-  seed();
+  seed(fireshare);
   const env = await display();
   start("vite", join(root, "node_modules/.bin/vite"), []);
   const cargoBin = join(homedir(), ".cargo/bin/tauri-driver");
@@ -263,14 +268,17 @@ async function startApp(): Promise<Page> {
   return Page.open();
 }
 
-/** Seeds and starts the app, runs `steps` on it and stops everything. A failure is a screenshot and exit code 1. */
-export async function withApp(steps: (page: Page) => Promise<void>) {
+/**
+ * Seeds and starts the app, runs `steps` on it and stops everything. A failure is a screenshot and
+ * exit code 1. With `fireshare` the app starts connected to that mock, else it is not connected.
+ */
+export async function withApp(steps: (page: Page) => Promise<void>, { fireshare }: { fireshare?: FireshareMock } = {}) {
   const started = Date.now();
   // The helpers have their own process groups, so Ctrl+C or a closed terminal does not reach them by itself.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => (stopAll(), process.exit(130)));
   let page: Page | undefined;
   try {
-    page = await startApp();
+    page = await startApp(fireshare);
     await steps(page);
     console.log(`passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     if (VISIBLE) await sleep(3 * PACE_MS);
@@ -280,6 +288,7 @@ export async function withApp(steps: (page: Page) => Promise<void>) {
     process.exitCode = 1;
   } finally {
     await page?.close().catch(() => {});
+    fireshare?.close();
     stopAll();
   }
 }
