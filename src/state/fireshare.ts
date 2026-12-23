@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { commands, type FireshareConfig, type FireshareOptions, type Game, type UploadMeta } from "../bindings";
+import type { ClipRange } from "../lib/approvePeople";
 import { unwrap } from "../lib/ipc";
 
 /** What the upload dialog is opened for. */
@@ -9,6 +10,10 @@ export type UploadRequest = {
   defaultTitle: string;
   /** "Upload" or "Export & upload". */
   submitLabel: string;
+  /** What the file to upload plays, when known: the people guessed there start ticked. */
+  clip: ClipRange | null;
+  /** The upload exports `clip` first: the dialog shows that range. */
+  isNewExport: boolean;
   onSubmit: (meta: UploadMeta) => void;
 };
 

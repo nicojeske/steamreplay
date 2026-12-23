@@ -2,7 +2,7 @@ import { CircleAlert, CircleCheck, Clock, RotateCcw, X } from "lucide-react";
 import { joinedLength } from "../../lib/cuts";
 import { formatBytes, formatTimecode } from "../../lib/format";
 import { outerBounds } from "../../lib/suggestions";
-import { fileName, requestUpload, useExports, type Job } from "../../state/exports";
+import { clipOfJob, fileName, requestUpload, useExports, type Job } from "../../state/exports";
 import { FireshareActions } from "../fireshare/FireshareActions";
 import { PathActions } from "../PathActions";
 import { IconButton } from "../ui/Button";
@@ -77,12 +77,18 @@ export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
           label="Retry upload"
           size="sm"
           icon={<RotateCcw size={15} />}
-          onClick={() => requestUpload(retryPath, job.gameName, job.upload?.title ?? job.defaultTitle, job.export?.sessionId)}
+          onClick={() => requestUpload(retryPath, job.gameName, job.upload?.title ?? job.defaultTitle, clipOfJob(job))}
         />
       )}
       {s.kind === "done" && (
         <>
-          <FireshareActions path={s.path} url={s.upload?.url ?? null} gameName={job.gameName} defaultTitle={job.defaultTitle} />
+          <FireshareActions
+            path={s.path}
+            url={s.upload?.url ?? null}
+            clip={clipOfJob(job)}
+            gameName={job.gameName}
+            defaultTitle={job.defaultTitle}
+          />
           <PathActions path={s.path} />
         </>
       )}

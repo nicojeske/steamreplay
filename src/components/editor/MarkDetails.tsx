@@ -61,7 +61,12 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
                 <Button
                   size="sm"
                   icon={<CloudUpload size={14} />}
-                  onClick={() => requestUpload(clip.path, gameName, clip.name ?? defaultTitle(gameName, new Date(clip.finishedAt)), sessionId)}
+                  onClick={() =>
+                    requestUpload(clip.path, gameName, clip.name ?? defaultTitle(gameName, new Date(clip.finishedAt)), {
+                      recording: sessionId,
+                      segments: clip.segments,
+                    })
+                  }
                 >
                   Upload to Fireshare
                 </Button>

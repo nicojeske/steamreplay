@@ -188,6 +188,8 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
       gameName: job.gameName,
       defaultTitle: job.defaultTitle,
       submitLabel: "Export & upload",
+      clip: { recording: id, segments: job.export!.segments },
+      isNewExport: true,
       onSubmit: (upload) => {
         enqueue({ ...job, upload });
         setName("");
