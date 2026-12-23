@@ -61,7 +61,7 @@ An MP4 cut from a recording: exported by the user, saved with a highlight, or sa
 _Avoid_: Highlight, export
 
 **Clip ledger**:
-The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range and the **Segments** in it, its share link, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
+The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range and the **Segments** in it, the encode options it was made with, its share link, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
 _Avoid_: Export history, recent exports list
 
 **Clip transcript**:

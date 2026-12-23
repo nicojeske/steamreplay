@@ -12,8 +12,8 @@ export type UploadRequest = {
   submitLabel: string;
   /** What the file to upload plays, when known: the people guessed there start ticked. */
   clip: ClipRange | null;
-  /** The upload exports `clip` first: the dialog shows that range. */
-  isNewExport: boolean;
+  /** The dialog shows the range of `clip`, which the upload is exported from. */
+  showRange: boolean;
   onSubmit: (meta: UploadMeta) => void;
 };
 
