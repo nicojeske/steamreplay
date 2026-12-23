@@ -14,11 +14,11 @@ node scripts/ui-check.ts --visible  # on your display, slowed down, about 13 s
 
 Why this one:
 
-- It tests the real thing: Rust commands, `replay://`, the highlights file, the exported clip, in the webview Linux users get.
+- It tests the real thing: Rust commands, `replay://`, the highlights file, the exported clip, in WebKitGTK, the engine Linux users get (though not the same build as in the AppImage).
 - Keys and clicks are trusted events made by the engine, so focus and shortcuts behave as for a person. The newer in-app WebDriver plugin, which Tauri's docs now recommend, emulates them in JavaScript (section 4).
 - It needs no change to the app and no mock backend to keep in step with some 80 commands.
 
-Keep vitest for logic. For teammates' Windows machines use Playwright over CDP (see Windows).
+Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is untested and first needs a way to keep the run out of the person's real profile (see Windows).
 
 ## The setup
 
@@ -40,14 +40,15 @@ How to observe: read the PNGs, read the DOM with `page.js`, and read the files o
 | Steam recording | 60 s test picture and tone in Steam's DASH layout, made with ffmpeg; `recordingsRootOverride` points at it. No Steam needed. |
 | Suggestions | Added through `steamreplay-cli highlights suggest`, the real write path |
 | Profile (settings, highlights, caches, localStorage) | `XDG_DATA_HOME` and `XDG_CACHE_HOME` point into the temp folder. The real profile stayed untouched (checked by file times). |
-| Preview, waveform, clip export | Real, nothing faked |
+| Preview, clip export | Real, nothing faked |
+| Analysis | Real. The loudness pass finishes and gives one moment. The laughter model then starts but is cancelled when the short run ends; a check of laughs must wait for it. It needs `pnpm fetch-model`; without it the app stays with loudness. |
 | Fireshare | Not connected, so approving asks only for the title and uploads nothing. For the people and game steps, set `fireshareUrl` and `fireshareToken` in the seeded settings to a local fake server; `src-tauri/src/fireshare/test_server.rs` has the response shapes. Not built here. |
 
 The game's name still comes from the machine's own Steam library when there is one, so don't assert on it.
 
 ### Evidence
 
-- Four passing runs: three headless (7 to 8 s), one visible (12.5 s). No processes or ports were left behind.
+- Every run on the unbroken app passed: headless in 7 to 8 s, visible in 12.5 s. No processes or ports were left behind, also when interrupted after 2, 4 and 6 s. In the visible run a screenshot shows the drawn pointer on the clicked row and the key caption.
 - Negative control: with the `A` shortcut moved to another key, the check failed at "timed out waiting for the title field to take the focus" and exited 1.
 - A page in plain Chromium without mocks stays empty: `Cannot read properties of undefined (reading 'convertFileSrc')`, from `src/lib/replay.ts` at module load.
 
@@ -69,23 +70,25 @@ Untested; from the sources and the code.
 
 ## CI
 
-Not set up. It would fit the Linux job: `webkit2gtk-driver`, `xvfb`, ffmpeg and `tauri-driver` on top of what it installs, and the debug build it already makes for the tests. `ui-driver.ts` has an Xvfb path, but it has never run. Try it by hand in a job before making it required.
+Not set up. It would fit the Linux job: `webkit2gtk-driver`, `xvfb`, ffmpeg and `tauri-driver` on top of what it installs, and an explicit `cargo build --workspace`: `cargo test` does not produce the app binary, because the app crate has no integration tests. `ui-driver.ts` has an Xvfb path, but it has never run. Try it by hand in a job before making it required.
 
 ## The browser with mocks
 
-Useful later for fast layout work, not for verifying behaviour. It needs mocks installed before the app loads and fixture bytes for `replay://`. A green run says nothing about Rust or the IPC contract. On this machine the Playwright MCP does not start: it looks for Google Chrome, which is not installed. Installing Chrome or pointing the MCP at `/usr/bin/chromium` with `--executable-path` should fix that **[U]**.
+Useful later for fast layout work, not for verifying behaviour. It needs mocks installed before the app loads. All four parts must be faked there: fixture bytes for `replay://` (or no video), canned answers for the waveform and moments commands, an in-memory highlights store that turns a row kept, and the Fireshare commands. A green run says nothing about Rust or the IPC contract. On this machine the Playwright MCP does not start: it looks for Google Chrome, which is not installed. Installing Chrome or pointing the MCP at `/usr/bin/chromium` with `--executable-path` should fix that **[U]**.
 
 ## Options compared
 
-| Option | Can catch | Cannot catch | Linux | Windows | Setup cost |
-|---|---|---|---|---|---|
-| Vite + mocked IPC + Playwright (MCP) | React logic, layout, canvas, real keys and focus | Rust, IPC contract, WebKit/WebView2 quirks, `replay://` | yes | yes | low–medium: mock backend + fixtures |
-| tauri-driver (WebDriver) | real app end to end, trusted keys | macOS, OS dialogs | yes (WebKitWebDriver) | yes (version-matched msedgedriver) | medium: seeded data, driver, client |
-| CDP to the app | real app with full Playwright / MCP | anything Linux-specific | no | yes | low on Windows: two env vars + seeded data |
-| Embedded WebDriver (wdio plugin) | real app, app logic, DOM, screenshots | native input behaviour (emulated) | yes | yes | medium: debug-only plugin + permission |
-| MCP bridge (hypothesi) | agent-friendly inspection of the real app | native input behaviour (emulated) | yes | yes | medium: plugin + `withGlobalTauri` |
-| vitest jsdom/happy-dom | component logic, key handlers | layout, canvas, media, real focus | yes | yes | low |
-| vitest browser mode | components in a real engine | whole app, Rust, the app's webview | yes | yes | low–medium |
+"Keys and focus" means real input, not events made in JavaScript. Only the `tauri-driver` run time is measured.
+
+| Option | Keys and focus | Timeline canvas | Media playback | Rust and IPC | Linux | Windows | Setup | Run time | CI |
+|---|---|---|---|---|---|---|---|---|---|
+| **tauri-driver** (this setup) | real | yes, in screenshots | yes | yes | yes | yes, with a matching msedgedriver | done here; seeded profile, driver | about 8 s plus the build | Linux: driver + Xvfb |
+| CDP to the app (Playwright) | real | yes, in screenshots | yes | yes | no | yes | two env vars, seeded profile | similar **[U]** | Windows runner |
+| Embedded WebDriver (wdio plugin) | emulated | yes, in screenshots | yes | yes | yes | yes | debug-only plugin in the app | similar **[U]** | no external driver |
+| MCP bridge (hypothesi) | emulated | yes, in screenshots | yes | yes | yes | yes | plugin + `withGlobalTauri` | agent-paced | made for agents, not CI |
+| Vite + mocked IPC + Playwright | real, in Chromium | yes, in Chromium | only with fixtures; no HEVC | no | yes | yes | mock backend for some 80 commands | seconds, no Rust build **[U]** | easy, browsers preinstalled |
+| vitest browser mode | real with the Playwright provider | per component | only with fixtures | no | yes | yes | provider + IPC mocks | seconds **[U]** | easy |
+| vitest + jsdom / happy-dom | simulated | no | no | no | yes | yes | a DOM library | under a second for today's 438 tests | runs today (without a DOM) |
 
 ## Sources by topic
 

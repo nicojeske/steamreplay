@@ -17,7 +17,8 @@ type Row = { title: string; status: string; selected: boolean };
 
 /** The M5 sweep: select a suggestion, press A, confirm, see the row become kept. */
 async function sweep(page: Page) {
-  const row = async (title: string) => (await page.js<Row[]>(ROWS)).find((r) => r.title === title);
+  const rows = () => page.js<Row[]>(ROWS);
+  const row = async (title: string) => (await rows()).find((r) => r.title === title);
   const selected = async (title: string, how: string) => {
     await until(`"${title}" to be selected`, async () => (await row(title))?.selected);
     console.log(`ok  ${how}`);
@@ -25,8 +26,8 @@ async function sweep(page: Page) {
 
   await page.click(`//*[@data-id="${RECORDING_ID}"]`);
   await page.click(`//*[@role="tab"][contains(.,"Highlights")]`);
-  await until("the seeded rows", async () => (await page.js<Row[]>(ROWS)).length === 2);
-  check("both suggestions are pending", (await page.js<Row[]>(ROWS)).every((r) => r.status === "pending"));
+  await until("the seeded rows", async () => (await rows()).length === 2);
+  check("both suggestions are pending", (await rows()).every((r) => r.status === "pending"));
 
   await page.click(`//li[contains(@class,"highlight")][contains(.,"Second seeded moment")]`);
   await selected("Second seeded moment", "a click selects the row");

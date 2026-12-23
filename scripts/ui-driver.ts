@@ -29,9 +29,9 @@ const SESSION = "bg_1445790_20261015_210120";
 export const RECORDING_ID = `custom/bg/${SESSION}`;
 const LENGTH_S = 60;
 
-const run = mkdtempSync(join(tmpdir(), "steamreplay-ui-"));
+const runDir = mkdtempSync(join(tmpdir(), "steamreplay-ui-"));
 /** Where the app and the CLI keep their files in this run, instead of the user's folders. */
-const profile = { XDG_DATA_HOME: join(run, "data"), XDG_CACHE_HOME: join(run, "cache") };
+const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache") };
 const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
 const children: ChildProcess[] = [];
 
@@ -56,7 +56,7 @@ const listening = (port: number) =>
 
 /** Starts a helper in its own process group, with its output in `<name>.log`. */
 function start(name: string, cmd: string, args: string[], env: NodeJS.ProcessEnv = process.env): ChildProcess {
-  const log = openSync(join(run, `${name}.log`), "a");
+  const log = openSync(join(runDir, `${name}.log`), "a");
   const child = spawn(cmd, args, { cwd: root, env, detached: true, stdio: ["ignore", log, log] });
   child.on("error", (e) => console.error(`${name}: ${e.message}`));
   children.push(child);
@@ -75,7 +75,7 @@ function stopAll() {
 
 /** A `gamerecordings` folder with one recording in Steam's layout: test picture, tone with a loud part. */
 function seed() {
-  const recordings = join(run, "gamerecordings");
+  const recordings = join(runDir, "gamerecordings");
   const dir = join(recordings, "video", SESSION);
   mkdirSync(dir, { recursive: true });
   // ffmpeg's dash muxer, as in `speech_recording()` of the CLI tests.
@@ -91,7 +91,7 @@ function seed() {
     join(dir, "session.mpd"),
   ]);
   mkdirSync(dataDir, { recursive: true });
-  const settings = { recordingsRootOverride: recordings, exportDirOverride: join(run, "exports") };
+  const settings = { recordingsRootOverride: recordings, exportDirOverride: join(runDir, "exports") };
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify(settings));
 
   // Through the CLI, so the highlights file is what the app really gets.
@@ -115,22 +115,19 @@ async function display(): Promise<NodeJS.ProcessEnv> {
   if (VISIBLE) return process.env;
   const has = (cmd: string) => (process.env.PATH ?? "").split(":").some((d) => existsSync(join(d, cmd)));
   const { width, height } = DISPLAY_SIZE;
-  if (has("kwin_wayland")) {
+  const runtime = process.env.XDG_RUNTIME_DIR;
+  if (runtime && has("kwin_wayland")) {
     const socket = `wl-ui-check-${process.pid}`;
-    const runtime = process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.()}`;
     // Its own D-Bus, so it does not meet the KWin of a running desktop.
     start("display", "dbus-run-session", ["kwin_wayland", "--virtual", "--no-lockscreen", "--width", `${width}`, "--height", `${height}`, "--socket", socket]);
     await until("the headless KWin", () => existsSync(join(runtime, socket)));
-    const env: NodeJS.ProcessEnv = { ...process.env, WAYLAND_DISPLAY: socket, GDK_BACKEND: "wayland" };
-    delete env.DISPLAY;
-    return env;
+    return { ...process.env, DISPLAY: undefined, WAYLAND_DISPLAY: socket, GDK_BACKEND: "wayland" };
   }
   if (has("Xvfb")) {
-    start("display", "Xvfb", [":97", "-screen", "0", `${width}x${height}x24`]);
-    await until("Xvfb", () => existsSync("/tmp/.X11-unix/X97"));
-    const env: NodeJS.ProcessEnv = { ...process.env, DISPLAY: ":97", GDK_BACKEND: "x11" };
-    delete env.WAYLAND_DISPLAY;
-    return env;
+    // It picks a free display and prints its number once it is ready.
+    start("display", "Xvfb", ["-displayfd", "1", "-screen", "0", `${width}x${height}x24`]);
+    const number = await until("Xvfb", () => /^\d+$/m.exec(readFileSync(join(runDir, "display.log"), "utf8"))?.[0]);
+    return { ...process.env, WAYLAND_DISPLAY: undefined, DISPLAY: `:${number}`, GDK_BACKEND: "x11" };
   }
   throw new Error("no headless display: install kwin or Xvfb, or pass --visible");
 }
@@ -182,16 +179,16 @@ export class Page {
 
   static async open(): Promise<Page> {
     const capabilities = { alwaysMatch: { "tauri:options": { application: bin("steamreplay") } } };
-    const { sessionId } = await call<{ sessionId: string }>("POST", "/session", { capabilities });
+    const { sessionId } = await webDriver<{ sessionId: string }>("POST", "/session", { capabilities });
     const page = new Page(`/session/${sessionId}`);
     if (VISIBLE) await page.js(DRAW_INPUT, PACE_MS);
     return page;
   }
 
-  close = () => call("DELETE", this.#session);
+  close = () => webDriver("DELETE", this.#session);
 
   /** Runs `body` in the page; `args` are its `arguments`. */
-  js = <T>(body: string, ...args: unknown[]) => call<T>("POST", `${this.#session}/execute/sync`, { script: body, args });
+  js = <T>(body: string, ...args: unknown[]) => webDriver<T>("POST", `${this.#session}/execute/sync`, { script: body, args });
 
   /** Real key events for the focused element; `\uE007` is Enter, `\uE00C` Escape. */
   async key(value: string) {
@@ -216,26 +213,27 @@ export class Page {
   }
 
   async #perform(source: object) {
-    await call("POST", `${this.#session}/actions`, { actions: [source] });
+    await webDriver("POST", `${this.#session}/actions`, { actions: [source] });
     if (VISIBLE) await sleep(PACE_MS);
   }
 
   async #find(xpath: string): Promise<string | null> {
-    const found = await call<Record<string, string>[]>("POST", `${this.#session}/elements`, { using: "xpath", value: xpath });
+    const found = await webDriver<Record<string, string>[]>("POST", `${this.#session}/elements`, { using: "xpath", value: xpath });
     return found.length > 0 ? Object.values(found[0])[0] : null;
   }
 
   async screenshot(name: string) {
-    const png = await call<string>("GET", `${this.#session}/screenshot`);
-    writeFileSync(join(run, `${++this.#shots}-${name}.png`), Buffer.from(png, "base64"));
+    const png = await webDriver<string>("GET", `${this.#session}/screenshot`);
+    writeFileSync(join(runDir, `${++this.#shots}-${name}.png`), Buffer.from(png, "base64"));
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function webDriver<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`http://127.0.0.1:${DRIVER_PORT}${path}`, {
     method,
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const { value } = (await res.json()) as { value: T & { error?: string; message?: string } };
   if (!res.ok) throw new Error(`${method} ${path}: ${value.error}: ${value.message}`);
@@ -254,7 +252,7 @@ async function startApp(): Promise<Page> {
   for (const port of [VITE_PORT, DRIVER_PORT, NATIVE_PORT]) {
     if (await listening(port)) throw new Error(`port ${port} is in use; is another \`pnpm dev\` or UI check running?`);
   }
-  console.log(`run folder: ${run}`);
+  console.log(`run folder: ${runDir}`);
   seed();
   const env = await display();
   start("vite", join(root, "node_modules/.bin/vite"), []);
@@ -268,8 +266,8 @@ async function startApp(): Promise<Page> {
 /** Seeds and starts the app, runs `steps` on it and stops everything. A failure is a screenshot and exit code 1. */
 export async function withApp(steps: (page: Page) => Promise<void>) {
   const started = Date.now();
-  // The helpers have their own process groups, so Ctrl+C does not reach them by itself.
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => (stopAll(), process.exit(130)));
+  // The helpers have their own process groups, so Ctrl+C or a closed terminal does not reach them by itself.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => (stopAll(), process.exit(130)));
   let page: Page | undefined;
   try {
     page = await startApp();
