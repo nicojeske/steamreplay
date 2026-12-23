@@ -18,6 +18,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
   const records = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.records : null));
   const selectedId = useHighlights((s) => s.selectedId);
   const draft = useHighlights((s) => s.draft);
+  const edits = useHighlights((s) => s.edits);
   const gags = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.gags : null));
   const gagId = useHighlights((s) => s.selectedGagId);
   const gagMembers = highlightedGag(gags ?? [], selectedId, gagId)?.members;
@@ -87,7 +88,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
       unsubscribeTheme();
       cancelAnimationFrame(frame);
     };
-  }, [records, selectedId, draft, gagMembers, width]);
+  }, [records, selectedId, draft, edits, gagMembers, width]);
 
   /** The record under the pointer, and the index of its segment there (null: in a gap of it). */
   const pick = (e: React.PointerEvent<HTMLDivElement>): { r: HighlightRecord; segment: number | null } | null => {
@@ -96,9 +97,10 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
     const pxS = (viewEndS - viewStartS) / width;
     const t = viewStartS + (e.clientX - e.currentTarget.getBoundingClientRect().left - 1) * pxS;
     // The shortest mark under the pointer wins, so a suggestion inside another stays reachable.
-    const length = (r: HighlightRecord) => outerBounds(r).endS - outerBounds(r).startS;
+    const bounds = (r: HighlightRecord) => outerBounds({ segments: shownSegments(r) });
+    const length = (r: HighlightRecord) => bounds(r).endS - bounds(r).startS;
     const under = inTimeOrder(records).filter((r) => {
-      const { startS, endS } = outerBounds(r);
+      const { startS, endS } = bounds(r);
       return t >= startS - 2 * pxS && t <= Math.max(endS, startS + MIN_MARK_PX * pxS) + 2 * pxS;
     });
     under.sort((a, b) => length(a) - length(b));

@@ -103,7 +103,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const c = readColors(canvas);
-      const { durationS, viewStartS, viewEndS, playheadS, selectedSpike, inS, outS, exportMode } = useView.getState();
+      const { durationS, viewStartS, viewEndS, playheadS, selectedSpike, inS, outS, cutFromS, exportMode } = useView.getState();
       ctx.clearRect(0, 0, w, HEIGHT);
       if (durationS <= 0) return;
 
@@ -198,6 +198,18 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
         ctx.fillStyle = c.selection;
         for (const t of [inS, outS]) ctx.fillRect(Math.round(toX(t)) - 1, top, 2, h);
         ctx.restore();
+      }
+
+      // A half-made cut: shaded from the marked end, which has a flag, to the playhead.
+      if (cutFromS !== null) {
+        const top = OVERVIEW_H + RULER_H;
+        const x = toX(cutFromS);
+        ctx.fillStyle = c.warn;
+        ctx.globalAlpha = 0.35;
+        ctx.fillRect(Math.min(x, toX(playheadS)), top, Math.abs(toX(playheadS) - x), FLAGS_H + MAIN_H);
+        ctx.globalAlpha = 1;
+        ctx.fillRect(Math.round(x) - 1, top, 2, FLAGS_H + MAIN_H);
+        ctx.fillRect(Math.round(x) - 4, top, 8, 8);
       }
 
       // Spike bands with rank labels.
@@ -386,7 +398,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     if (d?.kind === "select") {
       // The frame at the moving edge, to place it precisely.
       const t = timeAtX(x);
-      useView.getState().setSelection(d.anchorS, t);
+      useView.getState().dragSelection(d.anchorS, t);
       setHover({ x, y: localY(e), t: Math.min(Math.max(0, t), durationS), text: null });
       return;
     }

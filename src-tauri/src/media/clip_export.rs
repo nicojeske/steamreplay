@@ -928,6 +928,19 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_highlight_clip_of_five_segments_is_all_of_them_joined_with_crossfades() {
+            // The third and fourth end with a 3 s chunk, whose sound is a little shorter than its picture.
+            check_joined(&[
+                Segment { start_s: 0.5, end_s: 2.5 },
+                Segment { start_s: 4.0, end_s: 6.75 },
+                Segment { start_s: 9.5, end_s: 12.0 },
+                Segment { start_s: 15.25, end_s: 18.0 },
+                Segment { start_s: 25.0, end_s: 28.5 },
+            ])
+            .await;
+        }
+
+        #[tokio::test]
         async fn a_segment_shorter_than_the_crossfade_is_cut_in_without_one() {
             let Some(paths) = ffmpeg_or_skip() else { return };
             let root = tempfile::tempdir().unwrap();

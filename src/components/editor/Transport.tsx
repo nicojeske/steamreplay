@@ -7,6 +7,7 @@ import {
   Play,
   Repeat,
   Rewind,
+  Scissors,
   FastForward,
   SquarePlay,
   Volume1,
@@ -16,8 +17,9 @@ import {
 } from "lucide-react";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
+import { cutAtPlayhead, playSelection, redoSegments, undoSegments } from "../../state/cutting";
 import { useUi } from "../../state/ui";
-import { playSelection, useView } from "../../state/view";
+import { useView } from "../../state/view";
 import { IconButton } from "../ui/Button";
 import { Slider } from "../ui/Slider";
 import { Tip } from "../ui/Tooltip";
@@ -39,6 +41,7 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
   const inS = useView((s) => s.inS);
   const outS = useView((s) => s.outS);
   const loop = useView((s) => s.loop);
+  const cutting = useView((s) => s.cutFromS !== null);
   const hasSelection = inS !== null && outS !== null;
 
   const setIn = () => useView.getState().setIn(useView.getState().playheadS);
@@ -46,8 +49,16 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
   const toggleLoop = () => useView.getState().setLoop(!useView.getState().loop);
   useShortcut("setIn", setIn);
   useShortcut("setOut", setOut);
+  // A held key would mark both ends at once.
+  useShortcut("cut", (e) => e.repeat || cutAtPlayhead());
+  useShortcut("undoCut", undoSegments);
+  useShortcut("redoCut", redoSegments);
   useShortcut("loop", toggleLoop);
   useShortcut("clearSelection", () => {
+    if (useView.getState().cutFromS !== null) {
+      useView.getState().setCutFrom(null);
+      return;
+    }
     if (useView.getState().inS === null) return false;
     useView.getState().clearSelection();
   });
@@ -96,6 +107,13 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
           )}
         </div>
         <IconButton label="Set out point" shortcut="setOut" icon={<ArrowLeftToLine size={17} />} onClick={setOut} />
+        <IconButton
+          label={cutting ? "Cut out from the mark to here" : "Cut a part out: mark where it starts"}
+          shortcut="cut"
+          icon={<Scissors size={16} />}
+          active={cutting}
+          onClick={cutAtPlayhead}
+        />
         <IconButton label="Loop the selection" shortcut="loop" icon={<Repeat size={16} />} active={loop} onClick={toggleLoop} />
         <IconButton label="Play the selection" icon={<SquarePlay size={17} />} disabled={!hasSelection || !ready} onClick={playSelection} />
         <IconButton

@@ -4,7 +4,7 @@ import type { HighlightRecord, Segment } from "../bindings";
  * A record's outer range: the first segment's start to the last segment's end. Everywhere the
  * frontend treats a record as one range (selection, lane mark, list order) it reads it from here.
  */
-export function outerBounds(r: HighlightRecord): { startS: number; endS: number } {
+export function outerBounds(r: { segments: readonly Segment[] }): { startS: number; endS: number } {
   return { startS: r.segments[0].startS, endS: r.segments[r.segments.length - 1].endS };
 }
 

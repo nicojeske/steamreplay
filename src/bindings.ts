@@ -245,7 +245,10 @@ export const commands = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	/**
+	 *  At least one range, in time order and apart from each other. Claude suggests at most
+	 *  [`MAX_SEGMENTS`]; a person can cut a suggestion into more before approving it.
+	 */
 	segments: Segment[],
 	kind: Kind,
 	title: string,
@@ -728,7 +731,10 @@ export type HighlightRecord_Deserialize = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	/**
+	 *  At least one range, in time order and apart from each other. Claude suggests at most
+	 *  [`MAX_SEGMENTS`]; a person can cut a suggestion into more before approving it.
+	 */
 	segments: Segment[],
 	kind: Kind,
 	title: string,
@@ -751,7 +757,10 @@ export type HighlightRecord_Serialize = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	/**
+	 *  At least one range, in time order and apart from each other. Claude suggests at most
+	 *  [`MAX_SEGMENTS`]; a person can cut a suggestion into more before approving it.
+	 */
 	segments: Segment[],
 	kind: Kind,
 	title: string,
