@@ -39,6 +39,10 @@ pub enum AppError {
     /// Fireshare refused a Correction save: the Correction it extends was reverted or replaced since.
     #[error("{0}")]
     CorrectionReset(String),
+    /// Fireshare could not be reached or failed itself (5xx) on a clip's review route: the same
+    /// request may work later, unlike a refusal ([`AppError::Fireshare`]).
+    #[error("{0}")]
+    Unavailable(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -56,6 +60,7 @@ pub enum AppErrorKind {
     Model,
     Conflict,
     CorrectionReset,
+    Unavailable,
     Cancelled,
 }
 
@@ -84,6 +89,7 @@ impl AppError {
             Self::Model(s) => Self::Model(m(s)),
             Self::Conflict(s) => Self::Conflict(m(s)),
             Self::CorrectionReset(s) => Self::CorrectionReset(m(s)),
+            Self::Unavailable(s) => Self::Unavailable(m(s)),
             Self::Cancelled => Self::Cancelled,
         }
     }
@@ -99,6 +105,7 @@ impl AppError {
             Self::Model(_) => AppErrorKind::Model,
             Self::Conflict(_) => AppErrorKind::Conflict,
             Self::CorrectionReset(_) => AppErrorKind::CorrectionReset,
+            Self::Unavailable(_) => AppErrorKind::Unavailable,
             Self::Cancelled => AppErrorKind::Cancelled,
         };
         AppErrorPayload { kind, message: self.to_string() }
