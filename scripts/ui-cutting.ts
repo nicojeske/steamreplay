@@ -18,6 +18,10 @@ export const playhead = async (page: Page) => {
   return text.split(":").reduce((t, part) => t * 60 + Number(part), 0);
 };
 
+/** True once the video stands still: paused, with no seek under way. */
+const still = (page: Page) =>
+  page.js<boolean>(`const v = document.querySelector(".player video"); return v.paused && !v.seeking && v.readyState > 1`);
+
 /** Clicks the timeline (which shows the whole minute) at `t` seconds, pausing first; the time it went to. */
 export async function seek(page: Page, t: number) {
   await page.key("k");
@@ -31,7 +35,7 @@ export async function seek(page: Page, t: number) {
     id: "mouse",
     actions: [{ type: "pointerMove", ...at }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }],
   });
-  await until(`the playhead at ${t} s`, async () => close(await playhead(page), t, 0.1));
+  await until(`the video paused at ${t} s`, async () => (await still(page)) && close(await playhead(page), t, 0.1));
   return playhead(page);
 }
 

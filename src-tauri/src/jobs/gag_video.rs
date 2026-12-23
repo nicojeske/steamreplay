@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::publish::{GameChoice, blocking, upload_meta_of};
 use super::{Ctx, JobEvent, JobPhase, Joiner, not_connected};
+use crate::media::clip_export;
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::gag_video::{self, Plan};
 use steamreplay_core::highlights;
@@ -62,7 +63,8 @@ async fn make_video(ctx: &Ctx, recording: &str, gag: &str, make: &Make) -> AppRe
     .await?;
     let Plan { title, members, clips, out } = plan;
     let started = std::time::Instant::now();
-    let done = make.joiner.join(&clips, &title, &out, &ctx.export_job()).await?;
+    let joined = make.joiner.join(&clips, &title, &out, &ctx.export_job()).await;
+    let done = joined.map_err(|e| clip_export::plain_error(e, out.parent().expect("a clip path has a folder")))?;
     log::info!(
         "made the video of running gag {gag} of {recording} from {} clips with {}{} in {:?}",
         clips.len(),
@@ -285,7 +287,10 @@ mod tests {
         let data = with_kept_gag();
         let (ctx, _) = stub::ctx(data.path(), None);
         let end = run(&ctx, make(&joiner(Join::Fails), None)).await;
-        assert!(matches!(end, JobEvent::Failed { phase: JobPhase::Export, .. }), "{end:?}");
+        let JobEvent::Failed { phase: JobPhase::Export, error: AppError::Ffmpeg(message), .. } = &end else {
+            panic!("{end:?}")
+        };
+        assert!(message.starts_with("ffmpeg couldn't write the clip."), "{message}");
         assert_eq!(the_gag(data.path()).video, None);
     }
 

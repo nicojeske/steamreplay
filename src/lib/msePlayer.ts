@@ -1,5 +1,6 @@
 import { commands, type DirectInfo, type PreviewInfo } from "../bindings";
 import { chunkUrl, previewUrl } from "./replay";
+import { piecesOf } from "./segmentPieces";
 
 /** Fetch the next segment when less than this is buffered ahead of the playhead. */
 const AHEAD_S = 8;
@@ -10,6 +11,8 @@ const KEEP_BEHIND_S = 60;
  * the recording: a missing chunk or segment, or the ragged end of a recording).
  */
 const MAX_GAP_JUMP_S = 3;
+/** How long after a pause a `play` that nothing here asked for is undone (ms). */
+const PAUSE_HOLD_MS = 1500;
 
 const isQuota = (e: unknown) => e instanceof DOMException && e.name === "QuotaExceededError";
 
@@ -99,11 +102,14 @@ export class MsePlayer {
   private target: number | null = null;
   /** Play again once the target is loaded (a new MediaSource starts paused). */
   private resume = false;
+  private pausedAt = -Infinity;
   private recovered = false;
   /** A full SourceBuffer already caused a reload since the last successful append. */
   private quotaReloaded = false;
   private destroyed = false;
   private failedSegment: number | null = null;
+  /** An append failed between two pieces of a segment: only a fresh MediaSource can go on. */
+  private halfAppended = false;
 
   constructor(video: HTMLVideoElement, opts: Options) {
     this.video = video;
@@ -111,6 +117,7 @@ export class MsePlayer {
     video.addEventListener("timeupdate", this.onTimeUpdate);
     video.addEventListener("waiting", this.onWaiting);
     video.addEventListener("error", this.onError);
+    video.addEventListener("play", this.onPlay);
     this.open();
   }
 
@@ -153,6 +160,7 @@ export class MsePlayer {
     this.ms = ms;
     this.sbs = [];
     this.next = null;
+    this.halfAppended = false;
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
     this.objectUrl = URL.createObjectURL(ms);
     this.video.src = this.objectUrl;
@@ -203,6 +211,7 @@ export class MsePlayer {
     this.video.removeEventListener("timeupdate", this.onTimeUpdate);
     this.video.removeEventListener("waiting", this.onWaiting);
     this.video.removeEventListener("error", this.onError);
+    this.video.removeEventListener("play", this.onPlay);
     this.video.removeAttribute("src");
     this.video.load();
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
@@ -236,12 +245,30 @@ export class MsePlayer {
     return t;
   }
 
+  /** True while the video plays, or is going to once the pending seek has landed. */
+  get playing() {
+    return this.resume || !this.video.paused;
+  }
+
   /** Starts playback, or once the pending seek has landed. */
   play() {
     if (this.destroyed) return;
+    this.pausedAt = -Infinity;
     if (this.seeking) this.resume = true;
     else void this.video.play().catch(() => {});
   }
+
+  /** Pauses; it also holds over a seek that is still loading. */
+  pause() {
+    this.pausedAt = performance.now();
+    this.resume = false;
+    this.video.pause();
+  }
+
+  /** WebKitGTK starts playing again by itself when a pause falls into a short seek. */
+  private onPlay = () => {
+    if (performance.now() - this.pausedAt < PAUSE_HOLD_MS) this.video.pause();
+  };
 
   /** Moves the video to `t`, loading the segment first when it is not buffered. */
   seek(t: number) {
@@ -249,10 +276,15 @@ export class MsePlayer {
     this.target = t;
     this.failedSegment = null;
     if (this.kind === "transcode") void commands.previewPlayhead(this.opts.id, t);
-    if (this.isBuffered(t)) {
+    if (this.isBuffered(t) && !this.halfAppended) {
       this.video.currentTime = this.snap(t);
       this.target = null;
       this.opts.onStatus({ kind: "idle" });
+      // Asked for while an earlier seek was still loading.
+      if (this.resume) {
+        this.resume = false;
+        void this.video.play().catch(() => {});
+      }
       this.topUp();
       return;
     }
@@ -262,7 +294,7 @@ export class MsePlayer {
       // The segment right after the buffer is already on its way.
       return;
     }
-    if (this.next !== null && s === this.next) {
+    if (this.next !== null && s === this.next && !this.halfAppended) {
       this.enqueueAppend(this.generation, s);
       return;
     }
@@ -322,7 +354,11 @@ export class MsePlayer {
       .then(() => this.append(gen, s))
       .catch(this.ignoreStale)
       .finally(() => {
-        if (gen === this.generation) this.loadingNext = false;
+        if (gen !== this.generation) return;
+        this.loadingNext = false;
+        // A seek to just past the segment's last frame waits for the next one, and a paused video
+        // has no `timeupdate` to ask for it. Only after an append, so a failed one is not repeated.
+        if (this.video.seeking && this.next !== s && s === this.segmentOf(this.video.currentTime)) this.topUp();
       });
   }
 
@@ -362,28 +398,19 @@ export class MsePlayer {
     for (const [i, sb] of this.sbs.entries()) {
       const d = data[i];
       if (!d) continue;
-      try {
-        await this.op(sb, () => sb.appendBuffer(d));
-      } catch (e) {
-        if (!isQuota(e)) throw e;
-        // Full: drop everything well behind where we are going and try once more. Right after a
-        // far seek `currentTime` is still 0 in the fresh MediaSource, so the target counts.
-        const cut = Math.min(this.target ?? this.video.currentTime, s * this.segS) - 5;
-        if (cut > 0 && sb.buffered.length > 0 && sb.buffered.start(0) < cut) await this.op(sb, () => sb.remove(0, cut));
-        this.check(gen);
+      for (const [k, piece] of piecesOf(d).entries()) {
         try {
-          await this.op(sb, () => sb.appendBuffer(d));
-        } catch (e2) {
-          // Still full: WebKitGTK had not freed the earlier MediaSources yet (many quick jumps,
-          // e.g. while labelling). Start a fresh one at the same place, once.
-          if (!isQuota(e2) || this.quotaReloaded) throw e2;
-          console.warn("preview: SourceBuffer full; reloading");
-          this.quotaReloaded = true;
-          this.reload(this.target ?? s * this.segS);
-          throw new Stale();
+          await this.appendPiece(gen, sb, piece, s);
+        } catch (e) {
+          if (gen === this.generation && !(e instanceof Stale)) {
+            this.failedSegment = s;
+            this.halfAppended = k > 0;
+          }
+          throw e;
         }
+        // A jump away has opened a fresh MediaSource by now; the rest of this segment is dropped.
+        this.check(gen);
       }
-      this.check(gen);
     }
     this.next = s + 1;
     this.failedSegment = null;
@@ -405,6 +432,31 @@ export class MsePlayer {
     // A gap that was not buffered yet when the video stalled ("waiting" fired before this append).
     if (!this.video.paused) this.jumpGap();
     this.topUp();
+  }
+
+  /** Appends one piece of segment `s`, making room first when the SourceBuffer is full. */
+  private async appendPiece(gen: number, sb: SourceBuffer, piece: Uint8Array<ArrayBuffer>, s: number) {
+    try {
+      await this.op(sb, () => sb.appendBuffer(piece));
+    } catch (e) {
+      if (!isQuota(e)) throw e;
+      // Full: drop everything well behind where we are going and try once more. Right after a
+      // far seek `currentTime` is still 0 in the fresh MediaSource, so the target counts.
+      const cut = Math.min(this.target ?? this.video.currentTime, s * this.segS) - 5;
+      if (cut > 0 && sb.buffered.length > 0 && sb.buffered.start(0) < cut) await this.op(sb, () => sb.remove(0, cut));
+      this.check(gen);
+      try {
+        await this.op(sb, () => sb.appendBuffer(piece));
+      } catch (e2) {
+        // Still full: WebKitGTK had not freed the earlier MediaSources yet (many quick jumps,
+        // e.g. while labelling). Start a fresh one at the same place, once.
+        if (!isQuota(e2) || this.quotaReloaded) throw e2;
+        console.warn("preview: SourceBuffer full; reloading");
+        this.quotaReloaded = true;
+        this.reload(this.target ?? s * this.segS);
+        throw new Stale();
+      }
+    }
   }
 
   /** Appends the next segment when the buffer ahead runs low, and trims the buffer behind. */

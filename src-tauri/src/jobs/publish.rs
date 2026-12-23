@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
 use crate::fireshare::{Client, FireshareOptions, UploadMeta, UploadResult};
-use crate::media::clip_export::highlight_request;
+use crate::media::clip_export::{self, highlight_request};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{self, HighlightRecord, Status, TitledSegments};
 
@@ -278,9 +278,12 @@ async fn keep(ctx: &Ctx, recording: &str, id: &str, approval: Approval) -> AppRe
     // `approve` calls its exporter on this thread and keeps the record once the clip is written.
     let runtime = tokio::runtime::Handle::current();
     blocking(move || {
-        highlights::approve(&data_dir, &recording, &id, expected, &saved, &people, |clip| {
+        let out = highlights::clip_path(&data_dir, &recording, &id);
+        let kept = highlights::approve(&data_dir, &recording, &id, expected, &saved, &people, |clip| {
             runtime.block_on(exporter.export(&highlight_request(clip), &job)).map(|_| ())
-        })
+        });
+        // Also what goes wrong around the export, e.g. the drive being full.
+        kept.map_err(|e| clip_export::plain_error(e, out.parent().expect("a clip path has a folder")))
     })
     .await
 }
@@ -440,7 +443,11 @@ mod tests {
         let (base, seen) = mock(vec![]).await;
         let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
         let end = Publishing::default().publish(&ctx, approve(Stub::Fails, picked(2))).await;
-        assert!(matches!(end, JobEvent::Failed { phase: JobPhase::Export, .. }), "{end:?}");
+        // ffmpeg's own text goes to the log, not to the person.
+        let JobEvent::Failed { phase: JobPhase::Export, error: AppError::Ffmpeg(message), .. } = &end else {
+            panic!("{end:?}")
+        };
+        assert!(message.starts_with("ffmpeg couldn't write the clip."), "{message}");
         assert_eq!(std::fs::read(highlights::path(data.path(), RECORDING)).unwrap(), before);
         assert!(seen.lock().unwrap().is_empty());
     }
@@ -510,7 +517,7 @@ mod tests {
         let dir = data.path().to_owned();
         let once = std::sync::Once::new();
         ctx.report = Arc::new(move |e| {
-            if matches!(e, JobEvent::Running { phase: JobPhase::Upload, fraction } if fraction > 0.0) {
+            if matches!(e, JobEvent::Running { phase: JobPhase::Upload, fraction, .. } if fraction > 0.0) {
                 once.call_once(|| {
                     highlights::unapprove(&dir, RECORDING, "h1").unwrap();
                 });
@@ -597,7 +604,7 @@ mod tests {
 
     async fn wait_for(rx: &mut tokio::sync::mpsc::UnboundedReceiver<JobEvent>, phase: JobPhase) {
         while let Some(e) = rx.recv().await {
-            if matches!(e, JobEvent::Running { phase: p, fraction } if p == phase && (phase == JobPhase::Export || fraction > 0.0))
+            if matches!(e, JobEvent::Running { phase: p, fraction, .. } if p == phase && (phase == JobPhase::Export || fraction > 0.0))
             {
                 return;
             }

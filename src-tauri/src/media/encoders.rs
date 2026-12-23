@@ -2,12 +2,12 @@
 
 use std::collections::HashSet;
 
-use serde::{Deserialize, Serialize};
-use specta::Type;
 use tokio_util::sync::CancellationToken;
 
 use super::preview::Backend;
 use steamreplay_core::error::{AppError, AppResult};
+// Defined in core because the export log stores them.
+pub use steamreplay_core::ledger::{Quality, VideoCodec};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 
 /// Audio bitrate of a precise export, in kbit/s.
@@ -63,44 +63,6 @@ async fn list(paths: &FfmpegPaths, what: &str, cancel: &CancellationToken) -> St
             String::new()
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum VideoCodec {
-    H264,
-    Hevc,
-    Av1,
-}
-
-impl VideoCodec {
-    pub const ALL: [VideoCodec; 3] = [Self::H264, Self::Hevc, Self::Av1];
-
-    fn prefix(self) -> &'static str {
-        match self {
-            Self::H264 => "h264",
-            Self::Hevc => "hevc",
-            Self::Av1 => "av1",
-        }
-    }
-
-    fn software(self) -> &'static str {
-        match self {
-            Self::H264 => "libx264",
-            Self::Hevc => "libx265",
-            Self::Av1 => "libsvtav1",
-        }
-    }
-}
-
-/// Size or quality target of a precise export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum Quality {
-    /// Constant quality; lower is better. Mapped to each encoder's own scale.
-    Crf { q: u8 },
-    /// Average bitrate chosen so the file stays below `mb` megabytes.
-    MaxSizeMb { mb: u32 },
 }
 
 /// The encoder a precise export runs with.
@@ -163,8 +125,8 @@ pub fn rate_args(encoder: &str, target: Quality, duration_s: f64) -> AppResult<V
         Quality::MaxSizeMb { mb } => {
             let kbps = size_kbps(mb, duration_s);
             if kbps < f64::from(MIN_VIDEO_KBPS) {
-                return Err(AppError::Ffmpeg(format!(
-                    "the selection is too long for {mb} MB ({:.0} kbit/s video); shorten it or lower the resolution",
+                return Err(AppError::Refused(format!(
+                    "the selection is too long for {mb} MB ({:.0} kbit/s video); shorten it",
                     kbps.max(0.0)
                 )));
             }
@@ -273,7 +235,7 @@ mod tests {
         assert_eq!(j("hevc_vaapi", crf), "-qp 22");
         assert_eq!(j("av1_amf", crf), "-rc cqp -qp_i 22 -qp_p 22");
         // 10 MB over 5 minutes: 253 − 160 < 300 kbit/s.
-        assert!(matches!(rate_args("libx264", size, 300.0), Err(AppError::Ffmpeg(_))));
+        assert!(matches!(rate_args("libx264", size, 300.0), Err(AppError::Refused(_))));
         assert!(rate_args("libx264", Quality::Crf { q: 22 }, 3600.0).is_ok());
     }
 

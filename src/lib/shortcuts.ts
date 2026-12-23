@@ -39,6 +39,7 @@ const widgetKeys: Match = () => false;
 
 const DEFS = [
   { id: "clipPlayPause", keys: "Space", action: "Play / pause the clip", group: "Clip editor", match: inClipEditor(plain(" ")) },
+  { id: "clipMute", keys: "M", action: "Mute / unmute", group: "Clip editor", match: inClipEditor(plain("m")) },
   { id: "nextUnsure", keys: "J", action: "Next unsure word: select it and seek to just before it", group: "Clip editor", match: inClipEditor(plain("j")) },
   { id: "prevUnsure", keys: "K", action: "Previous unsure word", group: "Clip editor", match: inClipEditor(plain("k")) },
   { id: "moveToSpeaker", keys: "1–9", action: "Move the selected words to Speaker n", group: "Clip editor", match: inClipEditor(digit) },
@@ -48,7 +49,7 @@ const DEFS = [
   { id: "redoEdit", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo the edit an undo took back (saved like any edit)", group: "Clip editor", match: inClipEditor(redoKeys) },
   { id: "nudgeWords", keys: "Alt+← / Alt+→", action: "Nudge the selected words 10 ms (with Shift 50 ms); a run of nudges is one undo step", group: "Clip editor", match: inClipEditor(altArrow(false)) },
   { id: "nudgeWordEnd", keys: "Alt+Ctrl+← / Alt+Ctrl+→", action: "Nudge only the end of the one selected word (with Shift 50 ms)", group: "Clip editor", match: inClipEditor(altArrow(true)) },
-  { id: "editSelectedWord", keys: "Enter", action: "Edit the one selected word's text on the lane", group: "Clip editor", match: inClipEditor(plain("enter")) },
+  { id: "editSelectedWord", keys: "Enter", action: "Edit the one selected word's text, in the transcript or on the lane, wherever it was selected", group: "Clip editor", match: inClipEditor(plain("enter")) },
   { id: "deleteWords", keys: "Delete / Backspace", action: "Delete the selected words (one undo step)", group: "Clip editor", match: inClipEditor(deleteKeys) },
   { id: "clipEscape", keys: "Esc", action: "Clear the selection; with none, close the editor", group: "Clip editor", match: inClipEditor(plain("escape")) },
   { id: "clipZoom", keys: "+ / −", action: "Zoom the lane in / out", group: "Clip editor", match: widgetKeys },
@@ -61,7 +62,7 @@ const DEFS = [
   { id: "laneBoundary", keys: "Drag a turn boundary", action: "Move words across it", group: "Clip editor", match: widgetKeys },
   { id: "laneMarquee", keys: "Shift+drag", action: "Select the words a rectangle touches", group: "Clip editor", match: widgetKeys },
   { id: "laneToggle", keys: "Shift+click", action: "Add a word to the selection or take it out", group: "Clip editor", match: widgetKeys },
-  { id: "laneDoubleClick", keys: "Double-click a word", action: "Edit its text on the lane", group: "Clip editor", match: widgetKeys },
+  { id: "laneDoubleClick", keys: "Double-click a word", action: "Edit its text, on the lane or in the transcript", group: "Clip editor", match: widgetKeys },
   { id: "laneRightClick", keys: "Right-click", action: "Menu on a word, a selection or empty row space: Edit text, Delete, Move to Speaker, Insert word after, Play these words, Add word here", group: "Clip editor", match: widgetKeys },
   { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it); Tab / Shift+Tab: the next / previous word; Esc cancels", group: "Clip editor", match: widgetKeys },
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
@@ -77,13 +78,13 @@ const DEFS = [
   { id: "nextFrame", keys: ".", action: "Next frame", group: "Navigation", match: symbol(".") },
   { id: "nextHighlight", keys: "N", action: "Next suggestion (Highlights tab)", group: "Navigation", match: onHighlights(plain("n")) },
   { id: "prevHighlight", keys: "P", action: "Previous suggestion (Highlights tab)", group: "Navigation", match: onHighlights(plain("p")) },
-  { id: "nextSpike", keys: "N", action: "Next loud moment by rank", group: "Navigation", match: plain("n") },
-  { id: "prevSpike", keys: "P", action: "Previous loud moment by rank", group: "Navigation", match: plain("p") },
-  { id: "nextSpikeTime", keys: "Shift+N", action: "Next loud moment in time", group: "Navigation", match: plain("n", true) },
-  { id: "prevSpikeTime", keys: "Shift+P", action: "Previous loud moment in time", group: "Navigation", match: plain("p", true) },
+  { id: "nextSpike", keys: "N", action: "Next moment by rank", group: "Navigation", match: plain("n") },
+  { id: "prevSpike", keys: "P", action: "Previous moment by rank", group: "Navigation", match: plain("p") },
+  { id: "nextSpikeTime", keys: "Shift+N", action: "Next moment in time", group: "Navigation", match: plain("n", true) },
+  { id: "prevSpikeTime", keys: "Shift+P", action: "Previous moment in time", group: "Navigation", match: plain("p", true) },
   { id: "setIn", keys: "I", action: "Set the in point at the playhead", group: "Selection", match: plain("i") },
   { id: "setOut", keys: "O", action: "Set the out point at the playhead", group: "Selection", match: plain("o") },
-  { id: "selectSpike", keys: "S", action: "Select the current loud moment", group: "Selection", match: plain("s") },
+  { id: "selectSpike", keys: "S", action: "Select the current moment", group: "Selection", match: plain("s") },
   { id: "cut", keys: "C", action: "Cut a part out of the selection (the suggestion's or your own): mark one end at the playhead, then the other", group: "Selection", match: plain("c") },
   { id: "undoCut", keys: "Ctrl+Z", action: "Undo the last cut, drop or merge", group: "Selection", match: ctrl("z") },
   { id: "redoCut", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo it", group: "Selection", match: redoKeys },
@@ -93,7 +94,7 @@ const DEFS = [
   { id: "approveHighlight", keys: "A", action: "Approve the selected suggestion with the selection as its range (Highlights tab)", group: "Highlights", match: onHighlights(plain("a")) },
   { id: "ignoreHighlight", keys: "X", action: "Ignore the selected suggestion (Highlights tab)", group: "Highlights", match: onHighlights(plain("x")) },
   { id: "pickerTitle", keys: "Enter / Tab", action: "In the approve picker: from the title to the people", group: "Highlights", match: widgetKeys },
-  { id: "pickerPeople", keys: "1–9", action: "In the approve picker: toggle the person with that number", group: "Highlights", match: widgetKeys },
+  { id: "pickerPeople", keys: "1–9", action: "In the approve picker and the upload dialog: toggle the person with that number", group: "Highlights", match: widgetKeys },
   { id: "pickerConfirm", keys: "Enter", action: "In the approve picker: keep it (from the people, first to the game when it is asked)", group: "Highlights", match: widgetKeys },
   { id: "pickerCancel", keys: "Esc", action: "In the approve picker: cancel", group: "Highlights", match: widgetKeys },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
@@ -111,7 +112,42 @@ export type ShortcutId = (typeof DEFS)[number]["id"];
 /** Every shortcut, for the `?` overlay and the tooltips. The handlers register with `useShortcut`. */
 export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS;
 
-export const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
+const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
+
+/** What is on screen: the clip editor, a recording (on its Highlights tab or another) or neither. */
+export type ShortcutScreen = "clipEditor" | "highlights" | "recording" | "none";
+
+/** The groups that apply on each screen, the screen's own first. */
+const SCREEN_GROUPS: Record<ShortcutScreen, ShortcutGroup[]> = {
+  clipEditor: ["Clip editor", "General"],
+  highlights: ["Highlights", "Playback", "Navigation", "Selection", "Timeline", "General"],
+  recording: ["Playback", "Navigation", "Selection", "Timeline", "General"],
+  none: ["General"],
+};
+
+/** Keys and actions as they are searched: any case, and a typed hyphen for the minus sign. */
+const searchable = (text: string) => text.toLowerCase().replace(/−/g, "-");
+
+/**
+ * The `?` overlay's groups for `screen`: those that apply first and `open`, the rest folded. A search
+ * keeps the shortcuts whose key or action holds `query`, and opens every group that has one.
+ */
+export function shortcutSections(screen: ShortcutScreen, query: string) {
+  const applies = SCREEN_GROUPS[screen];
+  const q = searchable(query.trim());
+  return [...applies, ...SHORTCUT_GROUPS.filter((g) => !applies.includes(g))]
+    .map((group) => ({
+      group,
+      open: q !== "" || applies.includes(group),
+      shortcuts: SHORTCUTS.filter((s) => s.group === group && (searchable(s.keys).includes(q) || searchable(s.action).includes(q))),
+    }))
+    .filter((s) => s.shortcuts.length > 0);
+}
+
+/** The shortcut `e` stands for right now: the first of the table that matches. */
+export function shortcutFor(e: KeyboardEvent): ShortcutId | undefined {
+  return DEFS.find((d) => d.match(e))?.id;
+}
 
 export function shortcutKeys(id: ShortcutId): string {
   return DEFS.find((d) => d.id === id)?.keys ?? "";
@@ -130,12 +166,17 @@ export function dialogOpen(): boolean {
 const ACTIVATE = [" ", "Enter"];
 const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
 
+/** A card or list row, which is clicked like a button but leaves Space and ←/→ to the player. */
+const isRow = (target: EventTarget | null) => target instanceof HTMLElement && target.hasAttribute("data-row");
+
 /**
  * Keys a focused widget handles itself: a focused slider owns the arrows, a button focused with
- * the keyboard owns Space. A tab or row that was just clicked does not, so Space still plays.
+ * the keyboard owns Space. A tab that was just clicked does not, so Space still plays.
+ * A card or list row (`data-row`) owns Enter alone, however it got the focus.
  */
 function widgetOwns(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false;
+  if (isRow(target)) return key === "Enter";
   const role = target.getAttribute("role");
   if (role === "slider" || role === "separator") return ARROWS.includes(key);
   if (!target.matches(":focus-visible")) return false;
@@ -155,9 +196,11 @@ const handlers = new Map<ShortcutId, Handler[]>();
 
 function onKeyDown(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || isTyping(e.target) || dialogOpen()) return;
-  const def = DEFS.find((d) => d.match(e));
-  if (!def || widgetOwns(e.target, e.key)) return;
-  const list = handlers.get(def.id);
+  // On a card or row, Space never scrolls its list, also while there is nothing to play.
+  if (e.key === " " && isRow(e.target)) e.preventDefault();
+  const id = shortcutFor(e);
+  if (!id || widgetOwns(e.target, e.key)) return;
+  const list = handlers.get(id);
   const handler = list?.[list.length - 1];
   if (!handler || handler(e) === false) return;
   e.preventDefault();

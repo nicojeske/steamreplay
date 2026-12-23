@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type PreviewMode } from "../../bindings";
 import { errorMessage, unwrap } from "../../lib/ipc";
-import { reviewClipUrl } from "../../lib/replay";
+import { REPLAY_IS_CUSTOM_SCHEME, reviewClipUrl } from "../../lib/replay";
 import type { Unplayable } from "./ClipStage";
 import { useClipPlayback } from "./playback";
 
 /**
- * What this webview needs, learnt once per app run. `blob`: it cannot load `replay://` into a
- * video element (the AppImage's WebKit), so files are fetched into a blob first. `proxy`: it
- * cannot show the clips' own video (no picture, or too slow), so clips open with the proxy.
+ * What this webview needs. `blob`: files are fetched into a blob first. Always so on Linux: the
+ * AppImage's WebKit cannot load `replay://` into a video element, and elsewhere the video often hung
+ * for good after a jump past the loaded part (#121, F2). On Windows it is learnt when a URL fails.
+ * `proxy`, learnt once per app run: the webview cannot show the clips' own video (no picture, or
+ * too slow), so clips open with the proxy.
  */
-const learnt = { blob: false, proxy: false };
+const learnt = { blob: REPLAY_IS_CUSTOM_SCHEME, proxy: false };
 
 /** How the file reaches the video element, and which file it is. */
 type Route = { proxy: boolean; blob: boolean };
@@ -31,8 +33,8 @@ async function blobUrl(url: string): Promise<string> {
 
 /**
  * What the clip editor plays. Tries, in order: the clip's own file (usually HEVC, as Steam
- * recorded it) by URL; the same file fetched into a blob when the video element cannot load the
- * URL; and the proxy, a 720p H.264 copy (`open_review_clip_proxy`), when the webview shows no
+ * recorded it) by URL, except on Linux; the same file fetched into a blob, on Linux or when the
+ * video element cannot load the URL; and the proxy, a 720p H.264 copy (`open_review_clip_proxy`), when the webview shows no
  * picture or decodes too slowly. Follows the preview's playback setting: Transcode always uses
  * the proxy, Original never does.
  */

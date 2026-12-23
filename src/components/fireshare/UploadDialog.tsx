@@ -1,13 +1,19 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CloudUpload, RefreshCw } from "lucide-react";
-import { commands, type FireshareOptions } from "../../bindings";
-import { errorMessage, unwrap } from "../../lib/ipc";
+import { commands, type Segment } from "../../bindings";
+import { cutsLabel, joinedLength } from "../../lib/cuts";
+import { formatTimecode } from "../../lib/format";
+import { unwrap } from "../../lib/ipc";
+import { isTyping } from "../../lib/shortcuts";
+import { outerBounds } from "../../lib/suggestions";
 import { guessGame, isConfigured, useFireshare, type UploadRequest } from "../../state/fireshare";
 import { Button, IconButton } from "../ui/Button";
 import { Callout, Spinner } from "../ui/misc";
 import { Modal } from "../ui/Modal";
+import { PeopleChips } from "./PeopleChips";
+import { usePeopleSelection, usePickerOptions } from "./usePeoplePicker";
 
-/** Title, game and tags of an upload to Fireshare. One dialog for the whole app. */
+/** Title, game and people of an upload to Fireshare. One dialog for the whole app. */
 export function UploadDialog() {
   const request = useFireshare((s) => s.request);
   const close = useFireshare((s) => s.closeUpload);
@@ -18,33 +24,24 @@ export function UploadDialog() {
   );
 }
 
+/**
+ * One form, by keyboard: Enter in the title moves to the people, Enter there uploads. `1`–`9` toggle
+ * the first nine people wherever the focus is, except where a digit is text: the title, and the
+ * game list's type-ahead.
+ */
 function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () => void }) {
   const config = useFireshare((s) => s.config);
-  const loadOptions = useFireshare((s) => s.loadOptions);
   const openSettings = useFireshare((s) => s.openSettings);
-  const [options, setOptions] = useState<FireshareOptions | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState(request.defaultTitle);
-  const [gameId, setGameId] = useState<number | null>(null);
-  const [tagIds, setTagIds] = useState<number[]>([]);
+  /** `undefined`: not picked yet, so the remembered game or the guess by name stands. */
+  const [game, setGame] = useState<number | null | undefined>(undefined);
   const [reload, setReload] = useState(0);
   const configured = isConfigured(config);
-
-  useEffect(() => {
-    if (!configured) return;
-    let active = true;
-    Promise.all([loadOptions(reload > 0), unwrap(commands.getFireshareGame(request.gameName)).catch(() => null)])
-      .then(([o, remembered]) => {
-        if (!active) return;
-        setOptions(o);
-        setGameId(guessGame(o.games, request.gameName, remembered));
-        setTagIds((ids) => ids.filter((id) => o.tags.some((t) => t.id === id)));
-      })
-      .catch((e: unknown) => active && setError(errorMessage(e)));
-    return () => {
-      active = false;
-    };
-  }, [configured, loadOptions, reload, request.gameName]);
+  const options = usePickerOptions(configured, request.gameName, request.clip, reload);
+  const people = usePeopleSelection(options);
+  const peopleRef = useRef<HTMLDivElement>(null);
+  const ready = options.status === "ready" ? options : null;
+  const gameId = game !== undefined ? game : ready ? guessGame(ready.games, request.gameName, ready.remembered) : null;
 
   if (!configured) {
     return (
@@ -59,30 +56,64 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
     );
   }
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!options) return;
-    const folder = gameId === null ? null : (options.folderRules.find((r) => r.gameId === gameId)?.folder ?? null);
-    unwrap(commands.setFireshareGame(request.gameName, gameId)).catch((err: unknown) => console.warn("fireshare game", err));
-    request.onSubmit({ title: title.trim() || null, gameId, tagIds, folder });
+  const upload = () => {
+    if (!ready) return;
+    const folder = gameId === null ? null : (ready.folderRules.find((r) => r.gameId === gameId)?.folder ?? null);
+    const tags = ready.tags.filter((t) => people.selected.includes(t.name));
+    unwrap(commands.setFireshareGame(request.gameName, gameId)).catch((e: unknown) => console.warn("fireshare game", e));
+    unwrap(commands.setFireshareLastPeople(tags.map((t) => t.name))).catch((e: unknown) =>
+      console.warn("could not remember the people", e),
+    );
+    request.onSubmit({ title: title.trim() || null, gameId, tagIds: tags.map((t) => t.id), folder });
     onDone();
   };
 
-  const toggleTag = (id: number) => setTagIds((ids) => (ids.includes(id) ? ids.filter((t) => t !== id) : [...ids, id]));
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    upload();
+  };
+
+  const toPeople = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    if (!e.repeat) peopleRef.current?.focus();
+  };
+
+  // Also on a focused chip, which Enter would otherwise toggle.
+  const onPeopleKey = (e: KeyboardEvent) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    // A held Enter that moved here from the title must not upload.
+    if (!e.repeat) upload();
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || isTyping(e.target)) return;
+    people.toggleKey(e.key);
+  };
 
   return (
-    <form className="modal-body upload-form" onSubmit={submit}>
-      {error && (
+    // Focusable, so that a click beside a field leaves the number keys working.
+    <form className="modal-body upload-form" tabIndex={-1} onSubmit={submit} onKeyDown={onKeyDown}>
+      {options.status === "error" && (
         <Callout tone="danger">
-          {error}{" "}
+          {options.message}{" "}
           <button type="button" className="link-button" onClick={openSettings}>
             Settings
           </button>
         </Callout>
       )}
+      {request.showRange && request.clip && <SentRange segments={request.clip.segments} />}
       <label className="upload-field">
         <span>Title</span>
-        <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="The file name" autoFocus />
+        <input
+          className="input"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={toPeople}
+          placeholder="The file name"
+          autoFocus
+        />
       </label>
       <div className="upload-field">
         <span className="row">
@@ -93,60 +124,67 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
             size="sm"
             icon={<RefreshCw size={14} />}
             onClick={() => {
-              setOptions(null);
-              setError(null);
+              setGame(undefined);
               setReload((n) => n + 1);
             }}
           />
         </span>
-        {options ? (
+        {ready ? (
           <select
             className="select"
             value={gameId ?? ""}
-            onChange={(e) => setGameId(e.target.value ? Number(e.target.value) : null)}
+            onChange={(e) => setGame(e.target.value ? Number(e.target.value) : null)}
             aria-label="Game"
           >
             <option value="">No game</option>
-            {options.games.map((g) => (
+            {ready.games.map((g) => (
               <option key={g.id} value={g.id}>
                 {g.name}
               </option>
             ))}
           </select>
         ) : (
-          !error && <Spinner />
+          options.status === "loading" && <Spinner />
         )}
-        {options && gameId === null && (
-          <span className="muted hint-text">Missing a game? Add it in Fireshare, then reload.</span>
-        )}
+        {ready && gameId === null && <span className="muted hint-text">Missing a game? Add it in Fireshare, then reload.</span>}
       </div>
-      {options && options.tags.length > 0 && (
-        <div className="upload-field">
-          <span>Tags</span>
-          <div className="tag-chips">
-            {options.tags.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`tag-chip ${tagIds.includes(t.id) ? "is-on" : ""}`}
-                style={{ "--tag": t.color ?? "var(--accent)" } as React.CSSProperties}
-                aria-pressed={tagIds.includes(t.id)}
-                onClick={() => toggleTag(t.id)}
-              >
-                {t.name}
-              </button>
-            ))}
-          </div>
+      {options.status !== "error" && (
+        <div className="upload-field upload-people" role="group" aria-label="People" ref={peopleRef} tabIndex={-1} onKeyDown={onPeopleKey}>
+          <span>People</span>
+          {!ready ? (
+            <span className="muted">Loading people…</span>
+          ) : ready.tags.length === 0 ? (
+            <span className="muted">The server has no tags.</span>
+          ) : (
+            <PeopleChips tags={ready.tags} selected={people.selected} onToggle={people.toggle} />
+          )}
+          <span className="faint hint-text">1–9 toggle · Enter: {request.submitLabel}</span>
         </div>
       )}
       <div className="modal-footer">
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button variant="primary" type="submit" icon={<CloudUpload size={16} />} disabled={!options}>
+        <Button variant="primary" type="submit" icon={<CloudUpload size={16} />} disabled={!ready}>
           {request.submitLabel}
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The range of the recording a new export sends: its ends, how long it plays and its cuts. */
+function SentRange({ segments }: { segments: readonly Segment[] }) {
+  const { startS, endS } = outerBounds({ segments });
+  return (
+    <div className="upload-field">
+      <span>Range</span>
+      <span className="upload-range num">
+        <span className="mono">
+          {formatTimecode(startS, 1)} → {formatTimecode(endS, 1)}
+        </span>{" "}
+        · {joinedLength(segments).toFixed(1)} s{segments.length > 1 && ` · ${cutsLabel(segments)}`}
+      </span>
+    </div>
   );
 }

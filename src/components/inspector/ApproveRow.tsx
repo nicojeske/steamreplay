@@ -3,13 +3,10 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent,
 } from "react";
-import type { Game, GuessedPerson, HighlightRecord, Segment, Tag } from "../../bindings";
-import { commands } from "../../bindings";
-import { errorMessage, unwrap } from "../../lib/ipc";
-import { initialPeople } from "../../lib/approvePeople";
+import type { HighlightRecord } from "../../bindings";
+import type { ClipRange } from "../../lib/approvePeople";
 import {
   cancelApprove,
   confirmApprove,
@@ -18,68 +15,12 @@ import {
   useHighlights,
 } from "../../state/highlights";
 import { guessGame, isConfigured, useFireshare } from "../../state/fireshare";
-
-/**
- * The server's tags and games, the people of the last approval, the people guessed in the range
- * being approved and the Fireshare game remembered for the Steam game, loaded in the background.
- */
-type PickerOptions =
-  | { status: "loading" }
-  | { status: "error"; message: string }
-  | {
-      status: "ready";
-      tags: Tag[];
-      games: Game[];
-      last: string[];
-      guessed: GuessedPerson[];
-      remembered: number | null;
-    };
-
-/**
- * `recording` is the open recording and `ranges` what approving would save, as they are when the
- * picker opens (the dev can't change the selection while it is open).
- */
-function usePickerOptions(
-  connected: boolean,
-  gameName: string,
-  recording: string | null,
-  ranges: Segment[],
-): PickerOptions {
-  const loadOptions = useFireshare((s) => s.loadOptions);
-  const [options, setOptions] = useState<PickerOptions>({ status: "loading" });
-  useEffect(() => {
-    if (!connected) return;
-    let current = true;
-    Promise.all([
-      loadOptions(),
-      unwrap(commands.getFireshareLastPeople()).catch((): string[] => []),
-      // The cache only, never Fireshare; without it the last people stand.
-      recording
-        ? unwrap(commands.getGuessedPeople(recording, ranges)).catch(
-            (): GuessedPerson[] => [],
-          )
-        : [],
-      unwrap(commands.getFireshareGame(gameName)).catch(() => null),
-    ]).then(
-      ([o, last, guessed, remembered]) =>
-        current &&
-        setOptions({
-          status: "ready",
-          tags: o.tags,
-          games: o.games,
-          last,
-          guessed,
-          remembered,
-        }),
-      (e: unknown) =>
-        current && setOptions({ status: "error", message: errorMessage(e) }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [connected, loadOptions, gameName, recording, ranges]);
-  return options;
-}
+import { PeopleChips } from "../fireshare/PeopleChips";
+import {
+  usePeopleSelection,
+  usePickerOptions,
+  type PickerOptions,
+} from "../fireshare/usePeoplePicker";
 
 /**
  * The approve picker of a row: the title (pre-filled with Claude's and focused), then, with
@@ -101,13 +42,16 @@ export function ApproveRow({
   gameName: string;
 }) {
   const connected = useFireshare((s) => isConfigured(s.config));
-  const [recording] = useState(() => useHighlights.getState().id);
-  const [ranges] = useState(() => savedSegments(r) ?? []);
-  const options = usePickerOptions(connected, gameName, recording, ranges);
+  // The open recording and what approving would save, as they are when the picker opens (the dev
+  // can't change the selection while it is open).
+  const [clip] = useState((): ClipRange | null => {
+    const recording = useHighlights.getState().id;
+    return recording ? { recording, segments: savedSegments(r) ?? [] } : null;
+  });
+  const options = usePickerOptions(connected, gameName, clip);
+  const { selected, toggle, toggleKey } = usePeopleSelection(options);
   const [title, setTitle] = useState(r.title);
   const [step, setStep] = useState<"title" | "people" | "game">("title");
-  /** `null`: nothing toggled yet, so the starting people stand. */
-  const [picked, setPicked] = useState<string[] | null>(null);
   /** `undefined`: not picked yet, so the guess by name stands. */
   const [game, setGame] = useState<number | null | undefined>(undefined);
   const peopleRef = useRef<HTMLDivElement>(null);
@@ -121,29 +65,18 @@ export function ApproveRow({
   );
   const chosenGame = game === undefined ? guessed : game;
 
-  const tags = options.status === "ready" ? options.tags : [];
-  /** The people guessed in the range, else those of the last approval. */
-  const starting = useMemo(
-    () =>
-      options.status === "ready"
-        ? initialPeople(options.tags, options.guessed, options.last)
-        : [],
-    [options],
-  );
-  const selected = picked ?? starting;
-
   useEffect(() => {
     if (step === "people") peopleRef.current?.focus();
     if (step === "game") gameRef.current?.focus();
   }, [step]);
 
-  const toggle = (name: string) =>
-    setPicked((current) => {
-      const now = current ?? starting;
-      return now.includes(name)
-        ? now.filter((n) => n !== name)
-        : [...now, name];
-    });
+  // The picker with its key hints stays in sight, also when the people arrive and make it taller.
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    rootRef.current?.closest("li")?.scrollIntoView({ block: "nearest" });
+    rootRef.current?.scrollIntoView({ block: "nearest" });
+  }, [step, options.status]);
+
   const confirm = () =>
     confirmApprove(
       r,
@@ -169,10 +102,7 @@ export function ApproveRow({
     else if (e.key === "Enter") {
       if (askGame) setStep("game");
       else confirm();
-    } else if (/^[1-9]$/.test(e.key)) {
-      const tag = tags[Number(e.key) - 1];
-      if (tag) toggle(tag.name);
-    }
+    } else toggleKey(e.key);
   };
 
   // The select keeps its own keys (arrows, letters) to choose a game.
@@ -190,7 +120,7 @@ export function ApproveRow({
   };
 
   return (
-    <div className="highlight-approve" onClick={(e) => e.stopPropagation()}>
+    <div className="highlight-approve" ref={rootRef} onClick={(e) => e.stopPropagation()}>
       {step === "title" ? (
         <form
           className="highlight-approve-title"
@@ -296,24 +226,11 @@ function People({
       </p>
     );
   return (
-    <div className="tag-chips">
-      {options.tags.map((t, i) => {
-        const on = selected.includes(t.name);
-        return (
-          <button
-            key={t.id}
-            type="button"
-            tabIndex={-1}
-            className={`tag-chip${on ? " is-on" : ""}`}
-            style={{ "--tag": t.color ?? "var(--accent)" } as CSSProperties}
-            aria-pressed={on}
-            onClick={() => onToggle(t.name)}
-          >
-            {i < 9 && <span className="tag-num num">{i + 1}</span>}
-            {t.name}
-          </button>
-        );
-      })}
-    </div>
+    <PeopleChips
+      tags={options.tags}
+      selected={selected}
+      onToggle={onToggle}
+      tabbable={false}
+    />
   );
 }

@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExportResult, JobEvent, EncodeOpts, UploadMeta } from "../bindings";
+import type { ExportedClip_Serialize as ExportedClip, ExportResult, JobEvent, EncodeOpts, RecentEntry_Serialize as RecentEntry, UploadMeta } from "../bindings";
 import type { JobEnd } from "../lib/jobs";
 
 const mocks = vi.hoisted(() => ({
   runExportJob: vi.fn(),
   cancelJob: vi.fn(),
+  defaultExportDir: vi.fn(),
+  getLoggedClips: vi.fn(),
 }));
 vi.mock("../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -12,10 +14,11 @@ vi.mock("@tauri-apps/api/core", () => ({
     onmessage: (e: unknown) => void = () => {};
   },
 }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir: vi.fn() }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
-import { useExports, type ExportSpec } from "./exports";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { clipOfJob, recentBeside, requestUpload, useExports, type ExportSpec } from "./exports";
 import { useFireshare } from "./fireshare";
 import { useToasts } from "./toasts";
 
@@ -24,6 +27,8 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 /** A queue job the store started: its arguments, its events channel, and how to end it. */
 type Run = { args: unknown[]; send: (e: JobEvent) => void; end: (e: JobEnd) => void };
 let runs: Run[] = [];
+/** What the Clip ledger holds of the recording. */
+let logged: RecentEntry[] = [];
 
 const opts: EncodeOpts = { codec: "hevc", maxHeight: null, fps: null, crop16x9: false, target: { kind: "crf", q: 22 } };
 const spec: ExportSpec = { sessionId: "rec", segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" };
@@ -48,6 +53,9 @@ beforeEach(() => {
   runs = [];
   mocks.runExportJob.mockReset();
   mocks.cancelJob.mockReset();
+  mocks.defaultExportDir.mockReset().mockResolvedValue({ status: "ok", data: "/videos" });
+  logged = [];
+  mocks.getLoggedClips.mockReset().mockImplementation(() => Promise.resolve({ status: "ok", data: logged }));
   mocks.runExportJob.mockImplementation(
     (...args: unknown[]) =>
       new Promise((resolve) => {
@@ -116,7 +124,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
   });
 
   it("uploads a file alone, with the recording it came from", async () => {
-    enqueue({ export: null, path: "/videos/old.mp4", recording: "rec", upload: meta, label: "Upload" });
+    enqueue({ export: null, path: "/videos/old.mp4", clip: { recording: "rec", segments: spec.segments }, upload: meta, label: "Upload" });
     expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/old.mp4", recording: "rec", upload: meta });
     expect(status()).toEqual({ kind: "running", phase: "upload", fraction: 0 });
     runs[0].end({ kind: "done", record: null, export: null, upload: { videoId: "abc", url: URL, duplicate: true } });
@@ -153,5 +161,411 @@ describe("the export queue runs each job as one job and shows its events", () =>
     await flush();
     expect(runs).toHaveLength(2);
     expect(status(1)).toMatchObject({ kind: "running", phase: "export" });
+  });
+});
+
+describe("the upload dialog is told what the file plays", () => {
+  const clip = { recording: "rec", segments: [{ startS: 1, endS: 8 }] };
+  const request = () => useFireshare.getState().request;
+
+  beforeEach(() => useFireshare.setState({ request: null }));
+
+  it("for an existing file, and the upload job keeps it for a retry", async () => {
+    requestUpload("/videos/old.mp4", "Deadlock", "Old clip", clip);
+    expect(request()).toMatchObject({ gameName: "Deadlock", defaultTitle: "Old clip", submitLabel: "Upload", clip, showRange: false });
+    request()!.onSubmit(meta);
+    expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/old.mp4", recording: "rec", upload: meta });
+    runs[0].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: "/videos/old.mp4" });
+    await flush();
+    expect(clipOfJob(useExports.getState().jobs[0])).toEqual(clip);
+  });
+
+  it("not at all for a file whose range isn't known", () => {
+    requestUpload("/videos/old.mp4", "Deadlock", "Old clip", null);
+    expect(request()?.clip).toBeNull();
+    request()!.onSubmit(meta);
+    expect(runs[0].args[0]).toMatchObject({ recording: null });
+  });
+
+  it("from the toast of a finished export", async () => {
+    enqueue();
+    runs[0].end({ kind: "done", record: null, export: result, upload: null });
+    await flush();
+    useToasts.getState().toasts[0].actions?.find((a) => a.label === "Upload to Fireshare")?.run();
+    expect(request()).toMatchObject({ clip: { recording: "rec", segments: spec.segments }, showRange: false });
+  });
+});
+
+describe("a failed export", () => {
+  const failed = (over: Partial<Extract<JobEnd, { kind: "failed" }>> = {}): JobEnd => ({
+    kind: "failed",
+    phase: "export",
+    error: { kind: "io", message: "The export folder /videos is not there." },
+    path: null,
+    ...over,
+  });
+  const fail = async (i = 0, over?: Parameters<typeof failed>[0]) => {
+    runs[i].end(failed(over));
+    await flush();
+  };
+  const retry = async () => {
+    void useExports.getState().retry(useExports.getState().jobs[0].jobId);
+    await flush();
+  };
+
+  it("shows the plain message as it is, with Retry", async () => {
+    enqueue();
+    await fail();
+    expect(status()).toEqual({ kind: "failed", message: "The export folder /videos is not there.", path: null });
+    expect(toastTexts()).toEqual(["The export folder /videos is not there."]);
+    expect(useToasts.getState().toasts[0].actions?.map((a) => a.label)).toEqual(["Retry"]);
+  });
+
+  it("runs the same job again, once", async () => {
+    enqueue({ upload: meta });
+    await fail();
+    const action = useToasts.getState().toasts[0].actions![0];
+    action.run();
+    action.run();
+    await retry();
+    expect(runs).toHaveLength(2);
+    expect(runs[1].args.slice(0, 2)).toEqual(runs[0].args.slice(0, 2));
+    expect(useExports.getState().jobs).toHaveLength(1);
+    expect(status()).toEqual({ kind: "running", phase: "export", fraction: 0 });
+  });
+
+  it("waits its turn when another job runs", async () => {
+    enqueue();
+    enqueue({ export: { ...spec, name: "other" } });
+    await fail();
+    await retry();
+    expect(status(0)).toEqual({ kind: "queued" });
+    expect(runs).toHaveLength(2);
+  });
+
+  it("is not run again once cleared", async () => {
+    enqueue();
+    await fail();
+    const action = useToasts.getState().toasts[0].actions![0];
+    useExports.getState().clearFinished();
+    action.run();
+    await flush();
+    expect(runs).toHaveLength(1);
+    expect(useExports.getState().jobs).toEqual([]);
+  });
+
+  it("leaves a failed upload to its own retry, which doesn't export again", async () => {
+    enqueue({ upload: meta });
+    await fail(0, { phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
+    expect(useToasts.getState().toasts[0].actions).toBeUndefined();
+    await retry();
+    expect(runs).toHaveLength(1);
+  });
+});
+
+/** The ledger entry of the clip `spec` asks for, written to `/videos/ace.mp4`. */
+const entry: ExportedClip = {
+  path: "/videos/ace.mp4",
+  name: "ace",
+  gameName: "Deadlock",
+  inS: 1,
+  outS: 8,
+  segments: [{ startS: 1, endS: 8 }],
+  mode: "precise",
+  preset: "original",
+  opts,
+  sizeBytes: 10,
+  finishedAt: "2026-12-23T10:00:00+01:00",
+  removedFromRecent: false,
+};
+const onDisk = (over: Partial<ExportedClip> = {}, exists = true): RecentEntry => ({ recording: "rec", entry: { ...entry, ...over }, exists });
+
+const clipJob = (over: Partial<ExportSpec> = {}) => ({
+  gameName: "Deadlock",
+  export: { ...spec, ...over },
+  upload: null,
+  defaultTitle: "Deadlock",
+  label: "Original quality",
+});
+const exportClip = (over?: Partial<ExportSpec>, onQueued?: () => void) => useExports.getState().exportClip(clipJob(over), onQueued);
+const toastAction = (label: string) => useToasts.getState().toasts[0].actions!.find((a) => a.label === label)!;
+
+describe("exporting the same clip again", () => {
+  it("doesn't start, and names the file with Show in folder and Export again", async () => {
+    logged = [onDisk()];
+    const queued = vi.fn();
+    await exportClip({}, queued);
+    expect(runs).toHaveLength(0);
+    expect(useExports.getState().jobs).toEqual([]);
+    expect(queued).not.toHaveBeenCalled();
+    expect(toastTexts()).toEqual(["Already exported as ace.mp4"]);
+    expect(useToasts.getState().toasts[0].actions?.map((a) => a.label)).toEqual(["Show in folder", "Export again"]);
+    toastAction("Show in folder").run();
+    expect(revealItemInDir).toHaveBeenCalledWith("/videos/ace.mp4");
+  });
+
+  it("exports with Export again, what was asked for when the toast appeared", async () => {
+    logged = [onDisk()];
+    const queued = vi.fn();
+    await exportClip({}, queued);
+    // Another recording was opened since, and something else exported.
+    logged = [];
+    await exportClip({ sessionId: "other", name: null });
+    toastAction("Export again").run();
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(useExports.getState().jobs[1].export).toEqual(spec);
+  });
+
+  const differs: [string, Partial<ExportSpec>][] = [
+    ["segments", { segments: [{ startS: 1, endS: 8.5 }] }],
+    ["a cut", { segments: [{ startS: 1, endS: 3 }, { startS: 5, endS: 8 }] }],
+    ["options", { opts: { ...opts, fps: 30 } }],
+    ["the target", { opts: { ...opts, target: { kind: "crf", q: 23 } } }],
+    ["name", { name: "ace 2" }],
+    ["no name", { name: null }],
+    ["folder", { dir: "/videos/other" }],
+  ];
+  it.each(differs)("exports when only %s differs", async (_, over) => {
+    logged = [onDisk()];
+    await exportClip(over);
+    expect(runs).toHaveLength(1);
+    expect(toastTexts()).toEqual([]);
+  });
+
+  it("exports when the file is gone", async () => {
+    logged = [onDisk({}, false)];
+    await exportClip();
+    expect(runs).toHaveLength(1);
+  });
+
+  it("exports when the logged clip is from before the ledger kept the options", async () => {
+    logged = [onDisk({ opts: undefined })];
+    await exportClip();
+    expect(runs).toHaveLength(1);
+  });
+
+  it("counts a clip hidden from Recent", async () => {
+    logged = [onDisk({ removedFromRecent: true })];
+    await exportClip();
+    expect(runs).toHaveLength(0);
+  });
+
+  it("names the newest of several such files that is still there", async () => {
+    logged = [onDisk(), onDisk({ path: "/videos/ace_2.mp4" }), onDisk({ path: "/videos/ace_3.mp4" }, false)];
+    await exportClip();
+    expect(toastTexts()).toEqual(["Already exported as ace_2.mp4"]);
+  });
+
+  it("knows the folder however it is written, and the default one by its path", async () => {
+    logged = [onDisk()];
+    await exportClip({ dir: "/videos/" });
+    mocks.defaultExportDir.mockResolvedValue({ status: "ok", data: "/videos//" });
+    await exportClip({ dir: null });
+    logged = [onDisk({ path: "C:\\Users\\Nia\\Videos\\ace.mp4" })];
+    await exportClip({ dir: "c:/users/nia/videos/" });
+    expect(runs).toHaveLength(0);
+    expect(toastTexts()).toHaveLength(3);
+  });
+
+  it("exports when the ledger can't be read", async () => {
+    mocks.getLoggedClips.mockResolvedValue({ status: "error", error: { kind: "parse", message: "broken" } });
+    await exportClip();
+    expect(runs).toHaveLength(1);
+  });
+});
+
+describe("Export & upload", () => {
+  const request = () => useFireshare.getState().request;
+  const exportAndUpload = (onQueued?: () => void) => useExports.getState().exportAndUpload(clipJob(), onQueued);
+
+  beforeEach(() => useFireshare.setState({ request: null }));
+
+  it("exports and then uploads a clip not exported before, once the dialog is sent", async () => {
+    const queued = vi.fn();
+    await exportAndUpload(queued);
+    expect(request()).toMatchObject({ submitLabel: "Export & upload", defaultTitle: "Deadlock", showRange: true, clip: { recording: "rec", segments: spec.segments } });
+    expect(runs).toHaveLength(0);
+    request()!.onSubmit(meta);
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(runs[0].args[0]).toMatchObject({ export: { id: "rec", name: "ace" }, path: null, upload: meta });
+  });
+
+  it("uploads the file that is already there, with its range", async () => {
+    // The ledger's times can be a hair off the ones asked for.
+    const segments = [{ startS: 1.0000000001, endS: 8 }];
+    logged = [onDisk({ segments })];
+    const queued = vi.fn();
+    await exportAndUpload(queued);
+    expect(request()).toMatchObject({ submitLabel: "Upload", defaultTitle: "Deadlock", showRange: true, clip: { recording: "rec", segments } });
+    request()!.onSubmit(meta);
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/ace.mp4", recording: "rec", upload: meta });
+  });
+});
+
+describe("Recent leaves out the exports the jobs above list", () => {
+  const recent = [onDisk(), onDisk({ path: "/videos/old.mp4" })];
+  const shown = () => recentBeside(recent, useExports.getState().jobs).map((e) => e.entry.path);
+  const both = ["/videos/ace.mp4", "/videos/old.mp4"];
+  const rest = ["/videos/old.mp4"];
+  const end = async (e: JobEnd, i = 0) => {
+    runs[i].end(e);
+    await flush();
+  };
+
+  it("once it is done, until the job is cleared", async () => {
+    enqueue();
+    expect(shown()).toEqual(both);
+    await end({ kind: "done", record: null, export: result, upload: null });
+    expect(shown()).toEqual(rest);
+    useExports.getState().clearFinished();
+    expect(shown()).toEqual(both);
+  });
+
+  it("while it is uploading, and when the upload failed", async () => {
+    enqueue({ upload: meta });
+    runs[0].send({ kind: "running", phase: "upload", fraction: 0, exported: result.path });
+    expect(shown()).toEqual(rest);
+    runs[0].send({ kind: "running", phase: "upload", fraction: 0.5 });
+    expect(shown()).toEqual(rest);
+    await end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
+    expect(shown()).toEqual(rest);
+    useExports.getState().clearFinished();
+    expect(shown()).toEqual(both);
+  });
+
+  it("also a file that only waits to be uploaded", () => {
+    enqueue();
+    enqueue({ export: null, path: "/videos/old.mp4", upload: meta, label: "Upload" });
+    expect(shown()).toEqual(["/videos/ace.mp4"]);
+  });
+
+  it("not one whose upload was cancelled, which the job's row no longer offers", async () => {
+    enqueue({ upload: meta });
+    runs[0].send({ kind: "running", phase: "upload", fraction: 0, exported: result.path });
+    await end({ kind: "cancelled" });
+    expect(shown()).toEqual(both);
+  });
+});
+
+describe("the same export while the first is queued or running", () => {
+  const actions = () => useToasts.getState().toasts[0].actions!.map((a) => a.label);
+
+  it("is not queued twice, also when asked twice in one go", async () => {
+    const queued = vi.fn();
+    await Promise.all([exportClip({}, queued), exportClip({}, queued)]);
+    expect(useExports.getState().jobs).toHaveLength(1);
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(toastTexts()).toEqual(["ace is already being exported"]);
+    expect(actions()).toEqual(["Export again"]);
+    toastAction("Export again").run();
+    expect(useExports.getState().jobs).toHaveLength(2);
+    expect(queued).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts one that only waits, with the default folder by its path", async () => {
+    enqueue({ export: { ...spec, sessionId: "other" } });
+    await exportClip();
+    await exportClip({ dir: "/videos/", name: "ace" });
+    expect(useExports.getState().jobs).toHaveLength(2);
+  });
+
+  it("doesn't count another clip, nor a job that ended without a file", async () => {
+    await exportClip();
+    await exportClip({ name: "ace 2" });
+    await exportClip({ sessionId: "other" });
+    expect(useExports.getState().jobs).toHaveLength(3);
+    runs[0].end({ kind: "cancelled" });
+    await flush();
+    await exportClip();
+    expect(useExports.getState().jobs).toHaveLength(4);
+  });
+
+  it("is said by Export & upload too, which can go on anyway", async () => {
+    useFireshare.setState({ request: null });
+    await exportClip();
+    await useExports.getState().exportAndUpload(clipJob());
+    expect(useFireshare.getState().request).toBeNull();
+    expect(toastTexts()).toEqual(["ace is already being exported"]);
+    toastAction("Export again").run();
+    expect(useFireshare.getState().request).toMatchObject({ submitLabel: "Export & upload" });
+  });
+});
+
+describe("Retry of a failed export whose clip exists by now", () => {
+  const retry = async () => {
+    void useExports.getState().retry(useExports.getState().jobs[0].jobId);
+    await flush();
+  };
+  const failThenToastsCleared = async () => {
+    await exportClip();
+    runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "The drive is full." }, path: null });
+    await flush();
+    useToasts.setState({ toasts: [] });
+  };
+
+  it("names the file, and writes it again only with Export again", async () => {
+    await failThenToastsCleared();
+    logged = [onDisk()];
+    await retry();
+    expect(runs).toHaveLength(1);
+    expect(status().kind).toBe("failed");
+    expect(toastTexts()).toEqual(["Already exported as ace.mp4"]);
+    toastAction("Export again").run();
+    expect(runs).toHaveLength(2);
+    expect(useExports.getState().jobs).toHaveLength(1);
+  });
+
+  it("says so while the clip is being exported by another job", async () => {
+    await failThenToastsCleared();
+    await exportClip();
+    await retry();
+    expect(status().kind).toBe("failed");
+    expect(toastTexts()).toEqual(["ace is already being exported"]);
+  });
+});
+
+describe("one row per file", () => {
+  const exported = async () => {
+    enqueue();
+    runs[0].end({ kind: "done", record: null, export: result, upload: null });
+    await flush();
+  };
+  const upload = () => enqueue({ export: null, path: result.path, upload: meta, label: "Upload" });
+  const link = { url: URL, duplicate: false, videoId: "v1" };
+
+  it("uploads a finished export in its own row", async () => {
+    await exported();
+    enqueue({ export: { ...spec, name: "other" } });
+    upload();
+    const jobs = useExports.getState().jobs;
+    expect(jobs).toHaveLength(2);
+    expect(jobs[0]).toMatchObject({ export: null, path: result.path, label: "Original quality", clip: { recording: "rec", segments: spec.segments } });
+    expect(jobs[0].status.kind).toBe("queued");
+    runs[1].end({ kind: "cancelled" });
+    await flush();
+    expect(runs[2].args.slice(0, 2)).toEqual([{ export: null, path: result.path, recording: "rec", upload: meta }, useExports.getState().jobs[0].jobId]);
+    runs[2].end({ kind: "done", record: null, export: null, upload: link });
+    await flush();
+    expect(useExports.getState().jobs).toHaveLength(2);
+    expect(status(0)).toMatchObject({ kind: "done", path: result.path, upload: link });
+  });
+
+  it("uploads again in the row of a failed upload", async () => {
+    await exported();
+    upload();
+    runs[1].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "too large" }, path: result.path });
+    await flush();
+    upload();
+    expect(useExports.getState().jobs).toHaveLength(1);
+    expect(status().kind).toBe("running");
+  });
+
+  it("leaves a row that is still uploading alone", async () => {
+    await exported();
+    upload();
+    upload();
+    expect(useExports.getState().jobs).toHaveLength(2);
+    expect(status(0)).toMatchObject({ kind: "running" });
   });
 });

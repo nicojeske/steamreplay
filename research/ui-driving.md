@@ -26,7 +26,7 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 - `scripts/fireshare-mock.ts`: a fake Fireshare the app can be connected to (see below).
 - `scripts/ui-check-fireshare.ts`: approving with people, game and upload, a refused upload, and the transcript editor, in about 9 s.
 - `scripts/ui-check-cuts.ts`: cutting twice out of a suggestion, playing across the join, undo, and the approved clip compared with the recording, in about 12 s.
-- `scripts/ui-check-export-cuts.ts`: cutting twice out of a free selection, exporting it with and without an upload, cutting a kept highlight for an export only, and a Shift+drag over a cut suggestion, which starts a selection of its own; the clips are compared with the recording and the Clip ledger, in about 30 s. It shares helpers with the check above in `scripts/ui-cutting.ts`.
+- `scripts/ui-check-export-cuts.ts`: cutting twice out of a free selection, exporting it and then uploading that file, cutting a kept highlight for an export only, and a Shift+drag over a cut suggestion, which starts a selection of its own; the clips are compared with the recording and the Clip ledger, in about 30 s. It shares helpers with the check above in `scripts/ui-cutting.ts`.
 - `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
 - `scripts/ui-trial.ts` and `ui-trial-library.ts`: the app kept open on a larger made-up library, for walking through it by hand (see "A trial run").
 - Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.
@@ -87,7 +87,7 @@ JS
 - **`TRIAL_FOOTAGE=<video>`** replaces the test picture, looped to 12 minutes. Use it to judge moments, laughs or the look of the player. The made-up tone has no laughs.
 - **`answer(…)` ends with its step**, also when the step throws. Wait inside the step until the app has shown the failure; an approve first exports for some seconds.
 - **Links** the app opens are written to `openedLinks` instead of a browser.
-- **Clip editor:** dev builds play clips from `replay://`, the AppImage from a blob, and the two behave differently (#121, F2). `page.js("document.querySelector('.clip-editor video').dispatchEvent(new Event('error'))")` switches the open editor to the blob, until the app restarts.
+- **Clip editor:** on Linux every build plays clips from a blob, so a run here tests the route that AppImage users get. Windows plays them straight from their URL.
 - **Real recordings**, for scale: set `recordingsRootOverride` in a separate profile, leave Fireshare unconnected, and compare a checksum of the folder's file list before and after.
 
 ### Evidence
@@ -101,7 +101,7 @@ JS
 - On a German keyboard layout the driver's `y` arrives as `z`, so press Ctrl+Shift+Z for a redo, not Ctrl+Y.
 - Native file dialogs, the window frame and links opened in the browser are outside the webview: not visible, not clickable.
 - Canvas content (the timeline lanes) is in the screenshots, but not in the DOM. Judge it by eye or read pixels.
-- Screenshots do show video. A black picture is therefore a clue, not a limit of the tool: look at the window, or ask the person watching. Known causes: test footage whose pixels aren't square (`sample_aspect_ratio` not 1:1; WebKitGTK stayed black while `currentTime` and `readyState` looked fine), a preview still being prepared, and a seek that hangs (#121, F2).
+- Screenshots do show video. A black picture is therefore a clue, not a limit of the tool: look at the window, or ask the person watching. Known causes: test footage whose pixels aren't square (`sample_aspect_ratio` not 1:1; WebKitGTK stayed black while `currentTime` and `readyState` looked fine), and a preview still being prepared.
 - The recording is H.264 at 720p. Steam's HEVC and 5K recordings, and their transcoding, are not covered.
 - This uses the system's WebKitGTK. The AppImage bundles its own (Ubuntu 26.04's since v0.10.3), which WebDriver can't attach to. It still refuses `replay://` in a video element, so its clip editor plays from a blob (checked in v0.10.3).
 

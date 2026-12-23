@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
 use crate::fireshare::{UploadMeta, UploadResult};
-use crate::media::clip_export::{Request, Target};
+use crate::media::clip_export::{self, Request, Target};
 use crate::media::export::{EncodeOpts, ExportModeKind, ExportPreset, ExportResult};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::Segment;
@@ -49,6 +49,10 @@ pub async fn run(ctx: &Ctx, job: QueueJob) -> JobEvent {
         match export_clip(ctx, spec).await {
             Ok(result) => {
                 path = Some(result.path.clone());
+                if upload.is_some() {
+                    let exported = Some(result.path.clone());
+                    (ctx.report)(JobEvent::Running { phase: JobPhase::Upload, fraction: 0.0, exported });
+                }
                 exported = Some(result);
             }
             Err(e) => return JobEvent::stopped(JobPhase::Export, e, None),
@@ -95,7 +99,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
     let QueueExport { exporter, recording, game_name, segments, name, dir, opts, preset } = spec;
     let target = Target::Folder { dir: &dir, name: name.as_deref() };
     let req = Request { segments: &segments, opts, target };
-    let clip = exporter.export(&req, &ctx.export_job()).await?;
+    let clip = exporter.export(&req, &ctx.export_job()).await.map_err(|e| clip_export::plain_error(e, &dir))?;
     let ExportResult { path, actual_in_s, actual_out_s, segments, size_bytes, .. } = &clip.result;
     let logged = ExportedClip {
         path: path.clone(),
@@ -106,6 +110,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         segments: segments.clone(),
         mode: ExportModeKind::Precise,
         preset: Some(preset),
+        opts: Some(opts),
         size_bytes: *size_bytes,
         finished_at: chrono::Local::now().to_rfc3339(),
         fireshare_url: None,
@@ -177,6 +182,7 @@ mod tests {
             (&result.path, Some("ace"), "Deadlock")
         );
         assert_eq!(logged[0].preset, Some(ExportPreset::Original));
+        assert_eq!(logged[0].opts, Some(crate::media::export::ORIGINAL_OPTS));
         assert_eq!(logged[0].segments, [Segment { start_s: 1.0, end_s: 8.0 }]);
         assert_eq!(logged[0].fireshare_url, None);
         let events = events.lock().unwrap();
@@ -265,6 +271,21 @@ mod tests {
             .collect();
         assert_eq!(phases.first(), Some(&JobPhase::Export));
         assert_eq!(phases.last(), Some(&JobPhase::Upload));
+        // The upload phase starts by naming the file the export wrote.
+        let written = events.lock().unwrap().iter().find_map(|e| match e {
+            JobEvent::Running { phase: JobPhase::Upload, exported, .. } => Some(exported.clone()),
+            _ => None,
+        });
+        assert_eq!(written, Some(Some(exported.path)));
+    }
+
+    #[tokio::test]
+    async fn a_failed_export_ends_with_a_plain_message() {
+        let data = tempfile::tempdir().unwrap();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let end = run(&ctx, job(Some(export(Stub::Fails, data.path())), meta())).await;
+        let JobEvent::Failed { phase: JobPhase::Export, error, path: None } = end else { panic!("{end:?}") };
+        assert!(error.to_string().contains("free space") || error.to_string().contains("is not there"), "{error}");
     }
 
     #[tokio::test]
@@ -298,7 +319,7 @@ mod tests {
         let (mut ctx, _) = stub::ctx(data, fireshare);
         let cancel = ctx.cancel.clone();
         ctx.report = Arc::new(move |e| {
-            if matches!(e, JobEvent::Running { phase: p, fraction } if p == phase && (p == JobPhase::Export || fraction > 0.0))
+            if matches!(e, JobEvent::Running { phase: p, fraction, .. } if p == phase && (p == JobPhase::Export || fraction > 0.0))
             {
                 cancel.cancel();
             }

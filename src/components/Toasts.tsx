@@ -1,7 +1,11 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { TOAST_MS, toast, useToasts, type Toast } from "../state/toasts";
+import { useVideoArea } from "../state/videoArea";
+
+/** Between the stack and the edges of the video. */
+const GAP = 8;
 
 const ICONS = { error: CircleAlert, success: CircleCheck, info: Info };
 
@@ -53,11 +57,78 @@ function ToastItem({ t }: { t: Toast }) {
   );
 }
 
+/** Every `Modal` portals its overlay straight into the body. */
+function watchModals(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.body, { childList: true });
+  return () => observer.disconnect();
+}
+const modalOpen = () => document.querySelector(".modal-overlay") !== null;
+
+/** Between the stack and the window's edge, and the narrowest it can be and still be read. */
+const EDGE = 8;
+const MIN_BESIDE_MODAL = 240;
+
+/**
+ * Puts the stack over the video's bottom right corner; without a video, the style sheet's place in
+ * the window's corner stays. Under a dialog it takes the space right of the dialog, so that it covers
+ * no button of it; a dialog that leaves too little moves over and narrows while there are toasts.
+ */
+function usePlace(filled: boolean): CSSProperties | undefined {
+  const video = useVideoArea((s) => s.el);
+  const underModal = useSyncExternalStore(watchModals, modalOpen);
+  const [place, setPlace] = useState<CSSProperties>();
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const measure = () => {
+      root.classList.remove("toasts-beside-modal");
+      if (underModal) {
+        // The dialog's own width, without what an earlier call did to it or its opening animation.
+        const modal = document.querySelector<HTMLElement>(".modal");
+        const room = modal ? (window.innerWidth - modal.offsetWidth) / 2 : 0;
+        const width = Math.min(380, Math.max(room - 2 * EDGE, MIN_BESIDE_MODAL));
+        if (filled && room < width + 2 * EDGE) {
+          root.style.setProperty("--toast-room", `${width + 2 * EDGE}px`);
+          root.classList.add("toasts-beside-modal");
+        }
+        setPlace({ right: EDGE, bottom: EDGE, width, maxHeight: window.innerHeight - 2 * EDGE });
+      } else if (video) {
+        const r = video.getBoundingClientRect();
+        const bottom = window.innerHeight - r.bottom + GAP;
+        setPlace({
+          right: window.innerWidth - r.right + GAP,
+          bottom,
+          width: Math.min(380, r.width - 2 * GAP),
+          maxHeight: window.innerHeight - bottom - GAP,
+        });
+      } else setPlace(undefined);
+    };
+    measure();
+    // The video's area changes size with the splitters and the window.
+    const observer = new ResizeObserver(measure);
+    if (video) observer.observe(video);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      root.classList.remove("toasts-beside-modal");
+    };
+  }, [video, underModal, filled]);
+  return place;
+}
+
 /** The toast stack, below any persistent `children` such as the update prompt. */
 export function Toasts({ children }: { children?: ReactNode }) {
   const toasts = useToasts((s) => s.toasts);
+  const style = usePlace(toasts.length > 0 || !!children);
+  const stack = useRef<HTMLDivElement>(null);
+  // The newest is at the bottom and stays in view when the stack is too tall for the window.
+  const newest = toasts[toasts.length - 1]?.id;
+  useLayoutEffect(() => {
+    if (stack.current) stack.current.scrollTop = stack.current.scrollHeight;
+  }, [newest, style]);
   return (
-    <div className="toasts" aria-live="polite">
+    <div className="toasts" aria-live="polite" ref={stack} style={style}>
       {children}
       {toasts.map((t) => (
         <ToastItem key={t.id} t={t} />

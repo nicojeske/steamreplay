@@ -73,8 +73,8 @@ impl Backend {
         }
     }
 
-    /// Filter and encoder options. Every path ends in 8-bit 4:2:0 (Steam writes full-range
-    /// `yuvj420p`, which some encoders refuse).
+    /// Filter and encoder options of an H.264 copy at a constant quality (AMF: a bitrate). Every
+    /// path ends in 8-bit 4:2:0 (Steam writes full-range `yuvj420p`, which some encoders refuse).
     pub(crate) fn encode_args(self) -> &'static [&'static str] {
         match self {
             Self::Cuda => {
@@ -94,6 +94,27 @@ impl Backend {
     }
 }
 
+impl Backend {
+    /// `encode_args` for a preview segment: each leaves `BITRATE_CAP` in force. NVENC and libx264
+    /// keep their constant quality below it. Quick Sync and VAAPI can't do both on all hardware
+    /// (`-qp` ignores a cap), so they aim at a bitrate, as AMF does.
+    fn preview_encode_args(self) -> &'static [&'static str] {
+        match self {
+            Self::D3d11vaQsv | Self::Qsv => {
+                &["-vf", "scale=-2:720,format=nv12", "-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", "6M"]
+            }
+            Self::Vaapi => {
+                &["-vf", "scale_vaapi=w=-2:h=720:format=nv12", "-c:v", "h264_vaapi", "-rc_mode", "VBR", "-b:v", "6M"]
+            }
+            _ => self.encode_args(),
+        }
+    }
+}
+
+/// Keeps a 12 s segment of a detailed recording at about 12 MB: small enough for the player's buffer
+/// and the cache. Measured with NVENC on heavy grain: 13 MB instead of 138 MB.
+const BITRATE_CAP: [&str; 4] = ["-maxrate", "8M", "-bufsize", "8M"];
+
 /// The ffmpeg arguments for one segment. Video comes from stdin, audio from `audio`.
 /// `v0` is the start time of the session's first chunk; subtracting it gives video time.
 pub fn args(backend: Backend, audio: Option<&Path>, v0: f64, out: &Path) -> Vec<OsString> {
@@ -106,7 +127,8 @@ pub fn args(backend: Backend, audio: Option<&Path>, v0: f64, out: &Path) -> Vec<
     } else {
         a.extend(["-map", "0:v:0"].map(OsString::from));
     }
-    a.extend(backend.encode_args().iter().map(OsString::from));
+    a.extend(backend.preview_encode_args().iter().map(OsString::from));
+    a.extend(BITRATE_CAP.map(OsString::from));
     // One keyframe per second at 60 fps, no B-frames: cheap seeking and a fixed codec string
     // (`avc1.640033`, see `MIME`). Level 5.1 covers 2560×720 at 60 fps (5120×1440 sources).
     a.extend(["-g", "60", "-bf", "0", "-profile:v", "high", "-level", "5.1"].map(OsString::from));
@@ -297,6 +319,19 @@ mod tests {
             let a = joined(&args(*b, Some(audio), 0.0, out));
             assert!(a.contains(b.needs().1), "{b:?}: {a}");
         }
+    }
+
+    #[test]
+    fn every_encoder_has_a_bitrate_cap() {
+        let encode = |b: Backend| joined(&args(b, None, 0.0, Path::new("out.mp4")));
+        assert!(encode(Backend::Cuda).contains("-c:v h264_nvenc -preset p2 -cq 23 -maxrate 8M -bufsize 8M "));
+        assert!(encode(Backend::Software).contains("-c:v libx264 -preset veryfast -crf 22 -maxrate 8M -bufsize 8M "));
+        assert!(encode(Backend::D3d11vaAmf).contains("-c:v h264_amf -quality speed -b:v 6M -maxrate 8M -bufsize 8M "));
+        // A constant quality would switch the cap off in these two.
+        for b in [Backend::D3d11vaQsv, Backend::Qsv] {
+            assert!(encode(b).contains("-c:v h264_qsv -preset veryfast -b:v 6M -maxrate 8M -bufsize 8M "));
+        }
+        assert!(encode(Backend::Vaapi).contains("-c:v h264_vaapi -rc_mode VBR -b:v 6M -maxrate 8M -bufsize 8M "));
     }
 
     #[test]

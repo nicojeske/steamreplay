@@ -27,6 +27,10 @@ pub enum AppError {
     Store(String),
     #[error("{0}")]
     Ffmpeg(String),
+    /// This export can't be made as asked, e.g. it is too long for its size limit. The message is
+    /// written for the person.
+    #[error("{0}")]
+    Refused(String),
     #[error("{0}")]
     Fireshare(String),
     /// The laughter model is missing or failed (M15).
@@ -39,6 +43,10 @@ pub enum AppError {
     /// Fireshare refused a Correction save: the Correction it extends was reverted or replaced since.
     #[error("{0}")]
     CorrectionReset(String),
+    /// Fireshare could not be reached or failed itself (5xx) on a clip's review route: the same
+    /// request may work later, unlike a refusal ([`AppError::Fireshare`]).
+    #[error("{0}")]
+    Unavailable(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -52,10 +60,12 @@ pub enum AppErrorKind {
     Parse,
     Store,
     Ffmpeg,
+    Refused,
     Fireshare,
     Model,
     Conflict,
     CorrectionReset,
+    Unavailable,
     Cancelled,
 }
 
@@ -80,10 +90,12 @@ impl AppError {
             Self::Parse(s) => Self::Parse(m(s)),
             Self::Store(s) => Self::Store(m(s)),
             Self::Ffmpeg(s) => Self::Ffmpeg(m(s)),
+            Self::Refused(s) => Self::Refused(m(s)),
             Self::Fireshare(s) => Self::Fireshare(m(s)),
             Self::Model(s) => Self::Model(m(s)),
             Self::Conflict(s) => Self::Conflict(m(s)),
             Self::CorrectionReset(s) => Self::CorrectionReset(m(s)),
+            Self::Unavailable(s) => Self::Unavailable(m(s)),
             Self::Cancelled => Self::Cancelled,
         }
     }
@@ -95,10 +107,12 @@ impl AppError {
             Self::Parse(_) => AppErrorKind::Parse,
             Self::Store(_) => AppErrorKind::Store,
             Self::Ffmpeg(_) => AppErrorKind::Ffmpeg,
+            Self::Refused(_) => AppErrorKind::Refused,
             Self::Fireshare(_) => AppErrorKind::Fireshare,
             Self::Model(_) => AppErrorKind::Model,
             Self::Conflict(_) => AppErrorKind::Conflict,
             Self::CorrectionReset(_) => AppErrorKind::CorrectionReset,
+            Self::Unavailable(_) => AppErrorKind::Unavailable,
             Self::Cancelled => AppErrorKind::Cancelled,
         };
         AppErrorPayload { kind, message: self.to_string() }

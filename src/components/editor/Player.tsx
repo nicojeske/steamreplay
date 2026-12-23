@@ -4,12 +4,13 @@ import { commands, type PreviewInfo } from "../../bindings";
 import { errorMessage, unwrap } from "../../lib/ipc";
 import { canPlayOriginal, MsePlayer, originalSource, transcodeSource, type PlayerStatus } from "../../lib/msePlayer";
 import { useShortcut } from "../../lib/shortcuts";
-import { useUi } from "../../state/ui";
+import { followVolume } from "../../state/volume";
 import { selectionSegments, startPass } from "../../state/cutting";
 import { followPlayhead, useView } from "../../state/view";
 import { Button } from "../ui/Button";
 import { Spinner } from "../ui/misc";
 import { Transport } from "./Transport";
+import { videoAreaRef } from "../../state/videoArea";
 
 type Props = {
   id: string;
@@ -100,19 +101,7 @@ export function Player({ id, onInfo }: Props) {
   }, [id, attempt]);
 
   // Volume and mute from the transport. Properties of the element, so they survive a new MsePlayer.
-  useEffect(() => {
-    const apply = ({ volume, muted }: { volume: number; muted: boolean }) => {
-      const video = videoRef.current;
-      if (!video) return;
-      // Squared: a linear slider spends most of its travel on barely audible changes.
-      video.volume = Math.min(1, Math.max(0, volume)) ** 2;
-      video.muted = muted;
-    };
-    apply(useUi.getState());
-    return useUi.subscribe((s, prev) => {
-      if (s.volume !== prev.volume || s.muted !== prev.muted) apply(s);
-    });
-  }, []);
+  useEffect(() => followVolume(() => videoRef.current), []);
 
   // Seeks from the timeline, the moments list and keys.
   useEffect(
@@ -201,30 +190,32 @@ export function Player({ id, onInfo }: Props) {
   const ready = load.kind === "ready";
   const fps = ready ? load.info.fps : 60;
 
+  // Through the player, which also knows of a seek that is still loading.
   const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video) return;
+    const player = playerRef.current;
+    if (!player) return;
     setReverse(0);
-    if (video.paused) void video.play().catch(() => {});
-    else video.pause();
+    if (player.playing) player.pause();
+    else player.play();
   };
   const pause = () => {
     setReverse(0);
-    videoRef.current?.pause();
+    playerRef.current?.pause();
   };
   const playForward = () => {
     const video = videoRef.current;
-    if (!video) return;
+    const player = playerRef.current;
+    if (!video || !player) return;
     setReverse(0);
-    if (video.paused) {
+    if (!player.playing) {
       video.playbackRate = 1;
-      void video.play().catch(() => {});
+      player.play();
     } else {
       video.playbackRate = RATES[(RATES.indexOf(video.playbackRate) + 1) % RATES.length] ?? 1;
     }
   };
   const playBackward = () => {
-    videoRef.current?.pause();
+    playerRef.current?.pause();
     setReverse((r) => (r === 0 ? 2 : Math.min(r * 2, 8)));
   };
   const jump = (dt: number) => {
@@ -232,7 +223,7 @@ export function Player({ id, onInfo }: Props) {
     if (video) useView.getState().seek(video.currentTime + dt);
   };
   const frame = (dir: 1 | -1) => {
-    videoRef.current?.pause();
+    playerRef.current?.pause();
     jump(dir / fps);
   };
 
@@ -249,7 +240,7 @@ export function Player({ id, onInfo }: Props) {
 
   return (
     <div className="player">
-      <div className="video-frame">
+      <div className="video-frame" ref={videoAreaRef}>
         <video
           ref={videoRef}
           playsInline

@@ -132,12 +132,16 @@ async function cutAndExport(page: Page) {
   await page.key(ESC);
   await until("the details to close", async () => !(await details()));
 
-  // The same selection again, now with an upload.
+  // The same selection again, now with an upload: the file that is there is uploaded.
   await page.click(`//button[contains(.,"Export & upload")]`);
+  const sent = await until("the range in the dialog", () => page.js<string | null>(`return document.querySelector(".upload-range")?.textContent`));
+  check(`the dialog shows the range it sends: ${sent}`, sent.includes(`${length} · 2 cuts`));
+  const submit = await page.js<string>(`return document.querySelector('[role="dialog"] button[type="submit"]').textContent`);
+  check(`and offers to upload, not to export again: ${submit}`, submit === "Upload");
   await page.click(`//*[@role="dialog"]//button[@type="submit"][not(@disabled)]`);
   const uploaded = await until("the uploaded clip in the ledger", () => ledger().find((e) => e.fireshareUrl), 30_000);
   check("one upload arrived, and its link is in the ledger", fireshare.uploads.length === 1 && uploaded.fireshareUrl === `${fireshare.url}/w/${fireshare.uploads[0].videoId}`);
-  check("the uploaded clip has the same segments", JSON.stringify(uploaded.segments) === JSON.stringify(exported.segments));
+  check("it is the clip exported before, with no second export", ledger().length === 1 && uploaded.path === exported.path);
   await page.screenshot("uploaded");
 
   // A kept highlight: a cut changes the export only.
@@ -158,7 +162,7 @@ async function cutAndExport(page: Page) {
   const [e, f] = await cut(20, 22);
   await says("5.7 s · 1 cut");
   await page.click(`//button[contains(.,"Export clip")]`);
-  const third = await until("the third clip in the ledger", () => ledger().find((x) => close(x.inS, 18, 0.02)), 30_000);
+  const third = await until("the second clip in the ledger", () => ledger().find((x) => close(x.inS, 18, 0.02)), 30_000);
   check("it has the kept highlight's segments with the cut", bounds(third.segments).every((t, i) => close(t, [18, e, f, 26][i], 0.02)));
   checkClip(third.path, third.segments);
   check("the kept record and its clip are as before", JSON.stringify(kept()) === JSON.stringify(before) && statSync(before.clip ?? "").mtimeMs === clipTime);

@@ -79,6 +79,45 @@ export function arrangeHighlights(
     .map((e) => e.row);
 }
 
+/** The records of `rows` in the order the list shows them, the members of a gag together (folded or not). */
+export const listedRecords = (rows: readonly ListRow[]): HighlightRecord[] =>
+  rows.flatMap((row) => (row.kind === "record" ? [row.record] : row.members));
+
+/**
+ * The pending record to select after (`dir` 1) or before (-1) `currentId` in `listed` (see
+ * `listedRecords`), staying on a pending one at the ends. Without a current one in the list, or
+ * with one that isn't pending and has none in that direction, it is the first (1) or last (-1)
+ * pending one.
+ */
+export function stepPending(listed: readonly HighlightRecord[], currentId: string | null, dir: 1 | -1): HighlightRecord | null {
+  const i = listed.findIndex((r) => r.id === currentId);
+  const pending = (r: HighlightRecord) => r.status === "suggested";
+  if (i >= 0) {
+    const ahead = dir === 1 ? listed.slice(i + 1) : listed.slice(0, i).reverse();
+    const next = ahead.find(pending) ?? (pending(listed[i]) ? listed[i] : undefined);
+    if (next) return next;
+  }
+  return (dir === 1 ? listed : [...listed].reverse()).find(pending) ?? null;
+}
+
+/**
+ * The record to go on with after deciding `decidedId`: the first after it in `before` (the ids as
+ * the list showed them before the decision) that `open` still finds pending, else the first such
+ * one from the top; none: null.
+ */
+export function pendingAfter(
+  before: readonly string[],
+  decidedId: string,
+  open: (id: string) => HighlightRecord | undefined,
+): HighlightRecord | null {
+  const i = before.indexOf(decidedId);
+  for (const id of [...before.slice(i + 1), ...before.slice(0, Math.max(i, 0))]) {
+    const r = open(id);
+    if (r) return r;
+  }
+  return null;
+}
+
 /** The running gag that has record `id` as a member. */
 export const gagOf = (gags: readonly Gag[], id: string): Gag | undefined => gags.find((g) => g.members.includes(id));
 

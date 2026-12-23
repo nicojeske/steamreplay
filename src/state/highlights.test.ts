@@ -92,7 +92,7 @@ describe("approving a suggestion", () => {
       id: "rec",
       state: {
         kind: "ready",
-        listing: { records: [suggestion] } as never,
+        listing: { records: [suggestion], gags: [] } as never,
       },
       selectedId: suggestion.id,
       approvingId: null,
@@ -121,6 +121,26 @@ describe("approving a suggestion", () => {
     expect(useView.getState()).toMatchObject({ inS: 30, outS: 40 });
   });
 
+  it("selects the range of the selected suggestion again when the selection is gone", () => {
+    selectHighlight(suggestion);
+    useView.getState().setIn(12);
+    useView.getState().setOut(18);
+    useView.getState().clearSelection();
+    expect(openApproveFor(suggestion)).toBe(true);
+    // With the trim made before the selection went.
+    expect(useView.getState()).toMatchObject({ inS: 12, outS: 18 });
+    expect(savedSegments(suggestion)).toEqual([{ startS: 12, endS: 18 }]);
+    expect(useHighlights.getState().approvingId).toBe(suggestion.id);
+  });
+
+  it("does nothing without a selection for a record that isn't the selected one", () => {
+    useHighlights.setState({ selectedId: null });
+    useView.getState().clearSelection();
+    expect(openApproveFor(suggestion)).toBe(false);
+    expect(useView.getState().inS).toBeNull();
+    expect(useHighlights.getState().approvingId).toBeNull();
+  });
+
   it("treats a selection that only touches the suggestion's edge as outside", () => {
     useView.getState().setSelection(20, 25);
     openApproveFor(suggestion);
@@ -137,7 +157,7 @@ describe("selecting a record with segments", () => {
   });
 
   beforeEach(() => {
-    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null, edits: {} });
+    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag], gags: [] } as never }, selectedId: null, edits: {} });
     useView.setState({ durationS: 1000, skips: [] });
   });
 
@@ -190,7 +210,7 @@ describe("trimming one segment of a suggestion", () => {
   });
 
   beforeEach(() => {
-    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null, edits: {} });
+    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag], gags: [] } as never }, selectedId: null, edits: {} });
     useView.setState({ durationS: 1000, skips: [] });
     useToasts.setState({ toasts: [] });
   });
@@ -281,7 +301,7 @@ describe("dropping and merging segments", () => {
   });
 
   beforeEach(() => {
-    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag] } as never }, selectedId: null, edits: {} });
+    useHighlights.setState({ id: "rec", state: { kind: "ready", listing: { records: [gag], gags: [] } as never }, selectedId: null, edits: {} });
     useView.setState({ durationS: 1000, skips: [] });
   });
 

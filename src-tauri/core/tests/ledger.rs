@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use steamreplay_core::error::AppError;
 use steamreplay_core::highlights::{self, ClipRequest, Segment, Status, Suggestion, TitledSegments};
-use steamreplay_core::ledger::{self, ExportModeKind, ExportedClip, RECENT_LIMIT, UploadKind, UploadedClip};
+use steamreplay_core::ledger::{
+    self, EncodeOpts, ExportModeKind, ExportedClip, Quality, RECENT_LIMIT, UploadKind, UploadedClip, VideoCodec,
+};
 
 const BG: &str = "115461900/bg/bg_1445790_20261015_210120";
 const CLIP: &str = "115461900/clip/clip_1623730_20261010_164846";
@@ -23,6 +25,7 @@ fn clip(file: &str, in_s: f64) -> ExportedClip {
         segments: vec![Segment { start_s: in_s, end_s: in_s + 12.5 }],
         mode: ExportModeKind::Precise,
         preset: None,
+        opts: None,
         size_bytes: 1_234_567,
         finished_at: "2026-12-12T20:15:00+01:00".to_owned(),
         fireshare_url: Some("https://fireshare.example/w/abc".to_owned()),
@@ -70,6 +73,51 @@ fn a_joined_clip_keeps_its_segments_and_one_logged_without_them_has_one() {
     let old = clips.iter().find(|c| c.path == Path::new("old.mp4")).unwrap();
     assert_eq!(old.segments, [Segment { start_s: 5.0, end_s: 9.5 }]);
     assert_eq!((old.in_s, old.out_s), (5.0, 9.5));
+}
+
+#[test]
+fn a_clip_keeps_its_encode_options_and_one_logged_without_them_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    // As v0.10.3 wrote it.
+    let before = json!({"version": 1, "clips": [{
+        "path": "old.mp4", "gameName": "Deep Rock", "inS": 5.0, "outS": 9.5, "mode": "precise", "preset": "original",
+        "sizeBytes": 77, "finishedAt": "2026-12-20T18:00:00+01:00", "removedFromRecent": false,
+    }]});
+    let log = write_log(dir.path(), BG, &before.to_string());
+    let opts = EncodeOpts {
+        codec: VideoCodec::H264,
+        max_height: Some(720),
+        fps: Some(60),
+        crop_16x9: true,
+        target: Quality::MaxSizeMb { mb: 10 },
+    };
+    ledger::record(dir.path(), BG, &ExportedClip { opts: Some(opts), ..clip("new.mp4", 20.0) }).unwrap();
+
+    let clips = ledger::clips_of(dir.path(), BG).unwrap();
+    assert_eq!(clips.iter().map(|c| c.opts).collect::<Vec<_>>(), [None, Some(opts)]);
+    let stored: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(log).unwrap()).unwrap();
+    assert_eq!(
+        stored["clips"][1]["opts"],
+        json!({"codec": "h264", "maxHeight": 720, "fps": 60, "crop16x9": true, "target": {"kind": "maxSizeMb", "mb": 10}})
+    );
+    // The old entry is written back as it was, without options.
+    assert!(stored["clips"][0].get("opts").is_none(), "{stored}");
+}
+
+#[test]
+fn the_clips_with_their_files_include_hidden_ones_and_say_which_are_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let there = dir.path().join("there.mp4");
+    std::fs::write(&there, b"clip").unwrap();
+    let hidden = ExportedClip { path: there.clone(), removed_from_recent: true, ..clip("x", 1.0) };
+    let gone = ExportedClip { path: dir.path().join("gone.mp4"), ..clip("x", 2.0) };
+    ledger::record(dir.path(), BG, &hidden).unwrap();
+    ledger::record(dir.path(), BG, &gone).unwrap();
+    ledger::record(dir.path(), CLIP, &clip("other.mp4", 3.0)).unwrap();
+
+    let got = ledger::clips_with_files(dir.path(), BG).unwrap();
+    assert_eq!(got.iter().map(|e| (&e.entry, e.exists)).collect::<Vec<_>>(), [(&hidden, true), (&gone, false)]);
+    assert!(got.iter().all(|e| e.recording == BG));
 }
 
 #[test]
@@ -201,6 +249,16 @@ fn recent_carries_the_game_and_link_and_whether_the_file_exists() {
     assert_eq!(recent[0].entry.game_name, "Deep Rock");
     assert_eq!(recent[0].entry.fireshare_url.as_deref(), Some("https://fireshare.example/w/abc"));
     assert!(!recent[1].exists);
+}
+
+#[test]
+fn a_recent_entry_names_the_recording_its_clip_is_from() {
+    let dir = tempfile::tempdir().unwrap();
+    ledger::record(dir.path(), "1/bg/bg_one", &finished("a.mp4", 1)).unwrap();
+    ledger::record(dir.path(), "1/clips/clip_two", &finished("b.mp4", 2)).unwrap();
+
+    let of: Vec<_> = ledger::recent(dir.path()).unwrap().into_iter().map(|r| r.recording).collect();
+    assert_eq!(of, ["1/clips/clip_two", "1/bg/bg_one"]);
 }
 
 #[test]
@@ -456,6 +514,7 @@ fn the_import_adds_an_entry_whose_clip_is_missing_from_its_log() {
             segments: vec![Segment { start_s: 5.0, end_s: 9.0 }],
             mode: ExportModeKind::Fast,
             preset: None,
+            opts: None,
             size_bytes: 77,
             finished_at: "2026-11-01T18:00:00+01:00".to_owned(),
             fireshare_url: Some("https://x/w/1".to_owned()),

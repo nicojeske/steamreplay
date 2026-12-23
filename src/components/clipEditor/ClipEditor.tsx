@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { Check, CircleHelp, ExternalLink, Redo2, RotateCcw, Undo2, VideoOff, X } from "lucide-react";
+import { Check, CheckCheck, CircleHelp, ExternalLink, Redo2, RotateCcw, SkipForward, Undo2, VideoOff, X } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { buildTurns, speakerLabels } from "../../lib/correctionModel";
+import { buildTurns, everySpeakerNamed, speakerLabels } from "../../lib/correctionModel";
 import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
-import type { QueueEntry } from "../../lib/reviewState";
-import { closeClipEditor } from "../../state/clipEditor";
+import { nextToReview, type QueueEntry } from "../../lib/reviewState";
+import { closeClipEditor, openClipEditor } from "../../state/clipEditor";
+import { useConnectedServer } from "../../state/fireshare";
 import { openShortcuts } from "../../state/shortcutsOverlay";
 import { openInFireshare } from "../../state/reviewQueue";
+import { useReviewStates } from "../../state/reviewStates";
 import { LIMITS, useUi } from "../../state/ui";
 import { Button, IconButton } from "../ui/Button";
 import { Badge, Callout, EmptyState, Spinner } from "../ui/misc";
@@ -76,6 +78,11 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const editing = useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, selection });
   const { apply } = ed;
   const { onClash } = editing;
+  /** The word whose field is open in the transcript. */
+  const [transcriptField, setTranscriptField] = useState<string | null>(null);
+  /** Decided by the first transcript shown, and from then on only by the person. */
+  const [speakersFolded, setSpeakersFolded] = useState<boolean | null>(null);
+  if (speakersFolded === null && doc && ed.ctx?.transcript) setSpeakersFolded(everySpeakerNamed(doc));
   const laneMenu = useLaneMenu({ doc, words, labels, nameOf, editable, duration, setFlash, selection, editing });
 
   // The lane's own height, apart from the recording timeline's: until the user drags it, every row fits.
@@ -83,10 +90,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { wave: waveform !== null }), editorHeight)));
 
   const reviewed = ed.review?.state === "reviewed";
-  /** Stores the last edit, then leaves. */
-  const close = useCallback(() => {
-    void ed.flushed().finally(() => closeClipEditor(entry.videoId));
-  }, [ed, entry.videoId]);
+  const close = () => void closeClipEditor();
 
   useClipShortcuts({
     ed,
@@ -101,7 +105,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
     editable,
     close,
     duration,
-    editWord: editing.editWordOnLane,
+    editWord: selection.inTranscript ? setTranscriptField : editing.editWordOnLane,
     deleteSelection: editing.deleteSelection,
   });
 
@@ -155,10 +159,19 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
             <IconButton label="Close the editor" shortcut="clipEscape" size="sm" icon={<X size={16} />} onClick={close} />
           </div>
         </div>
-        <ReviewBar ed={ed} reviewed={reviewed} unsure={words.filter((w) => w.unsure).length} />
+        <ReviewBar ed={ed} videoId={entry.videoId} reviewed={reviewed} unsure={words.filter((w) => w.unsure).length} />
         <Notices ed={ed} />
         <div className="clip-panel-body">
-          {ed.loadError ? null : !doc || !ed.ctx ? (
+          {ed.loadError ? (
+            <EmptyState title="Could not load the transcript">
+              <p className="muted load-error" title={ed.loadError}>
+                {ed.loadError}
+              </p>
+              <Button icon={<RotateCcw size={14} />} onClick={ed.retryLoad}>
+                Retry
+              </Button>
+            </EmptyState>
+          ) : !doc || !ed.ctx ? (
             <div className="center-fill">
               <Spinner size={20} />
             </div>
@@ -178,6 +191,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 personName={personName}
                 apply={apply}
                 onClash={onClash}
+                folded={speakersFolded ?? false}
+                onFold={setSpeakersFolded}
               />
               <TranscriptPanel
                 words={words}
@@ -188,6 +203,9 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
                 labels={labels}
                 editable={editable}
                 onSelectTurn={selection.onSelectTurn}
+                onSelectWord={(w) => selection.onSelectWord(w, true)}
+                editing={transcriptField}
+                setEditing={setTranscriptField}
                 onMoveTurn={editing.onMoveTurn}
                 onSeek={seekClip}
                 onEdit={editing.onEdit}
@@ -266,8 +284,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   );
 }
 
-/** Review state, save state and Mark reviewed / Unmark. */
-function ReviewBar({ ed, reviewed, unsure }: { ed: ClipReviewEditor; reviewed: boolean; unsure: number }) {
+/** Review state, save state and Mark reviewed; after it, Next clip and Unmark. */
+function ReviewBar({ ed, videoId, reviewed, unsure }: { ed: ClipReviewEditor; videoId: string; reviewed: boolean; unsure: number }) {
   const label = ed.review?.state ? REVIEW_LABEL[ed.review.state] : null;
   const saveLabel = SAVE_LABEL[ed.save.status];
   return (
@@ -280,21 +298,52 @@ function ReviewBar({ ed, reviewed, unsure }: { ed: ClipReviewEditor; reviewed: b
       {ed.save.correctionId && <Badge tone="accent">Corrected</Badge>}
       {saveLabel && <span className="faint review-bar-text">{saveLabel}</span>}
       {ed.doc && <span className="muted review-bar-text">{unsure ? `${unsure} unsure` : "No unsure words"}</span>}
-      <span className="spacer" />
-      {ed.doc && (
-        <Tip label={reviewed ? "Reopen this clip for review" : "Mark reviewed"} shortcut={reviewed ? undefined : "markReviewed"}>
-          <Button
-            size="sm"
-            variant={reviewed ? "secondary" : "primary"}
-            icon={ed.reviewBusy ? <Spinner size={14} /> : <Check size={14} />}
-            disabled={ed.reviewBusy}
-            onClick={() => void ed.setReviewed(!reviewed)}
-          >
-            {reviewed ? "Unmark reviewed" : "Mark reviewed"}
-          </Button>
-        </Tip>
-      )}
+      <span className="review-bar-actions">
+        {ed.doc &&
+          (reviewed ? (
+            <>
+              <Button size="sm" variant="ghost" disabled={ed.reviewBusy} onClick={() => void ed.setReviewed(false)} title="Unmark reviewed: reopen this clip for review">
+                Unmark
+              </Button>
+              <NextClip videoId={videoId} busy={ed.reviewBusy} />
+            </>
+          ) : (
+            <Tip label="Mark reviewed" shortcut="markReviewed">
+              <Button
+                key="mark"
+                size="sm"
+                variant="primary"
+                icon={ed.reviewBusy ? <Spinner size={14} /> : <Check size={14} />}
+                disabled={ed.reviewBusy}
+                onClick={() => void ed.setReviewed(true)}
+              >
+                Mark reviewed
+              </Button>
+            </Tip>
+          ))}
+      </span>
     </div>
+  );
+}
+
+/** The main button of a reviewed clip: opens the next one of the To review list, if one is left. */
+function NextClip({ videoId, busy }: { videoId: string; busy: boolean }) {
+  const server = useConnectedServer();
+  const uploads = useReviewStates((s) => s.uploads);
+  const states = useReviewStates((s) => s.states);
+  const next = nextToReview(uploads, states, server, videoId);
+  if (!next) {
+    return (
+      <Button key="done" size="sm" icon={<CheckCheck size={14} />} disabled>
+        All reviewed
+      </Button>
+    );
+  }
+  // Its own key, so it does not take over the focus of the button before it.
+  return (
+    <Button key="next" size="sm" variant="primary" icon={<SkipForward size={14} />} disabled={busy} title={next.title} onClick={() => void openClipEditor(next)}>
+      Next clip
+    </Button>
   );
 }
 
@@ -307,7 +356,9 @@ function reviewDetail(review: ClipReview | null): string | undefined {
 }
 
 function Notices({ ed }: { ed: ClipReviewEditor }) {
-  if (!ed.notice && ed.save.status !== "error" && !ed.reviewError && !ed.loadError) return null;
+  // After a reset there is nothing left to save; the notice says so.
+  const unsaved = ed.save.error !== null && ed.save.status !== "reset";
+  if (!ed.notice && !unsaved && !ed.reviewError) return null;
   return (
     <div className="clip-notices">
       {ed.notice && (
@@ -318,9 +369,18 @@ function Notices({ ed }: { ed: ClipReviewEditor }) {
           </button>
         </Callout>
       )}
-      {ed.save.status === "error" && <Callout tone="danger">Not saved: {ed.save.error}</Callout>}
+      {unsaved && (
+        <Callout tone="danger">
+          {/* Fireshare's message can hold a long address; the whole text is in the tooltip. */}
+          <span className="clip-save-error" title={ed.save.error ?? undefined}>
+            Not saved: {ed.save.error}
+          </span>
+          <button type="button" className="link-button" disabled={ed.save.status === "saving"} onClick={ed.retry}>
+            Retry
+          </button>
+        </Callout>
+      )}
       {ed.reviewError && <Callout tone="danger">{ed.reviewError}</Callout>}
-      {ed.loadError && <Callout tone="danger">Could not load the transcript: {ed.loadError}</Callout>}
     </div>
   );
 }
