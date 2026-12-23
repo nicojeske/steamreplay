@@ -294,9 +294,9 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
             <Button
               size="sm"
               variant="ghost"
-              disabled={!hasSelection}
+              disabled={!hasSelection && !selected}
               onClick={() => openApproveFor(r)}
-              title={hasSelection ? "Keep it with the current selection as its range" : "Select a range first"}
+              title={hasSelection ? "Keep it with the current selection as its range" : selected ? "Keep it with its range" : "Select a range first"}
             >
               Approve
             </Button>
@@ -309,9 +309,9 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
           <Button
             size="sm"
             variant="secondary"
-            disabled={picking || !hasSelection}
+            disabled={picking}
             onClick={() => openApproveFor(r)}
-            title={hasSelection ? "Keep it with the current selection as its range" : "Select a range first"}
+            title={hasSelection ? "Keep it with the current selection as its range" : "Keep it with its range"}
           >
             Approve <kbd className="kbd">{shortcutKeys("approveHighlight")}</kbd>
           </Button>

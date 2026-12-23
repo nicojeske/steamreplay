@@ -33,8 +33,13 @@ const downloaded = new WeakSet<Update>();
 /**
  * Downloads and installs `update`, then restarts the app. False if the person stays in the clip editor
  * with an unsaved edit: nothing is installed then. `onProgress` gets 0–1, or null when the size is unknown.
+ * `onWaiting` says that exports started meanwhile are waited for.
  */
-export async function installUpdate(update: Update, onProgress: (fraction: number | null) => void): Promise<boolean> {
+export async function installUpdate(
+  update: Update,
+  onProgress: (fraction: number | null) => void,
+  onWaiting: () => void = () => {},
+): Promise<boolean> {
   if (!downloaded.has(update)) {
     let total = 0;
     let received = 0;
@@ -49,8 +54,13 @@ export async function installUpdate(update: Update, onProgress: (fraction: numbe
     });
     downloaded.add(update);
   }
-  // Only now, as edits go on during the download; closed, so that none is made during the install.
-  if (!(await closeClipEditor())) return false;
+  // Only now, as edits and exports go on during the download; the editor is closed, so that none is
+  // made during the install. Exports can also start while closing waits for the last save.
+  do {
+    if (selectBusy(useExports.getState())) onWaiting();
+    await waitForExports();
+    if (!(await closeClipEditor())) return false;
+  } while (selectBusy(useExports.getState()));
   downloaded.delete(update); // The install uses it up, even if it fails.
   await update.install();
   // On Windows the passive installer has already closed the app; this covers the AppImage.

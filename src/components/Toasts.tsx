@@ -65,42 +65,70 @@ function watchModals(onChange: () => void) {
 }
 const modalOpen = () => document.querySelector(".modal-overlay") !== null;
 
+/** Between the stack and the window's edge, and the narrowest it can be and still be read. */
+const EDGE = 8;
+const MIN_BESIDE_MODAL = 240;
+
 /**
- * Puts the stack over the video's bottom right corner. Without a video, or under a dialog (which the
- * video's corner would put it across), the style sheet's place in the window's corner stays.
+ * Puts the stack over the video's bottom right corner; without a video, the style sheet's place in
+ * the window's corner stays. Under a dialog it takes the space right of the dialog, so that it covers
+ * no button of it; a dialog that leaves too little moves over and narrows while there are toasts.
  */
-function useOverVideo(): CSSProperties | undefined {
+function usePlace(filled: boolean): CSSProperties | undefined {
   const video = useVideoArea((s) => s.el);
   const underModal = useSyncExternalStore(watchModals, modalOpen);
   const [place, setPlace] = useState<CSSProperties>();
   useLayoutEffect(() => {
-    if (!video) return;
+    const root = document.documentElement;
     const measure = () => {
-      const r = video.getBoundingClientRect();
-      setPlace({
-        right: window.innerWidth - r.right + GAP,
-        bottom: window.innerHeight - r.bottom + GAP,
-        width: Math.min(380, r.width - 2 * GAP),
-      });
+      root.classList.remove("toasts-beside-modal");
+      if (underModal) {
+        // The dialog's own width, without what an earlier call did to it or its opening animation.
+        const modal = document.querySelector<HTMLElement>(".modal");
+        const room = modal ? (window.innerWidth - modal.offsetWidth) / 2 : 0;
+        const width = Math.min(380, Math.max(room - 2 * EDGE, MIN_BESIDE_MODAL));
+        if (filled && room < width + 2 * EDGE) {
+          root.style.setProperty("--toast-room", `${width + 2 * EDGE}px`);
+          root.classList.add("toasts-beside-modal");
+        }
+        setPlace({ right: EDGE, bottom: EDGE, width, maxHeight: window.innerHeight - 2 * EDGE });
+      } else if (video) {
+        const r = video.getBoundingClientRect();
+        const bottom = window.innerHeight - r.bottom + GAP;
+        setPlace({
+          right: window.innerWidth - r.right + GAP,
+          bottom,
+          width: Math.min(380, r.width - 2 * GAP),
+          maxHeight: window.innerHeight - bottom - GAP,
+        });
+      } else setPlace(undefined);
     };
-    // Also fires once right away. The video's area changes size with the splitters and the window.
+    measure();
+    // The video's area changes size with the splitters and the window.
     const observer = new ResizeObserver(measure);
-    observer.observe(video);
+    if (video) observer.observe(video);
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
+      root.classList.remove("toasts-beside-modal");
     };
-  }, [video]);
-  return video && !underModal ? place : undefined;
+  }, [video, underModal, filled]);
+  return place;
 }
 
 /** The toast stack, below any persistent `children` such as the update prompt. */
 export function Toasts({ children }: { children?: ReactNode }) {
   const toasts = useToasts((s) => s.toasts);
-  const style = useOverVideo();
+  const style = usePlace(toasts.length > 0 || !!children);
+  const stack = useRef<HTMLDivElement>(null);
+  // The newest is at the bottom and stays in view when the stack is too tall for the window.
+  const newest = toasts[toasts.length - 1]?.id;
+  useLayoutEffect(() => {
+    if (stack.current) stack.current.scrollTop = stack.current.scrollHeight;
+  }, [newest, style]);
   return (
-    <div className="toasts" aria-live="polite" style={style}>
+    <div className="toasts" aria-live="polite" ref={stack} style={style}>
       {children}
       {toasts.map((t) => (
         <ToastItem key={t.id} t={t} />
