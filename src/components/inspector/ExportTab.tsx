@@ -346,7 +346,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
 
       {hasSelection && tooLong && opts.target.kind === "maxSizeMb" && (
         <Callout tone="warn">
-          At most {formatDuration(maxLengthS(opts.target.mb), true)} fits in {opts.target.mb} MB. Shorten the selection.
+          At most {formatDuration(maxLengthS(opts.target.mb))} fits in {opts.target.mb} MB. Shorten the selection.
         </Callout>
       )}
       {codecMissing && <Callout tone="warn">This ffmpeg cannot encode {CODEC_LABELS[opts.codec]}; choose another codec.</Callout>}
