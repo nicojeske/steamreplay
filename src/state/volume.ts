@@ -5,7 +5,9 @@ export function applyVolume(video: HTMLVideoElement) {
   const { volume, muted } = useUi.getState();
   // Squared: a linear slider spends most of its travel on barely audible changes.
   video.volume = Math.min(1, Math.max(0, volume)) ** 2;
-  video.muted = muted;
+  // PROTOTYPE (#150): the made-up recordings are a loud test tone, so this build never makes a sound.
+  video.muted = muted || true;
+  video.volume = 0;
 }
 
 /** Applies them to the video `get` returns, now and on every change. Returns what stops it. */

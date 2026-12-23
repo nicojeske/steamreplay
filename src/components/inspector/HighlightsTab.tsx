@@ -34,7 +34,8 @@ import { ReviewChip } from "../fireshare/ReviewChip";
 import { Button } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
 import { EmptyState } from "../ui/misc";
-import { ApproveRow } from "./ApproveRow";
+import { Approve } from "../../proto/dialogs/ApproveForm";
+import { usePlaces } from "../../proto/dialogs/state";
 import { GagHeader } from "./GagHeader";
 import { KIND_ICON } from "../editor/proto/shared";
 
@@ -167,6 +168,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
   const KindIcon = KIND_ICON[r.kind];
   const selected = useIsSelected(r);
   const approving = useHighlights((s) => s.approvingId === r.id);
+  const beside = usePlaces((s) => s.approve === "popover");
   const inFlight = useHighlights((s) => (s.id ? inFlightOf(s.inFlight, s.id, r.id) : undefined));
   const hasSelection = useView((s) => s.inS !== null && s.outS !== null);
   const connected = useFireshare((s) => isConfigured(s.config));
@@ -228,7 +230,8 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
         <span className="spacer" />
         <SegmentRanges r={r} segments={segments} active={active} />
       </div>
-      {approving ? <ApproveRow r={r} gameName={gameName} /> : <div className="highlight-title">{r.title}</div>}
+      {approving && <Approve r={r} gameName={gameName} />}
+      {(!approving || beside) && <div className="highlight-title">{r.title}</div>}
       {selected && !approving && !inFlight && r.status !== "kept" && segments.length > 1 && (
         <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
           {segments.map((s, i) => (

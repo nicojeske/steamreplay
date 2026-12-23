@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
+import { usePlaces } from "../../proto/dialogs/state";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { answerLeave, leaveClip, useClipEditor } from "../../state/clipEditor";
 import { Button } from "../ui/Button";
@@ -19,14 +20,21 @@ export function LeaveQuestion() {
     return () => void unlisten.then((stop) => stop());
   }, []);
 
-  const keep = () => answerLeave(false);
+  // PROTOTYPE (#150): asked under the clip bar, at the save state. The yellow bar also asks without an edit.
+  const under = usePlaces((s) => s.leave === "popover");
+  const style = useMemo(() => {
+    const bar = asking && under ? document.querySelector(".cd-bar")?.getBoundingClientRect() : null;
+    return bar ? { left: bar.left, top: bar.bottom + 4, transform: "none" } : undefined;
+  }, [asking, under]);
+  const answer = (discard: boolean) => { useClipEditor.setState({ asking: false }); answerLeave(discard); };
+  const keep = () => answer(false);
   return (
-    <Modal open={asking} onClose={keep} title="Your last edit is not saved" className="confirm-modal">
+    <Modal open={asking} onClose={keep} title="Your last edit is not saved" className={`confirm-modal ${style ? "as-popover" : ""}`} style={style} clear={!!style}>
       <p className="break">{error === null ? "Fireshare has not stored it yet." : `Fireshare has not stored it: ${error}`}</p>
       <p>Keep editing to save it later, or discard it and leave the clip.</p>
       <div className="modal-actions">
         <Button onClick={keep}>Keep editing</Button>
-        <Button variant="danger" onClick={() => answerLeave(true)}>
+        <Button variant="danger" onClick={() => answer(true)}>
           Discard
         </Button>
       </div>

@@ -1,0 +1,97 @@
+/* PROTOTYPE (#150), throwaway. Dialogs, pickers, popovers and toasts in the look of #142. */
+:root[data-proto][data-look] {
+  /* --- the yellow bar ----------------------------------------------------------------------------- */
+  .dg-switcher { flex-direction: column; gap: 3px !important; padding: 3px 8px !important; border-radius: 12px !important; pointer-events: auto; bottom: 28px !important; left: 0 !important; right: 0; transform: none !important; width: fit-content; max-width: calc(100vw - 16px); margin: 0 auto; }
+  .dg-switcher > div { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; }
+  .dg-switcher > div:last-child button { padding: 0 8px; }
+  /* --- the dark layer leaves the top bar free (#147) ------------------------------------------------ */
+  .modal-overlay { inset: 36px 0 0; background: rgb(0 0 0 / 0.6); }
+  .modal-overlay.is-clear { background: transparent; }
+}
+:root:has(.modal-overlay) .pl-top { pointer-events: auto; }
+:root:has(.modal-overlay) .pl-top .btn { pointer-events: none; opacity: 0.42; }
+:root[data-proto][data-look] {
+  /* --- dialogs: a panel, a little rounder, with a line and a shadow ---------------------------------- */
+}
+:root[data-proto][data-look] .modal {
+  top: calc(50% + 5px); max-height: calc(100vh - 36px - 25px - 16px);
+  border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-1); box-shadow: 0 18px 60px rgb(0 0 0 / 0.6); font-size: var(--text-sm); overflow: hidden;
+}
+:root[data-proto][data-look] {
+  .modal-header { height: 36px; flex-shrink: 0; padding: 0 5px 0 14px; } .modal-header .btn { width: 26px; height: 26px; }
+  .modal-title { font-size: var(--text-md); }
+  .confirm-modal.modal { width: 400px; } .confirm-modal p { padding: 12px 14px 0; line-height: 1.45; } .modal-actions { padding: 14px; }
+  /* Settings */
+  .settings-modal.modal:not(.as-page, .as-sheet) { width: min(780px, calc(100vw - 32px)); height: min(560px, calc(100vh - 77px)); }
+  .settings-nav { width: 170px; padding: 8px 6px; gap: 1px; } .settings-nav-item { height: 28px; padding: 0 8px; font-size: var(--text-sm); gap: 9px; }
+  .settings-section { padding: 12px 18px 16px; } .settings-section-title { font-size: var(--text-md); }
+  .field { padding: 9px 0; gap: 16px; } .field-description { font-size: var(--text-xs); line-height: 1.4; }
+  .wide-input { min-width: 0; }
+  /* fills the window */
+}
+:root[data-proto][data-look] .modal.as-page { inset: 36px 6px 25px; top: 36px; left: 6px; width: auto; height: auto; max-width: none; max-height: none; border: 0; border-radius: var(--panel-r); box-shadow: none; transform: none; animation: none; }
+:root[data-proto][data-look] {
+  .as-page .settings-nav { width: 220px; padding: 12px 10px; } .as-page .settings-section > * { max-width: 680px; margin-left: auto; margin-right: auto; } .as-page .settings-section { padding-top: 20px; }
+  /* a sheet from the right */
+}
+:root[data-proto][data-look] .modal.as-sheet { top: 36px; right: 0; bottom: 25px; left: auto; width: 420px; height: auto; max-height: none; border-width: 1px 0 1px 1px; border-radius: 10px 0 0 10px; transform: none; animation: sheet-in 0.16s ease-out; }
+@keyframes sheet-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+:root[data-proto][data-look] {
+  .as-sheet .settings-body { flex-direction: column; } .as-sheet .settings-nav { flex-direction: row; flex-wrap: wrap; width: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .as-sheet .field:not(.field-stacked) { flex-wrap: wrap; gap: 8px; } .as-sheet .field-text { flex: 1 1 200px; }
+  .as-sheet .shortcuts-grid, .as-sheet .shortcuts-folded dl { columns: 1; }
+  /* Shortcuts */
+  .shortcuts-modal.modal:not(.as-sheet) { width: min(740px, calc(100vw - 32px)); height: min(580px, calc(100vh - 77px)); }
+  .shortcuts-search { padding: 10px 14px 0; } .shortcuts-list { padding: 12px 14px; } .shortcut-row { padding: 2px 0; }
+  /* Upload: label and value beside each other, as in Export */
+  .upload-modal.modal { width: 440px; }
+  .upload-form, .upload-modal .modal-body { gap: 9px; padding: 12px 14px 0; }
+  .upload-field { display: grid; grid-template-columns: 74px minmax(0, 1fr); align-items: center; gap: 4px 8px; font-size: var(--text-sm); }
+  .upload-field > :first-child { min-height: 24px; align-items: center; display: flex; gap: 2px; align-self: start; } .upload-field > :not(:first-child) { grid-column: 2; }
+  .upload-field :is(.input, .select), .upload-range { font-size: var(--text-sm); } .upload-field .spacer { flex: none; }
+  .modal-footer { position: sticky; bottom: 0; flex-shrink: 0; margin: 4px -14px 0; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--surface-1); }
+}
+:root[data-proto][data-look] .modal.as-popover { max-height: calc(100vh - 80px); animation: pop-in 0.12s ease-out; }
+:root[data-proto][data-look] {
+  /* in the Export panel */
+  .dg-up { display: flex; flex-direction: column; min-height: 0; } .dg-up > .upload-form { flex: 1; min-height: 0; overflow-y: auto; }
+  .dg-up .modal-footer { margin-top: auto; }
+  .dg-up-title { display: flex; align-items: center; gap: 6px; padding-left: 7px; font-weight: 600; }
+  /* --- people: a chip shows its colour as a dot; ticked ones are filled ------------------------------- */
+  .tag-chip { padding: 0 8px; border-color: var(--border-strong); color: var(--muted); font-size: var(--text-xs) !important; }
+  .tag-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--tag); }
+  .tag-chip:hover { border-color: var(--faint); background: var(--surface-hover); color: var(--text); }
+  .tag-chip.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+  .tag-chip .tag-num { order: 2; margin: 0 -3px 0 1px; padding: 0 3px; border-radius: 3px; background: rgb(255 255 255 / 0.12); font-size: 10px; line-height: 14px; opacity: 1; }
+  .tag-chips { gap: 4px; }
+  /* --- approve ------------------------------------------------------------------------------------- */
+  .highlight-approve { gap: 6px; } .highlight-approve > * { gap: 6px !important; }
+  .ap-form { display: flex; flex-direction: column; gap: 7px; font-size: var(--text-sm); }
+  .ap-line { display: flex; flex-direction: column; gap: 3px; } .ap-line > span { display: none; color: var(--muted); }
+  .ap-line :is(.input, .select) { width: 100%; }
+  .ap-people { border-radius: 4px; outline: none; } .ap-people:focus { outline: 1px solid var(--focus); outline-offset: 3px; }
+  .ap-actions { display: flex; align-items: center; gap: 4px; font-size: var(--text-xs); }
+  .ap-row { padding: 4px 0 2px; } .highlight:has(.ap-row) :is(.highlight-reason, .highlight-quote) { display: none; }
+  .ap-form.is-rows { padding: 12px; } .is-rows .ap-line { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; } .is-rows .ap-line > span { display: block; line-height: 24px; }
+  .is-rows .ap-actions { margin: 4px -12px -12px; padding: 9px 12px; border-top: 1px solid var(--border); }
+  .ap-pop { width: 380px; overflow: visible; } .ap-arrow { fill: var(--border-strong); } .ap-anchor { position: absolute; left: 0; top: 34px; }
+  .pl .highlight:has(.ap-anchor) { background: var(--row-on); }
+  /* --- popovers, menus, tooltips: one step lighter than a panel -------------------------------------- */
+}
+:root[data-proto][data-look] :is(.popover, .tooltip, .toast) { border: 1px solid var(--border-strong); background: var(--surface-2); box-shadow: 0 8px 28px rgb(0 0 0 / 0.55); }
+:root[data-proto][data-look] .popover { border-radius: 8px; } .popover .popover-header { background: inherit; }
+:root[data-proto][data-look][data-pop="glass"] :is(.popover, .tooltip, .toast) { background: color-mix(in oklab, var(--surface-2) 78%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+:root[data-proto][data-look] {
+  .menu-item { height: 26px; padding: 0 8px; border-radius: 5px; } .menu-item[data-highlighted] { background: var(--accent-fill); color: #fff; } .menu-item.danger[data-highlighted] { background: color-mix(in oklab, var(--danger) 30%, var(--surface-1)); }
+  /* --- toasts -------------------------------------------------------------------------------------- */
+  .toasts { pointer-events: none; gap: 6px; } .toast { pointer-events: auto; border-radius: 8px; padding: 8px 6px 8px 10px; gap: 8px; }
+  .toast-icon { width: 16px; height: 16px; } .toast-actions { margin: 0; } .toast-actions .btn { border-color: var(--border-strong); }
+  .toast-body { gap: 7px; }
+  .toasts.is-line { overflow: visible; max-height: none; }
+  .is-line .toast { width: fit-content; max-width: 100%; align-items: center; height: 25px; padding: 0 2px 0 8px; border-width: 0 !important; border-radius: 0 !important; box-shadow: none !important; background: transparent !important; backdrop-filter: none !important; }
+  .is-line .toast-body { flex: 0 1 auto; flex-direction: row; align-items: center; gap: 8px; } .is-line .toast-text { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); color: var(--text); }
+  .is-line .toast-actions { flex-wrap: nowrap; flex-shrink: 0; } .is-line .toast .btn { height: 19px; padding: 0 6px; font-size: var(--text-xs); } .is-line .toast-close { width: 19px; padding: 0 !important; }
+  .is-line .progress { width: 120px; } .is-line .toast-more { align-self: center; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
+  .toasts.is-line:hover .toast { height: auto; min-height: 25px; padding: 6px 4px 6px 8px; border: 1px solid var(--border-strong) !important; border-radius: 6px !important; background: var(--surface-2) !important; }
+  .toasts.is-line:hover .toast-text { white-space: normal; }
+}

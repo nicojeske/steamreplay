@@ -5,6 +5,7 @@ import { useClipEditor } from "../state/clipEditor";
 import { useUi } from "../state/ui";
 import { Modal } from "./ui/Modal";
 import { Kbd } from "./ui/misc";
+import { usePlaces } from "../proto/dialogs/state";
 
 type Props = { open: boolean; onClose: () => void; recordingOpen: boolean };
 type Section = ReturnType<typeof shortcutSections>[number];
@@ -14,9 +15,10 @@ export function ShortcutsOverlay({ open, onClose, recordingOpen }: Props) {
   const inClipEditor = useClipEditor((s) => s.entry !== null);
   const onHighlights = useUi((s) => s.inspectorTab === "highlights");
   const screen = inClipEditor ? "clipEditor" : !recordingOpen ? "none" : onHighlights ? "highlights" : "recording";
+  const sheet = usePlaces((s) => s.shortcuts === "sheet");
   const search = useRef<HTMLInputElement>(null);
   return (
-    <Modal open={open} onClose={onClose} title="Keyboard shortcuts" className="shortcuts-modal" initialFocus={search}>
+    <Modal open={open} onClose={onClose} title="Keyboard shortcuts" sheet={sheet} className={`shortcuts-modal ${sheet ? "as-sheet" : ""}`} initialFocus={search}>
       <ShortcutList screen={screen} search={search} />
     </Modal>
   );

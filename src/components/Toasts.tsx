@@ -3,6 +3,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { TOAST_MS, toast, useToasts, type Toast } from "../state/toasts";
 import { useVideoArea } from "../state/videoArea";
+import { usePlaces } from "../proto/dialogs/state";
 
 /** Between the stack and the edges of the video. */
 const GAP = 8;
@@ -77,11 +78,19 @@ const MIN_BESIDE_MODAL = 240;
 function usePlace(filled: boolean): CSSProperties | undefined {
   const video = useVideoArea((s) => s.el);
   const underModal = useSyncExternalStore(watchModals, modalOpen);
+  const where = usePlaces((s) => s.toasts);
   const [place, setPlace] = useState<CSSProperties>();
   useLayoutEffect(() => {
     const root = document.documentElement;
     const measure = () => {
       root.classList.remove("toasts-beside-modal");
+      // PROTOTYPE (#150)
+      if (where === "top") return setPlace({ left: "50%", right: "auto", bottom: "auto", top: 40, transform: "translateX(-50%)", width: 400, maxHeight: window.innerHeight - 80 });
+      if (where === "status") {
+        const free = document.querySelector(".pl-status > .spacer")?.getBoundingClientRect();
+        const left = (free?.left ?? 200) + 12;
+        return setPlace({ left, right: "auto", bottom: 0, width: Math.min(760, Math.max(260, (free?.right ?? 800) - left - 12)) });
+      }
       if (underModal) {
         // The dialog's own width, without what an earlier call did to it or its opening animation.
         const modal = document.querySelector<HTMLElement>(".modal");
@@ -101,19 +110,21 @@ function usePlace(filled: boolean): CSSProperties | undefined {
           width: Math.min(380, r.width - 2 * GAP),
           maxHeight: window.innerHeight - bottom - GAP,
         });
-      } else setPlace(undefined);
+      } else setPlace({ right: 8, bottom: 31 });
     };
     measure();
     // The video's area changes size with the splitters and the window.
     const observer = new ResizeObserver(measure);
     if (video) observer.observe(video);
+    const free = document.querySelector(".pl-status > .spacer");
+    if (free) observer.observe(free);
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
       root.classList.remove("toasts-beside-modal");
     };
-  }, [video, underModal, filled]);
+  }, [video, underModal, filled, where]);
   return place;
 }
 
@@ -127,10 +138,15 @@ export function Toasts({ children }: { children?: ReactNode }) {
   useLayoutEffect(() => {
     if (stack.current) stack.current.scrollTop = stack.current.scrollHeight;
   }, [newest, style]);
+  // PROTOTYPE (#150): the status bar has room for one; the others wait behind it.
+  const line = usePlaces((s) => s.toasts === "status");
+  const shown = line ? toasts.slice(-1) : toasts;
+  const hidden = toasts.length - shown.length + (line && children && toasts.length > 0 ? 1 : 0);
   return (
-    <div className="toasts" aria-live="polite" ref={stack} style={style}>
-      {children}
-      {toasts.map((t) => (
+    <div className={`toasts ${line ? "is-line" : ""}`} aria-live="polite" ref={stack} style={style}>
+      {(!line || toasts.length === 0) && children}
+      {hidden > 0 && <span className="toast-more" hidden>+{hidden}</span>}
+      {shown.map((t) => (
         <ToastItem key={t.id} t={t} />
       ))}
     </div>

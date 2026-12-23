@@ -149,7 +149,7 @@ export function ApproveRow({
           <span className="faint">
             {connected
               ? "Enter or Tab: people · Esc cancels"
-              : "Enter keeps it with the selection · Esc cancels"}
+              : "Enter: approve · Esc cancels"}
           </span>
         </form>
       ) : step === "people" ? (
@@ -164,7 +164,7 @@ export function ApproveRow({
           <span className="faint">
             {askGame
               ? "1–9 toggle · Enter: game · Esc cancels · Shift+Tab: title"
-              : "1–9 toggle · Enter keeps it with the selection · Esc cancels · Shift+Tab: title"}
+              : "1–9 toggle · Enter: approve · Esc cancels · Shift+Tab: title"}
           </span>
         </div>
       ) : (
@@ -192,7 +192,7 @@ export function ApproveRow({
             </select>
           </label>
           <span className="faint">
-            Enter keeps it with the selection · Esc cancels · Shift+Tab: people
+            Enter: approve · Esc cancels · Shift+Tab: people
           </span>
         </div>
       )}

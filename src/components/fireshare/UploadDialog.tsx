@@ -1,4 +1,5 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { besidePanel, usePlaces } from "../../proto/dialogs/state";
 import { CloudUpload, RefreshCw } from "lucide-react";
 import { commands, type Segment } from "../../bindings";
 import { cutsLabel, joinedLength } from "../../lib/cuts";
@@ -17,8 +18,11 @@ import { usePeopleSelection, usePickerOptions } from "./usePeoplePicker";
 export function UploadDialog() {
   const request = useFireshare((s) => s.request);
   const close = useFireshare((s) => s.closeUpload);
+  // PROTOTYPE (#150): in the Export panel (without one: a dialog), or beside the button.
+  const place = usePlaces((s) => (s.upload === "panel" && !s.host ? "dialog" : s.upload));
+  const beside = useMemo(() => (request && place === "popover" ? besidePanel(400) : undefined), [request, place]);
   return (
-    <Modal open={request !== null} onClose={close} title="Upload to Fireshare" className="upload-modal">
+    <Modal open={request !== null && place !== "panel"} onClose={close} title="Upload to Fireshare" className={`upload-modal ${beside ? "as-popover" : ""}`} style={beside} clear={!!beside}>
       {request && <UploadForm key={`${request.gameName}|${request.defaultTitle}`} request={request} onDone={close} />}
     </Modal>
   );
@@ -29,7 +33,7 @@ export function UploadDialog() {
  * the first nine people wherever the focus is, except where a digit is text: the title, and the
  * game list's type-ahead.
  */
-function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () => void }) {
+export function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () => void }) {
   const config = useFireshare((s) => s.config);
   const openSettings = useFireshare((s) => s.openSettings);
   const [title, setTitle] = useState(request.defaultTitle);

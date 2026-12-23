@@ -12,6 +12,7 @@ import { useClipEditor } from "../state/clipEditor";
 import { useReviewStates } from "../state/reviewStates";
 import { openQueueEntry } from "../state/reviewQueue";
 import { queueOf } from "../lib/reviewState";
+import { openFakeUpload } from "./dialogs/fakeUpload";
 import { openJobs, openMoments, setLayoutState, useLayout } from "./state";
 
 type FakeJob = { id: string; state: "running" | "queued" | "failed" | "done"; title: string; meta: string; error?: string; shared?: boolean; review?: boolean };
@@ -61,7 +62,7 @@ function Row({ j }: { j: FakeJob }) {
       </div>
       <span className="pl-job-actions">
         {j.state === "failed" && <IconButton label="Retry" size="sm" icon={<RotateCcw size={14} />} onClick={() => retry(j.id)} />}
-        {j.state === "done" && <><IconButton label={j.shared ? "Open on Fireshare" : "Upload"} size="sm" icon={j.shared ? <ExternalLink size={14} /> : <Upload size={14} />} /><IconButton label="Show in folder" size="sm" icon={<FolderOpen size={14} />} /><IconButton label="Copy file" size="sm" icon={<Copy size={14} />} /></>}
+        {j.state === "done" && <><IconButton label={j.shared ? "Open on Fireshare" : "Upload"} size="sm" icon={j.shared ? <ExternalLink size={14} /> : <Upload size={14} />} onClick={() => !j.shared && openFakeUpload(j.title.replace(/\.mp4$/, ""), false)} /><IconButton label="Show in folder" size="sm" icon={<FolderOpen size={14} />} /><IconButton label="Copy file" size="sm" icon={<Copy size={14} />} /></>}
         <IconButton label={j.state === "running" || j.state === "queued" ? "Cancel" : "Remove from the list"} size="sm" icon={<X size={14} />} onClick={() => drop(j.id)} />
       </span>
     </li>

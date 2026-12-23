@@ -19,7 +19,7 @@ import { Button, IconButton } from "../components/ui/Button";
 import { EmptyState, Spinner } from "../components/ui/misc";
 import { Splitter } from "../components/ui/Splitter";
 import { formatDuration, formatRelativeDate } from "../lib/format";
-import { useShortcut } from "../lib/shortcuts";
+import { dialogOpen, useShortcut } from "../lib/shortcuts";
 import { useClipEditor } from "../state/clipEditor";
 import { useLoadExportedClips } from "../state/exportedClips";
 import { useHighlights, useLoadHighlights } from "../state/highlights";
@@ -32,6 +32,8 @@ import { ClipWorkspace } from "./clip/ClipWorkspace";
 import { Glow } from "./look/Glow";
 import { WindowButtons } from "./WindowButtons";
 import { inTop, leftLit, pickLeft, pickRight, setSmall, useFit, type Fit } from "./small/fit";
+import { UploadForm } from "../components/fireshare/UploadDialog";
+import { usePlaces } from "./dialogs/state";
 import "./layout.css";
 
 export type ShellProps = {
@@ -268,9 +270,9 @@ export function Float({ side, children }: { side: "left" | "right"; children: Re
   useEffect(() => {
     const down = (e: PointerEvent) => {
       const t = e.target as Element;
-      if (!ref.current?.contains(t) && !t.closest(".pl-rail, .popover, .modal-overlay, .sm-switcher, [role=menu]")) closeFloat();
+      if (!ref.current?.contains(t) && !t.closest(".pl-rail, .popover, .modal, .modal-overlay, .toasts, .sm-switcher, [role=menu]")) closeFloat();
     };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { closeFloat(); e.stopPropagation(); e.preventDefault(); } };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !dialogOpen() && !document.querySelector(".dg-up:focus-within")) { closeFloat(); e.stopPropagation(); e.preventDefault(); } };
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("keydown", esc, true);
     return () => { window.removeEventListener("pointerdown", down, true); window.removeEventListener("keydown", esc, true); };
@@ -347,8 +349,14 @@ function RecordingD({ detail, f }: { detail: SessionDetail; f: Fit }) {
   const selected = useSelected();
   const connected = useFireshare((c) => isConfigured(c.config));
   useOwnExport((t) => pickRight(f, t, false), s.bTop);
+  // PROTOTYPE (#150): the upload form takes the Export panel's place until it is sent or cancelled.
+  const request = useFireshare((c) => c.request);
+  const inPanel = usePlaces((c) => c.upload === "panel");
+  const upload = inPanel && r.media && f.right ? request : null;
+  useEffect(() => { usePlaces.setState({ host: r.media && f.right }); return () => usePlaces.setState({ host: false }); }, [r.media, f.right]);
+  const endUpload = useFireshare((c) => c.closeUpload);
   const bottom = r.media ? s.bBottom : "info";
-  const folded = r.media && f.exportFolded && !f.floatRight;
+  const folded = r.media && f.exportFolded && !f.floatRight && !upload;
   const top = !f.floatRight || inTop(f.float!);
   const low = !f.floatRight || !inTop(f.float!);
   const open = (bBottom: "export" | "info") => pickRight(f, bBottom, false);
@@ -382,18 +390,19 @@ function RecordingD({ detail, f }: { detail: SessionDetail; f: Fit }) {
         actions={
           <>
             {folded && <Button size="sm" variant="primary" disabled={!selected} onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", ctrlKey: true }))}>{connected ? "Export & upload" : "Export clip"}</Button>}
-            {f.floatRight ? <FloatClose /> : !(f.topFolded && f.way === "C") && <IconButton label={folded ? "Unfold" : "Fold: Highlights get the full height"} size="sm" icon={folded ? <ChevronUp size={15} /> : <ChevronDown size={15} />} onClick={fold} />}
+            {upload ? <IconButton label="Cancel the upload" size="sm" icon={<X size={14} />} onClick={endUpload} /> : f.floatRight ? <FloatClose /> : !(f.topFolded && f.way === "C") && <IconButton label={folded ? "Unfold" : "Fold: Highlights get the full height"} size="sm" icon={folded ? <ChevronUp size={15} /> : <ChevronDown size={15} />} onClick={fold} />}
           </>
         }
-        tabs={
+        tabs={upload ? <span className="dg-up-title">Upload to Fireshare</span> :
           <>
             <PanelTab on={bottom === "export" && !folded} dot={selected} onClick={() => open("export")}>Export</PanelTab>
             <PanelTab on={bottom === "info" && !folded} onClick={() => open("info")}>Info</PanelTab>
           </>
         }
       >
-        <Keep on={bottom === "export"}><ExportTab detail={detail} form="rows" uploadFirst /></Keep>
-        <Keep on={bottom === "info"}><InfoTab detail={detail} preview={r.preview} /></Keep>
+        {upload && <div className="dg-up" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); endUpload(); } else if (!e.ctrlKey) e.nativeEvent.stopImmediatePropagation(); }}><UploadForm key={upload.defaultTitle} request={upload} onDone={endUpload} /></div>}
+        <Keep on={bottom === "export" && !upload}><ExportTab detail={detail} form="rows" uploadFirst /></Keep>
+        <Keep on={bottom === "info" && !upload}><InfoTab detail={detail} preview={r.preview} /></Keep>
       </Panel>
     </>
   );

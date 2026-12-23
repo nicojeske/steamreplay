@@ -160,7 +160,7 @@ export function isTyping(target: EventTarget | null): boolean {
 
 /** True while a modal (settings, shortcuts, a popover) is open; the page's shortcuts pause. */
 export function dialogOpen(): boolean {
-  return document.querySelector('dialog[open], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]') !== null;
+  return document.querySelector('dialog[open], [role="dialog"][data-state="open"]:not(.shortcuts-modal.as-sheet), [role="alertdialog"][data-state="open"]') !== null;
 }
 
 const ACTIVATE = [" ", "Enter"];

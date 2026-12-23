@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { DiscoveryInfo } from "../../bindings";
 import type { Update } from "../../lib/updater";
 import { Modal } from "../ui/Modal";
+import { usePlaces } from "../../proto/dialogs/state";
 import { AboutSection } from "./AboutSection";
 import { useFireshare } from "../../state/fireshare";
 import { ExportSection } from "./ExportSection";
@@ -26,6 +27,7 @@ type Props = {
 
 /** The settings, one section per tab in a side nav. */
 export function SettingsDialog({ open, info, onClose, onChanged, onShowShortcuts, onUpdate }: Props) {
+  const place = usePlaces((s) => s.settings);
   const [section, setSection] = useState("general");
   // "Open settings" from the upload dialog.
   useEffect(
@@ -61,7 +63,7 @@ export function SettingsDialog({ open, info, onClose, onChanged, onShowShortcuts
   ];
 
   return (
-    <Modal open={open} onClose={onClose} title="Settings" className="settings-modal">
+    <Modal open={open} onClose={onClose} title="Settings" clear={place === "page"} className={`settings-modal ${place === "dialog" ? "" : `as-${place}`}`}>
       <Tabs.Root className="settings-body" orientation="vertical" value={section} onValueChange={setSection}>
         <Tabs.List className="settings-nav" aria-label="Settings sections">
           {sections.map((s) => (
