@@ -15,8 +15,8 @@
         "title": "SteamReplay",
         "width": 1440,
         "height": 900,
-        "minWidth": 900,
-        "minHeight": 560,
+        "minWidth": 960,
+        "minHeight": 600,
         "decorations": false
       }
     ],
