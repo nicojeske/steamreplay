@@ -1,7 +1,7 @@
-import { ORIGINAL_OPTS, type ExportPreset, type PreciseOpts, type VideoCodec } from "../bindings";
+import { ORIGINAL_OPTS, type ExportPreset, type EncodeOpts, type VideoCodec } from "../bindings";
 
-/** Presets of a precise export. `custom` takes the options from "Advanced". */
-export const PRESETS: Record<Exclude<ExportPreset, "custom">, { label: string; opts: PreciseOpts }> = {
+/** Export presets. `custom` takes the options from "Advanced". */
+export const PRESETS: Record<Exclude<ExportPreset, "custom">, { label: string; opts: EncodeOpts }> = {
   discord: {
     label: "Discord (10 MB)",
     opts: { codec: "h264", maxHeight: 720, fps: 60, crop16x9: false, target: { kind: "maxSizeMb", mb: 10 } },

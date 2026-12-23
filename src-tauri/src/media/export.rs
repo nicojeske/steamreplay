@@ -1,7 +1,5 @@
-//! Export of a selection. Both modes snapshot and join the chunks around it first.
-//! - Fast (M3): stream copy. The cut snaps to chunk boundaries, because each chunk starts with the
-//!   only keyframe in it.
-//! - Precise (M5): re-encode, cut on the exact frames.
+//! Export of a selection: snapshot and join the chunks around it, then re-encode and cut on the exact
+//! frames. Each chunk starts with the only keyframe in it, so the whole chunks are decoded.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -15,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::encoders::{self, AUDIO_KBPS, EncoderChoice, Quality, VideoCodec};
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::highlights::Segment;
 use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::ChunkInventory;
@@ -27,30 +26,22 @@ pub const LIVE_MPD_AGE_S: u64 = 5;
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
     pub id: String,
-    #[specta(type = specta_typescript::Number)]
-    pub in_s: f64,
-    #[specta(type = specta_typescript::Number)]
-    pub out_s: f64,
+    /// What to export, at least one segment, in time order and apart from each other. Two or more
+    /// are joined into one clip.
+    pub segments: Vec<Segment>,
     /// The clip name (M16): the file name ([`clip_file_name`]) and the mp4 title. Blank or
     /// `None`: [`default_file_name`].
     pub name: Option<String>,
     /// Default: the account's export folder.
     pub dir: Option<PathBuf>,
-    pub mode: ExportMode,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum ExportMode {
-    /// Stream copy, cut at chunk boundaries.
-    Fast,
-    /// Re-encode, cut on the exact frames.
-    Precise(PreciseOpts),
+    pub opts: EncodeOpts,
+    /// The preset `opts` come from, kept in the Clip ledger.
+    pub preset: ExportPreset,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct PreciseOpts {
+pub struct EncodeOpts {
     pub codec: VideoCodec,
     /// 1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height.
     pub max_height: Option<u32>,
@@ -69,53 +60,42 @@ pub struct ExportResult {
     pub actual_in_s: f64,
     #[specta(type = specta_typescript::Number)]
     pub actual_out_s: f64,
+    /// The segments of that range in the clip, as cut; one unless segments were joined.
+    pub segments: Vec<Segment>,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
-    /// ffmpeg encoder name, or `"copy"` for Fast.
+    /// ffmpeg encoder name.
     pub encoder: String,
     /// The hardware encoder failed and the software one made the file.
     pub fell_back: bool,
 }
 
-// The export mode, defined in core because the export log stores it.
-pub use steamreplay_core::ledger::ExportModeKind;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum ExportPreset {
-    Discord,
-    DiscordNitro,
-    Original,
-    Custom,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct PrecisePrefs {
-    pub preset: ExportPreset,
-    pub opts: PreciseOpts,
-}
+// Defined in core because the export log stores them.
+pub use steamreplay_core::ledger::{ExportModeKind, ExportPreset};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportPrefs {
-    pub mode: Option<ExportModeKind>,
-    pub precise: Option<PrecisePrefs>,
+    pub preset: ExportPreset,
+    pub opts: EncodeOpts,
+}
+
+/// The preset and options the next export starts with, from the settings keys `exportMode` and
+/// `exportPrecise`. A stored mode `fast` is what the removed Fast mode left: the Export tab stored a
+/// preset next to it even when nobody chose one, so that preset does not count.
+pub fn starting_prefs(mode: Option<ExportModeKind>, stored: Option<ExportPrefs>) -> ExportPrefs {
+    stored
+        .filter(|_| mode != Some(ExportModeKind::Fast))
+        .unwrap_or(ExportPrefs { preset: ExportPreset::Original, opts: ORIGINAL_OPTS })
 }
 
 /// The selection snapped to chunk boundaries.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Snap {
     pub first: u32,
     pub last: u32,
-    #[specta(type = specta_typescript::Number)]
     pub actual_in_s: f64,
-    #[specta(type = specta_typescript::Number)]
     pub actual_out_s: f64,
-    /// Average chunk size × chunks.
-    #[specta(type = specta_typescript::Number)]
-    pub est_bytes: u64,
 }
 
 impl Snap {
@@ -126,14 +106,7 @@ impl Snap {
 
 /// The chunks that cover `[in_s, out_s)` (video time). Always at least one chunk.
 /// `drop_last` leaves out the newest chunk of a live session.
-pub fn chunk_range(
-    inv: &ChunkInventory,
-    seg_s: f64,
-    in_s: f64,
-    out_s: f64,
-    drop_last: bool,
-    session_bytes: u64,
-) -> AppResult<Snap> {
+pub fn chunk_range(inv: &ChunkInventory, seg_s: f64, in_s: f64, out_s: f64, drop_last: bool) -> AppResult<Snap> {
     if inv.count == 0 {
         return Err(AppError::NotFound("the recording has no chunks on disk".into()));
     }
@@ -145,13 +118,11 @@ pub fn chunk_range(
     if inv.missing.iter().any(|n| (first..=end).contains(n)) {
         return Err(AppError::NotFound("the selection crosses a gap in the recording".into()));
     }
-    let chunks = u64::from(end - first + 1);
     Ok(Snap {
         first,
         last: end,
         actual_in_s: f64::from(first - inv.first) * seg_s,
         actual_out_s: f64::from(end - inv.first + 1) * seg_s,
-        est_bytes: session_bytes / u64::from(inv.count.max(1)) * chunks,
     })
 }
 
@@ -180,7 +151,7 @@ pub fn precise_range(snap: &Snap, in_s: f64, out_s: f64, frame_s: f64) -> Precis
 
 /// The "Original quality" preset: HEVC at the source height and frame rate, no crop, CRF 22. The
 /// frontend's `PRESETS.original` reads it from the bindings (`ORIGINAL_OPTS`).
-pub const ORIGINAL_OPTS: PreciseOpts = PreciseOpts {
+pub const ORIGINAL_OPTS: EncodeOpts = EncodeOpts {
     codec: VideoCodec::Hevc,
     max_height: None,
     fps: None,
@@ -194,7 +165,7 @@ pub const CROSSFADE_S: f64 = 0.3;
 /// `-vf` of a precise export: optional 16:9 centre crop, downscale (never up) with conversion to
 /// limited range, frame rate, pixel format. `src` is the source size from the manifest; without
 /// it the same is done with ffmpeg expressions.
-pub fn filter_chain(src: Option<(u32, u32)>, opts: &PreciseOpts, pix_fmt: &str) -> String {
+pub fn filter_chain(src: Option<(u32, u32)>, opts: &EncodeOpts, pix_fmt: &str) -> String {
     let mut f = Vec::new();
     let max_h = opts.max_height.map(|h| h & !1);
     match src {
@@ -229,7 +200,7 @@ pub fn filter_chain(src: Option<(u32, u32)>, opts: &PreciseOpts, pix_fmt: &str) 
 #[allow(clippy::too_many_arguments)]
 pub fn encode_args(
     choice: &EncoderChoice,
-    opts: &PreciseOpts,
+    opts: &EncodeOpts,
     src: Option<(u32, u32)>,
     range: &PreciseRange,
     title: &str,
@@ -308,7 +279,7 @@ pub fn joined_duration(inputs: &[JoinInput]) -> f64 {
 pub struct Encoding {
     pub choice: EncoderChoice,
     pub fallback: Option<EncoderChoice>,
-    pub opts: PreciseOpts,
+    pub opts: EncodeOpts,
     pub src: Option<(u32, u32)>,
 }
 
@@ -317,7 +288,7 @@ pub struct Encoding {
 /// says into `out`. Every input is brought to the constant frame rate `fps` first.
 pub fn join_args(
     choice: &EncoderChoice,
-    opts: &PreciseOpts,
+    opts: &EncodeOpts,
     src: Option<(u32, u32)>,
     fps: u32,
     inputs: &[JoinInput],
@@ -353,7 +324,11 @@ pub fn join_args(
         graph.push(format!(
             "[{v}:v:0]trim=start={vs:.6}:duration={d:.6},setpts=PTS-STARTPTS,fps={fps},settb=AVTB[v{i}]"
         ));
-        graph.push(format!("[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS[a{i}]"));
+        // The sound of the last chunk can end before its picture. Padded to the full length, else
+        // every later segment's sound would come that much too early.
+        graph.push(format!(
+            "[{a}:a:0]atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS,apad=whole_dur={d:.6}[a{i}]"
+        ));
     }
     let (mut v, mut a) = ("v0".to_owned(), "a0".to_owned());
     let mut length = inputs.first().map_or(0.0, |p| p.duration_s);
@@ -380,7 +355,7 @@ pub fn join_args(
 }
 
 /// The arguments after the rate control that every precise export ends with.
-fn output_args(args: &mut Vec<OsString>, opts: &PreciseOpts, title: &str, out: &Path) {
+fn output_args(args: &mut Vec<OsString>, opts: &EncodeOpts, title: &str, out: &Path) {
     if opts.codec == VideoCodec::Hevc {
         args.extend(["-tag:v", "hvc1"].map(OsString::from));
     }
@@ -396,20 +371,6 @@ fn output_args(args: &mut Vec<OsString>, opts: &PreciseOpts, title: &str, out: &
     args.push(format!("title={title}").into());
     args.extend(["-f", "mp4", "-y"].map(OsString::from));
     args.push(out.as_os_str().to_owned());
-}
-
-/// How the joined chunks become the output file.
-#[derive(Debug, Clone)]
-pub enum Plan {
-    Copy,
-    Encode {
-        choice: EncoderChoice,
-        /// Software encoder to retry with when a hardware encode fails.
-        fallback: Option<EncoderChoice>,
-        opts: PreciseOpts,
-        src: Option<(u32, u32)>,
-        range: PreciseRange,
-    },
 }
 
 pub struct Exported {
@@ -517,18 +478,18 @@ async fn join_files(inputs: &[PathBuf], out: &Path) -> AppResult<()> {
     w.flush().await.map_err(|e| AppError::io(out.display(), e))
 }
 
-/// Snapshots chunks `snap.first..=snap.last` of `dir` into `job_dir`, joins them, and muxes or
-/// encodes them into `out` as `plan` says. Progress: 0..0.5 snapshot, 0.5..1 mux/encode.
+/// Snapshots chunks `snap.first..=snap.last` of `dir` into `job_dir`, joins them, and encodes
+/// `range` of them into `out` as `enc` says. Progress: 0..0.5 snapshot, 0.5..1 encode.
 #[allow(clippy::too_many_arguments)]
 pub async fn export(
     paths: &FfmpegPaths,
     dir: &Path,
     snap: &Snap,
-    seg_s: f64,
+    range: &PreciseRange,
+    enc: &Encoding,
     title: &str,
     out: &Path,
     job_dir: &Path,
-    plan: &Plan,
     progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Exported> {
@@ -538,19 +499,10 @@ pub async fn export(
     create_parent(out).await?;
     let (v, a) = snapshot_and_join(dir, snap, job_dir, &share(&progress, 0.0, 0.5), cancel).await?;
     let second_half = share(&progress, 0.5, 0.5);
-
-    let (encoder, fell_back) = match plan {
-        Plan::Copy => {
-            let duration = f64::from(snap.chunks()) * seg_s;
-            mux_copy(paths, &v, &a, title, &part, duration, second_half, cancel).await?;
-            ("copy".to_owned(), false)
-        }
-        Plan::Encode { choice, fallback, opts, src, range } => {
-            let args = |c: &EncoderChoice| encode_args(c, opts, *src, range, title, &v, &a, &part);
-            let enc = (choice, fallback.as_ref());
-            encode_with_fallback(paths, enc, args, range.duration_s, &part, second_half, cancel).await?
-        }
-    };
+    let args = |c: &EncoderChoice| encode_args(c, &enc.opts, enc.src, range, title, &v, &a, &part);
+    let choices = (&enc.choice, enc.fallback.as_ref());
+    let (encoder, fell_back) =
+        encode_with_fallback(paths, choices, args, range.duration_s, &part, second_half, cancel).await?;
     finish(&part, out, &progress, encoder, fell_back).await
 }
 
@@ -708,29 +660,6 @@ async fn snapshot_and_join(
     Ok((v, a))
 }
 
-/// Fast: mux with stream copy.
-#[allow(clippy::too_many_arguments)]
-async fn mux_copy(
-    paths: &FfmpegPaths,
-    v: &Path,
-    a: &Path,
-    title: &str,
-    part: &Path,
-    duration_s: f64,
-    progress: ProgressFn,
-    cancel: &CancellationToken,
-) -> AppResult<()> {
-    let mut cmd = ffmpeg::ffmpeg_command(paths, true);
-    cmd.arg("-i").arg(v).arg("-i").arg(a);
-    cmd.args(["-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-tag:v", "hvc1", "-movflags", "+faststart"]);
-    cmd.arg("-metadata").arg(format!("title={title}"));
-    cmd.args(["-f", "mp4", "-y"]).arg(part).stdout(Stdio::null());
-    let mut child = ffmpeg::spawn(&mut cmd)?;
-    let stderr = ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), Some((duration_s, progress)));
-    let status = ffmpeg::wait_or_kill(&mut child, cancel).await?;
-    ffmpeg::check_exit(status, stderr, "export").await
-}
-
 /// Encodes into `part` with the arguments `args` gives for the encoder `choices.0`, and when that
 /// is a hardware encoder and fails, once more with the software one `choices.1`. Progress is the
 /// fraction of `duration_s` written. Returns the encoder that made the file and whether it was the
@@ -787,41 +716,41 @@ mod tests {
     #[test]
     fn range_snaps_outwards() {
         let i = inv(3418, 4727, vec![]);
-        let s = chunk_range(&i, 3.0, 10.0, 40.5, false, 0).unwrap();
+        let s = chunk_range(&i, 3.0, 10.0, 40.5, false).unwrap();
         assert_eq!((s.first, s.last), (3418 + 3, 3418 + 13));
         assert_eq!((s.actual_in_s, s.actual_out_s), (9.0, 42.0));
         // Exactly on boundaries: no extra chunk.
-        let s = chunk_range(&i, 3.0, 9.0, 42.0, false, 0).unwrap();
+        let s = chunk_range(&i, 3.0, 9.0, 42.0, false).unwrap();
         assert_eq!((s.actual_in_s, s.actual_out_s), (9.0, 42.0));
     }
 
     #[test]
     fn range_min_one_chunk_and_swapped() {
         let i = inv(1, 100, vec![]);
-        let s = chunk_range(&i, 3.0, 4.0, 4.0, false, 0).unwrap();
+        let s = chunk_range(&i, 3.0, 4.0, 4.0, false).unwrap();
         assert_eq!((s.first, s.last), (2, 2));
-        let s = chunk_range(&i, 3.0, 12.0, 6.0, false, 0).unwrap();
+        let s = chunk_range(&i, 3.0, 12.0, 6.0, false).unwrap();
         assert_eq!((s.first, s.last), (3, 4));
     }
 
     #[test]
     fn range_clamps_and_drops_live_chunk() {
         let i = inv(1, 10, vec![]);
-        let s = chunk_range(&i, 3.0, -5.0, 1000.0, false, 0).unwrap();
+        let s = chunk_range(&i, 3.0, -5.0, 1000.0, false).unwrap();
         assert_eq!((s.first, s.last), (1, 10));
-        let s = chunk_range(&i, 3.0, 20.0, 1000.0, true, 0).unwrap();
+        let s = chunk_range(&i, 3.0, 20.0, 1000.0, true).unwrap();
         assert_eq!((s.first, s.last), (7, 9));
-        let s = chunk_range(&i, 3.0, 29.0, 30.0, true, 0).unwrap();
+        let s = chunk_range(&i, 3.0, 29.0, 30.0, true).unwrap();
         assert_eq!((s.first, s.last), (9, 9));
     }
 
     #[test]
-    fn range_rejects_gaps_and_estimates_size() {
+    fn range_rejects_gaps() {
         let i = inv(10, 18, vec![13]);
-        assert!(chunk_range(&i, 3.0, 6.0, 15.0, false, 0).is_err());
-        let s = chunk_range(&i, 3.0, 0.0, 9.0, false, 800).unwrap();
-        assert_eq!((s.first, s.last, s.est_bytes), (10, 12, 300));
-        assert!(chunk_range(&ChunkInventory::default(), 3.0, 0.0, 3.0, false, 0).is_err());
+        assert!(chunk_range(&i, 3.0, 6.0, 15.0, false).is_err());
+        let s = chunk_range(&i, 3.0, 0.0, 9.0, false).unwrap();
+        assert_eq!((s.first, s.last), (10, 12));
+        assert!(chunk_range(&ChunkInventory::default(), 3.0, 0.0, 3.0, false).is_err());
     }
 
     #[test]
@@ -864,51 +793,6 @@ mod tests {
         assert_eq!(dedupe(&p), d.path().join("a_3.mp4"));
     }
 
-    /// Needs ffmpeg/ffprobe on PATH and a real bg folder with at least 10 chunks:
-    /// `STEAMREPLAY_SESSION_DIR=<…/video/bg_…> cargo test export_session -- --ignored`.
-    #[tokio::test]
-    #[ignore]
-    async fn export_session() {
-        let Ok(dir) = std::env::var("STEAMREPLAY_SESSION_DIR") else {
-            eprintln!("STEAMREPLAY_SESSION_DIR not set, skipping");
-            return;
-        };
-        let dir = PathBuf::from(dir);
-        let (inv, size) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
-        let paths = ffmpeg::locate(None).unwrap();
-        let snap = chunk_range(&inv, 3.0, 0.0, 30.0, false, size).unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let out = tmp.path().join("out.mp4");
-        let job = tmp.path().join("job");
-        let started = std::time::Instant::now();
-        let done = export(
-            &paths,
-            &dir,
-            &snap,
-            3.0,
-            "test",
-            &out,
-            &job,
-            &Plan::Copy,
-            std::sync::Arc::new(|_| {}),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-        eprintln!("exported {} bytes in {:?}", done.size_bytes, started.elapsed());
-        assert_eq!((done.encoder.as_str(), done.fell_back), ("copy", false));
-        assert!(!job.exists());
-        assert!(!part_path(&out).exists());
-
-        let mut cmd = ffmpeg::ffprobe_command(&paths);
-        cmd.args(["-show_entries", "stream=codec_name:format=duration", "-of", "csv=p=0"]).arg(&out);
-        let probe = ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.unwrap();
-        let text = String::from_utf8_lossy(&probe);
-        assert!(text.contains("hevc") && text.contains("aac"), "{text}");
-        let duration: f64 = text.lines().filter_map(|l| l.trim().parse().ok()).next_back().unwrap();
-        assert!((duration - snap.actual_out_s + snap.actual_in_s).abs() < 0.1, "{text}");
-    }
-
     fn snap(first: u32, last: u32, base: u32) -> Snap {
         let s = chunk_range(
             &inv(base, base + 100, vec![]),
@@ -916,7 +800,6 @@ mod tests {
             f64::from(first - base) * 3.0,
             f64::from(last - base + 1) * 3.0,
             false,
-            0,
         )
         .unwrap();
         assert_eq!((s.first, s.last), (first, last));
@@ -950,8 +833,8 @@ mod tests {
         assert!((r.duration_s - frame).abs() < 1e-9 && (r.actual_out_s - 18.0).abs() < 1e-9);
     }
 
-    fn opts(max_height: Option<u32>, fps: Option<u32>, crop: bool) -> PreciseOpts {
-        PreciseOpts { codec: VideoCodec::H264, max_height, fps, crop_16x9: crop, target: Quality::MaxSizeMb { mb: 10 } }
+    fn opts(max_height: Option<u32>, fps: Option<u32>, crop: bool) -> EncodeOpts {
+        EncodeOpts { codec: VideoCodec::H264, max_height, fps, crop_16x9: crop, target: Quality::MaxSizeMb { mb: 10 } }
     }
 
     #[test]
@@ -1036,15 +919,33 @@ mod tests {
     }
 
     #[test]
-    fn mode_serde() {
-        let fast: ExportMode = serde_json::from_str(r#"{"kind":"fast"}"#).unwrap();
-        assert_eq!(fast, ExportMode::Fast);
-        let json = r#"{"kind":"precise","codec":"h264","maxHeight":720,"fps":60,"crop16x9":false,"target":{"kind":"maxSizeMb","mb":10}}"#;
-        let precise: ExportMode = serde_json::from_str(json).unwrap();
-        assert_eq!(precise, ExportMode::Precise(opts(Some(720), Some(60), false)));
-        assert_eq!(serde_json::to_string(&precise).unwrap(), json);
-        let prefs: ExportPrefs = serde_json::from_str(r#"{"mode":"precise","precise":null}"#).unwrap();
-        assert_eq!(prefs.mode, Some(ExportModeKind::Precise));
+    fn with_nothing_stored_exports_start_with_original_quality() {
+        let got = starting_prefs(None, None);
+        assert_eq!((got.preset, got.opts), (ExportPreset::Original, ORIGINAL_OPTS));
+    }
+
+    /// The Export tab stored Discord next to `fast` even when nobody chose it.
+    #[test]
+    fn after_fast_mode_the_stored_preset_does_not_count() {
+        let discord = ExportPrefs { preset: ExportPreset::Discord, opts: opts(Some(720), Some(60), false) };
+        let got = starting_prefs(Some(ExportModeKind::Fast), Some(discord));
+        assert_eq!((got.preset, got.opts), (ExportPreset::Original, ORIGINAL_OPTS));
+    }
+
+    #[test]
+    fn a_stored_preset_is_kept() {
+        let discord = ExportPrefs { preset: ExportPreset::Discord, opts: opts(Some(720), Some(60), false) };
+        assert_eq!(starting_prefs(Some(ExportModeKind::Precise), Some(discord)), discord);
+        // Without a mode: picked since Fast went, or in the settings before any export.
+        assert_eq!(starting_prefs(None, Some(discord)), discord);
+    }
+
+    #[test]
+    fn prefs_serde() {
+        let json = r#"{"preset":"discord","opts":{"codec":"h264","maxHeight":720,"fps":60,"crop16x9":false,"target":{"kind":"maxSizeMb","mb":10}}}"#;
+        let prefs: ExportPrefs = serde_json::from_str(json).unwrap();
+        assert_eq!(prefs, ExportPrefs { preset: ExportPreset::Discord, opts: opts(Some(720), Some(60), false) });
+        assert_eq!(serde_json::to_string(&prefs).unwrap(), json);
     }
 
     /// A highlight clip starts and ends on the saved range (within a frame), not on chunk bounds.
@@ -1058,27 +959,27 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let (inv, size) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
+        let (inv, _) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let cancel = CancellationToken::new();
         let caps = encoders::Capabilities::probe(&paths, &cancel).await;
         // Trimmed by about a second on each edge of a 3-chunk suggestion.
         let (in_s, out_s) = (1.0, 8.0);
-        let snap = chunk_range(&inv, 3.0, in_s, out_s, false, size).unwrap();
+        let snap = chunk_range(&inv, 3.0, in_s, out_s, false).unwrap();
         let sw = encoders::software(VideoCodec::Hevc, &caps).unwrap();
         let range = precise_range(&snap, in_s, out_s, 1.0 / 60.0);
-        let plan = Plan::Encode { choice: sw, fallback: None, opts: ORIGINAL_OPTS, src: None, range };
+        let enc = Encoding { choice: sw, fallback: None, opts: ORIGINAL_OPTS, src: None };
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("clip.mp4");
         export(
             &paths,
             &dir,
             &snap,
-            3.0,
+            &range,
+            &enc,
             "t",
             &out,
             &tmp.path().join("job"),
-            &plan,
             std::sync::Arc::new(|_| {}),
             &cancel,
         )
@@ -1104,7 +1005,7 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let (inv, size) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
+        let (inv, _) = steamreplay_core::steam::recordings::inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let cancel = CancellationToken::new();
         let caps = encoders::Capabilities::probe(&paths, &cancel).await;
@@ -1113,7 +1014,7 @@ mod tests {
             .and_then(|x| steamreplay_core::steam::mpd::parse_mpd(&x).ok());
         let src = mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
         let (in_s, out_s) = (1.5, 4.2);
-        let snap = chunk_range(&inv, 3.0, in_s, out_s, false, size).unwrap();
+        let snap = chunk_range(&inv, 3.0, in_s, out_s, false).unwrap();
         let o = opts(Some(720), None, false);
         let range = precise_range(&snap, in_s, out_s, 1.0 / 60.0);
         let mut choices = vec![encoders::software(VideoCodec::H264, &caps).unwrap()];
@@ -1128,16 +1029,15 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let out = tmp.path().join("out.mp4");
             let job = tmp.path().join("job");
-            let plan = Plan::Encode {
+            let enc = Encoding {
                 choice: choice.clone(),
                 fallback: encoders::software(VideoCodec::H264, &caps),
                 opts: o,
                 src,
-                range,
             };
             let started = std::time::Instant::now();
             let done =
-                export(&paths, &dir, &snap, 3.0, "test", &out, &job, &plan, std::sync::Arc::new(|_| {}), &cancel)
+                export(&paths, &dir, &snap, &range, &enc, "test", &out, &job, std::sync::Arc::new(|_| {}), &cancel)
                     .await
                     .unwrap();
             eprintln!(

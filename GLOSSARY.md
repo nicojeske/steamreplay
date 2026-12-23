@@ -29,15 +29,15 @@ A point in a recording's timeline that Steam itself stores, such as a game event
 _Avoid_: Bookmark, event
 
 **Highlight**:
-One to three **Segments** of a recording that a person chose as worth keeping, directly or by approving a **Suggestion**, with its kind, its reason and its own **Clip**. The unit a **Recap** is built from.
+One or more **Segments** of a recording that a person chose as worth keeping, directly or by approving a **Suggestion**, with its kind, its reason and its own **Clip**. The unit a **Recap** is built from.
 _Avoid_: Best moment, pick, clip
 
 **Suggestion**:
-One to three **Segments** of a recording that Claude proposes as a **Highlight**, with its kind, title and reason, but no clip. A person approves it, which saves it as a highlight, or ignores it, which keeps it on record so Claude doesn't suggest it again. Un-approving a highlight ignores it again and drops its clip.
+One to three **Segments** of a recording that Claude proposes as a **Highlight**, with its kind, title and reason, but no clip. A person can cut it into more. A person approves it, which saves it as a highlight, or ignores it, which keeps it on record so Claude doesn't suggest it again. Un-approving a highlight ignores it again and drops its clip.
 _Avoid_: Proposed highlight, pick, candidate, rejected highlight
 
 **Segment**:
-One continuous range of a recording within a **Suggestion** or **Highlight**, such as the setup, the payoff or the reaction of one joke. A record's segments are in time order, apart from each other, and the last ends at most 3 minutes after the first starts; its **Clip** plays them back to back, joined with a short crossfade.
+One continuous range of a recording within a **Suggestion**, a **Highlight** or an exported **Clip**, such as the setup, the payoff or the reaction of one joke. Segments are in time order and apart from each other; the **Clip** plays them back to back, joined with a short crossfade. A person makes them for an export by cutting parts out of the selection. Claude suggests at most three, the last ending at most 3 minutes after the first starts; a person can cut a **Suggestion** into more in the app, without a limit.
 _Avoid_: Part, cut, range (for a stored segment)
 
 **Running gag**:
@@ -61,7 +61,7 @@ An MP4 cut from a recording: exported by the user, saved with a highlight, or sa
 _Avoid_: Highlight, export
 
 **Clip ledger**:
-The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range, its share link, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
+The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range and the **Segments** in it, its share link, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
 _Avoid_: Export history, recent exports list
 
 **Clip transcript**:

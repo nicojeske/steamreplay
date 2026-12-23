@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Gap, Marker, Spike } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
-import { tickStep } from "../../lib/laneGeometry";
+import { segmentBoxes, tickStep } from "../../lib/laneGeometry";
 import { useHoverFrame } from "../../lib/hoverFrames";
-import { snapSelection } from "../../lib/selection";
 import type { WaveformTiles } from "../../lib/waveform";
-import { suggestionOwnsSelection, useHighlights } from "../../state/highlights";
+import { selectionSegments } from "../../state/cutting";
+import { dragNewSelection, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
 import { useView, zoomToRange } from "../../state/view";
 
@@ -65,8 +65,8 @@ type Hover = { x: number; y: number; t: number; text: string | null } | null;
 type Drag =
   | { kind: "main"; startX: number; startView: [number, number]; moved: boolean }
   | { kind: "overview"; grabOffsetS: number }
-  /** Shift+drag makes a new selection; dragging an edge moves it. `anchorS` is the fixed end. */
-  | { kind: "select"; anchorS: number };
+  /** Moves one end of the selection; `anchorS` is the fixed end. `drawn` for a new selection (Shift+drag), not a dragged edge. */
+  | { kind: "select"; anchorS: number; drawn?: boolean };
 
 export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -90,7 +90,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
   useEffect(() => {
     draw.current = () => {
       const canvas = canvasRef.current;
-      const { tiles, spikes, markers, gaps, segS, width: w, height } = props.current;
+      const { tiles, spikes, markers, gaps, width: w, height } = props.current;
       if (!canvas || w === 0) return;
       const HEIGHT = Math.max(height, MAIN_TOP + MIN_MAIN_H);
       const MAIN_H = HEIGHT - MAIN_TOP;
@@ -103,7 +103,9 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const c = readColors(canvas);
-      const { durationS, viewStartS, viewEndS, playheadS, selectedSpike, inS, outS, exportMode } = useView.getState();
+      const { durationS, viewStartS, viewEndS, playheadS, selectedSpike, inS, outS, cutFromS } = useView.getState();
+      // What the selection plays and exports; the stretches cut out of it lie between.
+      const segments = selectionSegments() ?? [];
       ctx.clearRect(0, 0, w, HEIGHT);
       if (durationS <= 0) return;
 
@@ -115,10 +117,8 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
       drawWave(ctx, tiles, tiles.topLevel, 0, durationS, w, 2, OVERVIEW_H - 4, c, false);
       ctx.fillStyle = c.spike;
       for (const s of spikes) ctx.fillRect(ovX(s.startS), 0, Math.max(1, ovX(s.endS) - ovX(s.startS)), 3);
-      if (inS !== null && outS !== null) {
-        ctx.fillStyle = c.selection;
-        ctx.fillRect(ovX(inS), OVERVIEW_H - 4, Math.max(2, ovX(outS) - ovX(inS)), 3);
-      }
+      ctx.fillStyle = c.selection;
+      for (const { x, w } of segmentBoxes(segments, ovX, 2)) ctx.fillRect(x, OVERVIEW_H - 4, w, 3);
       const vx0 = ovX(viewStartS);
       const vx1 = Math.max(vx0 + 2, ovX(viewEndS));
       ctx.fillStyle = "rgb(128 128 128 / 0.18)";
@@ -168,36 +168,36 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
       }
       ctx.restore();
 
-      // Selection: the band and solid in/out edges. A fast export cuts at chunk boundaries, shown
-      // as a lighter band with dashed ghost edges; not while a suggestion owns the selection, as
-      // approving it cuts exactly the band.
+      // Selection: a band per segment, with a line across what is cut out between them, and solid
+      // in/out edges.
       if (inS !== null && outS !== null) {
         const top = OVERVIEW_H + RULER_H;
         const h = FLAGS_H + MAIN_H;
         ctx.save();
         ctx.fillStyle = c.selection;
-        if (exportMode === "fast" && !suggestionOwnsSelection()) {
-          const [g0, g1] = snapSelection(inS, outS, segS, durationS);
-          ctx.globalAlpha = 0.08;
-          ctx.fillRect(toX(g0), top, toX(g1) - toX(g0), h);
-          ctx.globalAlpha = 1;
-          ctx.strokeStyle = c.selection;
-          ctx.setLineDash([4, 3]);
-          for (const t of [g0, g1]) {
-            const x = Math.round(toX(t)) + 0.5;
-            ctx.beginPath();
-            ctx.moveTo(x, top);
-            ctx.lineTo(x, top + h);
-            ctx.stroke();
-          }
-          ctx.setLineDash([]);
-        }
         ctx.globalAlpha = 0.2;
-        ctx.fillRect(toX(inS), top, Math.max(1, toX(outS) - toX(inS)), h);
+        const bands = segmentBoxes(segments, toX, 1);
+        for (const { x, w } of bands) ctx.fillRect(x, top, w, h);
         ctx.globalAlpha = 1;
-        ctx.fillStyle = c.selection;
+        ctx.fillRect(toX(inS), top + 2, toX(outS) - toX(inS), 1);
+        // Where a cut starts and ends.
+        ctx.globalAlpha = 0.7;
+        for (const { x, w } of bands) for (const edge of [x, x + w]) ctx.fillRect(Math.round(edge), top, 1, h);
+        ctx.globalAlpha = 1;
         for (const t of [inS, outS]) ctx.fillRect(Math.round(toX(t)) - 1, top, 2, h);
         ctx.restore();
+      }
+
+      // A half-made cut: shaded from the marked end, which has a flag, to the playhead.
+      if (cutFromS !== null) {
+        const top = OVERVIEW_H + RULER_H;
+        const x = toX(cutFromS);
+        ctx.fillStyle = c.warn;
+        ctx.globalAlpha = 0.35;
+        ctx.fillRect(Math.min(x, toX(playheadS)), top, Math.abs(toX(playheadS) - x), FLAGS_H + MAIN_H);
+        ctx.globalAlpha = 1;
+        ctx.fillRect(Math.round(x) - 1, top, 2, FLAGS_H + MAIN_H);
+        ctx.fillRect(Math.round(x) - 4, top, 8, 8);
       }
 
       // Spike bands with rank labels.
@@ -264,9 +264,9 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     const redraw = schedule.current;
     const unsubscribeTiles = tiles.subscribe(redraw);
     const unsubscribeView = useView.subscribe(redraw);
-    // Whether a suggestion owns the selection; not on every progress tick of an approval.
+    // Whether a suggestion owns the selection, and its segments; not on every progress tick of an approval.
     const unsubscribeHighlights = useHighlights.subscribe((s, prev) => {
-      if (s.selectedId !== prev.selectedId || s.state !== prev.state) redraw();
+      if (s.selectedId !== prev.selectedId || s.state !== prev.state || s.draft !== prev.draft) redraw();
     });
     const unsubscribeTheme = onThemeChange(redraw);
     return () => {
@@ -353,7 +353,7 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     }
     if (e.shiftKey) {
       const t = timeAtX(localX(e));
-      drag.current = { kind: "select", anchorS: t };
+      drag.current = { kind: "select", anchorS: t, drawn: true };
       useView.getState().setSelection(t, t);
       return;
     }
@@ -386,7 +386,8 @@ export function Timeline({ id, tiles, spikes, markers, gaps, segS }: Props) {
     if (d?.kind === "select") {
       // The frame at the moving edge, to place it precisely.
       const t = timeAtX(x);
-      useView.getState().setSelection(d.anchorS, t);
+      if (d.drawn) dragNewSelection(d.anchorS, t);
+      else useView.getState().dragSelection(d.anchorS, t);
       setHover({ x, y: localY(e), t: Math.min(Math.max(0, t), durationS), text: null });
       return;
     }

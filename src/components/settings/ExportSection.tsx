@@ -6,9 +6,8 @@ import { unwrap } from "../../lib/ipc";
 import { toast } from "../../state/toasts";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
-import { Segmented } from "../ui/Segmented";
 
-/** Default export folder, and the mode and preset the next export starts with. */
+/** Default export folder, and the preset the next export starts with. */
 export function ExportSection() {
   const [dir, setDir] = useState<string | null | undefined>(undefined);
   const [prefs, setPrefs] = useState<ExportPrefs | null>(null);
@@ -41,12 +40,9 @@ export function ExportSection() {
     }
   };
 
-  const mode = prefs?.mode ?? "fast";
-  const preset = prefs?.precise?.preset ?? "discord";
   const choosePreset = (p: ExportPreset) => {
     if (!prefs) return;
-    const opts = p === "custom" ? (prefs.precise?.opts ?? PRESETS.discord.opts) : PRESETS[p].opts;
-    void savePrefs({ ...prefs, precise: { preset: p, opts } });
+    void savePrefs({ preset: p, opts: p === "custom" ? prefs.opts : PRESETS[p].opts });
   };
 
   return (
@@ -65,28 +61,15 @@ export function ExportSection() {
         </div>
       </Field>
       {prefs && (
-        <>
-          <Field label="Mode" description="The Export tab remembers the last choice; this edits the same setting.">
-            <Segmented
-              label="Export mode"
-              value={mode}
-              options={[
-                { value: "fast", label: "Fast" },
-                { value: "precise", label: "Precise" },
-              ]}
-              onChange={(m) => void savePrefs({ ...prefs, mode: m })}
-            />
-          </Field>
-          <Field label="Precise preset">
-            <select className="select" value={preset} onChange={(e) => choosePreset(e.target.value as ExportPreset)} aria-label="Preset">
-              {PRESET_ORDER.map((p) => (
-                <option key={p} value={p}>
-                  {presetLabel(p)}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </>
+        <Field label="Preset" description="The Export tab remembers the last choice; this edits the same setting.">
+          <select className="select" value={prefs.preset} onChange={(e) => choosePreset(e.target.value as ExportPreset)} aria-label="Preset">
+            {PRESET_ORDER.map((p) => (
+              <option key={p} value={p}>
+                {presetLabel(p)}
+              </option>
+            ))}
+          </select>
+        </Field>
       )}
     </>
   );

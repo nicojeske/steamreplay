@@ -1,5 +1,7 @@
 import { CircleAlert, CircleCheck, Clock, RotateCcw, X } from "lucide-react";
+import { joinedLength } from "../../lib/cuts";
 import { formatBytes, formatTimecode } from "../../lib/format";
+import { outerBounds } from "../../lib/suggestions";
 import { fileName, requestUpload, useExports, type Job } from "../../state/exports";
 import { FireshareActions } from "../fireshare/FireshareActions";
 import { PathActions } from "../PathActions";
@@ -11,7 +13,8 @@ export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
   const cancel = useExports((s) => s.cancel);
   const s = job.status;
   const spec = job.export;
-  const range = spec ? `${formatTimecode(spec.inS)} – ${formatTimecode(spec.outS)}` : null;
+  const bounds = spec && outerBounds(spec);
+  const range = bounds && `${formatTimecode(bounds.startS)} – ${formatTimecode(bounds.endS)}`;
   const title = s.kind === "done" ? fileName(s.path) : showGame || !range ? job.gameName : range;
   const label = job.upload && spec ? `${job.label} + upload` : job.label;
   const retryPath = s.kind === "failed" && job.upload ? s.path : null;
@@ -35,7 +38,7 @@ export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
             <>
               {s.result && (
                 <>
-                  {(s.result.actualOutS - s.result.actualInS).toFixed(spec?.mode.kind === "fast" ? 0 : 1)} s · {formatBytes(s.result.sizeBytes)} ·{" "}
+                  {joinedLength(s.result.segments).toFixed(1)} s · {formatBytes(s.result.sizeBytes)} ·{" "}
                   {s.result.encoder}
                   {s.result.fellBack && (
                     <span className="warn" title="The hardware encoder failed (e.g. the GPU's session limit while Steam records)">

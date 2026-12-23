@@ -1,7 +1,17 @@
 import { create } from "zustand";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { commands, type ExportJobRequest, type ExportMode, type ExportResult, type UploadMeta, type UploadResult } from "../bindings";
+import {
+  commands,
+  type ExportJobRequest,
+  type ExportPreset,
+  type ExportRequest,
+  type ExportResult,
+  type EncodeOpts,
+  type Segment,
+  type UploadMeta,
+  type UploadResult,
+} from "../bindings";
 import { errorMessage } from "../lib/ipc";
 import { jobError, runJob } from "../lib/jobs";
 import { isConfigured, useFireshare } from "./fireshare";
@@ -10,13 +20,15 @@ import { toast, type ToastAction } from "./toasts";
 /** The selection of a recording to export. */
 export type ExportSpec = {
   sessionId: string;
-  inS: number;
-  outS: number;
+  /** What the clip plays, in time order: one segment, or what the cuts left of the selection. */
+  segments: readonly Segment[];
   /** The clip name (file name and title). `null`: the default name. Made unique when the job starts. */
   name: string | null;
   /** `null`: the default export folder. */
   dir: string | null;
-  mode: ExportMode;
+  opts: EncodeOpts;
+  /** The preset `opts` come from. */
+  preset: ExportPreset;
 };
 
 export type JobStatus =
@@ -41,7 +53,7 @@ export type Job = {
   upload: UploadMeta | null;
   /** The title the upload dialog suggests. */
   defaultTitle: string;
-  /** "Fast", "Precise · <preset>" or "Upload". */
+  /** The preset's name, or "Upload". */
   label: string;
   status: JobStatus;
 };
@@ -93,16 +105,13 @@ export function requestUpload(path: string, gameName: string, defaultTitle: stri
   });
 }
 
+function toExportRequest({ sessionId, segments, name, dir, opts, preset }: ExportSpec): ExportRequest {
+  return { id: sessionId, segments: [...segments], name, dir, opts, preset };
+}
+
 /** What the Rust job is asked to do for `job`. */
 const toRequest = (job: Job): ExportJobRequest => ({
-  export: job.export && {
-    id: job.export.sessionId,
-    inS: job.export.inS,
-    outS: job.export.outS,
-    name: job.export.name,
-    dir: job.export.dir,
-    mode: job.export.mode,
-  },
+  export: job.export && toExportRequest(job.export),
   path: job.path,
   recording: job.recording ?? null,
   upload: job.upload,

@@ -1,33 +1,32 @@
-import type { ExportModeKind, ExportedClip } from "../bindings";
+import type { ExportPreset, ExportedClip_Serialize as ExportedClip, Segment } from "../bindings";
 import type { Job } from "../state/exports";
+import { outerBounds } from "./suggestions";
 
 /** Marks are drawn at least this wide, so a short clip stays visible and clickable at any zoom. */
 export const MIN_MARK_PX = 4;
 /** A click this many pixels outside a mark still counts as on it. */
 const PICK_TOLERANCE_PX = 2;
 
+/** Where a mark is, in seconds from the recording's start: the segments the clip joins and their outer range. */
+type MarkRange = { startS: number; endS: number; segments: readonly Segment[] };
+
 /** A clip that is exported and logged. */
-export type FinishedMark = {
+export type FinishedMark = MarkRange & {
   kind: "finished";
-  /** Seconds from the recording's start. */
-  startS: number;
-  endS: number;
   /** The clip has a Fireshare link. */
   shared: boolean;
   clip: ExportedClip;
 };
 
 /** An export of the recording that is queued or running, at the requested range. */
-export type PendingMark = {
+export type PendingMark = MarkRange & {
   kind: "pending";
   jobId: string;
-  startS: number;
-  endS: number;
   /** 0 to 1. */
   fraction: number;
   /** `null`: the default name. */
   name: string | null;
-  mode: ExportModeKind;
+  preset: ExportPreset;
 };
 
 /** What the Exports lane draws. */
@@ -42,6 +41,7 @@ export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: read
     kind: "finished",
     startS: clip.inS,
     endS: clip.outS,
+    segments: clip.segments,
     shared: !!clip.fireshareUrl,
     clip,
   }));
@@ -54,11 +54,11 @@ export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: read
     pending.push({
       kind: "pending",
       jobId: j.jobId,
-      startS: j.export.inS,
-      endS: j.export.outS,
+      ...outerBounds(j.export),
+      segments: j.export.segments,
       fraction: j.status.kind === "running" ? j.status.fraction : 0,
       name: j.export.name,
-      mode: j.export.mode.kind,
+      preset: j.export.preset,
     });
   }
   return [...finished, ...pending];

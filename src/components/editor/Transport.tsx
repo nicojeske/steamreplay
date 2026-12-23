@@ -7,6 +7,7 @@ import {
   Play,
   Repeat,
   Rewind,
+  Scissors,
   FastForward,
   SquarePlay,
   Volume1,
@@ -14,10 +15,13 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { joinedLength } from "../../lib/cuts";
+import { outerBounds } from "../../lib/suggestions";
 import { formatTimecode } from "../../lib/format";
 import { useShortcut } from "../../lib/shortcuts";
+import { cutAtPlayhead, playSelection, redoSegments, undoSegments, useSelectionSegments } from "../../state/cutting";
 import { useUi } from "../../state/ui";
-import { playSelection, useView } from "../../state/view";
+import { useView } from "../../state/view";
 import { IconButton } from "../ui/Button";
 import { Slider } from "../ui/Slider";
 import { Tip } from "../ui/Tooltip";
@@ -39,15 +43,27 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
   const inS = useView((s) => s.inS);
   const outS = useView((s) => s.outS);
   const loop = useView((s) => s.loop);
+  const cutting = useView((s) => s.cutFromS !== null);
+  const segments = useSelectionSegments();
   const hasSelection = inS !== null && outS !== null;
+  // The outer range of what is exported, as the Export card reads; an empty selection (a Shift+click) as it is.
+  const shown = hasSelection ? outerBounds({ segments: segments ?? [{ startS: inS, endS: outS }] }) : null;
 
   const setIn = () => useView.getState().setIn(useView.getState().playheadS);
   const setOut = () => useView.getState().setOut(useView.getState().playheadS);
   const toggleLoop = () => useView.getState().setLoop(!useView.getState().loop);
   useShortcut("setIn", setIn);
   useShortcut("setOut", setOut);
+  // A held key would mark both ends at once.
+  useShortcut("cut", (e) => e.repeat || cutAtPlayhead());
+  useShortcut("undoCut", undoSegments);
+  useShortcut("redoCut", redoSegments);
   useShortcut("loop", toggleLoop);
   useShortcut("clearSelection", () => {
+    if (useView.getState().cutFromS !== null) {
+      useView.getState().setCutFrom(null);
+      return;
+    }
     if (useView.getState().inS === null) return false;
     useView.getState().clearSelection();
   });
@@ -84,18 +100,25 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
       <div className="transport-group selection-group">
         <IconButton label="Set in point" shortcut="setIn" icon={<ArrowRightToLine size={17} />} onClick={setIn} />
         <div className={`selection-readout ${hasSelection ? "" : "empty"}`}>
-          {hasSelection ? (
+          {shown ? (
             <>
-              <span className="mono">{formatTimecode(inS, 1)}</span>
+              <span className="mono">{formatTimecode(shown.startS, 1)}</span>
               <span className="faint">→</span>
-              <span className="mono">{formatTimecode(outS, 1)}</span>
-              <span className="selection-length num">{(outS - inS).toFixed(1)} s</span>
+              <span className="mono">{formatTimecode(shown.endS, 1)}</span>
+              <span className="selection-length num">{joinedLength(segments ?? []).toFixed(1)} s</span>
             </>
           ) : (
             <span className="faint">No selection</span>
           )}
         </div>
         <IconButton label="Set out point" shortcut="setOut" icon={<ArrowLeftToLine size={17} />} onClick={setOut} />
+        <IconButton
+          label={cutting ? "Cut out from the mark to here" : "Cut a part out: mark where it starts"}
+          shortcut="cut"
+          icon={<Scissors size={16} />}
+          active={cutting}
+          onClick={cutAtPlayhead}
+        />
         <IconButton label="Loop the selection" shortcut="loop" icon={<Repeat size={16} />} active={loop} onClick={toggleLoop} />
         <IconButton label="Play the selection" icon={<SquarePlay size={17} />} disabled={!hasSelection || !ready} onClick={playSelection} />
         <IconButton

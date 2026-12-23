@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ExportModeKind } from "../bindings";
+import { NO_STEPS, type Steps } from "../lib/cuts";
 import { clampView as clampLaneView, fitView, followView, revealView, zoomAround, type LaneView } from "../lib/laneGeometry";
 
 /** Smallest visible span when zooming in. */
@@ -7,6 +7,9 @@ export const MIN_SPAN_S = 2;
 
 /** A stretch of the recording that playback jumps over, from `fromS` to `toS`. */
 export type Gap = { fromS: number; toS: number };
+
+/** An in/out selection and the stretches cut out of it, in time order. A cut can also lie outside, where an end moved over it. */
+export type CutSelection = { inS: number; outS: number; cuts: readonly Gap[] };
 
 type ViewState = {
   durationS: number;
@@ -27,15 +30,27 @@ type ViewState = {
   /** In/out selection for export, in video time. Both set or both null. */
   inS: number | null;
   outS: number | null;
+  /**
+   * The stretches cut out of the selection. What it exports is `selectionSegments` in `cutting.ts`:
+   * a suggestion that owns the selection has its own segments.
+   */
+  cuts: readonly Gap[];
+  /** The cuts of this selection that Undo and Redo go through; those of a suggestion are kept with it. */
+  cutSteps: Steps<CutSelection>;
+  /**
+   * Bumped when the selection is replaced as a whole, cleared or goes with the recording, not when
+   * one end moves. A suggestion owns the selection only as long as this stays (`highlights.ts`).
+   */
+  selectionSeq: number;
+  /** The end of a half-made cut marked so far; the other one will be the playhead. Null while no cut is being made. */
+  cutFromS: number | null;
   /** While playing, wrap from the out point back to the in point. */
   loop: boolean;
   /**
    * Gaps that playback jumps over, in time order: between the segments of the suggestion just
-   * selected. Any other seek clears them.
+   * selected, cut or played as the selection. Any other seek clears them.
    */
   skips: readonly Gap[];
-  /** Fast cuts at chunk boundaries (the timeline draws them), Precise on the exact frames. Kept across sessions. */
-  exportMode: ExportModeKind;
   /** Bumped when the settings dialog closes; panels reload what it may have changed. */
   settingsSeq: number;
   /** Bumped after the caches were cleared; the open session analyses again. */
@@ -64,10 +79,16 @@ type ViewState = {
   setIn: (t: number) => void;
   /** Sets the out point; the in point defaults to 0. Swaps if needed. */
   setOut: (t: number) => void;
-  setSelection: (a: number, b: number) => void;
+  /** Selects a whole new range, without `cuts` unless they come with it, which cancels a half-made cut. */
+  setSelection: (a: number, b: number, cuts?: readonly Gap[]) => void;
+  /** Makes the selection what a cut, an undo or a redo made of it, with the `steps` after that. */
+  editSelection: (selection: CutSelection, steps: Steps<CutSelection>) => void;
+  /** Moves one end of the selection to `t` (either side of the fixed end `anchorS`), as by dragging it. */
+  dragSelection: (anchorS: number, t: number) => void;
+  /** Its cuts go with it, also a half-made one. */
   clearSelection: () => void;
+  setCutFrom: (t: number | null) => void;
   setLoop: (loop: boolean) => void;
-  setExportMode: (mode: ExportModeKind) => void;
   bumpSettings: () => void;
   bumpCache: () => void;
 };
@@ -110,13 +131,16 @@ export const useView = create<ViewState>((set, get) => ({
   playSeq: 0,
   inS: null,
   outS: null,
+  cuts: [],
+  cutSteps: NO_STEPS,
+  selectionSeq: 0,
+  cutFromS: null,
   loop: false,
   skips: [],
-  exportMode: "fast",
   settingsSeq: 0,
   cacheSeq: 0,
   reset: (durationS) =>
-    set({
+    set((st) => ({
       durationS,
       playheadS: 0,
       viewStartS: 0,
@@ -126,9 +150,13 @@ export const useView = create<ViewState>((set, get) => ({
       follow: true,
       inS: null,
       outS: null,
+      cuts: [],
+      cutSteps: NO_STEPS,
+      selectionSeq: st.selectionSeq + 1,
+      cutFromS: null,
       loop: false,
       skips: [],
-    }),
+    })),
   setDuration: (durationS) =>
     set((st) => {
       const whole = st.viewStartS <= 0 && st.viewEndS >= st.durationS - 1e-6;
@@ -158,10 +186,20 @@ export const useView = create<ViewState>((set, get) => ({
   requestPlay: () => set((st) => ({ playSeq: st.playSeq + 1 })),
   setIn: (t) => set((st) => selection(t, st.outS ?? st.durationS, st.durationS)),
   setOut: (t) => set((st) => selection(st.inS ?? 0, t, st.durationS)),
-  setSelection: (a, b) => set((st) => selection(a, b, st.durationS)),
-  clearSelection: () => set({ inS: null, outS: null }),
+  setSelection: (a, b, cuts = []) =>
+    set((st) => ({
+      ...selection(a, b, st.durationS),
+      cuts,
+      cutSteps: NO_STEPS,
+      selectionSeq: st.selectionSeq + 1,
+      cutFromS: null,
+    })),
+  editSelection: ({ inS, outS, cuts }, cutSteps) => set({ inS, outS, cuts, cutSteps, cutFromS: null }),
+  dragSelection: (anchorS, t) => set((st) => selection(anchorS, t, st.durationS)),
+  clearSelection: () =>
+    set((st) => ({ inS: null, outS: null, cuts: [], cutSteps: NO_STEPS, cutFromS: null, selectionSeq: st.selectionSeq + 1 })),
+  setCutFrom: (cutFromS) => set({ cutFromS }),
   setLoop: (loop) => set({ loop }),
-  setExportMode: (exportMode) => set({ exportMode }),
   bumpSettings: () => set((st) => ({ settingsSeq: st.settingsSeq + 1 })),
   bumpCache: () => set((st) => ({ cacheSeq: st.cacheSeq + 1 })),
 }));
@@ -204,13 +242,4 @@ export function reveal(t: number) {
   const v = current();
   const next = revealView(v, t, limits(useView.getState().durationS));
   if (next !== v) show(next);
-}
-
-/** Plays the selection from its in point, looping. */
-export function playSelection() {
-  const view = useView.getState();
-  if (view.inS === null) return;
-  view.setLoop(true);
-  view.seek(view.inS);
-  view.requestPlay();
 }

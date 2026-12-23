@@ -34,7 +34,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_preview_settings,
             commands::set_preview_settings,
             commands::clear_preview_cache,
-            commands::export_snap,
             commands::default_export_path,
             commands::default_export_dir,
             commands::run_export_job,
@@ -92,6 +91,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::open_review_clip_proxy,
         ])
         .constant("ORIGINAL_OPTS", media::export::ORIGINAL_OPTS)
+        .constant("CROSSFADE_S", media::export::CROSSFADE_S)
 }
 
 #[cfg(debug_assertions)]

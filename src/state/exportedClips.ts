@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import { commands, type ExportedClip } from "../bindings";
+import { commands, type ExportedClip_Serialize as ExportedClip } from "../bindings";
 import { unwrap } from "../lib/ipc";
 import { useExports } from "./exports";
 

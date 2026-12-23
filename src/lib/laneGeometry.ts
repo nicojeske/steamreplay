@@ -270,3 +270,18 @@ export function menuEntries(args: {
 /** The lane panel's height before the user drags the splitter: every row fits, up to 60 % of the editor. */
 export const laneHeightFit = (layout: LaneLayout, editorHeight: number) =>
   Math.min(layout.height + LANE_CHROME, Math.floor(editorHeight * FIT_SHARE));
+
+/** Where a lane draws each of `segments`, in px, `toX` placing a time; at least `minW` wide, so a short one stays visible and clickable. */
+export const segmentBoxes = (
+  segments: readonly { startS: number; endS: number }[],
+  toX: (t: number) => number,
+  minW: number,
+): { x: number; w: number }[] => segments.map((s) => ({ x: toX(s.startS), w: Math.max(toX(s.endS) - toX(s.startS), minW) }));
+
+/** The segments of one item read as one: a thin connector across each gap between its `boxes`, in a lane `height` px high. */
+export function fillConnectors(ctx: { fillRect(x: number, y: number, w: number, h: number): void }, boxes: readonly { x: number; w: number }[], height: number): void {
+  boxes.slice(1).forEach(({ x }, i) => {
+    const from = boxes[i].x + boxes[i].w;
+    if (x > from) ctx.fillRect(from, height / 2 - 0.5, x - from, 1);
+  });
+}

@@ -1,4 +1,4 @@
-//! Records with 1 to 3 segments: reading old files, validating suggestions, the overlap rule and
+//! Records with segments: reading old files, validating suggestions, the overlap rule and
 //! approving, all through the public `highlights` API.
 
 use serde_json::{Value, json};
@@ -267,4 +267,22 @@ fn approving_saves_every_segment_and_hands_them_to_the_exporter() {
     let record = &on_disk(dir.path())["records"][0];
     assert!(record.get("startS").is_none());
     assert_eq!(record["segments"][2], json!({"startS": 200.0, "endS": 210.0}));
+}
+
+#[test]
+fn a_suggestion_cut_into_more_than_three_segments_is_kept_with_all_of_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = add(dir.path(), &[suggestion(&[(100.0, 160.0)])]).added.remove(0).id;
+    let cut = [(100.0, 105.0), (110.0, 120.0), (125.0, 130.0), (135.0, 150.0), (155.0, 160.0)];
+    let saved = TitledSegments { segments: cut.iter().map(|&(s, e)| seg(s, e)).collect(), title: "Feed".into() };
+
+    highlights::approve(dir.path(), ID, &id, Status::Suggested, &saved, &[], |req: &ClipRequest| {
+        std::fs::write(req.out, "clip").unwrap();
+        Ok(())
+    })
+    .unwrap();
+
+    let kept = highlights::load(dir.path(), ID).unwrap().records.remove(0);
+    assert_eq!(kept.status, Status::Kept);
+    assert_eq!(kept.segments, saved.segments);
 }

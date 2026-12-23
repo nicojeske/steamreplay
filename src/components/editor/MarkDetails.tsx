@@ -1,15 +1,14 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { CloudUpload, ExternalLink, FolderOpen, Link, X } from "lucide-react";
-import type { ExportModeKind } from "../../bindings";
+import { joinedLength } from "../../lib/cuts";
 import type { LaneMark } from "../../lib/exportMarks";
+import { presetLabel } from "../../lib/exportPresets";
 import { formatBytes, formatRelativeDate } from "../../lib/format";
 import { copyLink, fileName, requestUpload, useExports } from "../../state/exports";
 import { defaultTitle, isConfigured, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { ReviewChip } from "../fireshare/ReviewChip";
 import { Button } from "../ui/Button";
-
-const modeLabel = (mode: ExportModeKind) => (mode === "fast" ? "Fast" : "Precise");
 
 /** The popover's content, one case per kind of mark. */
 export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; sessionId: string; gameName: string }) {
@@ -20,7 +19,7 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
         <div className="mark-details">
           <div className="mark-title truncate">{mark.name ?? "Export"}</div>
           <div className="muted">
-            {modeLabel(mark.mode)} · {mark.fraction > 0 ? `${Math.round(mark.fraction * 100)}%` : "Queued"}
+            {joinedLength(mark.segments).toFixed(1)} s · {presetLabel(mark.preset)} · {mark.fraction > 0 ? `${Math.round(mark.fraction * 100)}%` : "Queued"}
           </div>
           <div className="mark-actions">
             <Button size="sm" icon={<X size={14} />} onClick={() => useExports.getState().cancel(mark.jobId)}>
@@ -36,7 +35,8 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
         <div className="mark-details">
           <div className="mark-title truncate">{clip.name ?? fileName(clip.path)}</div>
           <div className="muted">
-            {modeLabel(clip.mode)} · {formatBytes(clip.sizeBytes)} · {formatRelativeDate(clip.finishedAt)}
+            {joinedLength(mark.segments).toFixed(1)} s · {clip.preset && `${presetLabel(clip.preset)} · `}
+            {formatBytes(clip.sizeBytes)} · {formatRelativeDate(clip.finishedAt)}
           </div>
           {url && (
             <div>

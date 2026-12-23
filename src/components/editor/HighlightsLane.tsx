@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { HighlightRecord } from "../../bindings";
 import { highlightedGag } from "../../lib/gagList";
+import { fillConnectors, segmentBoxes } from "../../lib/laneGeometry";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
 import { selectHighlight, selectSegment, shownSegments, useHighlights } from "../../state/highlights";
 import { onThemeChange } from "../../state/ui";
@@ -18,6 +19,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
   const records = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.records : null));
   const selectedId = useHighlights((s) => s.selectedId);
   const draft = useHighlights((s) => s.draft);
+  const edits = useHighlights((s) => s.edits);
   const gags = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.gags : null));
   const gagId = useHighlights((s) => s.selectedGagId);
   const gagMembers = highlightedGag(gags ?? [], selectedId, gagId)?.members;
@@ -55,22 +57,20 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
         ctx.fillStyle = color;
         ctx.strokeStyle = color;
         ctx.lineWidth = selected ? 3 : 1.5;
-        let prevX1: number | null = null;
-        for (const seg of segments) {
-          const x0 = toX(seg.startS);
-          const x1 = Math.max(toX(seg.endS), x0 + MIN_MARK_PX);
-          // The segments of one record read as one item: a thin connector across each gap.
-          if (prevX1 !== null && x0 > prevX1) ctx.fillRect(prevX1, HEIGHT / 2 - 0.5, x0 - prevX1, 1);
-          prevX1 = x1;
+        const boxes = segmentBoxes(segments, toX, MIN_MARK_PX);
+        fillConnectors(ctx, boxes, HEIGHT);
+        for (const { x: x0, w } of boxes) {
+          const x1 = x0 + w;
           if (r.status === "kept") ctx.fillRect(x0, 3, x1 - x0, HEIGHT - 6);
           ctx.strokeRect(x0 + 0.75, 3.75, x1 - x0 - 1.5, HEIGHT - 7.5);
         }
         // The members of the selected running gag get a second, outer outline around the whole record.
-        if (gagMembers?.includes(r.id) && prevX1 !== null) {
+        if (gagMembers?.includes(r.id)) {
           const x0 = toX(segments[0].startS);
+          const last = boxes[boxes.length - 1];
           ctx.strokeStyle = cs.getPropertyValue("--text").trim() || color;
           ctx.lineWidth = 1.5;
-          ctx.strokeRect(x0 - 1.25, 0.75, prevX1 - x0 + 2.5, HEIGHT - 1.5);
+          ctx.strokeRect(x0 - 1.25, 0.75, last.x + last.w - x0 + 2.5, HEIGHT - 1.5);
         }
       }
     };
@@ -87,7 +87,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
       unsubscribeTheme();
       cancelAnimationFrame(frame);
     };
-  }, [records, selectedId, draft, gagMembers, width]);
+  }, [records, selectedId, draft, edits, gagMembers, width]);
 
   /** The record under the pointer, and the index of its segment there (null: in a gap of it). */
   const pick = (e: React.PointerEvent<HTMLDivElement>): { r: HighlightRecord; segment: number | null } | null => {
@@ -96,9 +96,10 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
     const pxS = (viewEndS - viewStartS) / width;
     const t = viewStartS + (e.clientX - e.currentTarget.getBoundingClientRect().left - 1) * pxS;
     // The shortest mark under the pointer wins, so a suggestion inside another stays reachable.
-    const length = (r: HighlightRecord) => outerBounds(r).endS - outerBounds(r).startS;
+    const bounds = (r: HighlightRecord) => outerBounds({ segments: shownSegments(r) });
+    const length = (r: HighlightRecord) => bounds(r).endS - bounds(r).startS;
     const under = inTimeOrder(records).filter((r) => {
-      const { startS, endS } = outerBounds(r);
+      const { startS, endS } = bounds(r);
       return t >= startS - 2 * pxS && t <= Math.max(endS, startS + MIN_MARK_PX * pxS) + 2 * pxS;
     });
     under.sort((a, b) => length(a) - length(b));

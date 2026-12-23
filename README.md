@@ -4,7 +4,7 @@ Finds the good moments in your **Steam Game Recording** background recordings an
 
 - A library of Steam's background recordings and saved clips, with thumbnails, search and game groups.
 - An editor-style workspace: a large video preview with volume control, the audio waveform with Steam's markers across the bottom (hover it to see the video at that point), and the moments where people laugh ranked in a side panel (found by a small audio model that runs offline, M15; the loud parts are the fallback). Detection can be tuned per game.
-- Set in and out points and export either **fast** (stream copy, cut on 3 s chunk boundaries) or **precise** (frame-accurate re-encode to H.264, HEVC or AV1, with size presets such as Discord). Exports run in the background while you keep browsing.
+- Set in and out points and export exactly that range: it is re-encoded to H.264, HEVC or AV1 and cut on the frames you chose, at original quality or with a size preset such as Discord. Press `C` at the start and the end of a dull stretch to cut it out; the clip joins what is left with short crossfades. Exports run in the background while you keep browsing.
 - Keyboard-driven (`?` lists every shortcut), with dark and light themes.
 
 Everything runs locally. SteamReplay only reads Steam's folders and never changes them.

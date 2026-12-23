@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::error::{AppError, AppResult};
-use crate::highlights::{self, read, write_atomic};
+use crate::highlights::{self, Segment, read, write_atomic};
 use crate::steam::recordings::file_stem;
 
 /// The file format version this build reads and writes.
@@ -28,13 +28,23 @@ pub const VERSION: u32 = 1;
 /// How many Clips Recent exports shows.
 pub const RECENT_LIMIT: usize = 20;
 
-/// How an export cut its clip; also what the export panel remembers between runs (settings keys
-/// `exportMode`, `exportPrecise`).
+/// How an export cut its clip. Every export now re-encodes ([`ExportModeKind::Precise`]); `Fast`
+/// (stream copy on chunk boundaries) is what older entries and the settings key `exportMode` hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ExportModeKind {
     Fast,
     Precise,
+}
+
+/// The named options an export ran with; `Custom` is the user's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportPreset {
+    Discord,
+    DiscordNitro,
+    Original,
+    Custom,
 }
 
 /// One Clip exported from a Recording.
@@ -48,12 +58,19 @@ pub struct ExportedClip {
     /// The Steam game the Recording is of; empty for a Clip logged before the ledger kept it.
     #[serde(default)]
     pub game_name: String,
-    /// The actual (snapped) range, in seconds from the recording's start.
+    /// The range the clip covers, in seconds from the recording's start.
     #[specta(type = specta_typescript::Number)]
     pub in_s: f64,
     #[specta(type = specta_typescript::Number)]
     pub out_s: f64,
+    /// The segments of that range the clip plays, joined in time order; one for a clip of the whole
+    /// range. A Clip logged before the ledger kept them is read as having that one.
+    #[serde(default)]
+    pub segments: Vec<Segment>,
     pub mode: ExportModeKind,
+    /// `None` for a Clip logged before the ledger kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<ExportPreset>,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// RFC 3339 local time.
@@ -122,7 +139,10 @@ fn load(path: &Path) -> AppResult<Vec<ExportedClip>> {
     {
         return Err(parse_error(path, format!("file version {version} is newer than this build knows ({VERSION})")));
     }
-    let file: ExportsFile = serde_json::from_value(value).map_err(|e| parse_error(path, e))?;
+    let mut file: ExportsFile = serde_json::from_value(value).map_err(|e| parse_error(path, e))?;
+    for clip in file.clips.iter_mut().filter(|c| c.segments.is_empty()) {
+        clip.segments = vec![Segment { start_s: clip.in_s, end_s: clip.out_s }];
+    }
     Ok(file.clips)
 }
 
@@ -377,11 +397,13 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
                     }
                 } else {
                     clips.push(ExportedClip {
+                        preset: None,
                         path: entry.path,
                         name: entry.name,
                         game_name: entry.game_name,
                         in_s: entry.in_s,
                         out_s: entry.out_s,
+                        segments: vec![Segment { start_s: entry.in_s, end_s: entry.out_s }],
                         mode: entry.mode,
                         size_bytes: entry.size_bytes,
                         finished_at: entry.finished_at,

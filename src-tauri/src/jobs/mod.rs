@@ -182,7 +182,6 @@ impl Joiner for ClipJoiner {
 pub(crate) mod stub {
     use super::*;
     use crate::media::clip_export::Target;
-    use crate::media::export::ExportModeKind;
 
     pub enum Stub {
         /// Writes `bytes` as the clip, reporting half way and done.
@@ -216,11 +215,12 @@ pub(crate) mod stub {
                     }
                 }
                 (job.progress)(1.0);
-                let (in_s, out_s) = (req.in_s.min(req.out_s), req.in_s.max(req.out_s));
+                let (in_s, out_s) = (req.segments[0].start_s, req.segments[req.segments.len() - 1].end_s);
                 let result = ExportResult {
                     path,
                     actual_in_s: in_s,
                     actual_out_s: out_s,
+                    segments: req.segments.to_vec(),
                     size_bytes: 10,
                     encoder: "stub".into(),
                     fell_back: false,
@@ -229,7 +229,7 @@ pub(crate) mod stub {
                     Target::Folder { name, .. } => name.map(str::to_owned),
                     Target::File { .. } => None,
                 };
-                Ok(Clip { result, name, mode: ExportModeKind::Fast })
+                Ok(Clip { result, name })
             })
         }
     }

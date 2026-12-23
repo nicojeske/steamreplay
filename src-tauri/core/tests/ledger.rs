@@ -20,7 +20,9 @@ fn clip(file: &str, in_s: f64) -> ExportedClip {
         game_name: "Deep Rock".to_owned(),
         in_s,
         out_s: in_s + 12.5,
+        segments: vec![Segment { start_s: in_s, end_s: in_s + 12.5 }],
         mode: ExportModeKind::Precise,
+        preset: None,
         size_bytes: 1_234_567,
         finished_at: "2026-12-12T20:15:00+01:00".to_owned(),
         fireshare_url: Some("https://fireshare.example/w/abc".to_owned()),
@@ -50,6 +52,25 @@ fn write_log(data: &Path, id: &str, content: &str) -> PathBuf {
 }
 
 // --- Recording a Clip ------------------------------------------------------------------------
+
+#[test]
+fn a_joined_clip_keeps_its_segments_and_one_logged_without_them_has_one() {
+    let dir = tempfile::tempdir().unwrap();
+    // As v0.10.3 wrote it.
+    let before = json!({"version": 1, "clips": [{
+        "path": "old.mp4", "gameName": "Deep Rock", "inS": 5.0, "outS": 9.5, "mode": "precise", "preset": "original",
+        "sizeBytes": 77, "finishedAt": "2026-12-20T18:00:00+01:00", "removedFromRecent": false,
+    }]});
+    write_log(dir.path(), BG, &before.to_string());
+    let segments = vec![Segment { start_s: 20.0, end_s: 24.0 }, Segment { start_s: 30.0, end_s: 32.5 }];
+    let joined = ExportedClip { segments: segments.clone(), ..clip("joined.mp4", 20.0) };
+    ledger::record(dir.path(), BG, &joined).unwrap();
+    let clips = ledger::clips_of(dir.path(), BG).unwrap();
+    assert_eq!(clips.iter().find(|c| c.path == joined.path), Some(&joined));
+    let old = clips.iter().find(|c| c.path == Path::new("old.mp4")).unwrap();
+    assert_eq!(old.segments, [Segment { start_s: 5.0, end_s: 9.5 }]);
+    assert_eq!((old.in_s, old.out_s), (5.0, 9.5));
+}
 
 #[test]
 fn a_recording_without_a_log_has_no_clips() {
@@ -96,6 +117,8 @@ fn a_log_written_before_game_names_and_the_recent_flag_still_loads() {
     let clips = ledger::clips_of(dir.path(), BG).unwrap();
     assert_eq!(clips.len(), 1);
     assert_eq!(clips[0].game_name, "");
+    assert_eq!((clips[0].mode, clips[0].preset), (ExportModeKind::Fast, None));
+    assert_eq!(paths(&ledger::recent(dir.path()).unwrap()), ["a.mp4"]);
     assert!(!clips[0].removed_from_recent);
 }
 
@@ -430,7 +453,9 @@ fn the_import_adds_an_entry_whose_clip_is_missing_from_its_log() {
             game_name: "Old Game".to_owned(),
             in_s: 5.0,
             out_s: 9.0,
+            segments: vec![Segment { start_s: 5.0, end_s: 9.0 }],
             mode: ExportModeKind::Fast,
+            preset: None,
             size_bytes: 77,
             finished_at: "2026-11-01T18:00:00+01:00".to_owned(),
             fireshare_url: Some("https://x/w/1".to_owned()),

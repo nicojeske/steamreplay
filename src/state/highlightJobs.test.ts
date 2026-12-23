@@ -76,6 +76,8 @@ beforeEach(() => {
     selectedId: suggestion.id,
     approvingId: suggestion.id,
     inFlight: [],
+    draft: null,
+    edits: {},
   });
   useView.setState({ durationS: 100 });
   useView.getState().setSelection(12, 18);
@@ -269,7 +271,7 @@ describe("approving a suggestion with segments", () => {
   it("saves every segment, with the payoff as trimmed", () => {
     selectHighlight(gag);
     selectSegment(gag, 1);
-    useView.getState().setSelection(152, 165);
+    useView.getState().dragSelection(152, 165);
     confirmApprove(gag, "Feed", null);
     expect(mocks.publishHighlight.mock.calls[0][2]).toEqual({
       expected: "suggested",
@@ -287,7 +289,7 @@ describe("approving a suggestion with segments", () => {
   it("puts the earlier segments and title back on Undo", async () => {
     mocks.undoHighlightApprove.mockReturnValue(ok({ ...gag }));
     selectSegment(gag, 1);
-    useView.getState().setSelection(152, 165);
+    useView.getState().dragSelection(152, 165);
     confirmApprove(gag, "Feed", null);
     action("Saving", "Undo");
     expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { segments: gag.segments, title: "Titel" });

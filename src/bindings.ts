@@ -109,22 +109,19 @@ export const commands = {
 /**  libx264. Works everywhere, but needs many CPU cores. */
 "software" | null, cacheMb: number) => typedError<null, AppError>(__TAURI_INVOKE("set_preview_settings", { mode, backend, cacheMb })),
 	clearPreviewCache: () => typedError<null, AppError>(__TAURI_INVOKE("clear_preview_cache")),
-	/**  Where the selection is cut, plus an estimated file size. */
-	exportSnap: (id: string, inS: number | null, outS: number | null) => typedError<Snap, AppError>(__TAURI_INVOKE("export_snap", { id, inS, outS })),
 	/**  `<export folder>/<Game>_<date>.mp4` for the in point, made unique. */
-	defaultExportPath: (id: string, inS: number | null, exact: boolean) => typedError<string, AppError>(__TAURI_INVOKE("default_export_path", { id, inS, exact })),
+	defaultExportPath: (id: string, inS: number | null) => typedError<string, AppError>(__TAURI_INVOKE("default_export_path", { id, inS })),
 	/**  The folder an export goes to when the user does not choose one. */
 	defaultExportDir: (id: string) => typedError<string, AppError>(__TAURI_INVOKE("default_export_dir", { id })),
 	/**
-	 *  Runs a job of the export queue as `job_id` (for `cancel_job`): exports the selection (stream copy
-	 *  or re-encode) and records it in the Clip ledger, uploads the clip or file unless the server already
+	 *  Runs a job of the export queue as `job_id` (for `cancel_job`): exports the selection (re-encode) and records it in the Clip ledger, uploads the clip or file unless the server already
 	 *  has it, and attaches the share link in the Clip ledger. Progress comes down `events`; returns the
 	 *  end event (never an error).
 	 */
 	runExportJob: (req: ExportJobRequest, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("run_export_job", { req, jobId, events })),
 	/**  Codecs a precise export can use with this ffmpeg and the session's GPU family. */
 	getExportCapabilities: (id: string) => typedError<VideoCodec[], AppError>(__TAURI_INVOKE("get_export_capabilities", { id })),
-	/**  The last used export mode, preset and custom options. */
+	/**  The preset and custom options the next export starts with ([`export::starting_prefs`]). */
 	getExportPrefs: () => typedError<ExportPrefs, AppError>(__TAURI_INVOKE("get_export_prefs")),
 	setExportPrefs: (prefs: ExportPrefs) => typedError<null, AppError>(__TAURI_INVOKE("set_export_prefs", { prefs })),
 	/**
@@ -245,7 +242,10 @@ export const commands = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	/**
+	 *  At least one range, in time order and apart from each other. Claude suggests at most
+	 *  [`MAX_SEGMENTS`]; a person can cut a suggestion into more before approving it.
+	 */
 	segments: Segment[],
 	kind: Kind,
 	title: string,
@@ -354,6 +354,8 @@ export const commands = {
 };
 
 /* Constants */
+export const CROSSFADE_S = 0.3 as const;
+
 export const ORIGINAL_OPTS = {"codec":"hevc","crop16x9":false,"fps":null,"maxHeight":null,"target":{"kind":"crf","q":22}} as const;
 
 /* Types */
@@ -515,6 +517,17 @@ export type DiscoveryInfo = {
 	recordingsRootOverride: string | null,
 };
 
+export type EncodeOpts = {
+	codec: VideoCodec,
+	/**  1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height. */
+	maxHeight: number | null,
+	/**  `None`: source frame rate. */
+	fps: number | null,
+	/**  Centre crop to 16:9 for sources wider than that. */
+	crop16x9: boolean,
+	target: Quality,
+};
+
 /**  A job of the export queue: export the selection, upload a file, or both. */
 export type ExportJobRequest = {
 	/**  Export this selection; null for an upload-only job. */
@@ -527,31 +540,27 @@ export type ExportJobRequest = {
 	upload: UploadMeta | null,
 };
 
-export type ExportMode = 
-/**  Stream copy, cut at chunk boundaries. */
-{ kind: "fast" } | 
-/**  Re-encode, cut on the exact frames. */
-{
-	kind: "precise",
-} & PreciseOpts;
-
 /**
- *  How an export cut its clip; also what the export panel remembers between runs (settings keys
- *  `exportMode`, `exportPrecise`).
+ *  How an export cut its clip. Every export now re-encodes ([`ExportModeKind::Precise`]); `Fast`
+ *  (stream copy on chunk boundaries) is what older entries and the settings key `exportMode` hold.
  */
 export type ExportModeKind = "fast" | "precise";
 
 export type ExportPrefs = {
-	mode: ExportModeKind | null,
-	precise: PrecisePrefs | null,
+	preset: ExportPreset,
+	opts: EncodeOpts,
 };
 
+/**  The named options an export ran with; `Custom` is the user's own. */
 export type ExportPreset = "discord" | "discordNitro" | "original" | "custom";
 
 export type ExportRequest = {
 	id: string,
-	inS: number,
-	outS: number,
+	/**
+	 *  What to export, at least one segment, in time order and apart from each other. Two or more
+	 *  are joined into one clip.
+	 */
+	segments: Segment[],
 	/**
 	 *  The clip name (M16): the file name ([`clip_file_name`]) and the mp4 title. Blank or
 	 *  `None`: [`default_file_name`].
@@ -559,15 +568,19 @@ export type ExportRequest = {
 	name: string | null,
 	/**  Default: the account's export folder. */
 	dir: string | null,
-	mode: ExportMode,
+	opts: EncodeOpts,
+	/**  The preset `opts` come from, kept in the Clip ledger. */
+	preset: ExportPreset,
 };
 
 export type ExportResult = {
 	path: string,
 	actualInS: number,
 	actualOutS: number,
+	/**  The segments of that range in the clip, as cut; one unless segments were joined. */
+	segments: Segment[],
 	sizeBytes: number,
-	/**  ffmpeg encoder name, or `"copy"` for Fast. */
+	/**  ffmpeg encoder name. */
 	encoder: string,
 	/**  The hardware encoder failed and the software one made the file. */
 	fellBack: boolean,
@@ -583,10 +596,17 @@ export type ExportedClip_Deserialize = {
 	name?: string | null,
 	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
 	gameName?: string,
-	/**  The actual (snapped) range, in seconds from the recording's start. */
+	/**  The range the clip covers, in seconds from the recording's start. */
 	inS: number,
 	outS: number,
+	/**
+	 *  The segments of that range the clip plays, joined in time order; one for a clip of the whole
+	 *  range. A Clip logged before the ledger kept them is read as having that one.
+	 */
+	segments?: Segment[],
 	mode: ExportModeKind,
+	/**  `None` for a Clip logged before the ledger kept it. */
+	preset?: ExportPreset | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -603,10 +623,17 @@ export type ExportedClip_Serialize = {
 	name?: string | null,
 	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
 	gameName: string,
-	/**  The actual (snapped) range, in seconds from the recording's start. */
+	/**  The range the clip covers, in seconds from the recording's start. */
 	inS: number,
 	outS: number,
+	/**
+	 *  The segments of that range the clip plays, joined in time order; one for a clip of the whole
+	 *  range. A Clip logged before the ledger kept them is read as having that one.
+	 */
+	segments: Segment[],
 	mode: ExportModeKind,
+	/**  `None` for a Clip logged before the ledger kept it. */
+	preset?: ExportPreset | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -728,7 +755,10 @@ export type HighlightRecord_Deserialize = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	/**
+	 *  At least one range, in time order and apart from each other. Claude suggests at most
+	 *  [`MAX_SEGMENTS`]; a person can cut a suggestion into more before approving it.
+	 */
 	segments: Segment[],
 	kind: Kind,
 	title: string,
@@ -751,7 +781,10 @@ export type HighlightRecord_Serialize = {
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
-	/**  1 to [`MAX_SEGMENTS`] ranges, in time order and apart from each other. */
+	/**
+	 *  At least one range, in time order and apart from each other. Claude suggests at most
+	 *  [`MAX_SEGMENTS`]; a person can cut a suggestion into more before approving it.
+	 */
 	segments: Segment[],
 	kind: Kind,
 	title: string,
@@ -912,22 +945,6 @@ export type Person = {
 	name: string,
 };
 
-export type PreciseOpts = {
-	codec: VideoCodec,
-	/**  1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height. */
-	maxHeight: number | null,
-	/**  `None`: source frame rate. */
-	fps: number | null,
-	/**  Centre crop to 16:9 for sources wider than that. */
-	crop16x9: boolean,
-	target: Quality,
-};
-
-export type PrecisePrefs = {
-	preset: ExportPreset,
-	opts: PreciseOpts,
-};
-
 export type PreviewInfo = {
 	segmentS: number,
 	count: number,
@@ -1050,16 +1067,6 @@ export type SessionSummary = {
 	sizeBytes: number,
 	/**  The folder that holds `session.mpd`. */
 	dir: string,
-};
-
-/**  The selection snapped to chunk boundaries. */
-export type Snap = {
-	first: number,
-	last: number,
-	actualInS: number,
-	actualOutS: number,
-	/**  Average chunk size × chunks. */
-	estBytes: number,
 };
 
 /**  A clip's Speakers as Fireshare names them now, and every Person to pick from (by name). */
