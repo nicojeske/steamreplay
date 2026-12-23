@@ -162,6 +162,9 @@ async function cutAndExport(page: Page) {
   const [e, f] = await cut(20, 22);
   await says("5.7 s · 1 cut");
   await page.click(`//button[contains(.,"Export clip")]`);
+  // Most of it is in the highlight's clip, so the app asks first.
+  await page.click(`//*[@role="dialog"]//button[contains(.,"Export anyway")]`);
+  console.log("ok  exporting an already clipped selection asks first");
   const third = await until("the second clip in the ledger", () => ledger().find((x) => close(x.inS, 18, 0.02)), 30_000);
   check("it has the kept highlight's segments with the cut", bounds(third.segments).every((t, i) => close(t, [18, e, f, 26][i], 0.02)));
   checkClip(third.path, third.segments);
