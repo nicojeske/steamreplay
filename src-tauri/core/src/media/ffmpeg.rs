@@ -43,13 +43,26 @@ fn exe(name: &str) -> String {
 
 /// Inside an AppImage, `LD_LIBRARY_PATH` points at the bundled libraries. A system ffmpeg that
 /// inherits it loads those instead of its own and fails (e.g. an older libmpg123 →
-/// "undefined symbol: mpg123_open_handle64"). Returns the variable without the AppImage's
-/// entries: `Some(None)` to remove it, `None` to leave it alone (not in an AppImage).
+/// "undefined symbol: mpg123_open_handle64"). Returns the variable without any AppImage's
+/// entries: `Some(None)` to remove it, `None` to leave it alone (no such entries).
 fn host_library_path() -> Option<Option<String>> {
-    let appdir = std::env::var_os("APPDIR")?;
-    let appdir = appdir.to_str()?;
     let current = std::env::var("LD_LIBRARY_PATH").ok()?;
-    let kept: Vec<&str> = current.split(':').filter(|e| !e.is_empty() && !e.starts_with(appdir)).collect();
+    without_appimage_entries(&current, std::env::var("APPDIR").ok().as_deref())
+}
+
+/// `appdir` alone is not enough: after an update the app restarts itself, and the new process
+/// inherits the entries of the previous version's mount, which is still there. Those are
+/// recognised by the AppImage runtime's folder name, `.mount_<name><random>`.
+fn without_appimage_entries(library_path: &str, appdir: Option<&str>) -> Option<Option<String>> {
+    let bundled = |entry: &str| {
+        let entry = Path::new(entry);
+        appdir.is_some_and(|dir| !dir.is_empty() && entry.starts_with(dir))
+            || entry.components().any(|c| c.as_os_str().to_string_lossy().starts_with(".mount_"))
+    };
+    if !library_path.split(':').any(bundled) {
+        return None;
+    }
+    let kept: Vec<&str> = library_path.split(':').filter(|e| !e.is_empty() && !bundled(e)).collect();
     Some(if kept.is_empty() { None } else { Some(kept.join(":")) })
 }
 
@@ -75,7 +88,13 @@ fn version_of(ffmpeg: &Path) -> AppResult<String> {
         .output()
         .map_err(|e| AppError::Ffmpeg(format!("{}: {e}", ffmpeg.display())))?;
     if !out.status.success() {
-        return Err(AppError::Ffmpeg(format!("{} -version failed", ffmpeg.display())));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(AppError::Ffmpeg(format!(
+            "{} -version failed ({}): {}",
+            ffmpeg.display(),
+            out.status,
+            stderr.trim()
+        )));
     }
     Ok(String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().trim().to_owned())
 }
@@ -253,6 +272,29 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_path_drops_the_running_appimage() {
+        let path = "/tmp/.mount_SteamRnew/usr/lib/:/tmp/.mount_SteamRnew/lib64/:";
+        assert_eq!(without_appimage_entries(path, Some("/tmp/.mount_SteamRnew")), Some(None));
+        // Extracted instead of mounted: only APPDIR tells.
+        assert_eq!(without_appimage_entries("/opt/app/usr/lib", Some("/opt/app")), Some(None));
+    }
+
+    #[test]
+    fn library_path_drops_the_version_before_an_update() {
+        let path = "/tmp/.mount_SteamRnew/usr/lib/:/tmp/.mount_SteamRold/usr/lib/:/opt/cuda/lib:";
+        assert_eq!(
+            without_appimage_entries(path, Some("/tmp/.mount_SteamRnew")),
+            Some(Some("/opt/cuda/lib".to_owned()))
+        );
+    }
+
+    #[test]
+    fn library_path_of_the_host_stays() {
+        assert_eq!(without_appimage_entries("/opt/cuda/lib:/usr/local/lib", None), None);
+        assert_eq!(without_appimage_entries("/opt/application/lib", Some("/opt/app")), None);
+    }
 
     #[test]
     fn progress_lines() {
