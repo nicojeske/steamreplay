@@ -659,9 +659,11 @@
 .gag-picker { height: 26px; max-width: 170px; font-size: var(--text-sm); }
 .highlight-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .highlight-fireshare { margin-right: auto; font-size: var(--text-xs); }
-.highlight-decide { flex-wrap: nowrap; }
-.highlight-decide .btn { flex: none; }
-.highlight-decide .gag-picker { min-width: 0; }
+/* One line also at the narrowest inspector, with room left for the gag picker's label. */
+.highlight-decide { flex-wrap: nowrap; gap: 2px; }
+.highlight-decide .btn { flex: none; gap: 4px; padding: 0 3px; }
+.highlight-decide .kbd { padding: 0 3px; }
+.highlight-decide .gag-picker { min-width: 0; padding: 0 0 0 2px; }
 
 .review-queue { border-bottom: 1px solid var(--border); }
 .review-queue-body { padding: 0 var(--space-3) var(--space-2); max-height: 30vh; overflow-y: auto; }
