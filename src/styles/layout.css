@@ -313,6 +313,7 @@
 
 .timeline-panel { display: flex; flex-direction: column; min-height: 0; background: var(--surface-1); }
 .timeline-toolbar {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -324,7 +325,8 @@
 }
 .toolbar-sep { width: 1px; height: 18px; margin: 0 6px; background: var(--border); }
 .toolbar-text { margin-left: var(--space-3); font-size: var(--text-xs); white-space: nowrap; }
-@media (max-width: 1500px) {
+/* The hint goes before it would be cut off. */
+@container (max-width: 640px) {
   .hide-narrow { display: none; }
 }
 .timeline-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-2) var(--space-3) var(--space-3); gap: 4px; }
