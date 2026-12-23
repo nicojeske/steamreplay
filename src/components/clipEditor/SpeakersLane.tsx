@@ -158,7 +158,7 @@ export function SpeakersLane({
   const step = tickStep(pxPerSecond || 1);
   // The visible stretch and a span either side, so a scroll shows ticks before the view catches up.
   const rulerTicks = span > 0 ? ticksBetween(viewStart - span, viewEnd + span, step, duration) : [];
-  const tickText = (s: number) => formatDuration(s, true) + (step < 1 ? (s % 1).toFixed(1).slice(1) : "");
+  const tickText = (s: number) => formatDuration(s) + (step < 1 ? (s % 1).toFixed(1).slice(1) : "");
 
   // A new lane shows the whole Clip; then the view follows the Clip's duration and the track's width.
   useLayoutEffect(() => resetLane(), []);
