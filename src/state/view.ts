@@ -18,6 +18,12 @@ type ViewState = {
   viewEndS: number;
   /** Index into the spike list (rank − 1). */
   selectedSpike: number | null;
+  /**
+   * Null once the dev went on from the selected moment to a marker or a suggestion. Else the
+   * `seekSeq` after going to it, so an unchanged one means playback still runs on from its start;
+   * -1 when the moment was only selected, not played.
+   */
+  momentSeek: number | null;
   /** The preview video is playing. */
   playing: boolean;
   /** While playing, the timeline pages along with the playhead. Panning turns it off. */
@@ -75,9 +81,15 @@ type ViewState = {
   setPlaying: (playing: boolean) => void;
   setFollow: (follow: boolean) => void;
   requestPlay: () => void;
-  /** Sets the in point; the out point defaults to the end of the session. Swaps if needed. */
+  /**
+   * Sets the in point; the out point defaults to the end of the session. Past the out point, it
+   * starts a new selection to the end, without cuts.
+   */
   setIn: (t: number) => void;
-  /** Sets the out point; the in point defaults to 0. Swaps if needed. */
+  /**
+   * Sets the out point; the in point defaults to 0. Before the in point, it starts a new
+   * selection from 0, without cuts.
+   */
   setOut: (t: number) => void;
   /** Selects a whole new range, without `cuts` unless they come with it, which cancels a half-made cut. */
   setSelection: (a: number, b: number, cuts?: readonly Gap[]) => void;
@@ -124,6 +136,7 @@ export const useView = create<ViewState>((set, get) => ({
   viewStartS: 0,
   viewEndS: 0,
   selectedSpike: null,
+  momentSeek: null,
   playing: false,
   follow: true,
   seekSeq: 0,
@@ -146,6 +159,7 @@ export const useView = create<ViewState>((set, get) => ({
       viewStartS: 0,
       viewEndS: durationS,
       selectedSpike: null,
+      momentSeek: null,
       playing: false,
       follow: true,
       inS: null,
@@ -184,16 +198,17 @@ export const useView = create<ViewState>((set, get) => ({
   setPlaying: (playing) => set(playing ? { playing, follow: true } : { playing }),
   setFollow: (follow) => set({ follow }),
   requestPlay: () => set((st) => ({ playSeq: st.playSeq + 1 })),
-  setIn: (t) => set((st) => selection(t, st.outS ?? st.durationS, st.durationS)),
-  setOut: (t) => set((st) => selection(st.inS ?? 0, t, st.durationS)),
-  setSelection: (a, b, cuts = []) =>
-    set((st) => ({
-      ...selection(a, b, st.durationS),
-      cuts,
-      cutSteps: NO_STEPS,
-      selectionSeq: st.selectionSeq + 1,
-      cutFromS: null,
-    })),
+  setIn: (t) =>
+    set((st) =>
+      st.outS !== null && clampTime(t, st.durationS) > st.outS
+        ? newSelection(st, t, st.durationS)
+        : selection(t, st.outS ?? st.durationS, st.durationS),
+    ),
+  setOut: (t) =>
+    set((st) =>
+      st.inS !== null && clampTime(t, st.durationS) < st.inS ? newSelection(st, 0, t) : selection(st.inS ?? 0, t, st.durationS),
+    ),
+  setSelection: (a, b, cuts) => set((st) => newSelection(st, a, b, cuts)),
   editSelection: ({ inS, outS, cuts }, cutSteps) => set({ inS, outS, cuts, cutSteps, cutFromS: null }),
   dragSelection: (anchorS, t) => set((st) => selection(anchorS, t, st.durationS)),
   clearSelection: () =>
@@ -207,6 +222,65 @@ export const useView = create<ViewState>((set, get) => ({
 function selection(a: number, b: number, duration: number) {
   const [x, y] = [clampTime(a, duration), clampTime(b, duration)];
   return { inS: Math.min(x, y), outS: Math.max(x, y) };
+}
+
+/** What replacing the selection as a whole with the one from `a` to `b` changes. */
+function newSelection(st: ViewState, a: number, b: number, cuts: readonly Gap[] = []) {
+  return { ...selection(a, b, st.durationS), cuts, cutSteps: NO_STEPS, selectionSeq: st.selectionSeq + 1, cutFromS: null };
+}
+
+/** Pans to `t` when it is out of sight and plays from there. */
+export function playFrom(t: number) {
+  const view = useView.getState();
+  view.seek(t);
+  reveal(t);
+  view.requestPlay();
+}
+
+/**
+ * Makes moment `index` the selected one. Unless it is the one the dev is at already, the
+ * selection goes, cuts included, so it is never the one of a place left behind.
+ */
+export function selectMoment(index: number) {
+  const { selectedSpike, momentSeek, clearSelection } = useView.getState();
+  if (index === selectedSpike && momentSeek !== null) return;
+  clearSelection();
+  useView.setState({ selectedSpike: index, momentSeek: -1 });
+}
+
+/** Selects moment `index`, which starts at `startS`, and plays it. */
+export function goToMoment(index: number, startS: number) {
+  selectMoment(index);
+  playFrom(startS);
+  useView.setState({ momentSeek: useView.getState().seekSeq });
+}
+
+/** The dev went on from the selected moment: going to it again is going to another one. */
+export function leaveMoment() {
+  useView.setState({ momentSeek: null });
+}
+
+/** Goes to a Steam marker at `t` and plays from there, clearing the selection. */
+export function goToMarker(t: number) {
+  useView.getState().clearSelection();
+  leaveMoment();
+  playFrom(t);
+}
+
+/**
+ * The index of the next (`1`) or previous (`-1`) of `moments` in time from the playhead; -1 when
+ * there is none. While playback still runs on from the selected moment, that one doesn't count.
+ */
+export function momentInTime(moments: readonly { startS: number }[], dir: 1 | -1): number {
+  const { playheadS, selectedSpike, momentSeek, seekSeq } = useView.getState();
+  const current = momentSeek === seekSeq ? selectedSpike : null;
+  const eps = 0.01;
+  let best = -1;
+  moments.forEach((m, i) => {
+    if (i === current || (m.startS - playheadS) * dir <= eps) return;
+    if (best < 0 || (moments[best].startS - m.startS) * dir > 0) best = i;
+  });
+  return best;
 }
 
 /** Shows `[start, end]` with a margin of 15 % on each side. */
