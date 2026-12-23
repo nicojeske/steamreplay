@@ -276,6 +276,11 @@ export const commands = {
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
+	/**
+	 *  Every logged clip of a recording with whether its file exists, hidden ones too: what a new export
+	 *  is compared with.
+	 */
+	getExportFiles: (id: string) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_export_files", { id })),
 	/**  The newest 20 exported clips of all recordings, newest first, with whether each file still exists. */
 	getRecentExports: () => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports")),
 	/**  Hides an exported clip from Recent exports; it stays in its recording's export log. */
@@ -526,6 +531,7 @@ export type DiscoveryInfo = {
 	recordingsRootOverride: string | null,
 };
 
+/**  What an export encodes to. */
 export type EncodeOpts = {
 	codec: VideoCodec,
 	/**  1080, 720, …; keeps the aspect ratio, never upscales. `None`: source height. */
@@ -625,6 +631,11 @@ export type ExportedClip_Deserialize = {
 	mode: ExportModeKind,
 	/**  `None` for a Clip logged before the ledger kept it. */
 	preset?: ExportPreset | null,
+	/**
+	 *  What it was encoded with, to tell an export of the same Clip again. `None` for a Clip logged
+	 *  before the ledger kept it.
+	 */
+	opts?: EncodeOpts | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -652,6 +663,11 @@ export type ExportedClip_Serialize = {
 	mode: ExportModeKind,
 	/**  `None` for a Clip logged before the ledger kept it. */
 	preset?: ExportPreset | null,
+	/**
+	 *  What it was encoded with, to tell an export of the same Clip again. `None` for a Clip logged
+	 *  before the ledger kept it.
+	 */
+	opts?: EncodeOpts | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -840,7 +856,9 @@ export type JobEvent = JobEvent_Serialize | JobEvent_Deserialize;
  */
 export type JobEvent_Deserialize = 
 /**  The job is in `phase`, `fraction` (0 to 1) of the way through it. */
-({ kind: "running"; phase: JobPhase; fraction: number }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
+({ kind: "running"; phase: JobPhase; fraction: number; 
+/**  The clip an export-queue job exported, said once as its upload starts. */
+exported: string | null }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
 /**  The job ended well. */
 ({ kind: "done"; 
 /**  A Highlight publish: the record as stored at the end (`None` if it is gone). */
@@ -848,13 +866,13 @@ record: HighlightRecord_Deserialize | null;
 /**  The clip the job exported, if it exported one. */
 export: ExportResult | null; 
 /**  The upload, if the job uploaded (or found the clip already on Fireshare). */
-upload: UploadResult | null }) & { error?: never; fraction?: never; path?: never; phase?: never } | 
+upload: UploadResult | null }) & { error?: never; exported?: never; fraction?: never; path?: never; phase?: never } | 
 /**  A step failed; the steps before it stay done. */
 ({ kind: "failed"; phase: JobPhase; error: AppError; 
 /**  An export-queue job whose export worked: the clip, for Retry. */
-path: string | null }) & { export?: never; fraction?: never; record?: never; upload?: never } | 
+path: string | null }) & { export?: never; exported?: never; fraction?: never; record?: never; upload?: never } | 
 /**  The job was cancelled. Steps that finished before stay done. */
-({ kind: "cancelled" }) & { error?: never; export?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never };
+({ kind: "cancelled" }) & { error?: never; export?: never; exported?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never };
 
 /**
  *  What a job reports. `running` comes any number of times; a job ends with exactly one of `done`,
@@ -862,7 +880,9 @@ path: string | null }) & { export?: never; fraction?: never; record?: never; upl
  */
 export type JobEvent_Serialize = 
 /**  The job is in `phase`, `fraction` (0 to 1) of the way through it. */
-({ kind: "running"; phase: JobPhase; fraction: number }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
+({ kind: "running"; phase: JobPhase; fraction: number; 
+/**  The clip an export-queue job exported, said once as its upload starts. */
+exported?: string | null }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
 /**  The job ended well. */
 ({ kind: "done"; 
 /**  A Highlight publish: the record as stored at the end (`None` if it is gone). */
@@ -870,13 +890,13 @@ record: HighlightRecord_Serialize | null;
 /**  The clip the job exported, if it exported one. */
 export: ExportResult | null; 
 /**  The upload, if the job uploaded (or found the clip already on Fireshare). */
-upload: UploadResult | null }) & { error?: never; fraction?: never; path?: never; phase?: never } | 
+upload: UploadResult | null }) & { error?: never; exported?: never; fraction?: never; path?: never; phase?: never } | 
 /**  A step failed; the steps before it stay done. */
 ({ kind: "failed"; phase: JobPhase; error: AppError; 
 /**  An export-queue job whose export worked: the clip, for Retry. */
-path: string | null }) & { export?: never; fraction?: never; record?: never; upload?: never } | 
+path: string | null }) & { export?: never; exported?: never; fraction?: never; record?: never; upload?: never } | 
 /**  The job was cancelled. Steps that finished before stay done. */
-({ kind: "cancelled" }) & { error?: never; export?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never };
+({ kind: "cancelled" }) & { error?: never; export?: never; exported?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never };
 
 /**  The step a job is in. */
 export type JobPhase = 
@@ -1006,10 +1026,16 @@ export type Quality =
 /**  Average bitrate chosen so the file stays below `mb` megabytes. */
 { kind: "maxSizeMb"; mb: number };
 
-/**  An entry of Recent exports. */
+/**
+ *  A logged Clip and whether its file is there: an entry of Recent exports, and what a new export
+ *  is compared with.
+ */
 export type RecentEntry = RecentEntry_Serialize | RecentEntry_Deserialize;
 
-/**  An entry of Recent exports. */
+/**
+ *  A logged Clip and whether its file is there: an entry of Recent exports, and what a new export
+ *  is compared with.
+ */
 export type RecentEntry_Deserialize = {
 	/**  The recording id the clip was exported from. */
 	recording: string,
@@ -1018,7 +1044,10 @@ export type RecentEntry_Deserialize = {
 	exists: boolean,
 };
 
-/**  An entry of Recent exports. */
+/**
+ *  A logged Clip and whether its file is there: an entry of Recent exports, and what a new export
+ *  is compared with.
+ */
 export type RecentEntry_Serialize = {
 	/**  The recording id the clip was exported from. */
 	recording: string,
