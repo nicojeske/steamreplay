@@ -11,7 +11,7 @@ A gather run: the dev picks recordings, you warm each one up, one `highlight-rea
 
 1. Run `date -Iseconds` and keep the result as the **run start**.
 2. Run `steamreplay-cli info`. Stop and quote the error when the command is not found, or when `ffmpeg`, `laughterModel`, `asrModel` or `vadModel` is `{"error": …}`. Point the dev at the README paragraph "Gathering highlights with Claude Code" for setup.
-3. Run `git log -1 --format=%H -- src-tauri/cli src-tauri/core src-tauri/Cargo.toml src-tauri/Cargo.lock` (the same paths as `SOURCES` in `src-tauri/cli/build.rs`). When it differs from `info`'s `builtFrom`, the installed CLI is stale: stop and ask the dev to run `cargo install --path src-tauri/cli`.
+3. Run `git log -1 --format=%H -- src-tauri/cli src-tauri/core src-tauri/Cargo.toml src-tauri/Cargo.lock` (the same paths as `SOURCES` in `src-tauri/cli/build.rs`). When it differs from `info`'s `builtFrom`, the installed CLI is behind the checkout. Go on with it, and tell the dev in one line how many commits it is behind (`git rev-list --count <builtFrom>..HEAD -- <the same paths>`; "unknown" when that fails) and that `cargo install --path src-tauri/cli` updates it. Stop and ask for that update only when a CLI call fails because a file's version "is newer than this build knows".
 
 ## 2. Pick
 
