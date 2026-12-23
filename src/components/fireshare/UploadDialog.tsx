@@ -103,7 +103,7 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
           </button>
         </Callout>
       )}
-      {request.isNewExport && request.clip && <SentRange segments={request.clip.segments} />}
+      {request.showRange && request.clip && <SentRange segments={request.clip.segments} />}
       <label className="upload-field">
         <span>Title</span>
         <input

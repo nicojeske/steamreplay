@@ -98,6 +98,11 @@ export function queueOf(
   states: ReadonlyMap<string, ClipReviewState>,
   server: string | null,
 ): { awaiting: QueueEntry[]; failed: QueueEntry[] } {
+  return groupQueue(entriesOf(uploads, server), states);
+}
+
+/** The uploads of the server `server` in the queue's order, whatever their state. A clip uploaded twice appears once. */
+function entriesOf(uploads: readonly UploadedClip[], server: string | null): QueueEntry[] {
   const seen = new Set<string>();
   const entries: QueueEntry[] = [];
   for (const u of uploads) {
@@ -106,5 +111,22 @@ export function queueOf(
     seen.add(videoId);
     entries.push({ ...u, videoId });
   }
-  return groupQueue(entries, states);
+  return entries;
+}
+
+/**
+ * "Next clip" after `videoId`: the next clip awaiting review whose file is here, in the queue's
+ * order and from the top again after the last. For a clip that isn't among the uploads, the first.
+ * Never `videoId` itself, whose state may not have been read again yet. `null`: all reviewed.
+ */
+export function nextToReview(
+  uploads: readonly UploadedClip[],
+  states: ReadonlyMap<string, ClipReviewState>,
+  server: string | null,
+  videoId: string,
+): QueueEntry | null {
+  const all = entriesOf(uploads, server);
+  const at = all.findIndex((e) => e.videoId === videoId);
+  const order = at < 0 ? all : [...all.slice(at + 1), ...all.slice(0, at)];
+  return groupQueue(order, states).awaiting.find((e) => e.exists) ?? null;
 }

@@ -442,7 +442,7 @@
 .toast-update .toast-icon { color: var(--accent); }
 .toast-body { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
 .toast-text { overflow-wrap: anywhere; font-size: var(--text-sm); line-height: 1.4; }
-.toast-actions { display: flex; gap: 4px; margin-left: -8px; }
+.toast-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -8px; }
 .toast-close { flex-shrink: 0; }
 
 /* Review state of a clip's transcript on Fireshare. */

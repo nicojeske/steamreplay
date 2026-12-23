@@ -19,14 +19,15 @@ export function createDecodeWatch() {
     pause() {
       since = null;
     },
-    check(t: number, frames: number): DecodeProblem | null {
+    check(t: number, frames: number, rate: number): DecodeProblem | null {
       if (!since) return null;
       // WebKitGTK counts from 0 again after a jump, sometimes only after "seeked".
       if (frames < since.frames) since = { t, frames };
       const played = t - since.t;
       const fps = (frames - since.frames) / played;
       if (played > NO_FRAMES_S && frames === since.frames) return { kind: "decode", reason: "no video frames decoded" };
-      if (played > SLOW_WINDOW_S && fps < MIN_FPS) return { kind: "slow", reason: `${fps.toFixed(0)} frames per second` };
+      // Sped up, a player drops frames that it would show at 1×.
+      if (rate <= 1 && played > SLOW_WINDOW_S && fps < MIN_FPS) return { kind: "slow", reason: `${fps.toFixed(0)} frames per second` };
       return null;
     },
   };

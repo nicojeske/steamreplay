@@ -535,6 +535,12 @@ export function speakerLabels(doc: Doc): string[] {
   return [...new Set([...doc.words.map((w) => w.speaker), ...Object.keys(doc.persons)])].sort(byLabel);
 }
 
+/** Whether there are Speakers and each has a Person: the speaker list then opens folded. */
+export function everySpeakerNamed(doc: Doc): boolean {
+  const labels = speakerLabels(doc);
+  return labels.length > 0 && labels.every((l) => (doc.persons[l] ?? null) !== null);
+}
+
 // Speaker ops. A Speaker is a label: every word label plus every key of `persons` (a Speaker with
 // no words, e.g. one just added, is kept by a `null` Person), as the server counts them.
 
