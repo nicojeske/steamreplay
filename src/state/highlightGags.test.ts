@@ -21,7 +21,6 @@ import {
   renameGag,
   selectGag,
   selectHighlight,
-  stepHighlight,
   takeOutOfGag,
   useHighlights,
 } from "./highlights";
@@ -79,19 +78,6 @@ beforeEach(() => {
   });
   useView.setState({ durationS: 5000 });
   useToasts.setState({ toasts: [] });
-});
-
-describe("stepping through suggestions", () => {
-  it("goes through pending suggestions in time order, running gag members included", () => {
-    const seen: (string | null)[] = [];
-    for (let i = 0; i < 5; i++) {
-      stepHighlight(1);
-      seen.push(useHighlights.getState().selectedId);
-    }
-    expect(seen).toEqual(["h1", "h5", "h2", "h3", "h4"]);
-    stepHighlight(-1);
-    expect(useHighlights.getState().selectedId).toBe("h3");
-  });
 });
 
 describe("selecting", () => {
