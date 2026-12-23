@@ -993,6 +993,8 @@ export type RecentEntry = RecentEntry_Serialize | RecentEntry_Deserialize;
 
 /**  An entry of Recent exports. */
 export type RecentEntry_Deserialize = {
+	/**  The recording id the clip was exported from. */
+	recording: string,
 	entry: ExportedClip_Deserialize,
 	/**  The file is still there (false also when its drive is not connected). */
 	exists: boolean,
@@ -1000,6 +1002,8 @@ export type RecentEntry_Deserialize = {
 
 /**  An entry of Recent exports. */
 export type RecentEntry_Serialize = {
+	/**  The recording id the clip was exported from. */
+	recording: string,
 	entry: ExportedClip_Serialize,
 	/**  The file is still there (false also when its drive is not connected). */
 	exists: boolean,
