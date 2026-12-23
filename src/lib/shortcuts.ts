@@ -130,6 +130,9 @@ export function dialogOpen(): boolean {
 const ACTIVATE = [" ", "Enter"];
 const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
 
+/** A card or list row, which is clicked like a button but leaves Space and ←/→ to the player. */
+const isRow = (target: EventTarget | null) => target instanceof HTMLElement && target.hasAttribute("data-row");
+
 /**
  * Keys a focused widget handles itself: a focused slider owns the arrows, a button focused with
  * the keyboard owns Space. A tab that was just clicked does not, so Space still plays.
@@ -137,7 +140,7 @@ const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"
  */
 function widgetOwns(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  if (target.hasAttribute("data-row")) return key === "Enter";
+  if (isRow(target)) return key === "Enter";
   const role = target.getAttribute("role");
   if (role === "slider" || role === "separator") return ARROWS.includes(key);
   if (!target.matches(":focus-visible")) return false;
@@ -157,6 +160,8 @@ const handlers = new Map<ShortcutId, Handler[]>();
 
 function onKeyDown(e: KeyboardEvent) {
   if (e.defaultPrevented || e.isComposing || isTyping(e.target) || dialogOpen()) return;
+  // On a card or row, Space never scrolls its list, also while there is nothing to play.
+  if (e.key === " " && isRow(e.target)) e.preventDefault();
   const def = DEFS.find((d) => d.match(e));
   if (!def || widgetOwns(e.target, e.key)) return;
   const list = handlers.get(def.id);
