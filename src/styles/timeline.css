@@ -130,7 +130,9 @@
 .highlight-block.is-kept.is-framed { background: color-mix(in srgb, var(--fill) var(--fill-rest), var(--surface-1)); }
 .highlight-block.is-kept .block-title:not(.is-beside) { color: var(--on-fill); }
 .highlight-block.is-kept .block-title.is-beside svg:first-child { color: var(--success); }
-.highlight-block.in-gag:not(.is-selected, :focus-visible) { outline: 1.5px dashed var(--gag); outline-offset: -1px; }
+.highlight-block.in-gag:not(.is-selected, :focus-visible) { outline: 1.5px dashed var(--gag); }
+/* On the frame's edge; without a frame the segments would cover it there. */
+.highlight-block.in-gag.is-framed:not(.is-selected, :focus-visible) { outline-offset: -1px; }
 .gag-line { position: absolute; inset: 0; pointer-events: none; }
 .gag-line line { stroke: var(--gag); stroke-width: 1.5; stroke-dasharray: 4 3; }
 
