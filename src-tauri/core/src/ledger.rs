@@ -139,7 +139,7 @@ pub struct ExportedClip {
     /// The title given on upload, kept beside `name`: an export is compared with the clips by name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload_title: Option<String>,
-    /// Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane.
+    /// Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports track.
     #[serde(default)]
     pub removed_from_recent: bool,
 }

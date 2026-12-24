@@ -166,12 +166,6 @@ export const noRecordingText = (page: Page) => page.js<string | null>(`return do
 /** Retry in a panel, by the panel's name. */
 export const retryIn = (panel: string) => `//section[@aria-label="${panel}"]//button[normalize-space(.)="Retry"]`;
 
-/** What the Player's panel says. */
-export const playerText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Player"]').innerText`);
-
-/** An icon at the window's edge that can't be used now. */
-export const unavailableIcon = (name: string) => `//nav//button[@aria-label="${name}"][@aria-disabled="true"]`;
-
 // --- Library ---
 
 /** What the Library says. */

@@ -3,7 +3,8 @@ import { DropdownMenu } from "radix-ui";
 import { Check, ChevronRight, MoreHorizontal } from "lucide-react";
 import type { Person } from "../../bindings";
 import { mergeSpeakers, personsToKeep, setPerson, suggestionFor, type Doc, type OnClash, type Suggestion } from "../../lib/correctionModel";
-import { percent, speakerColor, speakerNumberName, wordCount } from "./speakers";
+import { speakerColor, speakerNumberName, wordCount } from "./speakers";
+import { formatPercent } from "../../lib/format";
 
 export type SpeakerHeaderProps = {
   doc: Doc;
@@ -67,7 +68,7 @@ export function SpeakerHeader({ label, index, narrow, ...p }: SpeakerHeaderProps
         {options.map((x) => (
           <option key={x.id} value={x.id}>
             {x.name}
-            {suggestion?.personId === x.id ? ` (suggested ${percent(suggestion.score)})` : ""}
+            {suggestion?.personId === x.id ? ` (suggested ${formatPercent(suggestion.score)})` : ""}
           </option>
         ))}
       </select>
@@ -76,12 +77,12 @@ export function SpeakerHeader({ label, index, narrow, ...p }: SpeakerHeaderProps
           type="button"
           className="speaker-accept"
           disabled={!editable}
-          title={`Fireshare's voice model suggests ${suggestion.name} (${percent(suggestion.score)}). Click to accept.`}
+          title={`Fireshare's voice model suggests ${suggestion.name} (${formatPercent(suggestion.score)}). Click to accept.`}
           onMouseDown={keepFocus}
           onClick={() => apply((d) => setPerson(d, label, suggestion.personId))}
         >
           {!narrow && <Check size={12} aria-hidden />}
-          <span className="truncate">{suggestion.name}?</span> {!narrow && <span className="num">{percent(suggestion.score)}</span>}
+          <span className="truncate">{suggestion.name}?</span> {!narrow && <span className="num">{formatPercent(suggestion.score)}</span>}
         </button>
       )}
       <span className="spacer" />

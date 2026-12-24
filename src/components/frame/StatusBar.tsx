@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { AudioWaveform, CircleAlert, Cloud, CloudAlert, CloudOff, Laugh } from "lucide-react";
+import { formatPercent } from "../../lib/format";
 import { useAnalysisProgress } from "../../state/analysis";
 import { fireshareStatus, useFireshare, type FireshareStatus } from "../../state/fireshare";
 import { useJobList } from "../../state/jobs";
@@ -12,8 +13,6 @@ const FIRESHARE: Record<FireshareStatus, { icon: ReactNode; text: string }> = {
   unreachable: { icon: <CloudAlert size={13} className="danger" />, text: "Fireshare not reachable" },
   rejected: { icon: <CloudAlert size={13} className="danger" />, text: "Fireshare rejected the token" },
 };
-
-const percent = (fraction: number) => `${Math.floor(fraction * 100)} %`;
 
 /** The line at the bottom of the window. A click on an item leads to the place that has more. */
 export function StatusBar() {
@@ -48,7 +47,7 @@ function Analysis() {
     <button type="button" className="late" title="Show the moments" onClick={() => openPanel("moments")}>
       {laughs ? <Laugh size={13} /> : <AudioWaveform size={13} />}
       {laughs ? "Finding laughs" : "Analysing audio"}
-      {progress.fraction !== null && <span className="num statusbar-percent">{percent(progress.fraction)}</span>}
+      {progress.fraction !== null && <span className="num statusbar-percent">{formatPercent(progress.fraction)}</span>}
     </button>
   );
 }
@@ -71,7 +70,7 @@ function Jobs() {
             <>
               <Spinner size={12} />
               <span className="truncate">{job.title}</span>
-              <span className="num statusbar-percent">{percent(job.fraction)}</span>
+              <span className="num statusbar-percent">{formatPercent(job.fraction)}</span>
               <ProgressBar value={job.fraction} label={`Progress of ${job.title}`} />
             </>
           )}

@@ -63,7 +63,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const fast = fireshare.answer(CHUNKS, { delayMs: 4000 });
   await approve(FIRST);
   await see("the running job in the status bar", statusItem(FIRST));
-  check(`with its progress: ${await statusText(page)}`, / \d+ %/.test(await statusText(page)));
+  check(`with its progress: ${await statusText(page)}`, / \d+%/.test(await statusText(page)));
   await page.screenshot("status bar running");
   fast();
   await tabs("Jobs", "[To review 1]");

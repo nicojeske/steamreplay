@@ -643,7 +643,7 @@ export type ExportedClip_Deserialize = {
 	fireshareUrl?: string | null,
 	/**  The title given on upload, kept beside `name`: an export is compared with the clips by name. */
 	uploadTitle?: string | null,
-	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports track. */
 	removedFromRecent?: boolean,
 };
 
@@ -677,7 +677,7 @@ export type ExportedClip_Serialize = {
 	fireshareUrl?: string | null,
 	/**  The title given on upload, kept beside `name`: an export is compared with the clips by name. */
 	uploadTitle?: string | null,
-	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports track. */
 	removedFromRecent: boolean,
 };
 

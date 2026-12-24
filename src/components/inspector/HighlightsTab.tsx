@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, ExternalLink, Merge, Sparkles, Upload, X } from "lucide-react";
 import type { Gag, HighlightRecord, Segment, SessionDetail } from "../../bindings";
-import { formatTimecode } from "../../lib/format";
+import { formatPercent, formatTimecode } from "../../lib/format";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
 import { arrangeHighlights, listedRecords, type ListRow } from "../../lib/gagList";
 import {
@@ -184,7 +184,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
   const hasSelection = useView((s) => s.inS !== null && s.outS !== null);
   const connected = useFireshare((s) => isConfigured(s.config));
   const status = inFlight
-    ? `${inFlight.phase}… ${Math.round(inFlight.fraction * 100)}%`
+    ? `${inFlight.phase}… ${formatPercent(inFlight.fraction)}`
     : r.status === "suggested"
       ? "pending"
       : r.status;

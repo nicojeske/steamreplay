@@ -19,7 +19,7 @@ export function SelectionControls() {
   const cutting = useView((s) => s.cutFromS !== null);
   const segments = useSelectionSegments();
   const hasSelection = inS !== null && outS !== null;
-  // The outer range of what is exported, as the Export card reads; an empty selection (a Shift+click) as it is.
+  // The outer range of what is exported, as the Export form's selection row reads; an empty selection (a Shift+click) as it is.
   const shown = hasSelection ? outerBounds({ segments: segments ?? [{ startS: inS, endS: outS }] }) : null;
 
   useShortcut("setIn", setIn);

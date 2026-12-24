@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { AudioWaveform, Brackets, Check, Flag, Laugh, Play, RotateCcw, TriangleAlert } from "lucide-react";
 import type { Marker, SessionDetail, Spike } from "../../bindings";
 import { clippedText } from "../../lib/clipped";
-import { formatTimecode } from "../../lib/format";
+import { formatPercent, formatTimecode } from "../../lib/format";
 import { markerName } from "../../lib/markers";
 import { useShortcut } from "../../lib/shortcuts";
 import { useClippedMoments } from "../../state/clippedMoments";
@@ -208,7 +208,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
                 <span className="moment-len num faint">{(it.spike.endS - it.spike.startS).toFixed(1)} s</span>
                 <span
                   className="score"
-                  title={laughs ? `Laughter ${Math.round(it.spike.score * 100)} %` : `Score ${it.spike.score.toFixed(1)}`}
+                  title={laughs ? `Laughter ${formatPercent(it.spike.score)}` : `Score ${it.spike.score.toFixed(1)}`}
                 >
                   <span style={{ width: `${(it.spike.score / maxScore) * 100}%` }} />
                 </span>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronDown, ExternalLink, Film, Pencil, Trash2, Upload } from "lucide-react";
-import { formatTimecode } from "../../lib/format";
+import { formatPercent, formatTimecode } from "../../lib/format";
 import type { ListRow } from "../../lib/gagList";
 import { gagVideoView } from "../../lib/gagVideo";
 import {
@@ -104,7 +104,7 @@ export function GagHeader({
       {(job || video.note) && (
         <div className="highlight-fireshare muted num">
           {job
-            ? `${job.phase === "making" ? "Making the video" : "Uploading the video"}… ${Math.round(job.fraction * 100)}%`
+            ? `${job.phase === "making" ? "Making the video" : "Uploading the video"}… ${formatPercent(job.fraction)}`
             : video.note === "stale"
               ? "Video out of date: its members or their clips changed since it was made"
               : "Video made"}
