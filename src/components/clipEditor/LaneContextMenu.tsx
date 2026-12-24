@@ -49,7 +49,7 @@ export function LaneContextMenu({ menu, onClose, onPick }: Props) {
           side="bottom"
           sideOffset={0}
           collisionPadding={8}
-          aria-label="Lane menu"
+          aria-label="Track menu"
           onCloseAutoFocus={(e) => {
             e.preventDefault();
             flush();

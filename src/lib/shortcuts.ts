@@ -102,7 +102,7 @@ const DEFS = [
   { id: "zoomFit", keys: "0", action: "Show the whole recording or Clip", group: "Timeline", match: symbol("0") },
   { id: "zoomSelection", keys: "Z", action: "Zoom to the selection", group: "Timeline", match: plain("z") },
   { id: "follow", keys: "F", action: "Follow the playhead on / off", group: "Timeline", match: plain("f") },
-  { id: "library", keys: "Ctrl+B", action: "Show / hide the library", group: "General", match: ctrl("b") },
+  { id: "library", keys: "Ctrl+B", action: "Show / hide the Library", group: "General", match: ctrl("b") },
   { id: "settings", keys: "Ctrl+,", action: "Settings", group: "General", match: ctrl(",") },
   { id: "shortcuts", keys: "?", action: "Keyboard shortcuts", group: "General", match: symbol("?") },
 ] as const satisfies readonly { id: string; keys: string; action: string; group: ShortcutGroup; match: Match }[];
