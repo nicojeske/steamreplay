@@ -12,6 +12,7 @@ import { useView } from "./state/view";
 import { useFireshare } from "./state/fireshare";
 import { loadHighlightCounts } from "./state/highlightCounts";
 import { readRecording } from "./state/openRecording";
+import { useGlow } from "./state/glow";
 import { useReviewStatesLoading } from "./state/reviewStates";
 import { closeClipEditor, useClipEditor } from "./state/clipEditor";
 import { ClipEditor } from "./components/clipEditor/ClipEditor";
@@ -133,6 +134,8 @@ export default function App() {
 
   const visibleDetail = detail && detail.summary.id === selectedId ? detail : null;
   const noRecordings = sessions !== null && sessions.length === 0;
+  // Also while a clip is open: the recording is still the one behind it.
+  useGlow(noRecordings ? null : selectedId);
 
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
