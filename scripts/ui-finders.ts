@@ -44,6 +44,9 @@ export const toast = (saying: string) => `//*[@role="status" or @role="alert"][c
 /** A button on the toast that says `saying`. */
 export const toastButton = (saying: string, name: string) => `${toast(saying)}//button[normalize-space(.)="${name}"]`;
 
+/** The Copy beside an error that says `saying`, in a Jobs row, the settings or the clip editor. */
+export const copyBeside = (saying: string) => `//*[contains(@class,"job-error") or contains(@class,"callout") or contains(@class,"empty-state")][contains(.,"${saying}")]//button[normalize-space(.)="Copy"]`;
+
 /** The toasts on screen, the newest last. */
 export const toastTexts = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll('[role="status"], [role="alert"]')].map((t) => t.innerText)`);
@@ -217,6 +220,8 @@ export const settingsTab = (name: string) => `//*[@role="dialog"]//*[@role="tab"
 
 /** What the open section of the settings says. */
 export const settingsText = (page: Page) => page.js<string>(`return document.querySelector('[role="dialog"] [role="tabpanel"][data-state="active"]').innerText`);
+
+export const serverField = `//input[@aria-label="Fireshare server URL"]`;
 
 /** The code to approve in the browser, in the settings. */
 export const connectCode = (code: string) => `${dialog("Settings")}//strong[normalize-space(.)="${code}"]`;
