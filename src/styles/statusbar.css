@@ -29,6 +29,6 @@
 .statusbar button > :not(.truncate) { flex-shrink: 0; }
 .statusbar-ok { color: var(--success); }
 .statusbar .statusbar-failed { color: var(--text); }
-.statusbar .progress { width: 70px; }
+.statusbar .progress { width: 70px; background: var(--border-strong); }
 /* The text beside it doesn't move while the number grows. */
 .statusbar-percent { min-width: 32px; text-align: right; }
