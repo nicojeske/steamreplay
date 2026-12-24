@@ -10,9 +10,10 @@ import {
   type Segment,
   type Status,
   type TitledSegments,
+  type Unapproved,
 } from "../bindings";
 import { gapsBetween, NO_STEPS, stepBy, type Steps, stepTaken } from "../lib/cuts";
-import { errorMessage, unwrap, type Result } from "../lib/ipc";
+import { errorMessage, IpcError, unwrap, type Result } from "../lib/ipc";
 import { runJob, type JobEnd, type JobRunning } from "../lib/jobs";
 import { arrangeHighlights, gagOf, listedRecords, pendingAfter, stepPending } from "../lib/gagList";
 import { outerBounds, trimSegments } from "../lib/suggestions";
@@ -1028,20 +1029,50 @@ export function uploadKept(
   upload(recording, r.id, r.title, gameName);
 }
 
-/** Un-approves kept highlight `r`: it is ignored again and its clip is deleted; a video on Fireshare stays there. */
+/**
+ * Un-approves kept highlight `r`: it is ignored again and its clip is deleted once the toast's Undo is
+ * no longer offered; a video on Fireshare stays there.
+ */
 export async function unapprove(r: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
-  const ignored = await decide(
+  const unapproved = await decide(
     recording,
     commands.unapproveHighlight(recording, r.id),
   );
-  if (!ignored) return;
-  toast.info(
-    ignored.fireshareUrl
-      ? `Un-approved “${r.title}”; its clip is deleted, but the video is still on Fireshare`
-      : `Un-approved “${r.title}”; its clip is deleted`,
-  );
+  if (!unapproved) return;
+  const { record, setAside } = unapproved;
+  const text = `Un-approved “${record.title}”; its clip ${setAside ? "is deleted" : "was gone already"}${record.fireshareUrl ? ", but the video is still on Fireshare" : ""}`;
+  if (setAside) offerUndoUnapprove(recording, unapproved, setAside.file, (undo) => toast.success(text, undo));
+  else toast.info(text);
+}
+
+/** Shows a toast (`show`) with Undo of an un-approve, and deletes the clip set aside as `file` when that toast goes without it. */
+function offerUndoUnapprove(recording: string, unapproved: Unapproved, file: string, show: (undo: ToastAction[]) => number) {
+  let pressed = false;
+  const run = () => {
+    pressed = true;
+    void undoUnapprove(recording, unapproved, file);
+  };
+  toast.whenGone(show([{ label: "Undo", run }]), () => {
+    if (!pressed) discardSetAside(file);
+  });
+}
+
+/** Undo of an un-approve: the record is kept again with its clip, unless it changed since. After another failure Undo is offered again. */
+async function undoUnapprove(recording: string, unapproved: Unapproved, file: string) {
+  const kept = await decide(recording, commands.undoUnapproveHighlight(recording, unapproved), (e) => {
+    if (e instanceof IpcError && (e.kind === "conflict" || e.kind === "notFound")) {
+      toast.error(e);
+      discardSetAside(file);
+    } else offerUndoUnapprove(recording, unapproved, file, (undo) => toast.error(e, undo));
+  });
+  if (kept) forgetEdits(recording, kept.id);
+}
+
+function discardSetAside(file: string) {
+  // One that stays is deleted at the next start.
+  unwrap(commands.discardSetAsideClip(file)).catch((e: unknown) => console.warn("could not delete the clip set aside", e));
 }
 
 /** What a row shows of Fireshare; `null`: nothing (Fireshare not connected, or a record never uploaded). */

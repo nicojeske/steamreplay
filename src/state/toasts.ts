@@ -28,7 +28,7 @@ function push(kind: ToastKind, text: string, actions?: ToastAction[], jobId?: st
 export const toast = {
   error: (e: unknown, actions?: ToastAction[]) => {
     console.warn(e);
-    push("error", errorMessage(e), actions);
+    return push("error", errorMessage(e), actions);
   },
   /** That job `jobId` failed. It goes once the job is no longer among the failed ones (state/jobs.ts). */
   jobFailed: (jobId: string, e: unknown, retry: () => void) => {
@@ -44,4 +44,12 @@ export const toast = {
   },
   info: (text: string, actions?: ToastAction[]) => push("info", text, actions),
   dismiss: (id: number) => useToasts.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  /** Calls `then` once toast `id` is gone: its time is up, it was closed, or one of its actions was pressed (which runs first). */
+  whenGone: (id: number, then: () => void) => {
+    const stop = useToasts.subscribe(({ toasts }) => {
+      if (toasts.some((t) => t.id === id)) return;
+      stop();
+      then();
+    });
+  },
 };
