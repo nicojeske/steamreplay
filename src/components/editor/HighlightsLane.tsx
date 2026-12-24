@@ -7,7 +7,7 @@ import { selectHighlight, selectSegment, shownSegments, useHighlights } from "..
 import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
 
-const HEIGHT = 22;
+const HEIGHT = 23;
 /** Marks are at least this wide, so a short suggestion stays clickable at any zoom. */
 const MIN_MARK_PX = 4;
 
@@ -91,11 +91,11 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
   }, [records, selectedId, draft, edits, gagMembers, width]);
 
   /** The record under the pointer, and the index of its segment there (null: in a gap of it). */
-  const pick = (e: React.PointerEvent<HTMLDivElement>): { r: HighlightRecord; segment: number | null } | null => {
+  const pick = (e: React.MouseEvent<HTMLDivElement>): { r: HighlightRecord; segment: number | null } | null => {
     if (!records) return null;
     const { viewStartS, viewEndS } = useView.getState();
     const pxS = (viewEndS - viewStartS) / width;
-    const t = viewStartS + (e.clientX - e.currentTarget.getBoundingClientRect().left - 1) * pxS;
+    const t = viewStartS + (e.clientX - e.currentTarget.getBoundingClientRect().left) * pxS;
     // The shortest mark under the pointer wins, so a suggestion inside another stays reachable.
     const bounds = (r: HighlightRecord) => outerBounds({ segments: shownSegments(r) });
     const length = (r: HighlightRecord) => bounds(r).endS - bounds(r).startS;
@@ -115,11 +115,11 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
   return (
     <div
       ref={wrapRef}
-      className="loudness-lane highlights-lane"
-      title="Claude's suggestions: outlined are pending, filled are kept. Click one to select it, then click one of its segments to trim it."
-      onPointerUp={(e) => {
+      className="canvas-lane highlights-lane"
+      onClick={(e) => {
         const hit = pick(e);
         if (!hit) return;
+        e.preventDefault();
         // A segment of the selected record becomes the in/out selection; anything else selects the record.
         const { r, segment } = hit;
         if (r.id === selectedId && segment !== null && shownSegments(r).length > 1) selectSegment(r, segment);
