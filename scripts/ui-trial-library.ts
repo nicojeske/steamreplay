@@ -3,15 +3,13 @@
 // It is a whole fake Steam folder under a fake HOME, so the machine's own Steam library is never read.
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Seed, bin, dataDir, profile, runDir } from "./ui-driver.ts";
+import { type Seed, bin, dataDir, profile, runDir, withFakeOpeners } from "./ui-driver.ts";
 
 const home = join(runDir, "home");
 const steam = join(home, ".local/share/Steam");
 const footage = join(runDir, "footage.mp4");
-/** The links the app tried to open. */
-export const openedLinks = join(runDir, "opened.log");
 
 const [ANA, BEN] = ["111111111", "222222222"];
 const GOBLIN = "900001";
@@ -135,17 +133,6 @@ function suggest(env: NodeJS.ProcessEnv) {
   cli(["suggest", "--model", "ui-trial", "--done"], { suggestions: [], gags: [{ title: "The goblin's hat", reason: "The hat comes back twice.", members }] });
 }
 
-/** Stands in for the programs that open links, so nothing opens on the user's desktop. */
-function fakeOpeners(): string {
-  const dir = join(runDir, "bin");
-  mkdirSync(dir);
-  for (const name of ["xdg-open", "gio", "gnome-open", "kde-open", "kde-open5", "kde-open6", "wslview"]) {
-    writeFileSync(join(dir, name), `#!/bin/sh\necho "$*" >> '${openedLinks}'\n`);
-    chmodSync(join(dir, name), 0o755);
-  }
-  return `${dir}:${process.env.PATH}`;
-}
-
 export const seedTrialLibrary: Seed = (fireshare) => {
   makeFootage();
   mkdirSync(join(steam, "steamapps"), { recursive: true });
@@ -177,7 +164,7 @@ export const seedTrialLibrary: Seed = (fireshare) => {
   mkdirSync(dataDir, { recursive: true });
   const settings = { exportDirOverride: join(runDir, "exports"), ...(fireshare && { fireshareUrl: fireshare.url, fireshareToken: fireshare.token }) };
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify(settings));
-  const env = { HOME: home, PATH: fakeOpeners() };
+  const env = { HOME: home, PATH: withFakeOpeners() };
   suggest({ ...process.env, ...profile, ...env });
   return env;
 };
