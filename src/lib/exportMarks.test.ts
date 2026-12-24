@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ORIGINAL_OPTS } from "../bindings";
 import type { ExportedClip_Serialize as ExportedClip } from "../bindings";
 import type { Job, JobStatus } from "../state/exports";
-import { MIN_MARK_PX, laneMarks, pickMark, type FinishedMark } from "./exportMarks";
+import { laneMarks, markName, reachedS, type FinishedMark } from "./exportMarks";
 
 const clip = (over: Partial<ExportedClip>): ExportedClip => {
   const { inS, outS } = { inS: 10, outS: 20, ...over };
@@ -94,8 +94,6 @@ describe("laneMarks", () => {
       ["finished", 10, 25, segments],
       ["pending", 10, 25, segments],
     ]);
-    // Its gap belongs to it.
-    expect(pickMark(marks.slice(0, 1), 17, 0.1)).toBe(marks[0]);
   });
 
   it("flags a clip with a share link as shared", () => {
@@ -113,29 +111,25 @@ describe("laneMarks", () => {
   });
 });
 
-describe("pickMark", () => {
-  const long = laneMarks("rec1", [clip({ path: "/long.mp4", inS: 0, outS: 100 })])[0];
-  const short = laneMarks("rec1", [clip({ path: "/short.mp4", inS: 40, outS: 50 })])[0];
-
-  it("picks nothing where there is no mark", () => {
-    expect(pickMark([long, short], 500, 1)).toBeNull();
+describe("markName", () => {
+  it("is the clip's name, else its file's", () => {
+    const [named, unnamed] = laneMarks("rec1", [clip({ name: "Ace" }), clip({ path: "C:\\clips\\b.mp4" })]);
+    expect([markName(named), markName(unnamed)]).toEqual(["Ace", "b.mp4"]);
   });
 
-  it("picks the shortest mark under the pointer", () => {
-    expect(pickMark([long, short], 45, 1)).toBe(short);
-    expect(pickMark([short, long], 45, 1)).toBe(short);
-    expect(pickMark([long, short], 20, 1)).toBe(long);
+  it("is the name asked for while the clip is still being made", () => {
+    const queued = job({ kind: "queued" });
+    const unnamed = { ...queued, export: queued.export && { ...queued.export, name: null } };
+    expect(laneMarks("rec1", [], [queued, unnamed]).map(markName)).toEqual(["Ace", "Export"]);
   });
+});
 
-  it("keeps a short mark pickable at its minimum drawn width", () => {
-    const tiny = laneMarks("rec1", [clip({ path: "/tiny.mp4", inS: 60, outS: 61 })])[0];
-    // At 10 s per pixel the 1 s clip is drawn MIN_MARK_PX wide, so 3 px after its start is on it.
-    expect(pickMark([tiny], 60 + 3 * 10, 10)).toBe(tiny);
-    expect(MIN_MARK_PX).toBeGreaterThan(3);
-  });
-
-  it("allows a 2 px tolerance around the mark", () => {
-    expect(pickMark([short], 40 - 1.5, 1)).toBe(short);
-    expect(pickMark([short], 50 + 2.5, 1)).toBeNull();
+describe("reachedS", () => {
+  const segments = [
+    { startS: 10, endS: 20 },
+    { startS: 50, endS: 80 },
+  ];
+  it("runs over the segments and leaves the cut between them out", () => {
+    expect([0, 0.125, 0.25, 0.5, 1].map((f) => reachedS(segments, f))).toEqual([10, 15, 20, 60, 80]);
   });
 });

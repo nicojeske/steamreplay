@@ -9,7 +9,6 @@
 .track, .track-ruler, .track-strip { display: flex; flex-shrink: 0; }
 .track, .track-ruler { border-bottom: 1px solid var(--border); }
 .track.is-growing { flex-grow: 1; }
-.track.is-thin { height: 18px; }
 .track-strip { border-top: 1px solid var(--border); }
 
 .track-head {
@@ -36,7 +35,8 @@
 .track-steps { position: absolute; top: 0; right: 4px; bottom: 0; display: flex; align-items: center; background: var(--surface-2); opacity: 0; }
 :is(.track:hover, .track-head:focus-within) .track-steps { opacity: 1; }
 
-.track-lane { position: relative; width: var(--track-lane); min-width: 0; overflow: hidden; cursor: crosshair; }
+/* Clipped, not hidden: it must not scroll when the keyboard goes to an item that is partly out of sight. */
+.track-lane { position: relative; width: var(--track-lane); min-width: 0; overflow: clip; cursor: crosshair; }
 .track-lane canvas { display: block; }
 .track-strip .track-lane { cursor: grab; touch-action: none; }
 .track-strip .track-lane:active { cursor: grabbing; }

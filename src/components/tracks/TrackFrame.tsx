@@ -20,6 +20,8 @@ type Props = Omit<HTMLAttributes<HTMLDivElement>, "onWheel"> & {
   /** The lanes' width in px, which `onWidth` told; 0 before that. */
   width: number;
   onWidth: (width: number) => void;
+  /** Tells the room for the tracks between ruler and strip, px: for a track that takes more the more there is. */
+  onRoom?: (height: number) => void;
   /** The wheel over the lanes, `x` px from their left edge. Over the headers it scrolls the tracks. */
   onWheel: (intent: WheelIntent, x: number) => void;
 };
@@ -30,21 +32,26 @@ type Props = Omit<HTMLAttributes<HTMLDivElement>, "onWheel"> & {
  * `width` and its own view. Other props, such as pointer handlers, go to the element around ruler and
  * tracks; a header's left edge is that element's.
  */
-export function TrackFrame({ headWidth = HEAD_W, corner, ruler, children, over, strip, width, onWidth, onWheel, className = "", ...rest }: Props) {
+export function TrackFrame({ headWidth = HEAD_W, corner, ruler, children, over, strip, width, onWidth, onRoom, onWheel, className = "", ...rest }: Props) {
   const mainRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const laneRef = useRef<HTMLDivElement>(null);
-  const latest = useRef({ headWidth, width, onWidth, onWheel });
+  const latest = useRef({ headWidth, width, onWidth, onRoom, onWheel });
   useEffect(() => {
-    latest.current = { headWidth, width, onWidth, onWheel };
+    latest.current = { headWidth, width, onWidth, onRoom, onWheel };
   });
 
   useLayoutEffect(() => {
-    const el = laneRef.current;
-    if (!el) return;
-    const measure = () => latest.current.onWidth(Math.floor(el.getBoundingClientRect().width));
+    const [lane, scroll] = [laneRef.current, scrollRef.current];
+    if (!lane || !scroll) return;
+    const measure = () => {
+      latest.current.onWidth(Math.floor(lane.getBoundingClientRect().width));
+      latest.current.onRoom?.(scroll.clientHeight);
+    };
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(el);
+    ro.observe(lane);
+    ro.observe(scroll);
     return () => ro.disconnect();
   }, []);
 
@@ -70,7 +77,7 @@ export function TrackFrame({ headWidth = HEAD_W, corner, ruler, children, over, 
           <div className="track-head">{corner}</div>
           <div className="track-lane">{ruler}</div>
         </div>
-        <div className="tracks-scroll">
+        <div className="tracks-scroll" ref={scrollRef}>
           <div className="tracks-measure" ref={laneRef} />
           {children}
         </div>

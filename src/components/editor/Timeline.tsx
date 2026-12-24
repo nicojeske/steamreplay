@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { Gap, Marker, Spike } from "../../bindings";
+import { blocksHeight, highlightRows } from "../../lib/blockLayout";
 import type { LaneMark } from "../../lib/exportMarks";
 import { formatDuration } from "../../lib/format";
 import { itemInTime, segmentBoxes, timeToPx } from "../../lib/laneGeometry";
@@ -12,7 +13,7 @@ import { selectHighlight, shownSegments, useHighlights } from "../../state/highl
 import { useUi, type TrackId } from "../../state/ui";
 import { goToMarker, goToMoment, momentInTime, reveal, useView } from "../../state/view";
 import { Ticks } from "../tracks/marks";
-import { Track } from "../tracks/Track";
+import { THIN_H, Track } from "../tracks/Track";
 import { TrackFrame } from "../tracks/TrackFrame";
 import { STRIP_H, TrackStrip } from "../tracks/TrackStrip";
 import { Wave } from "../tracks/Wave";
@@ -28,7 +29,7 @@ import { Playhead, TimelineOver } from "./TimelineOver";
 import { setTimelineHover } from "./timelineHover";
 import { panTimeline, useTimelineGestures } from "./useTimelineGestures";
 
-/** A track with one row of items, and the least height of the waveform. */
+/** A track with one row of exports or markers, and the least height of the waveform. */
 const ROW_H = 24;
 const WAVE_H = 62;
 
@@ -76,6 +77,8 @@ function useSteps(starts: readonly number[], go: (i: number) => void) {
 /** The recording as named tracks, with the ruler on top and all of the recording as a strip at the bottom. */
 export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding, exports, markers, gaps, segS, curve }: Props) {
   const [width, setWidth] = useState(0);
+  /** For all tracks, px. */
+  const [room, setRoom] = useState(0);
   const start = useView((s) => s.viewStartS);
   const end = useView((s) => s.viewEndS);
   const duration = useView((s) => s.durationS);
@@ -90,6 +93,15 @@ export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding
     hidden: hidden.includes(track),
     onToggle: () => useUi.getState().set({ hiddenTracks: hidden.includes(track) ? hidden.filter((t) => t !== track) : [...hidden, track] }),
   });
+  const thinOr = (track: TrackId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
+  const others =
+    thinOr("moments", WAVE_H) +
+    thinOr("exports", ROW_H, exports.length === 0) +
+    thinOr("markers", ROW_H, markers.length === 0) +
+    (curve ? thinOr("curve", CURVE_H + 1) : 0);
+  // What the other tracks leave, less this one's line below.
+  const rows = highlightRows(room - others - 1, highlights.length);
+
   const stepHighlight = (dir: 1 | -1) => {
     const { playheadS } = useView.getState();
     // From the selected one while the playhead is in it, else from the playhead.
@@ -112,6 +124,7 @@ export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding
         {...gestures}
         width={width}
         onWidth={setWidth}
+        onRoom={setRoom}
         corner={<Clock />}
         ruler={drawn && <Ticks view={view} width={width} duration={duration} />}
         over={drawn && <TimelineOver view={view} width={width} gaps={gaps} />}
@@ -134,10 +147,10 @@ export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding
           count={highlights.length}
           hint="Claude's suggestions: outlined are pending, filled are kept. Click one to select it, then click one of its segments to trim it."
           steps={{ item: "highlight", go: stepHighlight }}
-          height={ROW_H}
+          height={blocksHeight(rows) + 1}
           empty={highlights.length === 0}
         >
-          <HighlightsLane sessionId={id} />
+          {drawn && <HighlightsLane sessionId={id} records={highlights} view={view} width={width} rows={rows} />}
         </Track>
         <Track
           eye={eye("moments")}
@@ -155,12 +168,12 @@ export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding
           eye={eye("exports")}
           name="Exports"
           count={exports.length}
-          hint="Clips you exported from this recording. Click one to select it."
+          hint="Clips you exported from this recording. Click one to select its range and see what you can do with it."
           steps={{ item: "export", go: stepExport }}
           height={ROW_H}
           empty={exports.length === 0}
         >
-          <ExportsLane marks={exports} sessionId={id} gameName={gameName} />
+          {drawn && <ExportsLane marks={exports} sessionId={id} gameName={gameName} view={view} width={width} />}
         </Track>
         <Track
           eye={eye("markers")}
