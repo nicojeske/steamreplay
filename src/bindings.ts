@@ -378,7 +378,7 @@ export type AppError = {
 	message: string,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unavailable" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unavailable" | "tokenRejected" | "cancelled";
 
 /**
  *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,

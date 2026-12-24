@@ -6,7 +6,7 @@
   flex-direction: column;
   height: 100%;
 }
-.workspace { display: flex; flex: 1; min-height: 0; padding-bottom: var(--gap); }
+.workspace { display: flex; flex: 1; min-height: 0; }
 
 /* --- rails ------------------------------------------------------------------------------------- */
 

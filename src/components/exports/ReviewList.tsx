@@ -1,0 +1,51 @@
+import { useEffect } from "react";
+import { CircleAlert, ExternalLink, FileX, ListChecks } from "lucide-react";
+import type { QueueEntry } from "../../lib/reviewState";
+import { openInFireshare, openQueueEntry } from "../../state/reviewQueue";
+import { refreshReviewStates, useReviewQueue } from "../../state/reviewStates";
+import { IconButton } from "../ui/Button";
+
+/** The clips waiting for a transcript review, and those Fireshare could not transcribe. */
+export function ReviewList() {
+  const { awaiting, failed } = useReviewQueue();
+  // Opening the list reads the states once, so it is current.
+  useEffect(() => void refreshReviewStates(), []);
+  return (
+    <div className="jobs">
+      {awaiting.length === 0 && failed.length === 0 && <p className="muted jobs-empty">Nothing to review</p>}
+      {awaiting.length > 0 && <Group title="Awaiting review" entries={awaiting} />}
+      {failed.length > 0 && <Group title="Transcription failed" entries={failed} failed />}
+    </div>
+  );
+}
+
+function Group({ title, entries, failed = false }: { title: string; entries: QueueEntry[]; failed?: boolean }) {
+  return (
+    <section aria-label={title}>
+      <header className="jobs-head">
+        <h3>{title}</h3>
+      </header>
+      <ul className="review-list">
+        {entries.map((e) => (
+          <li key={e.videoId}>
+            {/* A failed clip has no transcript to review; one whose file is gone cannot be edited here. */}
+            {failed || !e.exists ? (
+              <div className="review-row">
+                {failed ? <CircleAlert size={14} className="danger" aria-hidden /> : <FileX size={14} aria-hidden />}
+                <span className="truncate" title={failed ? e.title : `${e.title}\nThe file is gone or its drive is not connected`}>
+                  {e.title}
+                </span>
+                <IconButton label="Open in Fireshare" size="sm" icon={<ExternalLink size={13} />} onClick={() => openInFireshare(e)} />
+              </div>
+            ) : (
+              <button type="button" className="review-row" title={e.title} onClick={() => openQueueEntry(e)}>
+                <ListChecks size={14} aria-hidden />
+                <span className="truncate">{e.title}</span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

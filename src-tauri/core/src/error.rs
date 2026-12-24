@@ -43,10 +43,13 @@ pub enum AppError {
     /// Fireshare refused a Correction save: the Correction it extends was reverted or replaced since.
     #[error("{0}")]
     CorrectionReset(String),
-    /// Fireshare could not be reached or failed itself (5xx) on a clip's review route: the same
-    /// request may work later, unlike a refusal ([`AppError::Fireshare`]).
+    /// Fireshare could not be reached or failed itself (5xx): the same request may work later, unlike
+    /// a refusal ([`AppError::Fireshare`]).
     #[error("{0}")]
     Unavailable(String),
+    /// Fireshare rejected the API token (401): nothing works until the app is connected again.
+    #[error("{0}")]
+    TokenRejected(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -66,6 +69,7 @@ pub enum AppErrorKind {
     Conflict,
     CorrectionReset,
     Unavailable,
+    TokenRejected,
     Cancelled,
 }
 
@@ -96,6 +100,7 @@ impl AppError {
             Self::Conflict(s) => Self::Conflict(m(s)),
             Self::CorrectionReset(s) => Self::CorrectionReset(m(s)),
             Self::Unavailable(s) => Self::Unavailable(m(s)),
+            Self::TokenRejected(s) => Self::TokenRejected(m(s)),
             Self::Cancelled => Self::Cancelled,
         }
     }
@@ -113,6 +118,7 @@ impl AppError {
             Self::Conflict(_) => AppErrorKind::Conflict,
             Self::CorrectionReset(_) => AppErrorKind::CorrectionReset,
             Self::Unavailable(_) => AppErrorKind::Unavailable,
+            Self::TokenRejected(_) => AppErrorKind::TokenRejected,
             Self::Cancelled => AppErrorKind::Cancelled,
         };
         AppErrorPayload { kind, message: self.to_string() }

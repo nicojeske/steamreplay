@@ -21,6 +21,7 @@ import { Editor } from "./components/editor/Editor";
 import { LeftColumn } from "./components/frame/LeftColumn";
 import { LeftRail } from "./components/frame/LeftRail";
 import { Panel } from "./components/frame/Panel";
+import { StatusBar } from "./components/frame/StatusBar";
 import { SettingsDialog } from "./components/settings/SettingsDialog";
 import { UploadDialog } from "./components/fireshare/UploadDialog";
 import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
@@ -168,6 +169,7 @@ export default function App() {
             </main>
           )}
         </div>
+        <StatusBar />
 
         <SettingsDialog
           open={settingsOpen}

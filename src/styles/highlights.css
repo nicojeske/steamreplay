@@ -6,9 +6,9 @@
 .highlights-ignored { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
 .highlights { margin: 0; padding: 0 var(--space-1) var(--space-2); list-style: none; }
 /* The kind's icon stands before the row's text. */
-.highlight { position: relative; padding: 5px 8px 5px 30px; border-radius: var(--radius); cursor: pointer; }
+.highlight { position: relative; padding: 3px 8px 3px 30px; border-radius: var(--radius); cursor: pointer; }
 .highlight + .highlight { margin-top: 1px; }
-.highlight-icon { position: absolute; top: 7px; left: 9px; color: var(--kind); }
+.highlight-icon { position: absolute; top: 5px; left: 9px; color: var(--kind); }
 .highlight-head { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; font-size: var(--text-xs); }
 .highlight-kind { color: var(--kind, var(--text)); text-transform: capitalize; font-weight: 500; }
 .highlight-status { display: inline-flex; align-items: center; gap: 3px; }

@@ -34,3 +34,8 @@ export function toggleLibrary() {
 export function toggleJobs() {
   useUi.getState().set({ jobsOpen: !useUi.getState().jobsOpen });
 }
+
+/** Brings the list of jobs in sight: shows the panel if it is hidden, and switches to its tab. */
+export function openJobs() {
+  useUi.getState().set({ jobsOpen: true, jobsTab: "jobs" });
+}

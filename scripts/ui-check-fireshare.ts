@@ -11,6 +11,7 @@ import {
   personChip,
   recording,
   reviewChip,
+  reviewEntry,
   rowButton,
   shows,
   tab,
@@ -76,6 +77,12 @@ async function steps(page: Page) {
   await page.key("r");
   await until("the clip to be reviewed on the server", () => fireshare.clips.get(upload.videoId)?.reviewState === "reviewed");
   console.log("ok  R marks it reviewed on the server");
+
+  await page.click(tab("To review"));
+  await until("the reviewed clip to leave To review", async () => !(await shows(page, reviewEntry("First seeded moment"))));
+  await page.click(reviewEntry("Second seeded moment"));
+  await until("the second clip in the editor", () => fireshare.requestsTo("GET /api/clips/*/context").some((r) => r.path.includes(fireshare.uploads[1].videoId)));
+  await see(page, "To review opens a clip in the editor", transcript("knap"));
 }
 
 await withApp(steps, { fireshare });

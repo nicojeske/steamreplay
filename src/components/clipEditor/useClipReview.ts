@@ -18,10 +18,11 @@ import {
   type Doc,
   type Session,
 } from "../../lib/correctionModel";
-import { errorMessage, unwrap } from "../../lib/ipc";
+import { errorMessage } from "../../lib/ipc";
 import { joinStates } from "../../lib/saver";
 import { createNameSaver, type NameSaver } from "../../lib/speakerNames";
 import { setClipEdits } from "../../state/clipEditor";
+import { fireshareCall } from "../../state/fireshare";
 import { refreshReviewStates } from "../../state/reviewStates";
 
 /** About a second and a half after the last edit. */
@@ -81,11 +82,11 @@ export function useClipReview(videoId: string) {
     const seq = ++loadSeq.current;
     const current = () => alive.current && seq === loadSeq.current;
     // The Person picker; without it the Speakers can still be accepted and merged.
-    unwrap(commands.fireshareSpeakers(videoId)).then(
+    fireshareCall(commands.fireshareSpeakers(videoId)).then(
       (list) => current() && setPersons(list.persons),
       () => {},
     );
-    unwrap(commands.fireshareClipContext(videoId)).then(
+    fireshareCall(commands.fireshareClipContext(videoId)).then(
       (c) => {
         if (!current()) return;
         started.current = false;
@@ -96,7 +97,7 @@ export function useClipReview(videoId: string) {
         // A disposed saver calls nothing back, so these act on the clip as loaded here.
         const names: NameSaver = createNameSaver({
           send: async (label, personId) => {
-            await unwrap(commands.fireshareSetSpeakerPerson(videoId, label, personId));
+            await fireshareCall(commands.fireshareSetSpeakerPerson(videoId, label, personId));
             if (current()) reopen();
           },
           onChange: () => report(),
@@ -105,7 +106,7 @@ export function useClipReview(videoId: string) {
           send: async (body) => {
             // A name still on its way would overwrite the one in this Correction if it came later.
             await names.settled();
-            const meta = await unwrap(commands.fireshareSaveCorrection(videoId, body));
+            const meta = await fireshareCall(commands.fireshareSaveCorrection(videoId, body));
             if (current()) reopen();
             return meta;
           },
@@ -249,7 +250,7 @@ export function useClipReview(videoId: string) {
   const setReviewed = useCallback(
     (on: boolean) =>
       reviewAction(async () => {
-        const r = await unwrap(commands.fireshareSetReviewed(videoId, on));
+        const r = await fireshareCall(commands.fireshareSetReviewed(videoId, on));
         if (alive.current) setReview(r);
       }),
     [reviewAction, videoId],
@@ -265,7 +266,7 @@ export function useClipReview(videoId: string) {
         s?.correction.hold();
         s?.names.hold();
         try {
-          await unwrap(commands.fireshareRevertCorrection(videoId));
+          await fireshareCall(commands.fireshareRevertCorrection(videoId));
         } catch (e) {
           s?.correction.release();
           s?.names.release();

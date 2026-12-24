@@ -1,7 +1,8 @@
 import { create } from "zustand";
-import { commands, type FireshareConfig, type FireshareOptions, type Game, type UploadMeta } from "../bindings";
+import { commands, type AppError, type ConnectInfo, type FireshareConfig, type FireshareOptions, type Game, type TokenCheck, type UploadMeta } from "../bindings";
 import type { ClipRange } from "../lib/approvePeople";
-import { unwrap } from "../lib/ipc";
+import { IpcError, unwrap, type Result } from "../lib/ipc";
+import type { JobEnd } from "../lib/jobs";
 
 /** What the upload dialog is opened for. */
 export type UploadRequest = {
@@ -17,9 +18,14 @@ export type UploadRequest = {
   onSubmit: (meta: UploadMeta) => void;
 };
 
+/** What stood in the way of the last call to the connected Fireshare. */
+type Trouble = "unreachable" | "rejected";
+
 type FireshareState = {
   /** `null` until loaded. */
   config: FireshareConfig | null;
+  /** From the last call the app made; `null` if it worked, or before the first one. */
+  trouble: Trouble | null;
   /** Games and tags of the server, cached for the session. */
   options: FireshareOptions | null;
   request: UploadRequest | null;
@@ -40,22 +46,40 @@ export const connectedServer = (c: FireshareConfig | null): string | null => (is
 
 export const useConnectedServer = () => useFireshare((s) => connectedServer(s.config));
 
+/** How Fireshare is doing. Connected: a server and a token are stored, and the last call didn't say otherwise. */
+export type FireshareStatus = "connected" | "notConnected" | Trouble;
+
+export const fireshareStatus = ({ config, trouble }: Pick<FireshareState, "config" | "trouble">): FireshareStatus =>
+  isConfigured(config) ? (trouble ?? "connected") : "notConnected";
+
+/** Counts the connections; a call made on an earlier one says nothing about the one now. */
+let connection = 0;
+
 export const useFireshare = create<FireshareState>((set, get) => ({
   config: null,
+  trouble: null,
   options: null,
   request: null,
   settingsSeq: 0,
   loadConfig: async () => {
     const config = await unwrap(commands.getFireshareConfig());
-    set({ config });
+    const before = get().config;
+    if (config.url === before?.url && config.hasToken === before.hasToken) set({ config });
+    else {
+      connection++;
+      set({ config, trouble: null });
+    }
     return config;
   },
   // A new server or token may offer other games and tags.
-  setConfig: (config) => set({ config, options: null }),
+  setConfig: (config) => {
+    connection++;
+    set({ config, trouble: null, options: null });
+  },
   loadOptions: async (force) => {
     const cached = get().options;
     if (cached && !force) return cached;
-    const options = await unwrap(commands.fireshareOptions());
+    const options = await fireshareCall(commands.fireshareOptions());
     set({ options });
     return options;
   },
@@ -63,6 +87,70 @@ export const useFireshare = create<FireshareState>((set, get) => ({
   closeUpload: () => set({ request: null }),
   openSettings: () => set((s) => ({ request: null, settingsSeq: s.settingsSeq + 1 })),
 }));
+
+/** What a failed call says about the connection; `undefined`: nothing. A refusal is an answer, too. */
+function troubleOf(kind: AppError["kind"]): Trouble | null | undefined {
+  switch (kind) {
+    case "unavailable":
+      return "unreachable";
+    case "tokenRejected":
+      return "rejected";
+    case "fireshare":
+    case "correctionReset":
+      return null;
+    default:
+      return undefined;
+  }
+}
+
+/** For a call that starts now: notes what its end says about the connection, unless that is another one by then. */
+function noteEnd() {
+  const startedOn = connection;
+  return (trouble: Trouble | null | undefined) => {
+    if (trouble !== undefined && startedOn === connection) useFireshare.setState({ trouble });
+  };
+}
+
+/** `unwrap` for the commands that call the connected Fireshare: its status follows from how they end. */
+export async function fireshareCall<T>(call: Promise<Result<T>>): Promise<T> {
+  const note = noteEnd();
+  try {
+    const answer = await unwrap(call);
+    note(null);
+    return answer;
+  } catch (e) {
+    if (e instanceof IpcError) note(troubleOf(e.kind));
+    throw e;
+  }
+}
+
+/** The same for a job that may upload. */
+export async function fireshareJob(job: Promise<JobEnd>): Promise<JobEnd> {
+  const note = noteEnd();
+  const end = await job;
+  if (end.kind === "done" && end.upload) note(null);
+  else if (end.kind === "failed" && end.phase === "upload") note(troubleOf(end.error.kind));
+  return end;
+}
+
+/** Tests the connection. A rejected token is an answer here, not an error. */
+export async function checkFireshare(): Promise<TokenCheck> {
+  const note = noteEnd();
+  const found = await fireshareCall(commands.fireshareCheck());
+  if (found.kind === "rejected") note("rejected");
+  return found;
+}
+
+/** Starts connecting to the server at `url`, which is the stored one from then on, also when this fails. */
+export async function startConnect(url: string): Promise<ConnectInfo> {
+  try {
+    return await unwrap(commands.fireshareConnectStart(url));
+  } catch (e) {
+    await useFireshare.getState().loadConfig().catch(() => undefined);
+    if (e instanceof IpcError && e.kind === "unavailable") noteEnd()("unreachable");
+    throw e;
+  }
+}
 
 /** `Deadlock – 17 Oct 2026, 21:03`. */
 export function defaultTitle(gameName: string, at: Date): string {
