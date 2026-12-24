@@ -49,7 +49,8 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("Fireshare's state", statusItem("Fireshare connected"));
   await page.click(recording(RECORDING_ID));
   await until("the recording", () => recordingIsReady(page));
-  await see("the analysis in the status bar", statusItem("Finding laughs"));
+  // It shows after a moment, so that an analysis that is done at once doesn't flicker.
+  await until("the analysis in the status bar", async () => (await statusText(page)).includes("Finding laughs"));
   await page.click(statusItem("Finding laughs"));
   await until("Moments", async () => (await activeTabs(page))[0] === "Moments");
   console.log("ok  the status bar shows the analysis, and a click opens Moments");
