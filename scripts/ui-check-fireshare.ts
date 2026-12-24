@@ -11,6 +11,10 @@ import {
   gameSelect,
   highlightRow,
   personChip,
+  pickerButton,
+  pickerFocus,
+  pickerRow,
+  pickerText,
   recording,
   reviewChip,
   reviewEntry,
@@ -25,6 +29,8 @@ import {
 
 const ENTER = "\uE007";
 const DELETE = "\uE017";
+const ESC = "\uE00C";
+const TAB = "\uE004";
 const CHUNKS = "POST /api/upload/token/chunked";
 
 const fireshare = await mockFireshare({
@@ -42,16 +48,39 @@ async function steps(page: Page) {
   await page.click(recording(RECORDING_ID));
   await page.click(tab("Highlights"));
 
+  const focus = async (what: string, name: string) => {
+    await until(what, async () => (await pickerFocus(page)) === name);
+    console.log(`ok  ${what}`);
+  };
+
   await page.click(highlightRow("First seeded moment"));
   await page.key("a");
-  await see(page, "A opens the picker", titleField);
-  await page.key(ENTER);
+  await focus("A opens the picker in the title", "Highlight title");
   await see(page, "the people come from the mock", personChip("Ben"));
+  check("title, people, game and buttons stand together", (await Promise.all([titleField, gameSelect, pickerButton("Cancel"), pickerButton("Approve")].map((x) => shows(page, x)))).every(Boolean));
+  const row = await pickerRow(page);
+  check("the reason is hidden, and all of the row is in sight", !row.text.includes("Seeded by ui-check") && row.inSight);
+  for (const name of ["People", "Fireshare game", "Cancel", "Approve"]) {
+    await page.key(TAB);
+    await focus(`Tab goes on to ${name}`, name);
+  }
+  await page.key("2");
+  await see(page, "2 ticks the second person, also from a button", personChip("Ben", true));
+  await page.key(ESC);
+  await until("Esc to close the picker", async () => (await pickerText(page)) === null);
+
+  await page.key("a");
+  await focus("A opens it again", "Highlight title");
+  await see(page, "what was ticked is forgotten", `${personChip("Ben")}[@aria-pressed="false"]`);
+  await page.key(ENTER);
+  await focus("Enter goes on to the people", "People");
   await page.key("2");
   await see(page, "2 ticks the second person", personChip("Ben", true));
+  check("the hint names the game as next", (await pickerText(page))!.includes("Enter: game"));
   await page.screenshot("people");
   await page.key(ENTER);
-  await see(page, "the game is asked once", gameSelect);
+  await focus("Enter goes on to the game", "Fireshare game");
+  check("the hint says Enter: approve", (await pickerText(page))!.includes("Enter: approve"));
   await page.key("d");
   await page.key(ENTER);
   await see(page, "the row says kept and awaits review", highlightRow("First seeded moment", "kept", "Awaiting review"));
@@ -62,10 +91,14 @@ async function steps(page: Page) {
   const accept = fireshare.answer(CHUNKS, { status: 400, body: { error: "The disk is full." } });
   await page.click(highlightRow("Second seeded moment"));
   await page.key("a");
-  await see(page, "A opens the picker again", titleField);
-  await page.key(ENTER);
   await see(page, "the last person is ticked again", personChip("Ben", true));
-  await page.key(ENTER);
+  check("the game isn't asked again", !(await shows(page, gameSelect)));
+  await page.click(pickerButton("Cancel"));
+  await until("Cancel to close the picker", async () => (await pickerText(page)) === null);
+  check("nothing was approved", stored("Second seeded moment")?.status === "suggested");
+  await page.key("a");
+  await see(page, "the picker is back", personChip("Ben", true));
+  await page.click(pickerButton("Approve"));
   await see(page, "a refused upload shows Fireshare's reason", toast("The disk is full."));
   await page.click(highlightRow("Second seeded moment"));
   await see(page, "the row is kept but not on Fireshare", highlightRow("Second seeded moment", "kept", "not on Fireshare"));

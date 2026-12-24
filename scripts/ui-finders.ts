@@ -184,6 +184,29 @@ export const titleField = `//input[@aria-label="Highlight title"]`;
 /** The approve picker's choice of the game on Fireshare. */
 export const gameSelect = `//select[@aria-label="Fireshare game"]`;
 
+const PICKER = `//*[@role="group"][@aria-label="Approve"]`;
+
+/** Cancel or Approve in the approve picker. */
+export const pickerButton = (name: "Cancel" | "Approve") => `${PICKER}//button[normalize-space(.)="${name}"]`;
+
+/** What the open approve picker says; `null` while it is closed. */
+export const pickerText = (page: Page) => page.js<string | null>(`return document.querySelector('[role="group"][aria-label="Approve"]')?.innerText ?? null`);
+
+/** What has the keyboard in the approve picker, by its name: "Highlight title", "People", "Fireshare game" or a button's text. */
+export const pickerFocus = (page: Page) =>
+  page.js<string | null>(
+    `const a = document.activeElement;
+     return a?.closest('[role="group"][aria-label="Approve"]') ? (a.getAttribute("aria-label") ?? a.textContent) : null`,
+  );
+
+/** The row with the open approve picker: what it says, its height, and whether all of it is in sight in the list. */
+export const pickerRow = (page: Page) =>
+  page.js<{ text: string; height: number; inSight: boolean }>(
+    `const row = document.querySelector('[role="group"][aria-label="Approve"]').closest("li");
+     const r = row.getBoundingClientRect(), list = row.closest('[role="tabpanel"]').getBoundingClientRect();
+     return { text: row.innerText, height: Math.round(r.height), inSight: r.top >= list.top - 1 && r.bottom <= list.bottom + 1 }`,
+  );
+
 export type HighlightRow = {
   title: string;
   status: string;
