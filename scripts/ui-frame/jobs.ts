@@ -30,6 +30,8 @@ import {
 } from "../ui-finders.ts";
 
 const TITLE = "First seeded moment";
+/** What the exported second suggestion is called without a name. */
+const RANGE = "0:18–0:26";
 const EMPTY = "No jobs yet. Exports and uploads show up here.";
 const CHUNKS = "POST /api/upload/token/chunked";
 
@@ -76,8 +78,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   check(`its row says how long the clip is: ${row}`, row.includes("8.0 s"));
   check("no toast says so", (await toastTexts(page)).length <= before);
   const files = () => readdirSync(join(runDir, "exports")).filter((f) => f.endsWith(".mp4"));
-  const [file] = files();
-  await see("its actions", jobButton(file, "Show in folder"));
+  await see("its actions", jobButton(RANGE, "Show in folder"));
   await page.screenshot("job finished");
 
   // Without a recording open: Jobs is there all the same, and no second laughter analysis fills the memory.
@@ -87,7 +88,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
     await see("the Library after a reload", recording(RECORDING_ID));
   };
   await restart();
-  await see("the export among the recent ones after a restart", jobRow(file, "8.0 s"));
+  await see("the export among the recent ones after a restart", jobRow(RANGE, "8.0 s"));
   await page.click(button("Clear finished"));
   await isEmpty();
   await restart();

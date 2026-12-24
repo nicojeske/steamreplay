@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
   runExportJob: vi.fn(),
   cancelJob: vi.fn(),
   defaultExportDir: vi.fn(),
-  defaultExportPath: vi.fn(),
   getLoggedClips: vi.fn(),
   copyFile: vi.fn(),
 }));
@@ -20,6 +19,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir:
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { onNameKey } from "../components/inspector/exportKeys";
 import { clipOfJob, copyFile, requestUpload, useExports, type ExportSpec } from "./exports";
 import { useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
@@ -59,7 +59,6 @@ beforeEach(() => {
   mocks.cancelJob.mockReset();
   mocks.defaultExportDir.mockReset().mockResolvedValue({ status: "ok", data: "/videos" });
   logged = [];
-  mocks.defaultExportPath.mockReset().mockResolvedValue({ status: "ok", data: "/videos/Deadlock_2026-12-24.mp4" });
   mocks.getLoggedClips.mockReset().mockImplementation(() => Promise.resolve({ status: "ok", data: logged }));
   mocks.runExportJob.mockImplementation(
     (...args: unknown[]) =>
@@ -90,21 +89,12 @@ describe("Copy file", () => {
 });
 
 describe("an export without a name", () => {
-  it("goes by the file it gets, running, failed and cancelled alike", async () => {
-    enqueue({ export: { ...spec, name: null, dir: "/clips" } });
-    await flush();
-    expect(mocks.defaultExportPath).toHaveBeenCalledWith("rec", 1, "/clips");
-    expect(jobList().active[0].title).toBe("Deadlock_2026-12-24.mp4");
+  it("goes by its range, running and failed alike", async () => {
+    enqueue({ export: { ...spec, name: null } });
+    expect(jobList().active[0].title).toBe("0:01–0:08 · Deadlock");
     runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "disk full" }, path: null });
     await flush();
-    expect(jobList().finished[0].title).toBe("Deadlock_2026-12-24.mp4");
-  });
-
-  it("goes by the game while the file's name can't be asked", async () => {
-    mocks.defaultExportPath.mockResolvedValue({ status: "error", error: { kind: "io", message: "gone" } });
-    enqueue({ export: { ...spec, name: null } });
-    await flush();
-    expect(jobList().active[0].title).toBe("Deadlock");
+    expect(jobList().finished[0].title).toBe("0:01–0:08 · Deadlock");
   });
 });
 
@@ -443,6 +433,50 @@ describe("Export & upload", () => {
     expect(queued).toHaveBeenCalledTimes(1);
     expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/ace.mp4", recording: "rec", upload: meta });
   });
+
+  describe("without a connection", () => {
+    const connected = { url: "https://clips.example.com", hasToken: true };
+    /** Clipped by another clip, and on the way already: two reasons to ask. */
+    const askedTwice = async () => {
+      logged = [onDisk({ path: "/videos/boss.mp4", name: "Boss", segments: [{ startS: 2, endS: 7 }] })];
+      enqueue();
+      await flush();
+      useFireshare.setState({ config: null });
+    };
+
+    it("opens the dialog, which says so, before any question or the check of the folder", async () => {
+      await askedTwice();
+      const ready = vi.fn();
+      await useExports.getState().exportAndUpload(clipJob(), undefined, ready);
+      expect(request()).not.toBeNull();
+      expect(useExports.getState().clippedQuestion).toBeNull();
+      expect(toastTexts()).toEqual([]);
+      expect(ready).not.toHaveBeenCalled();
+    });
+
+    it("asks the questions after all when the connection comes while the dialog is open", async () => {
+      await askedTwice();
+      await exportAndUpload();
+      useFireshare.setState({ config: connected });
+      await flush();
+      expect(request()).toBeNull();
+      expect(toastTexts()).toEqual(["ace is already being exported"]);
+    });
+
+    it("drops the export when the dialog was closed before", async () => {
+      useFireshare.setState({ config: null });
+      await exportAndUpload();
+      useFireshare.getState().closeUpload();
+      useFireshare.setState({ config: connected });
+      await flush();
+      expect(request()).toBeNull();
+    });
+  });
+
+  it("goes no further when the folder isn't ready", async () => {
+    await useExports.getState().exportAndUpload(clipJob(), undefined, () => Promise.resolve(false));
+    expect(request()).toBeNull();
+  });
 });
 
 describe("the main export, on the main button and Ctrl+E", () => {
@@ -468,6 +502,31 @@ describe("the main export, on the main button and Ctrl+E", () => {
     expect(queued).toHaveBeenCalledTimes(1);
     expect(request()).toBeNull();
     expect(runs[0].args[0]).toMatchObject({ export: { id: "rec" }, upload: null });
+  });
+
+  describe("by Enter in the Name field", () => {
+    const press = async (over: object = {}) => {
+      onNameKey({ key: "Enter", repeat: false, nativeEvent: { isComposing: false }, ...over }, () => void exportMain());
+      await flush();
+    };
+
+    it("opens the upload dialog with Fireshare", async () => {
+      await press();
+      expect(request()).toMatchObject({ submitLabel: "Export & upload" });
+      expect(runs).toHaveLength(0);
+    });
+
+    it("exports without it", async () => {
+      useFireshare.setState({ config: null });
+      await press();
+      expect(request()).toBeNull();
+      expect(runs).toHaveLength(1);
+    });
+
+    it.each([{ repeat: true }, { key: "a" }, { nativeEvent: { isComposing: true } }])("does nothing for a held Enter, another key or one that ends a composition (%o)", async (over) => {
+      await press(over);
+      expect(request()).toBeNull();
+    });
   });
 });
 

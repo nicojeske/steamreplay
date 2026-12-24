@@ -3,8 +3,8 @@ import { Popover } from "radix-ui";
 import { Link } from "lucide-react";
 import { ICON_PX, inSight, layOut, titleWidth } from "../../lib/blockLayout";
 import { gapsBetween, joinedLength } from "../../lib/cuts";
-import { markKey, markName, markProgress, reachedS, type LaneMark } from "../../lib/exportMarks";
-import { formatTimecode } from "../../lib/format";
+import { markKey, markProgress, reachedS, type LaneMark } from "../../lib/exportMarks";
+import { formatRange } from "../../lib/format";
 import { timeToPx, type LaneView } from "../../lib/laneGeometry";
 import { useView } from "../../state/view";
 import { Block } from "./Block";
@@ -20,7 +20,7 @@ export function ExportsLane({ marks, sessionId, gameName, view, width }: Props) 
   const [open, setOpen] = useState<{ key: string; block: HTMLElement; byKey: boolean } | null>(null);
   const anchor = useRef<HTMLElement | null>(null);
   const inOrder = useMemo(() => [...marks].sort((a, b) => a.startS - b.startS), [marks]);
-  const titles = useMemo(() => inOrder.map((m) => (m.kind === "pending" ? `${markProgress(m)} ${markName(m)}` : markName(m))), [inOrder]);
+  const titles = useMemo(() => inOrder.map((m) => (m.kind === "pending" ? `${markProgress(m)} ${m.name}` : m.name)), [inOrder]);
   const textWidths = useTextWidths(titles);
 
   // Panning or zooming moves the block away from its popover, so that closes.
@@ -46,13 +46,14 @@ export function ExportsLane({ marks, sessionId, gameName, view, width }: Props) 
           const m = inOrder[block.index];
           const state = m.kind === "pending" ? markProgress(m) : m.shared ? "on Fireshare" : null;
           const details = [`${joinedLength(m.segments).toFixed(1)} s`, state].filter(Boolean).join(" · ");
+          const range = formatRange(m.startS, m.endS);
           return (
             <Block
               key={markKey(m)}
               block={block}
               className={`export-block is-${m.kind}`}
-              tip={`${markName(m)}\nExport · ${details}`}
-              label={`Export ${markName(m)}, ${details}, ${formatTimecode(m.startS)}–${formatTimecode(m.endS)}`}
+              tip={`${m.name}\nExport · ${details}`}
+              label={`Export ${m.name}, ${details}${range === m.name ? "" : `, ${range}`}`}
               filledTo={m.kind === "pending" ? timeToPx(view, width, reachedS(m.segments, m.fraction)) : undefined}
               icon={shared(m) && <Link size={ICON_PX} aria-hidden />}
               title={titles[block.index]}

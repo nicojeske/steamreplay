@@ -56,6 +56,9 @@ export const dialogSubmit = `//*[@role="dialog"]//button[@type="submit"][not(@di
 export const dialogSubmitText = (page: Page) =>
   page.js<string>(`return document.querySelector('[role="dialog"] button[type="submit"]').textContent`);
 
+/** The clips the question "Already clipped" names. */
+export const clippedNames = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll('[role="dialog"] li')].map((e) => e.textContent)`);
+
 /** What the list of keyboard shortcuts says `keys` does, while it is open. */
 export const shortcutText = (page: Page, keys: string) =>
   page.js<string | null>(
@@ -470,6 +473,19 @@ export const exportNotice = (saying: string) => `//*[contains(@class,"export-not
 export const exportNameField = `//input[@aria-label="Clip name"]`;
 export const exportFolderField = `//input[@aria-label="Export folder"]`;
 
+/** The Title field of the upload dialog. */
+export const uploadTitleField = `//*[@role="dialog"]//label[contains(.,"Title")]//input`;
+
+/** What the upload dialog says its keys do where the keyboard is. */
+export const uploadHint = (page: Page) => page.js<string>(`return document.querySelector(".upload-hint").innerText.split("\\n").join(" · ")`);
+
+/** What has the keyboard in the upload dialog, by its name or text; the people's chips with their number. */
+export const uploadFocus = (page: Page) =>
+  page.js<string | null>(
+    `const a = document.activeElement;
+     return a?.closest('[role="dialog"]') ? (a.getAttribute("aria-label") ?? (a.matches("input") ? "Title" : a.textContent)) : null`,
+  );
+
 /** What the upload dialog says it sends. */
 export const uploadRangeText = (page: Page) =>
   page.js<string | null>(`return document.querySelector('[role="dialog"] .upload-range')?.textContent ?? null`);
@@ -510,6 +526,15 @@ export const jobsBadge = (page: Page) =>
 /** The rows of what was exported or uploaded, recent exports included. */
 export const finishedJobTexts = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll(".job-done")].map((e) => e.textContent)`);
+
+export type JobTitle = { title: string; tooltip: string; meta: string };
+
+/** What the rows of Jobs call their clips, from top to bottom, with the title's tooltip and the second line. */
+export const jobTitles = (page: Page) =>
+  page.js<JobTitle[]>(`return [...document.querySelectorAll('section[aria-label="Jobs"] .job')].map((e) => ({
+    title: e.querySelector(".job-title").textContent,
+    tooltip: e.querySelector(".job-title").title,
+    meta: e.querySelector(".job-meta").textContent }))`);
 
 // --- Clip editor ---
 
