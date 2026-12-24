@@ -362,6 +362,7 @@
 .timeline-frame img { display: block; height: 72px; width: auto; max-width: 100%; object-fit: cover; background: var(--video-bg); }
 .timeline-frame img.stale { opacity: 0.55; }
 .timeline-frame-text { display: flex; gap: 8px; padding: 3px 8px; white-space: nowrap; min-width: 0; }
+.timeline-frame-clips { padding: 0 8px 4px; overflow-wrap: anywhere; }
 .loudness-lane { flex-shrink: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
 .loudness-lane canvas { display: block; }
 .highlights-lane canvas { cursor: pointer; }
@@ -476,6 +477,13 @@
 .moment-time { width: 64px; }
 .moment-len { width: 42px; text-align: right; }
 .moment-title { flex: 1; }
+.moment-check { display: flex; align-items: center; flex-shrink: 0; width: 14px; height: 100%; color: var(--text); }
+/* A clipped moment steps back until it is pointed at or selected. */
+.moment.loud > :not(.moment-actions) { transition: opacity 0.1s; }
+.moment.clipped > :not(.moment-check, .moment-actions) { opacity: 0.55; }
+.moment.clipped:is(:hover, .selected, :focus-within) > :not(.moment-actions) { opacity: 1; }
+/* The length is faint already: dimmed on top of that it can't be read in the light theme. */
+.moment.clipped:not(:hover, .selected, :focus-within) > .moment-len { color: var(--muted); }
 .score { flex: 1; height: 4px; min-width: 30px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
 .score > span { display: block; height: 100%; border-radius: 2px; background: var(--spike); opacity: 0.75; }
 .moment-actions { display: flex; gap: 0; opacity: 0; transition: opacity 0.1s; }

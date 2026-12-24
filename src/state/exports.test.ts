@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExportedClip_Serialize as ExportedClip, ExportResult, JobEvent, EncodeOpts, RecentEntry_Serialize as RecentEntry, UploadMeta } from "../bindings";
+import type { ExportedClip_Serialize as ExportedClip, HighlightRecord, ExportResult, JobEvent, EncodeOpts, RecentEntry_Serialize as RecentEntry, UploadMeta } from "../bindings";
 import type { JobEnd } from "../lib/jobs";
 
 const mocks = vi.hoisted(() => ({
@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { clipOfJob, recentBeside, requestUpload, useExports, type ExportSpec } from "./exports";
 import { useFireshare } from "./fireshare";
+import { useHighlights } from "./highlights";
 import { useToasts } from "./toasts";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -63,9 +64,10 @@ beforeEach(() => {
         runs.push({ args, send: (e) => events.onmessage(e), end: (e) => resolve({ status: "ok", data: e }) });
       }),
   );
-  useExports.setState({ jobs: [], recentSeq: 0 });
+  useExports.setState({ jobs: [], recentSeq: 0, clippedQuestion: null });
   useFireshare.setState({ config: { url: "https://clips.example.com", hasToken: true } });
   useToasts.setState({ toasts: [] });
+  useHighlights.setState({ id: null, state: { kind: "loading" }, inFlight: [] });
 });
 
 describe("the export queue runs each job as one job and shows its events", () => {
@@ -289,6 +291,8 @@ const clipJob = (over: Partial<ExportSpec> = {}) => ({
 });
 const exportClip = (over?: Partial<ExportSpec>, onQueued?: () => void) => useExports.getState().exportClip(clipJob(over), onQueued);
 const toastAction = (label: string) => useToasts.getState().toasts[0].actions!.find((a) => a.label === label)!;
+/** Export anyway, for a selection that is clipped by a clip that isn't the same one. */
+const exportAnyway = () => useExports.getState().answerClipped(true);
 
 describe("exporting the same clip again", () => {
   it("doesn't start, and names the file with Show in folder and Export again", async () => {
@@ -328,6 +332,7 @@ describe("exporting the same clip again", () => {
   it.each(differs)("exports when only %s differs", async (_, over) => {
     logged = [onDisk()];
     await exportClip(over);
+    exportAnyway();
     expect(runs).toHaveLength(1);
     expect(toastTexts()).toEqual([]);
   });
@@ -335,12 +340,14 @@ describe("exporting the same clip again", () => {
   it("exports when the file is gone", async () => {
     logged = [onDisk({}, false)];
     await exportClip();
+    exportAnyway();
     expect(runs).toHaveLength(1);
   });
 
   it("exports when the logged clip is from before the ledger kept the options", async () => {
     logged = [onDisk({ opts: undefined })];
     await exportClip();
+    exportAnyway();
     expect(runs).toHaveLength(1);
   });
 
@@ -400,6 +407,172 @@ describe("Export & upload", () => {
     request()!.onSubmit(meta);
     expect(queued).toHaveBeenCalledTimes(1);
     expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/ace.mp4", recording: "rec", upload: meta });
+  });
+});
+
+describe("exporting a clipped selection", () => {
+  const question = () => useExports.getState().clippedQuestion;
+  const answer = (exportAnyway: boolean) => useExports.getState().answerClipped(exportAnyway);
+  const request = () => useFireshare.getState().request;
+  /** Most of what `spec` asks for, under another name. */
+  const tighter = () => onDisk({ path: "/videos/boss.mp4", name: "Boss", segments: [{ startS: 2, endS: 7 }] });
+  const highlight: HighlightRecord = {
+    id: "h1",
+    recording: "rec",
+    status: "kept",
+    segments: [{ startS: 1, endS: 8 }],
+    title: "Boss dies",
+  } as HighlightRecord;
+  const loaded = (records: HighlightRecord[], id = "rec") =>
+    useHighlights.setState({ id, state: { kind: "ready", listing: { records, gags: [] } as never } });
+
+  beforeEach(() => {
+    useFireshare.setState({ request: null });
+  });
+
+  it("asks, naming the clips, and queues nothing until answered", async () => {
+    logged = [tighter()];
+    const queued = vi.fn();
+    await exportClip({}, queued);
+    expect(question()?.names).toEqual(["Boss"]);
+    expect(runs).toHaveLength(0);
+    expect(useExports.getState().jobs).toEqual([]);
+    expect(queued).not.toHaveBeenCalled();
+    expect(toastTexts()).toEqual([]);
+  });
+
+  it("queues exactly what was asked for on Export anyway, once", async () => {
+    logged = [tighter()];
+    const queued = vi.fn();
+    await exportClip({}, queued);
+    answer(true);
+    answer(true);
+    expect(question()).toBeNull();
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(useExports.getState().jobs.map((j) => j.export)).toEqual([spec]);
+  });
+
+  it("queues nothing on Cancel", async () => {
+    logged = [tighter()];
+    const queued = vi.fn();
+    await exportClip({}, queued);
+    answer(false);
+    expect(question()).toBeNull();
+    expect(queued).not.toHaveBeenCalled();
+    expect(useExports.getState().jobs).toEqual([]);
+  });
+
+  it("queues a selection that isn't clipped without a question", async () => {
+    logged = [onDisk({ segments: [{ startS: 1, endS: 3 }] })];
+    await exportClip({ name: "other" });
+    expect(question()).toBeNull();
+    expect(runs).toHaveLength(1);
+  });
+
+  it("counts a highlight of the recording and an export on the way", async () => {
+    loaded([highlight]);
+    await exportClip();
+    expect(question()?.names).toEqual(["Boss dies"]);
+    answer(false);
+    loaded([]);
+    enqueue({ export: { ...spec, name: "first" } });
+    await exportClip();
+    expect(question()?.names).toEqual(["first (in progress)"]);
+  });
+
+  it("counts the highlights also when another recording is opened before the ledger answers", async () => {
+    loaded([highlight]);
+    const asked = exportClip();
+    loaded([], "other");
+    await asked;
+    expect(question()?.names).toEqual(["Boss dies"]);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("does so for Export & upload too", async () => {
+    loaded([highlight]);
+    const asked = useExports.getState().exportAndUpload(clipJob());
+    loaded([], "other");
+    await asked;
+    expect(question()?.names).toEqual(["Boss dies"]);
+    expect(request()).toBeNull();
+  });
+
+  it("leaves out the highlights of another recording that is open", async () => {
+    loaded([highlight], "other");
+    await exportClip();
+    expect(runs).toHaveLength(1);
+  });
+
+  it("doesn't stack a second question", async () => {
+    logged = [tighter()];
+    const second = vi.fn();
+    await Promise.all([exportClip(), exportClip({ name: "two" }, second)]);
+    await exportClip({ name: "three" }, second);
+    answer(true);
+    expect(question()).toBeNull();
+    expect(second).not.toHaveBeenCalled();
+    expect(useExports.getState().jobs.map((j) => j.export?.name)).toEqual(["ace"]);
+  });
+
+  it("isn't asked for an exact repeat, nor after Export again", async () => {
+    logged = [onDisk()];
+    await exportClip();
+    expect(question()).toBeNull();
+    toastAction("Export again").run();
+    expect(question()).toBeNull();
+    expect(runs).toHaveLength(1);
+  });
+
+  it("isn't asked for an exact repeat of one under way", async () => {
+    enqueue();
+    await exportClip();
+    expect(question()).toBeNull();
+    expect(toastTexts()).toEqual(["ace is already being exported"]);
+  });
+
+  it("isn't asked for Retry", async () => {
+    enqueue();
+    runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "disk full" }, path: null });
+    await flush();
+    logged = [tighter()];
+    await useExports.getState().retry(useExports.getState().jobs[0].jobId);
+    expect(question()).toBeNull();
+    expect(runs).toHaveLength(2);
+  });
+
+  it("isn't blocked when the ledger and the highlights can't be read", async () => {
+    mocks.getLoggedClips.mockResolvedValue({ status: "error", error: { kind: "parse", message: "broken" } });
+    useHighlights.setState({ id: "rec", state: { kind: "error", message: "broken" } as never });
+    await exportClip();
+    expect(question()).toBeNull();
+    expect(runs).toHaveLength(1);
+  });
+
+  it("comes before the upload dialog of Export & upload", async () => {
+    logged = [tighter()];
+    const queued = vi.fn();
+    await useExports.getState().exportAndUpload(clipJob(), queued);
+    expect(request()).toBeNull();
+    answer(true);
+    expect(request()).toMatchObject({ submitLabel: "Export & upload" });
+    request()!.onSubmit(meta);
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(runs[0].args[0]).toMatchObject({ export: { id: "rec", name: "ace" }, upload: meta });
+  });
+
+  it("opens no upload dialog on Cancel", async () => {
+    logged = [tighter()];
+    await useExports.getState().exportAndUpload(clipJob());
+    answer(false);
+    expect(request()).toBeNull();
+  });
+
+  it("isn't asked when Export & upload goes on with the file that is there", async () => {
+    logged = [onDisk()];
+    await useExports.getState().exportAndUpload(clipJob());
+    expect(question()).toBeNull();
+    expect(request()).toMatchObject({ submitLabel: "Upload" });
   });
 });
 
@@ -473,11 +646,13 @@ describe("the same export while the first is queued or running", () => {
   it("doesn't count another clip, nor a job that ended without a file", async () => {
     await exportClip();
     await exportClip({ name: "ace 2" });
+    exportAnyway();
     await exportClip({ sessionId: "other" });
     expect(useExports.getState().jobs).toHaveLength(3);
     runs[0].end({ kind: "cancelled" });
     await flush();
     await exportClip();
+    exportAnyway();
     expect(useExports.getState().jobs).toHaveLength(4);
   });
 
