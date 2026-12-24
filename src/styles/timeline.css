@@ -1,4 +1,5 @@
-/* The timeline: toolbar, tracks, and the popover of a mark on them. */
+/* The timeline: toolbar, what lies on its tracks, and the popover of a mark on them. The tracks
+ * themselves are in tracks.css. */
 
 .timeline-panel { display: flex; flex-direction: column; }
 .timeline-toolbar {
@@ -14,30 +15,120 @@
 }
 .toolbar-sep { width: 1px; height: 18px; margin: 0 6px; background: var(--border); }
 .toolbar-text { margin-left: var(--space-3); font-size: var(--text-xs); white-space: nowrap; }
-/* The hint goes before it would be cut off. */
-@container (max-width: 640px) {
+/* Texts go before a control would be cut off. */
+@container (max-width: 940px) {
   .hide-narrow { display: none; }
 }
-.timeline-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-2) var(--space-3) var(--space-3); gap: 4px; }
-/* Holds the timeline and its hover card, which may hang over the lanes below. */
-.timeline-area { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.timeline {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-1);
-  user-select: none;
+@container (max-width: 640px) {
+  .toolbar-span { display: none; }
 }
-.timeline canvas { position: absolute; top: 0; left: 0; display: block; cursor: crosshair; touch-action: none; }
-.timeline-frame {
+@container (max-width: 540px) {
+  .toolbar-sep { margin: 0 2px; }
+  .selection-length { display: none; }
+}
+/* The wheel and the keys zoom too; every control of the selection stays in reach. */
+@container (max-width: 470px) {
+  .toolbar-zoom, .selection-readout .muted { display: none; }
+}
+.selection-controls { display: flex; align-items: center; flex-shrink: 0; gap: 2px; }
+.selection-readout {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--selection-soft);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.selection-readout.empty { border-style: dashed; border-color: var(--border-strong); background: none; }
+.selection-length { color: var(--selection); font-weight: 600; }
+
+.timeline-clock { color: var(--text); font-size: var(--text-md); font-weight: 600; }
+.tracks-main { touch-action: none; }
+/* At an end of the selection, whatever lies there. */
+.tracks-main.on-edge :is(.track-lane, .track-lane *) { cursor: ew-resize; }
+
+/* --- through all tracks -------------------------------------------------------------------------- */
+
+.timeline-gap {
   position: absolute;
-  z-index: 2;
+  top: 24px;
+  bottom: 0;
+  background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--muted) 45%, transparent) 5px 6px);
+}
+.timeline-selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--selection) 18%, transparent);
+  box-shadow: inset 1px 0 var(--selection), inset -1px 0 var(--selection), inset 0 3px var(--selection);
+}
+.timeline-edge { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--selection); }
+.timeline-cut { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--warn) 35%, transparent); }
+.timeline-cut-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--warn); }
+.timeline-cut-mark::before { content: ""; position: absolute; top: 0; left: -3px; width: 8px; height: 8px; background: inherit; }
+
+/* --- on the tracks ------------------------------------------------------------------------------- */
+
+.canvas-lane { position: relative; height: 100%; }
+.moments-lane { position: relative; height: 100%; }
+.moments-lane canvas { position: relative; pointer-events: none; }
+.moment-band { position: absolute; top: 0; bottom: 0; }
+.moment-band:hover { background: color-mix(in srgb, var(--spike) 14%, transparent); }
+.moment-band.is-selected { background: color-mix(in srgb, var(--spike) 26%, transparent); }
+/* Over the waveform's peaks, so it brings some of the ground along. */
+.moment-number {
+  position: absolute;
+  top: 1px;
+  color: var(--spike);
+  font-weight: 500;
+  line-height: 14px;
+  white-space: nowrap;
+  text-shadow: 0 0 2px var(--surface-1), 0 0 2px var(--surface-1), 0 0 3px var(--surface-1);
+  pointer-events: none;
+}
+
+.marker-pin {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 4px;
+  padding: 0 0 0 3px;
+  overflow: hidden;
+  border: 0;
+  border-left: 2px solid var(--marker);
+  background: none;
+  color: var(--marker);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.marker-pin svg { flex-shrink: 0; }
+.marker-pin span { color: var(--text); }
+.marker-pin:hover { background: var(--surface-hover); }
+.marker-pin:focus-visible { outline-offset: -2px; }
+.marker-pin.marker-error { border-color: var(--warn); color: var(--warn); }
+
+/* On the strip: highlights at the top, the selection at the bottom. */
+.strip-highlight { position: absolute; top: 0; height: 5px; }
+.strip-selection { position: absolute; bottom: 0; height: 4px; background: var(--selection); }
+.track-strip .track-window { z-index: 1; }
+
+/* --- the card at the pointer --------------------------------------------------------------------- */
+
+.timeline-frame {
+  position: fixed;
+  z-index: 20;
   display: flex;
   flex-direction: column;
-  max-width: min(360px, calc(100% - 8px));
+  max-width: min(360px, calc(100vw - 8px));
+  font-size: var(--text-xs);
   overflow: hidden;
   border-radius: var(--radius-sm);
   pointer-events: none;
@@ -45,9 +136,7 @@
 .timeline-frame img { display: block; height: 72px; width: auto; max-width: 100%; object-fit: cover; background: var(--video-bg); }
 .timeline-frame img.stale { opacity: 0.55; }
 .timeline-frame-text { display: flex; gap: 8px; padding: 3px 8px; white-space: nowrap; min-width: 0; }
-.timeline-frame-clips { padding: 0 8px 4px; overflow-wrap: anywhere; }
-.loudness-lane { flex-shrink: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-1); }
-.loudness-lane canvas { display: block; }
+.timeline-frame-more { padding: 0 8px 4px; overflow-wrap: anywhere; white-space: pre-line; }
 .highlights-lane canvas { cursor: pointer; }
 .timeline-status {
   display: flex;
@@ -59,7 +148,7 @@
 }
 .timeline-status .progress { width: 280px; }
 
-.exports-lane { position: relative; cursor: pointer; }
+.exports-lane canvas { cursor: pointer; }
 .mark-popover { width: 280px; padding: var(--space-3) var(--space-4); }
 .mark-details { display: flex; flex-direction: column; gap: var(--space-2); }
 .mark-title { font-weight: 600; }
