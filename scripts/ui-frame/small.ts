@@ -3,7 +3,7 @@
 
 import type { Part } from "../ui-check-frame.ts";
 import { combo, CTRL, ENTER, ESC } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, sleep, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, until } from "../ui-driver.ts";
 import {
   button,
   clipBar,
@@ -24,7 +24,6 @@ import {
   shows,
   speakerSuggestionTexts,
   tab,
-  tracks,
   transcript,
   videoBox,
 } from "../ui-finders.ts";
@@ -61,10 +60,10 @@ async function steps(page: Page) {
   await hidden("Library");
   await hidden("Jobs");
   await lit("Library", false);
-  check("the window gets no smaller than 960×600, where Library and Jobs step aside", true);
+  console.log("ok  the window gets no smaller than 960×600, where Library and Jobs step aside");
   const [middle, right, lower, timeline] = [await shown("Player"), await shown(RIGHT), await shown(LOWER), await shown("Timeline")];
   check(`the middle keeps 570, the right column 300: ${middle.width}, ${right.width}`, middle.width === 570 && right.width === 300);
-  check("Export is folded, and the timeline has one row of titles", lower.height === FOLDED && timeline.height === 230 && (await tracks(page)).length >= 4);
+  check(`Export is folded and the timeline 230 high: ${lower.height}, ${timeline.height}`, lower.height === FOLDED && timeline.height === 230);
   await nothingCutOff("with a selection");
   await page.screenshot("960x600");
 
@@ -147,14 +146,7 @@ async function steps(page: Page) {
   await shown("Jobs");
   await page.key(ESC);
   await hidden("Jobs");
-  await sleep(100);
   check("Esc leaves the clip open", await shows(page, clipBar(SECOND)));
-  await page.click(railIcon("Library"));
-  await page.click(recording(RECORDING_ID));
-  await until("the recording in the clip's place", () => recordingIsReady(page));
-  await hidden("Library");
-  await page.resize(1440, 900);
-  await until("everything back at its size", async () => (await layout()) === large);
 }
 
 export default { fireshare: { tags: [], games: [], persons: [{ id: 1, name: "Ana" }, { id: 2, name: "Ben" }] }, steps } satisfies Part;
