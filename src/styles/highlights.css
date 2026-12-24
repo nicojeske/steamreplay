@@ -1,6 +1,5 @@
 /* Highlights: the list, running gags and the approve picker. */
 
-.highlights-note { padding: var(--space-3) var(--space-4); }
 .highlights-counts { margin: 0; padding: 4px var(--space-3) 0; font-size: var(--text-sm); color: var(--muted); }
 .highlights-filter { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
 .highlights-ignored { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); }

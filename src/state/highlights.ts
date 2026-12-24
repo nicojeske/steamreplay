@@ -262,6 +262,14 @@ const showRunning = (jobId: string) => (e: JobRunning) =>
 export const isInFlight = (recording: string, id: string) =>
   inFlightOf(useHighlights.getState().inFlight, recording, id) !== undefined;
 
+/** Reads the open recording's highlights again after they could not be read. */
+export function retryHighlights() {
+  const { id, load } = useHighlights.getState();
+  if (id === null) return;
+  useHighlights.setState({ state: { kind: "loading" } });
+  void load(id);
+}
+
 /**
  * Reads the open recording's highlights when it opens and whenever the window is focused again
  * (so a gather run that finished meanwhile shows up), and starts without a selection. Mounted

@@ -102,6 +102,10 @@ describe("review states store", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     await refreshReviewStates();
     expect(useReviewStates.getState().states.get("aa")?.reviewState).toBe("reviewed");
+    expect(useReviewStates.getState().error).toBe("down");
+    mocks.fireshareReviewStates.mockReturnValueOnce(ok({ supported: true, clips: [] }));
+    await refreshReviewStates();
+    expect(useReviewStates.getState().error).toBeNull();
   });
 
   it("lets the latest refresh win when two overlap", async () => {

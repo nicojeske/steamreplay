@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, ExternalLink, Merge, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
+import { Check, ExternalLink, Merge, Sparkles, Upload, X } from "lucide-react";
 import type { Gag, HighlightRecord, Segment, SessionDetail } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
@@ -13,6 +13,7 @@ import {
   uploadKept,
   selectedRecord,
   openApproveFor,
+  retryHighlights,
   inFlightOf,
   addToGag,
   selectHighlight,
@@ -35,6 +36,7 @@ import { Button } from "../ui/Button";
 import { KIND_ICON, kindColour } from "../ui/kinds";
 import { Segmented } from "../ui/Segmented";
 import { EmptyState } from "../ui/misc";
+import { Loading, LoadFailed } from "../ui/states";
 import { ApproveRow } from "./ApproveRow";
 import { GagHeader } from "./GagHeader";
 
@@ -85,14 +87,9 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
     if (selectedGagId !== null) listRef.current?.querySelector("li.gag-header.selected")?.scrollIntoView({ block: "nearest" });
   }, [selectedGagId]);
 
-  if (!state || state.kind === "loading") return <p className="muted highlights-note">Loading…</p>;
+  if (!state || state.kind === "loading") return <Loading />;
   if (state.kind === "error") {
-    return (
-      <EmptyState icon={<TriangleAlert size={22} />} title="Highlights could not be read" className="compact">
-        <p className="muted break">{state.message}</p>
-        <p className="muted">The file is left as it is.</p>
-      </EmptyState>
-    );
+    return <LoadFailed title="Highlights could not be read" message={`${state.message}. The file is left as it is.`} onRetry={retryHighlights} className="compact" />;
   }
   const { counts, gathered, records } = state.listing;
   if (records.length === 0) {
