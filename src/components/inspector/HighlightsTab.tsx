@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, ExternalLink, Merge, Sparkles, Upload, X } from "lucide-react";
+import { Check, ExternalLink, Merge, RotateCcw, Sparkles, Upload, X } from "lucide-react";
 import type { Gag, HighlightRecord, Segment, SessionDetail } from "../../bindings";
 import { formatPercent, formatTimecode } from "../../lib/format";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
@@ -13,6 +13,7 @@ import {
   uploadKept,
   selectedRecord,
   openApproveFor,
+  restoreSegments,
   retryHighlights,
   inFlightOf,
   addToGag,
@@ -24,6 +25,7 @@ import {
   unapprove,
   useActiveSegment,
   useHighlights,
+  useIsChanged,
   useIsSelected,
   useShownSegments,
 } from "../../state/highlights";
@@ -190,6 +192,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
       : r.status;
   const segments = useShownSegments(r);
   const active = useActiveSegment(r);
+  const changed = useIsChanged(r);
   const fireshare = fireshareRowState(r, connected);
   const link = fireshare && fireshare.kind !== "notOnFireshare" ? fireshare.url : null;
   const picking = useHighlights((s) => s.approvingId !== null);
@@ -238,33 +241,53 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
           {r.status === "kept" && !inFlight && <Check className="highlight-check" size={12} aria-hidden />}
           {status}
         </span>
+        {changed && (
+          <span className="highlight-changed" title="Its range is no longer the one Claude suggested">
+            changed
+          </span>
+        )}
         <ReviewChip url={r.fireshareUrl} />
         <SegmentRanges r={r} segments={segments} active={active} />
       </div>
       {approving ? <ApproveRow r={r} gameName={gameName} /> : <div className="highlight-title">{r.title}</div>}
-      {selected && !approving && !inFlight && r.status !== "kept" && segments.length > 1 && (
+      {selected && idle && r.status !== "kept" && (segments.length > 1 || changed) && (
         <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
-          {segments.map((s, i) => (
+          {segments.length > 1 && (
+            <>
+              {segments.map((s, i) => (
+                <Button
+                  key={i}
+                  size="sm"
+                  variant="ghost"
+                  icon={<X size={14} />}
+                  onClick={() => dropSegment(r, i)}
+                  title={`Drop segment ${i + 1} (${formatTimecode(s.startS)}–${formatTimecode(s.endS)}); the others stay`}
+                >
+                  Drop {i + 1}
+                </Button>
+              ))}
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Merge size={14} />}
+                onClick={() => mergeSegments(r)}
+                title="Merge the segments into one continuous range, gaps included"
+              >
+                Merge
+              </Button>
+            </>
+          )}
+          {changed && (
             <Button
-              key={i}
               size="sm"
               variant="ghost"
-              icon={<X size={14} />}
-              onClick={() => dropSegment(r, i)}
-              title={`Drop segment ${i + 1} (${formatTimecode(s.startS)}–${formatTimecode(s.endS)}); the others stay`}
+              icon={<RotateCcw size={14} />}
+              onClick={() => restoreSegments(r)}
+              title={`Back to the range Claude suggested; ${shortcutKeys("undoCut")} takes it back`}
             >
-              Drop {i + 1}
+              Original range
             </Button>
-          ))}
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<Merge size={14} />}
-            onClick={() => mergeSegments(r)}
-            title="Merge the segments into one continuous range, gaps included"
-          >
-            Merge
-          </Button>
+          )}
         </div>
       )}
       {!approving && <div className="highlight-reason muted">{r.reason}</div>}
