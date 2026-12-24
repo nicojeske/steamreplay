@@ -181,7 +181,7 @@ export function Timeline({
           name={laughs ? "Moments" : "Loud moments"}
           count={tiles ? spikes.length : undefined}
           hint="The waveform, coloured where a moment is, with its rank. Double-click a moment to zoom to it."
-          steps={{ item: "moment", go: stepMoment }}
+          steps={tiles ? { item: "moment", go: stepMoment } : undefined}
           height={WAVE_H}
           grow
           className="track-moments"
@@ -192,7 +192,7 @@ export function Timeline({
         <Track
           eye={eye("exports")}
           name="Exports"
-          count={exports.length}
+          count={exports.length === 0 && !noExports ? undefined : exports.length}
           hint="Clips you exported from this recording. Click one to select its range and see what you can do with it."
           steps={{ item: "export", go: stepExport }}
           height={ROW_H}
