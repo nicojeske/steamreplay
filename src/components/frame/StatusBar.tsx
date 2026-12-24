@@ -11,6 +11,7 @@ const FIRESHARE: Record<FireshareStatus, { icon: ReactNode; text: string }> = {
   connected: { icon: <Cloud size={13} className="statusbar-ok" />, text: "Fireshare connected" },
   notConnected: { icon: <CloudOff size={13} />, text: "Fireshare not connected" },
   unreachable: { icon: <CloudAlert size={13} className="danger" />, text: "Fireshare not reachable" },
+  serverError: { icon: <CloudAlert size={13} className="danger" />, text: "Fireshare had an error" },
   rejected: { icon: <CloudAlert size={13} className="danger" />, text: "Fireshare rejected the token" },
 };
 

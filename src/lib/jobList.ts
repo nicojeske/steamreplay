@@ -5,6 +5,7 @@ import type { RecentEntry_Serialize as RecentEntry } from "../bindings";
 import type { Job } from "../state/exports";
 import type { FailedJob, GagJob, InFlight } from "../state/highlights";
 import { clipName, clipRange, type KnownClip } from "./clipName";
+import { couldNot, type Deed } from "./failure";
 
 export type JobSources = {
   /** The export queue in its order, with this session's ended jobs. */
@@ -40,6 +41,8 @@ export type JobEntry = {
   file: string | null;
   /** The file is gone, or its drive isn't connected. */
   missing: boolean;
+  /** Why it failed, as a sentence without the title, and what Copy adds to it; `null` unless it did. */
+  failure: { message: string; details: string | undefined } | null;
   source: JobSource;
 };
 
@@ -71,6 +74,17 @@ export function fileOfJob({ status, path }: Job): string | null {
   }
 }
 
+/** What a job of the queue that failed could not do: a file is there once its export worked. */
+export const deedOfJob = (job: Job): Deed => (fileOfJob(job) === null ? "export" : "upload");
+
+/** What a highlight or gag video job that failed could not do. */
+export function deedOfFailed(job: Pick<FailedJob, "kind"> & { make?: boolean }): Deed {
+  if (job.kind === "gag") return job.make ? "make the video" : "upload the video";
+  return job.kind === "approve" ? "save the clip" : "upload";
+}
+
+const failureOf = (deed: Deed, { message, details }: { message: string; details?: string }) => ({ message: couldNot(deed, null, message), details });
+
 /** The job that says most about `file`: one under way, else the one that ended last. */
 export function jobOfFile(jobs: readonly Job[], file: string): Job | null {
   const its = jobs.filter((j) => fileOfJob(j) === file);
@@ -96,6 +110,7 @@ function queueEntry(job: Job, recent: ReadonlyMap<string, RecentEntry>): JobEntr
     fraction: job.status.kind === "running" ? job.status.fraction : 0,
     file,
     missing: clip !== null && !clip.exists,
+    failure: job.status.kind === "failed" ? failureOf(deedOfJob(job), job.status) : null,
     source: { kind: "queue", job, clip },
   };
 }
@@ -103,7 +118,7 @@ function queueEntry(job: Job, recent: ReadonlyMap<string, RecentEntry>): JobEntr
 /** Joins them, each clip once: by a job under way, else by the job that ended last, else by its recent export. */
 export function joinJobs({ queue, highlights, gags, failed, recent }: JobSources): JobList {
   const recentByFile = new Map(recent.map((clip) => [clip.entry.path, clip]));
-  const noFile = { range: null, file: null, missing: false };
+  const noFile = { range: null, file: null, missing: false, failure: null };
 
   const queued = queue.filter(isActive).map((job) => queueEntry(job, recentByFile));
   const running: JobEntry[] = [
@@ -118,10 +133,10 @@ export function joinJobs({ queue, highlights, gags, failed, recent }: JobSources
   // The newest first; of those that ended at the same time, the first here.
   const ended: { at: number; entry: JobEntry }[] = [
     ...queue.filter((j) => !isActive(j)).reverse().map((job) => ({ at: job.endedAt ?? 0, entry: queueEntry(job, recentByFile) })),
-    ...failed.map((job) => ({ at: job.endedAt, entry: { key: job.jobId, state: "failed" as const, title: job.title, fraction: 0, ...noFile, source: { kind: "failed" as const, job } } })),
+    ...failed.map((job) => ({ at: job.endedAt, entry: { key: job.jobId, state: "failed" as const, title: job.title, fraction: 0, ...noFile, failure: failureOf(deedOfFailed(job), job), source: { kind: "failed" as const, job } } })),
     ...recent.filter((clip) => !inQueue.has(clip.entry.path)).map((clip) => {
       const file = clip.entry.path;
-      const entry: JobEntry = { key: file, state: "done", ...titled({ logged: clip.entry }), fraction: 0, file, missing: !clip.exists, source: { kind: "recent", clip } };
+      const entry: JobEntry = { key: file, state: "done", ...titled({ logged: clip.entry }), fraction: 0, file, missing: !clip.exists, failure: null, source: { kind: "recent", clip } };
       return { at: new Date(clip.entry.finishedAt).getTime() || 0, entry };
     }),
   ];

@@ -16,6 +16,7 @@ import {
   savedSegments,
   useHighlights,
 } from "../../state/highlights";
+import { sentence } from "../../lib/failure";
 import { guessGame, isConfigured, useFireshare } from "../../state/fireshare";
 import { Button } from "../ui/Button";
 import { PeopleChips } from "../fireshare/PeopleChips";
@@ -206,8 +207,8 @@ function People({
   if (options.status === "error") {
     return (
       <p className="muted break-words">
-        Could not load people from Fireshare ({options.message}). Approving
-        works without them; upload it again from the row later.
+        Could not load the people: {sentence(options.message)} Approving works
+        without them; upload it again from the row later.
       </p>
     );
   }

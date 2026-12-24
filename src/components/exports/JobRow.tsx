@@ -11,6 +11,7 @@ import type { FailedJob, GagJob, InFlight } from "../../state/highlights";
 import { cancelJob, removeJob, retryJob } from "../../state/jobs";
 import { FireshareActions } from "../fireshare/FireshareActions";
 import { ReviewChip } from "../fireshare/ReviewChip";
+import { CopyError } from "../CopyError";
 import { PathActions } from "../PathActions";
 import { IconButton } from "../ui/Button";
 import { ProgressBar, Spinner } from "../ui/misc";
@@ -25,10 +26,9 @@ const ICONS: Record<JobEntry["state"], ReactNode> = {
 
 /** One row of the Jobs panel: a job, or a recent export of an earlier session. */
 export function JobRow({ entry }: { entry: JobEntry }) {
-  const { state, title, source, missing } = entry;
+  const { state, title, missing, failure } = entry;
   const link = linkOf(entry);
   const underWay = state === "running" || state === "waiting";
-  const message = source.kind === "failed" ? source.job.message : source.kind === "queue" && source.job.status.kind === "failed" ? source.job.status.message : null;
   return (
     <li className={`job job-${state} ${missing ? "job-missing" : ""}`} title={missing ? `${entry.file}\nThe file is gone or its drive is not connected` : undefined}>
       <span className="job-icon" aria-hidden>
@@ -44,7 +44,11 @@ export function JobRow({ entry }: { entry: JobEntry }) {
           {link && <ReviewChip url={link} />}
         </div>
         {state === "running" && <ProgressBar value={entry.fraction} label={`Progress of ${title}`} />}
-        {message && <div className="job-error danger">{message}</div>}
+        {failure && (
+          <div className="job-error danger">
+            {failure.message} <CopyError {...failure} />
+          </div>
+        )}
       </div>
       <span className="job-actions">
         {state === "failed" && <IconButton label="Retry" size="sm" icon={<RotateCcw size={14} />} onClick={() => retryJob(entry)} />}
@@ -68,7 +72,7 @@ function linkOf({ source }: JobEntry): string | null {
 }
 
 /** Upload or the link, Show in folder and Copy file. Nothing for a job without a file. */
-function FileActions({ entry: { source, file }, link }: { entry: JobEntry; link: string | null }) {
+function FileActions({ entry: { source, file, title }, link }: { entry: JobEntry; link: string | null }) {
   if (file === null) return null;
   let upload;
   if (source.kind === "queue") {
@@ -85,7 +89,7 @@ function FileActions({ entry: { source, file }, link }: { entry: JobEntry; link:
   return (
     <>
       {upload && <FireshareActions path={file} url={link} {...upload} />}
-      <PathActions path={file} />
+      <PathActions path={file} name={title} />
     </>
   );
 }
@@ -109,11 +113,7 @@ function Meta({ entry: { state, source, range } }: { entry: JobEntry }) {
 const highlightMeta = ({ phase }: InFlight) => `Highlight · ${phase}…`;
 const gagMeta = ({ phase }: GagJob) => `Gag video · ${phase}…`;
 
-function failedMeta(job: FailedJob): string {
-  if (job.kind === "approve") return "Highlight · not saved";
-  if (job.kind === "upload") return "Highlight · not uploaded";
-  return `Gag video · ${job.make ? "not made" : "not uploaded"}`;
-}
+const failedMeta = (job: FailedJob) => (job.kind === "gag" ? "Gag video" : "Highlight");
 
 function queueMeta({ export: spec, upload, label, status }: Job, range: string | null): string {
   const what = !spec ? "Upload" : `${upload ? "Export and upload" : "Export"} · ${label}`;

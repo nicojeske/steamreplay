@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { errorMessage } from "../lib/ipc";
+import { errorDetails, errorMessage } from "../lib/ipc";
 
 export type ToastKind = "error" | "success" | "info";
 export type ToastAction = { label: string; run: () => void };
@@ -7,6 +7,8 @@ export type Toast = {
   id: number;
   kind: ToastKind;
   text: string;
+  /** Of an error: what Copy adds to the text. */
+  details?: string;
   actions?: ToastAction[];
   /** The failed job it is about. */
   jobId?: string;
@@ -19,21 +21,21 @@ export const useToasts = create<{ toasts: Toast[] }>(() => ({ toasts: [] }));
 
 let nextId = 0;
 
-function push(kind: ToastKind, text: string, actions?: ToastAction[], jobId?: string) {
+function push(kind: ToastKind, text: string, actions?: ToastAction[], of?: Pick<Toast, "details" | "jobId">) {
   const id = nextId++;
-  useToasts.setState((s) => ({ toasts: [...s.toasts, { id, kind, text, actions, jobId }] }));
+  useToasts.setState((s) => ({ toasts: [...s.toasts, { id, kind, text, actions, ...of }] }));
   return id;
 }
 
 export const toast = {
   error: (e: unknown, actions?: ToastAction[]) => {
     console.warn(e);
-    return push("error", errorMessage(e), actions);
+    return push("error", errorMessage(e), actions, { details: errorDetails(e) });
   },
   /** That job `jobId` failed. It goes once the job is no longer among the failed ones (state/jobs.ts). */
   jobFailed: (jobId: string, e: unknown, retry: () => void) => {
     console.warn(e);
-    push("error", errorMessage(e), [{ label: "Retry", run: retry }], jobId);
+    push("error", errorMessage(e), [{ label: "Retry", run: retry }], { details: errorDetails(e), jobId });
   },
   success: (text: string, actions?: ToastAction[]) => push("success", text, actions),
   /** Changes toast `id` in place and starts its time again; if it is gone by now, shows it as a new one. */

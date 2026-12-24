@@ -9,7 +9,8 @@ import type { Job, JobStatus } from "./exports";
 import { useExports } from "./exports";
 import type { FailedJob } from "./highlights";
 import { useHighlights } from "./highlights";
-import { cancelJob, clearFinishedJobs, jobList, loadRecentExports, removeJob, retryJob, useRecentExports } from "./jobs";
+import { cancelJob, clearFinishedJobs, jobList, loadRecentExports, removeJob, retryJob } from "./jobs";
+import { useRecentExports } from "./recentExports";
 import { toast, useToasts } from "./toasts";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -121,6 +122,7 @@ describe("Cancel and Retry of a row", () => {
 
 describe("the toast of a failed job", () => {
   const texts = () => useToasts.getState().toasts.map((t) => t.text);
+  const couldNotUpload = (name: string, why: string) => `Could not upload “${name}”: ${why}.`;
   const failed = (message: string) => ({ status: "ok", data: { kind: "failed", phase: "upload", error: { kind: "io", message }, path: null } });
   const upload = (path: string) => useExports.getState().enqueue({ gameName: "Goblin Tunnels", export: null, path, upload: null, defaultTitle: "", label: "Upload" });
   const failGag = async () => {
@@ -135,9 +137,9 @@ describe("the toast of a failed job", () => {
     mocks.runExportJob.mockResolvedValueOnce(failed("no answer")).mockResolvedValueOnce(failed("refused"));
     upload("/v/a.mp4");
     upload("/v/b.mp4");
-    await vi.waitFor(() => expect(texts()).toEqual(["no answer", "refused"]));
+    await vi.waitFor(() => expect(texts()).toEqual([couldNotUpload("a.mp4", "no answer"), couldNotUpload("b.mp4", "refused")]));
     await removeJob(entry("a.mp4"));
-    expect(texts()).toEqual(["refused"]);
+    expect(texts()).toEqual([couldNotUpload("b.mp4", "refused")]);
     toast.info("Link copied");
     await clearFinishedJobs();
     expect(texts()).toEqual(["Link copied"]);
@@ -146,10 +148,10 @@ describe("the toast of a failed job", () => {
   it("goes when an upload is sent again, and a new failure has its own", async () => {
     mocks.runExportJob.mockResolvedValueOnce(failed("no answer")).mockResolvedValueOnce(failed("refused"));
     upload("/v/a.mp4");
-    await vi.waitFor(() => expect(texts()).toEqual(["no answer"]));
+    await vi.waitFor(() => expect(texts()).toEqual([couldNotUpload("a.mp4", "no answer")]));
     upload("/v/a.mp4");
     expect(texts()).toEqual([]);
-    await vi.waitFor(() => expect(texts()).toEqual(["refused"]));
+    await vi.waitFor(() => expect(texts()).toEqual([couldNotUpload("a.mp4", "refused")]));
   });
 
   it("goes when a gag video is retried from its row", async () => {

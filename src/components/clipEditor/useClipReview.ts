@@ -18,7 +18,8 @@ import {
   type Doc,
   type Session,
 } from "../../lib/correctionModel";
-import { errorMessage } from "../../lib/ipc";
+import { sentence } from "../../lib/failure";
+import { errorDetails, errorMessage } from "../../lib/ipc";
 import { joinStates } from "../../lib/saver";
 import { createNameSaver, type NameSaver } from "../../lib/speakerNames";
 import { setClipEdits } from "../../state/clipEditor";
@@ -31,6 +32,9 @@ const AUTOSAVE_MS = 1500;
 
 export const RESET_NOTICE =
   "The correction was reset (reverted, or replaced by a forced re-run on Fireshare). The editor reloaded the current transcript; your last edit was not saved.";
+
+/** An error as the editor shows it: a sentence, and what Copy adds to it. */
+type Told = { message: string; details: string | undefined };
 
 /** An open word field saves its text when it loses the focus. */
 const finishTyping = () => {
@@ -50,7 +54,7 @@ const finishTyping = () => {
 export function useClipReview(videoId: string) {
   const [ctx, setCtx] = useState<ClipContext | null>(null);
   const [persons, setPersons] = useState<Person[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Told | null>(null);
   const [transcript, setTranscript] = useState<TranscriptState>("loading");
   const [session, setSession] = useState<Session | null>(null);
   const [save, setSave] = useState<SaveState>({
@@ -62,7 +66,7 @@ export function useClipReview(videoId: string) {
   const [review, setReview] = useState<ClipReview | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
   /** `unsaved`: refused only because an edit was not stored yet, so it is void once that is done. */
-  const [reviewError, setReviewError] = useState<{ message: string; unsaved: boolean } | null>(null);
+  const [reviewError, setReviewError] = useState<(Told & { unsaved: boolean }) | null>(null);
   const sessionRef = useRef<Session | null>(null);
   /** `null` while the clip loads: there is nothing to edit then. */
   const savers = useRef<Savers | null>(null);
@@ -146,7 +150,7 @@ export function useClipReview(videoId: string) {
         sessionRef.current = null;
         setSession(null);
         setSave({ status: "idle", error: null, correctionId: null });
-        setLoadError(errorMessage(e));
+        setLoadError({ message: sentence(errorMessage(e)), details: errorDetails(e) });
         follower.current?.loadFailed();
       },
     );
@@ -233,24 +237,26 @@ export function useClipReview(videoId: string) {
 
   // Review actions store the edits first; each answer is the clip's new review section. Unless
   // the Correction is to be discarded anyway, they refuse when an edit or a name was not stored.
-  const reviewAction = useCallback(async (call: () => Promise<void>, requireStored = true) => {
+  const reviewAction = useCallback(async (what: string, call: () => Promise<void>, requireStored = true) => {
     setReviewBusy(true);
     setReviewError(null);
+    const refuse = (message: string, unsaved: boolean) => alive.current && setReviewError({ message, details: undefined, unsaved });
     const s = savers.current;
     try {
       // A closed editor has no savers, so its own are not the open ones any more.
       const stored = s ? await storeForReview(s, () => savers.current, requireStored) : "go";
       if (stored === "gone") return;
       if (stored === "reset") {
-        throw new Error("The correction was reset; the editor reloaded the transcript. Check it before changing the Review state.");
+        refuse("The correction was reset; the editor reloaded the transcript. Check it before changing the Review state.", false);
+        return;
       }
       if (stored === "unsaved") {
-        if (alive.current) setReviewError({ message: "Your last edit is not saved yet, so the Review state was not changed.", unsaved: true });
+        refuse("Your last edit is not saved yet, so the Review state was not changed.", true);
         return;
       }
       await call();
     } catch (e) {
-      if (alive.current) setReviewError({ message: errorMessage(e), unsaved: false });
+      if (alive.current) setReviewError({ message: sentence(`Could not ${what}: ${errorMessage(e)}`), details: errorDetails(e), unsaved: false });
     } finally {
       if (alive.current) setReviewBusy(false);
       void refreshReviewStates();
@@ -259,7 +265,7 @@ export function useClipReview(videoId: string) {
 
   const setReviewed = useCallback(
     (on: boolean) =>
-      reviewAction(async () => {
+      reviewAction(on ? "mark the clip reviewed" : "unmark the clip", async () => {
         const r = await fireshareCall(commands.fireshareSetReviewed(videoId, on));
         if (alive.current) setReview(r);
       }),
@@ -270,7 +276,7 @@ export function useClipReview(videoId: string) {
   const revert = useCallback(
     () =>
       // The Correction is discarded, so an edit that failed to save does not matter.
-      reviewAction(async () => {
+      reviewAction("revert to Scribe", async () => {
         // A save repeated meanwhile would find the Correction gone, or start a new one.
         const s = savers.current;
         s?.correction.hold();
@@ -309,7 +315,7 @@ export function useClipReview(videoId: string) {
     dismissNotice: () => setNotice(null),
     review,
     reviewBusy,
-    reviewError: reviewError?.message ?? null,
+    reviewError,
     apply,
     undo: undoLast,
     redo: redoLast,

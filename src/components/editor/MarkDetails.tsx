@@ -47,7 +47,7 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
             <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => void revealItemInDir(clip.path).catch(toast.error)}>
               Show in folder
             </Button>
-            <Button size="sm" icon={<Copy size={14} />} onClick={() => void copyFile(clip.path)}>
+            <Button size="sm" icon={<Copy size={14} />} onClick={() => void copyFile(clip.path, mark.name)}>
               Copy file
             </Button>
             {url ? (

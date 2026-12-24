@@ -2,7 +2,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { create } from "zustand";
 import { commands, type AppError, type ConnectInfo, type FireshareConfig, type FireshareOptions, type Game, type TokenCheck, type UploadMeta } from "../bindings";
 import type { ClipRange } from "../lib/approvePeople";
-import { errorMessage, IpcError, unwrap, type Result } from "../lib/ipc";
+import { sentence } from "../lib/failure";
+import { errorDetails, errorMessage, Failure, IpcError, unwrap, type Result } from "../lib/ipc";
 import type { JobEnd } from "../lib/jobs";
 import { useSettingsDialog } from "./settingsDialog";
 import { toast } from "./toasts";
@@ -22,13 +23,13 @@ export type UploadRequest = {
 };
 
 /** What stood in the way of the last call to the connected Fireshare. */
-type Trouble = "unreachable" | "rejected";
+type Trouble = "unreachable" | "serverError" | "rejected";
 
 /**
  * What the settings say about the connection, from a test or from how connecting ended. `reconnect`:
  * the stored token is no good for the stored server, so connecting again is the way out.
  */
-type Check = { ok: true; user: string } | { ok: false; message: string; reconnect?: boolean } | "checking" | null;
+type Check = { ok: true; user: string } | { ok: false; message: string; details?: string; reconnect?: boolean } | "checking" | null;
 
 type FireshareState = {
   /** `null` until loaded. */
@@ -125,7 +126,7 @@ export const useFireshare = create<FireshareState>((set, get) => ({
       const found = await checkFireshare();
       show(found.kind === "connected" ? { ok: true, user: found.user } : { ok: false, message: found.message, reconnect: true });
     } catch (e) {
-      show({ ok: false, message: errorMessage(e) });
+      show({ ok: false, message: sentence(errorMessage(e)), details: errorDetails(e) });
     }
   },
   connect: async (url) => {
@@ -153,13 +154,13 @@ export const useFireshare = create<FireshareState>((set, get) => ({
       // The URL was stored by the start.
       await get().loadConfig().catch(() => undefined);
       const cancelled = e instanceof IpcError && e.kind === "cancelled";
-      end = cancelled ? null : { ok: false, message: errorMessage(e), reconnect: stillRejected || otherServer };
+      end = cancelled ? null : { ok: false, message: sentence(errorMessage(e)), details: errorDetails(e), reconnect: stillRejected || otherServer };
     }
     if (mine !== connectTry) return false;
     set({ connecting: null });
     if (useSettingsDialog.getState().open) newCheck(end ?? (stillRejected ? before : null));
     else if (end?.ok) toast.success(`Connected to Fireshare as ${end.user}`);
-    else if (end) toast.error(end.message);
+    else if (end) toast.error(new Failure(end.message, end.details));
     return end?.ok ?? false;
   },
   cancelConnect: () => void commands.cancelJob(CONNECT_JOB),
@@ -181,8 +182,9 @@ useSettingsDialog.subscribe((s) => {
 /** What a failed call says about the connection; `undefined`: nothing. A refusal is an answer, too. */
 function troubleOf(kind: AppError["kind"]): Trouble | null | undefined {
   switch (kind) {
-    case "unavailable":
-      return "unreachable";
+    case "unreachable":
+    case "serverError":
+      return kind;
     case "tokenRejected":
       return "rejected";
     case "fireshare":
@@ -237,7 +239,7 @@ export async function startConnect(url: string): Promise<ConnectInfo> {
     return await unwrap(commands.fireshareConnectStart(url));
   } catch (e) {
     await useFireshare.getState().loadConfig().catch(() => undefined);
-    if (e instanceof IpcError && e.kind === "unavailable") noteEnd()("unreachable");
+    if (e instanceof IpcError && (e.kind === "unreachable" || e.kind === "serverError")) noteEnd()(e.kind);
     throw e;
   }
 }

@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CloudUpload, RefreshCw } from "lucide-react";
 import { commands, type Segment } from "../../bindings";
 import { cutsLabel, joinedLength } from "../../lib/cuts";
+import { sentence } from "../../lib/failure";
 import { formatTimecode } from "../../lib/format";
 import { unwrap } from "../../lib/ipc";
 import { isTyping } from "../../lib/shortcuts";
@@ -97,7 +98,7 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
     <form className="modal-body upload-form" tabIndex={-1} onSubmit={submit} onKeyDown={onKeyDown}>
       {options.status === "error" && (
         <Callout tone="danger">
-          {options.message}{" "}
+          Could not load games and people: {sentence(options.message)}{" "}
           <button type="button" className="link-button" onClick={openSettings}>
             Settings
           </button>

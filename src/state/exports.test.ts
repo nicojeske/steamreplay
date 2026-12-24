@@ -23,6 +23,7 @@ import { clipOfJob, copyFile, requestUpload, useExports, type ExportSpec } from 
 import { useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
 import { jobList } from "./jobs";
+import { useRecentExports } from "./recentExports";
 import { useToasts } from "./toasts";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -75,15 +76,57 @@ beforeEach(() => {
 describe("Copy file", () => {
   it("copies the file itself and says so", async () => {
     mocks.copyFile.mockReset().mockResolvedValue({ status: "ok", data: null });
-    await copyFile("/videos/Grüße aus Köln.mp4");
+    await copyFile("/videos/Grüße aus Köln.mp4", "Grüße aus Köln");
     expect(mocks.copyFile).toHaveBeenCalledWith("/videos/Grüße aus Köln.mp4");
     expect(useToasts.getState().toasts).toMatchObject([{ kind: "info", text: "Clip copied" }]);
   });
 
   it("says why when it could not", async () => {
-    mocks.copyFile.mockReset().mockResolvedValue({ status: "error", error: { kind: "notFound", message: "ace.mp4 is gone" } });
-    await copyFile("/videos/ace.mp4");
-    expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: "ace.mp4 is gone" }]);
+    mocks.copyFile.mockReset().mockResolvedValue({ status: "error", error: { kind: "io", message: "The clipboard did not take it", details: "no owner" } });
+    await copyFile("/videos/ace.mp4", "Ace!");
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: "Could not copy “Ace!”: The clipboard did not take it.", details: "no owner" }]);
+  });
+});
+
+describe("a job that failed", () => {
+  const upload = { title: "Party time" } as UploadMeta;
+  const row = () => jobList().finished[0];
+  const toasts = () => useToasts.getState().toasts;
+
+  it("says which clip could not be uploaded, and its row the same without the name", async () => {
+    enqueue({ export: { ...spec, name: "Party time" }, upload });
+    const error = { kind: "serverError", message: "Fireshare had an error (500)", details: "HTTP 500: Traceback" } as const;
+    runs[0].end({ kind: "failed", phase: "upload", error, path: "/videos/party.mp4" });
+    await flush();
+    expect(toasts()).toMatchObject([
+      { kind: "error", text: "Could not upload “Party time”: Fireshare had an error (500).", details: "HTTP 500: Traceback" },
+    ]);
+    expect(row()).toMatchObject({ title: "Party time", failure: { message: "Could not upload: Fireshare had an error (500).", details: "HTTP 500: Traceback" } });
+  });
+
+  it("adds the game to the range of a clip without a name", async () => {
+    enqueue({ export: { ...spec, name: null } });
+    runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "The disk is full." }, path: null });
+    await flush();
+    expect(toastTexts()).toEqual(["Could not export “0:01–0:08 · Deadlock”: The disk is full."]);
+  });
+
+  it("says which clip could not be exported", async () => {
+    enqueue({ export: { ...spec, name: "Party time" }, upload });
+    runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "The disk is full." }, path: null });
+    await flush();
+    expect(toastTexts()).toEqual(["Could not export “Party time”: The disk is full."]);
+    expect(row().failure).toEqual({ message: "Could not export: The disk is full.", details: undefined });
+  });
+
+  it("goes by the name in the Clip ledger when an earlier clip is uploaded without a title", async () => {
+    const entry = { path: "/videos/ace.mp4", name: "Ace!", gameName: "Deadlock" } as RecentEntry["entry"];
+    useRecentExports.setState({ recent: [{ recording: "rec", entry, exists: true }] });
+    enqueue({ export: null, path: "/videos/ace.mp4" });
+    runs[0].end({ kind: "failed", phase: "upload", error: { kind: "unreachable", message: "Fireshare can't be reached" }, path: "/videos/ace.mp4" });
+    await flush();
+    expect(toastTexts()).toEqual(["Could not upload “Ace!”: Fireshare can't be reached."]);
+    useRecentExports.setState({ recent: [] });
   });
 });
 
@@ -168,7 +211,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
     runs[0].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
     await flush();
     expect(status()).toEqual({ kind: "failed", message: "refused", path: result.path });
-    expect(toastTexts()).toEqual(["refused"]);
+    expect(toastTexts()).toEqual(["Could not upload “Ace”: refused."]);
   });
 
   it("cancels a running job through its job id and shows it cancelled", async () => {
@@ -239,7 +282,7 @@ describe("a failed export", () => {
     enqueue();
     await fail();
     expect(status()).toEqual({ kind: "failed", message: "The export folder /videos is not there.", path: null });
-    expect(toastTexts()).toEqual(["The export folder /videos is not there."]);
+    expect(toastTexts()).toEqual(["Could not export “ace”: The export folder /videos is not there."]);
     expect(useToasts.getState().toasts[0].actions?.map((a) => a.label)).toEqual(["Retry"]);
   });
 

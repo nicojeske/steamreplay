@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { withDetails } from "../lib/failure";
 import { TOAST_MS, toast, useToasts, type Toast } from "../state/toasts";
 import { useVideoArea } from "../state/videoArea";
 
@@ -43,7 +44,7 @@ function ToastItem({ t }: { t: Toast }) {
               </button>
             ))}
             {t.kind === "error" && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void writeText(t.text).catch(() => {})}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void writeText(withDetails(t.text, t.details)).catch(() => {})}>
                 Copy
               </button>
             )}

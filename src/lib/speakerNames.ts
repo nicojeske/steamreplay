@@ -1,4 +1,4 @@
-import { IpcError } from "./ipc";
+import { mayWorkLater } from "./ipc";
 import { createSaver, type SaverState } from "./saver";
 
 /** The Person of each Speaker label to store; `null` takes the name off. */
@@ -25,7 +25,7 @@ export function createNameSaver({ send, onChange }: Options) {
           delete names[label];
         } catch (e) {
           // One refused name does not hold up the others; without the server there is no point in going on.
-          if (e instanceof IpcError && e.kind === "unavailable") throw e;
+          if (mayWorkLater(e)) throw e;
           refusal ??= e;
         }
       }
