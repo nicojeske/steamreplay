@@ -1,6 +1,6 @@
 /**
  * Lane geometry: the pure maths of a zoomable timeline lane, shared by the recording editor's
- * timeline (`state/view.ts`) and the clip editor's Speakers lane. No React, no DOM.
+ * timeline (`state/view.ts`) and the clip editor's tracks. No React, no DOM.
  *
  * A view is the visible stretch `{start, end}` in seconds. It stays inside `ViewLimits`: no part
  * past either end of the timeline, at least `minSpan` seconds on screen, at most the whole timeline.
@@ -139,72 +139,63 @@ export function wheelIntent(e: WheelLike): WheelIntent {
   return { zoom: Math.exp(px * ZOOM_PER_PX) };
 }
 
-// --- vertical layout of the Clip lane: px from the track's top edge ---------------------------
+// --- the clip editor's tracks from top to bottom, in px ------------------------------------------
 
-export const RULER_H = 18;
-export const ROW_H = 44;
-export const WAVE_H = 48;
-export const LAUGH_H = 14;
-const PAD = 4;
-/** Room for the track's horizontal scrollbar. */
-const SCROLLBAR = 16;
-/** The lane panel around the track: toolbar and its border, the body's padding, the track's border. */
-const LANE_CHROME = 60;
-/** Until the user drags the splitter, the lane takes at most this share of the editor. */
+/** A Speaker's track, with the line below it. */
+export const ROW_H = 34;
+/** The row under the last Speaker that adds one, by its button or by dropping words on it. */
+export const ADD_H = 26;
+export const WAVE_H = 40;
+export const LAUGH_H = 20;
+/** What stands in place around the tracks: toolbar, ruler and the strip of the whole clip. */
+const FIXED_H = 32 + 24 + 25;
+/** Until the user drags the divider, the tracks take at most this share of the editor. */
 const FIT_SHARE = 0.6;
 
-export type LaneLayout = {
+/** The Speakers' rows; a `y` counts from the first one's top edge. */
+export type SpeakerRows = {
   rowCount: number;
   rowTop: (i: number) => number;
-  /** Below the last Speaker row. */
+  /** Below the last Speaker, where Add Speaker starts. */
   rowsEnd: number;
-  /** The waveform row, when there is one. */
-  waveY: number;
-  laughY: number;
-  /** The track itself. */
-  trackHeight: number;
-  /** The track and its scrollbar. */
+  /** With Add Speaker. */
   height: number;
 };
 
-/**
- * Top to bottom: the ruler, a row per Speaker (its turns and word blocks), the waveform (when asked
- * for), Laughter, padding and the scrollbar.
- */
-export function laneLayout(rowCount: number, rows: { wave?: boolean } = {}): LaneLayout {
-  const rowsEnd = RULER_H + rowCount * ROW_H;
-  const waveY = rowsEnd;
-  const laughY = waveY + (rows.wave ? WAVE_H : 0);
-  const trackHeight = laughY + LAUGH_H + PAD;
-  return { rowCount, rowTop: (i) => RULER_H + i * ROW_H, rowsEnd, waveY, laughY, trackHeight, height: trackHeight + SCROLLBAR };
+export function speakerRows(rowCount: number): SpeakerRows {
+  const rowsEnd = rowCount * ROW_H;
+  return { rowCount, rowTop: (i) => i * ROW_H, rowsEnd, height: rowsEnd + ADD_H };
 }
 
 /** The Speaker row at `y`: the first above the rows, `rowCount` (a new Speaker) anywhere below the last. */
-export function rowAtY(layout: LaneLayout, y: number): number {
-  if (y < RULER_H) return 0;
-  if (y >= layout.rowsEnd) return layout.rowCount;
-  return Math.floor((y - RULER_H) / ROW_H);
+export const rowAtY = (rows: SpeakerRows, y: number): number => Math.min(rows.rowCount, Math.max(0, Math.floor(y / ROW_H)));
+
+/** What a point of the tracks stands for: a Speaker `row`, or only a `time` (ruler, Add Speaker, Audio, Laughter). */
+export type LaneZone = "row" | "time";
+
+export const zoneAt = (rows: SpeakerRows, y: number): LaneZone => (y >= 0 && y < rows.rowsEnd ? "row" : "time");
+
+/** The panel's height before the user drags the divider: every track fits, up to 60 % of the editor. `speakers` is `null` without a transcript. */
+export function tracksHeightFit({ speakers, audio }: { speakers: number | null; audio: boolean }, editorHeight: number): number {
+  const tracks = (speakers === null ? 0 : speakerRows(speakers).height) + (audio ? WAVE_H : 0) + LAUGH_H;
+  return Math.min(FIXED_H + tracks, Math.floor(editorHeight * FIT_SHARE));
 }
 
-/** What lies at a y of the track: the ruler, a Speaker row, the waveform or Laughter (and below). */
-export type LaneZone = { zone: "ruler" } | { zone: "row"; row: number } | { zone: "wave" } | { zone: "laugh" };
+/** Below this zoom, in px per second, words are too narrow for their text. */
+const WORDS_MIN_PX_PER_SECOND = 75;
 
-export function zoneAt(layout: LaneLayout, y: number): LaneZone {
-  if (y < RULER_H) return { zone: "ruler" };
-  if (y < layout.rowsEnd) return { zone: "row", row: Math.floor((y - RULER_H) / ROW_H) };
-  if (y < layout.laughY) return { zone: "wave" };
-  return { zone: "laugh" };
-}
+/** Whether a turn shows its text as a whole, with its words as a thin strip below, instead of a text in each word. */
+export const turnsShowText = (pxPerSecond: number) => pxPerSecond < WORDS_MIN_PX_PER_SECOND;
 
 /**
- * Ids of the word blocks a Shift+drag rectangle touches: `a`..`b` seconds and `y0`..`y1` track px,
+ * Ids of the word blocks a Shift+drag rectangle touches: `a`..`b` seconds and `y0`..`y1` px,
  * each in any order. A block touches when it overlaps in time (a shared edge counts) and lies in a
  * row the rectangle spans.
  */
 export function wordsInRect(
   words: readonly { id: string; speaker: string; start: number; end: number }[],
   labels: readonly string[],
-  layout: LaneLayout,
+  rows: SpeakerRows,
   rect: { a: number; b: number; y0: number; y1: number },
 ): string[] {
   const t0 = Math.min(rect.a, rect.b);
@@ -215,23 +206,23 @@ export function wordsInRect(
     .filter((w) => {
       const r = labels.indexOf(w.speaker);
       if (r < 0 || w.end < t0 || w.start > t1) return false;
-      const top = layout.rowTop(r);
+      const top = rows.rowTop(r);
       return top < y1 && top + ROW_H > y0;
     })
     .map((w) => w.id);
 }
 
 /**
- * What a pointer-down on the track starts:
+ * What a pointer-down on the tracks starts:
  * - `boundary`: drag a turn boundary; `handle`: retime a word's edge;
  * - `word`: a click selects the word, a drag moves it (and the selection it is in);
  * - `toggle`: Shift+click adds or removes the word; `marquee`: Shift+drag selects with a rectangle;
  * - `turn` / `row-empty`: a drag draws a word, a click selects the turn / seeks;
- * - `range`: a drag in the ruler, the waveform or Laughter selects a time range, a click seeks.
+ * - `range`: a drag anywhere else (ruler, Audio, Laughter) selects a time range, a click seeks.
  */
 export type Gesture = "boundary" | "handle" | "word" | "toggle" | "marquee" | "turn" | "row-empty" | "range";
 
-export function gestureFor(hit: { zone: LaneZone["zone"]; shift: boolean; boundary?: boolean; onWord?: boolean; handle?: boolean; onTurn?: boolean }): Gesture {
+export function gestureFor(hit: { zone: LaneZone; shift: boolean; boundary?: boolean; onWord?: boolean; handle?: boolean; onTurn?: boolean }): Gesture {
   if (hit.boundary) return "boundary";
   if (hit.onWord) return hit.handle ? "handle" : hit.shift ? "toggle" : "word";
   if (hit.zone !== "row") return "range";
@@ -242,7 +233,7 @@ export function gestureFor(hit: { zone: LaneZone["zone"]; shift: boolean; bounda
 /** What a right-click on the track lands on: a word block, empty space on a Speaker row, or nothing (no menu). */
 export type MenuTarget = "word" | "empty";
 
-export const menuTargetFor = ({ zone, onWord }: { zone: LaneZone["zone"]; onWord: boolean }): MenuTarget | null =>
+export const menuTargetFor = ({ zone, onWord }: { zone: LaneZone; onWord: boolean }): MenuTarget | null =>
   zone !== "row" ? null : onWord ? "word" : "empty";
 
 export type MenuAction = "edit" | "delete" | "move" | "insert" | "play" | "add";
@@ -280,10 +271,6 @@ export function menuEntries(args: {
     { id: "play", label: "Play these words", key: "", disabled: false },
   ];
 }
-
-/** The lane panel's height before the user drags the splitter: every row fits, up to 60 % of the editor. */
-export const laneHeightFit = (layout: LaneLayout, editorHeight: number) =>
-  Math.min(layout.height + LANE_CHROME, Math.floor(editorHeight * FIT_SHARE));
 
 /** Where a lane draws each of `segments`, in px, `toX` placing a time; at least `minW` wide, so a short one stays visible and clickable. */
 export const segmentBoxes = (

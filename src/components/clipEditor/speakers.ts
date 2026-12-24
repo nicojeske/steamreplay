@@ -1,10 +1,10 @@
 import type { Person, TranscriptSpeaker } from "../../bindings";
-import { labelNumber, suggestionFor, type Doc, type Suggestion } from "../../lib/correctionModel";
+import { labelNumber, type Doc } from "../../lib/correctionModel";
 
 /** `--speaker-1` to `--speaker-9` in tokens.css. */
 const COLORS = 9;
 
-/** A label no word has: the target of a move to a new Speaker (a drag below the last row, a turn menu entry). */
+/** A label no word has: the target of a move to a new Speaker (a drag onto Add Speaker, a turn menu entry). */
 export const NEW_SPEAKER = "+new";
 
 /** One colour per Speaker label, the same wherever it shows. */
@@ -31,9 +31,3 @@ export function speakerName(doc: Doc, personName: (id: number) => string, label:
 }
 
 export const percent = (score: number) => `${Math.round(score * 100)}%`;
-
-/** Fireshare's suggestion for an unnamed Speaker, e.g. "lukas? 79%"; not part of the Correction. */
-export function suggestionText(doc: Doc, suggestions: Record<string, Suggestion>, label: string): string | null {
-  const s = suggestionFor(doc, suggestions, label);
-  return s ? `${s.name}? ${percent(s.score)}` : null;
-}

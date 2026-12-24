@@ -26,7 +26,7 @@ import {
   type Word,
 } from "../../lib/correctionModel";
 import { playSpan, seekClip } from "./playback";
-import type { LaneField } from "./SpeakersLane";
+import type { LaneField } from "./SpeakerTracks";
 import type { ClipSelection } from "./useClipSelection";
 import type { ClipReviewEditor } from "./useClipReview";
 import type { FieldStep } from "./WordField";
@@ -45,7 +45,7 @@ type Args = {
 };
 
 /**
- * What the clip editor's panel and Speakers lane do to the words: every edit is one undo step, says
+ * What the clip editor's transcript and Speaker tracks do to the words: every edit is one undo step, says
  * what it did (or why not) and moves the selection and the playhead like Fireshare's editor. Also
  * holds the lane's floating text field.
  */
