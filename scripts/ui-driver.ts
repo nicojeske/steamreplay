@@ -149,6 +149,14 @@ function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessE
   return { PATH: withFakeOpeners() };
 }
 
+/** Copies of the seeded recording from `count` earlier days, for a longer Library; the app sees them after a refresh. Returns what removes them. */
+export function moreRecordings(count: number): () => void {
+  const videos = join(runDir, "gamerecordings", "video");
+  const copies = Array.from({ length: count }, (_, i) => join(videos, SESSION.replace("20261015", `202610${String(i + 1).padStart(2, "0")}`)));
+  for (const copy of copies) cpSync(join(videos, SESSION), copy, { recursive: true });
+  return () => copies.forEach((copy) => rmSync(copy, { recursive: true, force: true }));
+}
+
 export type StoredRecord = { title: string; status: string; clip?: string; people: string[]; fireshareUrl?: string };
 
 /** A recording's highlights file as it is on disk now. */

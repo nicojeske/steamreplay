@@ -22,10 +22,11 @@ Run this on a Windows machine that has never had SteamReplay installed (or unins
 16. **Scaling.** Do step 15 at 100 % and at 150 % scaling (*Windows Settings → System → Display*), and drag the window between two screens with different scaling if you have them. Text and icons are sharp, and nothing is cut off.
 17. **Colours behind the panels.** With a recording open, the ground around the panels takes its colours from the recording, faintly also through the panels, in Light and Dark. All text can be read. Open a menu, a tooltip and a small window such as the one of a block in the *Exports* track while the video plays: they are slightly see-through and blurred, not fully clear and not black. The video keeps playing smoothly.
 18. **Small window.** Make the window as small as it goes (960 × 600). The *Library* and *Jobs* step aside; their icons at the left edge open them over the editor, and `Esc` or a click beside them closes them. Make it large again: the panels are back as they were.
-19. **Uninstall.** *Settings → Apps → SteamReplay → Uninstall*. The Start menu entry and `%LOCALAPPDATA%\SteamReplay` are gone. Only the app data under `%APPDATA%\de.steamreplay.app` and `%LOCALAPPDATA%\de.steamreplay.app` may stay.
+19. **Right edge of a list.** Make *Jobs* so low, or export so often, that its list scrolls. The scrollbar stands beside the rows, thin and in the app's grey, and covers nothing: every button at the right end of a row reacts over its whole width. The same in *Highlights* and the *Library* while they scroll. Where nothing scrolls, there is no empty strip at the right.
+20. **Uninstall.** *Settings → Apps → SteamReplay → Uninstall*. The Start menu entry and `%LOCALAPPDATA%\SteamReplay` are gone. Only the app data under `%APPDATA%\de.steamreplay.app` and `%LOCALAPPDATA%\de.steamreplay.app` may stay.
 
 ## Results
 
-| Tester | GPU / driver | Windows version | Preview backend | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 (100 % / 150 %) | 17 | 18 | 19 | Notes |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | | | | | | | | | | | | | | | |
+| Tester | GPU / driver | Windows version | Preview backend | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 (100 % / 150 %) | 17 | 18 | 19 | 20 | Notes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | | | | | | | | | | | | | | | |

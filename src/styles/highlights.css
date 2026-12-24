@@ -43,8 +43,8 @@
 .highlight-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .highlight-actions .btn:not(.btn-icon) { gap: 4px; padding: 0 6px; }
 .highlight-fireshare { margin-right: auto; font-size: var(--text-xs); }
-/* One line also in the narrowest right column, with room left for the gag picker's label. */
+/* One line also in the narrowest right column while it scrolls, with room left for the gag picker's label. */
 .highlight-decide { flex-wrap: nowrap; gap: 2px; }
 .highlight-decide .btn:not(.btn-icon) { flex: none; gap: 4px; padding: 0 3px; }
 .highlight-decide .kbd { padding: 0 3px; }
-.highlight-decide .gag-picker { min-width: 0; padding: 0 20px 0 6px; background-position: right 4px center; }
+.highlight-decide .gag-picker { min-width: 0; padding: 0 16px 0 4px; background-position: right 2px center; }
