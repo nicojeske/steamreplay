@@ -165,10 +165,29 @@ export function storedRecords(recording = RECORDING_ID): StoredRecord[] {
   return (JSON.parse(readFileSync(file, "utf8")) as { records: StoredRecord[] }).records;
 }
 
+/** Env of this run's display, once it is there. */
+let displayEnv: NodeJS.ProcessEnv = {};
+
+/**
+ * Reads what is on the clipboard of this run's display as `type`; `null` if it holds nothing of that type.
+ * Only where `ownClipboard`.
+ */
+export function clipboard(type: "text/uri-list" | "text/plain"): string | null {
+  try {
+    return execFileSync("wl-paste", ["--no-newline", "--type", type], { env: displayEnv, encoding: "utf8", timeout: 5_000, stdio: "pipe" });
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a check may copy something and read it with `clipboard`: not on the dev's own display, and only with wl-clipboard. */
+export const ownClipboard = () => !VISIBLE && displayEnv.WAYLAND_DISPLAY !== undefined && has("wl-paste");
+
+const has = (cmd: string) => (process.env.PATH ?? "").split(":").some((d) => existsSync(join(d, cmd)));
+
 /** Env of a display nobody sees, or of the current one with `--visible`. */
 async function display(): Promise<NodeJS.ProcessEnv> {
   if (VISIBLE) return process.env;
-  const has = (cmd: string) => (process.env.PATH ?? "").split(":").some((d) => existsSync(join(d, cmd)));
   const { width, height } = DISPLAY_SIZE;
   const runtime = process.env.XDG_RUNTIME_DIR;
   if (runtime && has("kwin_wayland")) {
@@ -349,7 +368,7 @@ async function startApp(fireshare: FireshareMock | undefined, seed: Seed): Promi
   console.log(`run folder: ${runDir}`);
   const seeded = seed(fireshare);
   cpSync(dataDir, seededData, { recursive: true });
-  const env = await display();
+  const env = (displayEnv = await display());
   start("vite", join(root, "node_modules/.bin/vite"), []);
   const cargoBin = join(homedir(), ".cargo/bin/tauri-driver");
   start("driver", existsSync(cargoBin) ? cargoBin : "tauri-driver", ["--port", `${DRIVER_PORT}`, "--native-port", `${NATIVE_PORT}`], { ...env, ...profile, ...seeded });

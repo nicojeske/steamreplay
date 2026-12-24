@@ -419,6 +419,9 @@ export const hoverCardText = (page: Page) => page.js<string | null>(`return docu
 export const rulerTimes = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll(".track-tick")].map((e) => e.textContent)`).then((times) => times.map(seconds));
 
+/** A button in the popover of a clip on the Exports track. */
+export const exportDetailsButton = (name: string) => `//*[contains(@class,"mark-details")]${button(name)}`;
+
 /** The popover of a clip on the Exports track, while it is open. */
 export const exportDetailsText = (page: Page) =>
   page.js<string | null>(`return document.querySelector(".mark-details")?.textContent ?? null`);
@@ -448,6 +451,7 @@ export const exportButtonsInSight = (page: Page) =>
 /** A notice of the Export form that says `saying`. */
 export const exportNotice = (saying: string) => `//*[contains(@class,"export-notices")]//*[contains(@class,"callout")][contains(.,"${saying}")]`;
 
+export const exportNameField = `//input[@aria-label="Clip name"]`;
 export const exportFolderField = `//input[@aria-label="Export folder"]`;
 
 /** What the upload dialog says it sends. */

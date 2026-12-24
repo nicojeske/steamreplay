@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_store::StoreExt;
 use tokio_util::sync::CancellationToken;
 
+use crate::clipboard::FileClipboard;
 use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
     ReviewStates, SpeakerList, TokenCheck, TranscriptSpeaker, UploadMeta,
@@ -1359,6 +1360,13 @@ pub async fn get_recent_exports() -> AppResult<Vec<RecentEntry>> {
 pub async fn remove_recent_export(path: PathBuf) -> AppResult<()> {
     let dir = app_dirs::data_dir()?;
     blocking(move || ledger::remove_from_recent(&dir, &path)).await
+}
+
+/// Puts a clip's file on the system's clipboard. If the file is gone, the clipboard stays as it was.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_file(app: AppHandle, path: PathBuf) -> AppResult<()> {
+    blocking(move || app.state::<FileClipboard>().copy_file(&path)).await
 }
 
 // --- Fireshare (M10) ------------------------------------------------------------------------------

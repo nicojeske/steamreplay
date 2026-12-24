@@ -133,6 +133,16 @@ export async function copyLink(url: string) {
   }
 }
 
+/** Puts the file itself on the clipboard, for pasting it into a chat or a file manager. */
+export async function copyFile(path: string) {
+  try {
+    await unwrap(commands.copyFile(path));
+    toast.info("Clip copied");
+  } catch (e) {
+    toast.error(e);
+  }
+}
+
 /** What the job's file plays, when known: the job's own selection, or what an upload was given. */
 export const clipOfJob = (job: Job): ClipRange | null =>
   job.export ? { recording: job.export.sessionId, segments: job.export.segments } : (job.clip ?? null);

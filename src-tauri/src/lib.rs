@@ -1,3 +1,4 @@
+mod clipboard;
 mod commands;
 mod fireshare;
 mod jobs;
@@ -70,6 +71,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_logged_clips,
             commands::get_recent_exports,
             commands::remove_recent_export,
+            commands::copy_file,
             commands::get_cache_sizes,
             commands::clear_caches,
             commands::updater_supported,
@@ -140,6 +142,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_process::init())
+        .manage(clipboard::FileClipboard::default())
         .manage(media::MediaState::default())
         .manage(steamreplay_core::media::laughter::LaughState::default())
         .manage(jobs::publish::Publishing::default())
@@ -165,6 +168,7 @@ pub fn run() {
             if let RunEvent::Exit = event {
                 // Kill running preview transcodes; child processes would outlive the app on Windows.
                 app.state::<media::preview::PreviewState>().shutdown();
+                app.state::<clipboard::FileClipboard>().close();
             }
         });
 }
