@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import type { Tag } from "../../bindings";
 
-/** The server's tags as chips to tick; the first nine show their number key. */
+/** The server's tags as chips to tick, each with a dot in its colour; the first nine show their number key. */
 export function PeopleChips({
   tags,
   selected,
@@ -28,8 +28,8 @@ export function PeopleChips({
             aria-pressed={on}
             onClick={() => onToggle(t.name)}
           >
-            {i < 9 && <span className="tag-num num">{i + 1}</span>}
             {t.name}
+            {i < 9 && <span className="tag-num num">{i + 1}</span>}
           </button>
         );
       })}

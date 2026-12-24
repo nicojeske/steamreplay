@@ -17,6 +17,14 @@ export const button = (name: string) => `//button[@aria-label="${name}" or norma
 export const shows = (page: Page, xpath: string) =>
   page.js<boolean>(`return document.evaluate(arguments[0], document, null, XPathResult.BOOLEAN_TYPE, null).booleanValue`, `boolean(${xpath})`);
 
+/** The middle of what an XPath from above finds, to click what a dialog blocks: WebDriver refuses to do that by the element. */
+export const middleOf = (page: Page, xpath: string) =>
+  page.js<{ x: number; y: number }>(
+    `const r = document.evaluate(arguments[0], document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue.getBoundingClientRect();
+     return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }`,
+    xpath,
+  );
+
 /** A person to tick, in the approve picker or the upload dialog; `ticked` finds them only once ticked. */
 export const personChip = (name: string, ticked = false) =>
   `//button[@aria-pressed${ticked ? `="true"` : ""}][contains(.,"${name}")]`;
@@ -42,6 +50,30 @@ export const shortcutText = (page: Page, keys: string) =>
     `return [...document.querySelectorAll('[role="dialog"] .shortcut-row')].find((r) => r.querySelector("dd").textContent === arguments[0])?.querySelector("dt").textContent ?? null`,
     keys,
   );
+
+/** An open dialog or sheet by its title. */
+export const dialog = (title: string) => `//*[@role="dialog"][.//h2[normalize-space(.)="${title}"]]`;
+
+export type Box = { width: number; height: number; left: number; top: number; fromRight: number; fromBottom: number };
+
+const boxOf = (page: Page, selector: string) =>
+  page.js<Box>(
+    `const r = document.querySelector(arguments[0]).getBoundingClientRect();
+     return { width: r.width, height: r.height, left: r.left, top: r.top, fromRight: innerWidth - r.right, fromBottom: innerHeight - r.bottom }`,
+    selector,
+  );
+
+/** Where the open dialog or sheet stands in the window. */
+export const dialogBox = (page: Page) => boxOf(page, '[role="dialog"]');
+
+/** Where the toasts stand in the window. */
+export const toastsBox = (page: Page) => boxOf(page, ".toasts");
+
+/** The keyboard is in the open dialog or sheet. */
+export const focusInDialog = (page: Page) => page.js<boolean>(`return document.activeElement?.closest('[role="dialog"]') != null`);
+
+/** The search field of the shortcuts sheet has the focus. */
+export const focusInShortcutSearch = (page: Page) => page.js<boolean>(`return document.activeElement?.getAttribute("aria-label") === "Search shortcuts"`);
 
 /** "1:02.5" as seconds. */
 export const seconds = (time: string) => time.split(":").reduce((t, part) => t * 60 + Number(part), 0);

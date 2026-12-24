@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RecentEntry_Serialize as RecentEntry } from "../bindings";
 
-const mocks = vi.hoisted(() => ({ getRecentExports: vi.fn(), removeRecentExport: vi.fn(), cancelJob: vi.fn(), getHighlights: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getRecentExports: vi.fn(), removeRecentExport: vi.fn(), cancelJob: vi.fn(), getHighlights: vi.fn(), runExportJob: vi.fn(), publishGagVideo: vi.fn() }));
 vi.mock("../bindings", () => ({ commands: mocks }));
+vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 
 import type { Job, JobStatus } from "./exports";
 import { useExports } from "./exports";
 import type { FailedJob } from "./highlights";
 import { useHighlights } from "./highlights";
 import { cancelJob, clearFinishedJobs, jobList, loadRecentExports, removeJob, retryJob, useRecentExports } from "./jobs";
-import { useToasts } from "./toasts";
+import { toast, useToasts } from "./toasts";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const recent = (path: string): RecentEntry => ({ recording: "rec", entry: { path, finishedAt: "2026-12-23T10:00:00" }, exists: true }) as RecentEntry;
@@ -115,5 +116,47 @@ describe("Cancel and Retry of a row", () => {
     retryJob(entry("The hat"));
     await flush();
     expect(mocks.getHighlights).toHaveBeenCalledWith("rec");
+  });
+});
+
+describe("the toast of a failed job", () => {
+  const texts = () => useToasts.getState().toasts.map((t) => t.text);
+  const failed = (message: string) => ({ status: "ok", data: { kind: "failed", phase: "upload", error: { kind: "io", message }, path: null } });
+  const upload = (path: string) => useExports.getState().enqueue({ gameName: "Goblin Tunnels", export: null, path, upload: null, defaultTitle: "", label: "Upload" });
+  const failGag = async () => {
+    mocks.publishGagVideo.mockResolvedValueOnce(failed("disk full"));
+    mocks.getHighlights.mockResolvedValue({ status: "ok", data: { records: [], gags: [{ id: "g1", title: "The hat", members: [] }] } });
+    useHighlights.setState({ failedJobs: [failure] });
+    retryJob(entry("The hat"));
+    await vi.waitFor(() => expect(texts()).toHaveLength(1));
+  };
+
+  it("goes when the job is cleared, and only its own", async () => {
+    mocks.runExportJob.mockResolvedValueOnce(failed("no answer")).mockResolvedValueOnce(failed("refused"));
+    upload("/v/a.mp4");
+    upload("/v/b.mp4");
+    await vi.waitFor(() => expect(texts()).toEqual(["no answer", "refused"]));
+    await removeJob(entry("a.mp4"));
+    expect(texts()).toEqual(["refused"]);
+    toast.info("Link copied");
+    await clearFinishedJobs();
+    expect(texts()).toEqual(["Link copied"]);
+  });
+
+  it("goes when an upload is sent again, and a new failure has its own", async () => {
+    mocks.runExportJob.mockResolvedValueOnce(failed("no answer")).mockResolvedValueOnce(failed("refused"));
+    upload("/v/a.mp4");
+    await vi.waitFor(() => expect(texts()).toEqual(["no answer"]));
+    upload("/v/a.mp4");
+    expect(texts()).toEqual([]);
+    await vi.waitFor(() => expect(texts()).toEqual(["refused"]));
+  });
+
+  it("goes when a gag video is retried from its row", async () => {
+    await failGag();
+    mocks.publishGagVideo.mockReturnValue(new Promise(() => {}));
+    retryJob(entry("The hat"));
+    await vi.waitFor(() => expect(jobList().active).toHaveLength(1));
+    expect(texts()).toEqual([]);
   });
 });
