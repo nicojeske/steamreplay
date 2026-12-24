@@ -154,6 +154,41 @@ describe("naming a running gag", () => {
   });
 });
 
+describe("a name typed and left by clicking a button of the gag", () => {
+  const renamed = { ...g1, title: "Hat" };
+  /** Renames the gag, clicks `act` while the name is being written, and then writes it. */
+  const whileNaming = async (act: (gag: Gag) => Promise<void>) => {
+    let written = () => {};
+    mocks.renameGag.mockReturnValue(new Promise((done) => (written = () => done({ status: "ok", data: renamed }))));
+    void endGagNaming(g1, "Hat");
+    const acted = act(g1);
+    mocks.getHighlights.mockImplementation(() => ok(listing({ gags: [renamed] })));
+    written();
+    await acted;
+  };
+  const refused = () => Promise.resolve({ status: "error" as const, error: { kind: "conflict" as const, message: "No" } });
+
+  beforeEach(() => useHighlights.setState({ namingGagId: "g1" }));
+
+  it("is what a failure to take a member out or to add one calls it", async () => {
+    mocks.removeGagMember.mockReturnValue(refused());
+    mocks.addGagMember.mockReturnValue(refused());
+    await whileNaming((gag) => takeOutOfGag(gag, records[0]));
+    useHighlights.setState({ namingGagId: "g1", state: { kind: "ready", listing: listing() } });
+    await whileNaming((gag) => addToGag(gag, records[3]));
+    expect(toastTexts()).toEqual(["Could not take “h1” out of “Hat”: No.", "Could not add “h4” to “Hat”: No."]);
+  });
+
+  it("is what ignoring the rest calls it", async () => {
+    mocks.ignoreRestOfGag.mockReturnValueOnce(refused()).mockReturnValueOnce(ok([])).mockReturnValueOnce(ok([records[0]]));
+    for (let i = 0; i < 3; i++) {
+      useHighlights.setState({ namingGagId: "g1", state: { kind: "ready", listing: listing() } });
+      await whileNaming(ignoreRestOfGag);
+    }
+    expect(toastTexts()).toEqual(["Could not ignore the rest of “Hat”: No.", "Nothing pending left in “Hat”", "Ignored 1 of “Hat”"]);
+  });
+});
+
 describe("starting a running gag", () => {
   const g2 = { ...gag("g2", ["h4"]), title: "h4", reason: "", model: "person" };
 

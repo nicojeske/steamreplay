@@ -4,7 +4,7 @@
 import type { RecentEntry_Serialize as RecentEntry } from "../bindings";
 import type { Job } from "../state/exports";
 import type { FailedJob, GagJob, InFlight } from "../state/highlights";
-import { clipName, clipRange, type KnownClip } from "./clipName";
+import { clipName, clipRangeText, type KnownClip } from "./clipName";
 import { couldNot, type Deed } from "./failure";
 
 export type JobSources = {
@@ -94,7 +94,7 @@ export function jobOfFile(jobs: readonly Job[], file: string): Job | null {
 /** What a row calls its clip, among those of other recordings. */
 function titled(clip: KnownClip): Pick<JobEntry, "title" | "range"> {
   const title = clipName(clip, { withGame: true });
-  const range = clipRange(clip);
+  const range = clipRangeText(clip);
   return { title, range: range !== null && title.startsWith(range) ? null : range };
 }
 

@@ -3,10 +3,9 @@
 // "Show in folder" is only pressed for a file that is gone: else it opens your desktop's file manager.
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Part } from "../ui-check-frame.ts";
-import { type Page, RECORDING_ID, check, clipboard, dataDir, openedLinks, ownClipboard, storedRecords, until, ENTER } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, clipboard, openedLinks, ownClipboard, storedRecords, until, ENTER, highlightsFile } from "../ui-driver.ts";
 import {
   button,
   coveredControls,
@@ -37,7 +36,7 @@ const only = (...titles: string[]) => titles.map((title) => `${title}: ${PLAY}, 
 
 /** Groups both suggestions in a gag. Written to the file, as they are closer together than a gather run may group. */
 function addGag() {
-  const file = join(dataDir, "highlights", `${RECORDING_ID.replaceAll("/", "__")}.highlights.json`);
+  const file = highlightsFile();
   const stored = JSON.parse(readFileSync(file, "utf8")) as { records: { id: string }[] };
   const gag = { id: "g1", title: GAG, reason: "It comes back.", members: stored.records.map((r) => r.id), model: "ui-check", createdAt: "2026-12-24T12:00:00Z" };
   writeFileSync(file, JSON.stringify({ ...stored, gags: [gag], gagsMade: 1 }));

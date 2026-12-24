@@ -2,14 +2,16 @@
 
 import { create } from "zustand";
 import { commands, type DiscoveryInfo, type SessionDetail, type SessionSummary } from "../bindings";
-import { errorMessage, unwrap } from "../lib/ipc";
+import { failedTo } from "../lib/failure";
+import { errorMessage, Failure, IpcError, unwrap } from "../lib/ipc";
+import { recordingName } from "../lib/library";
 import { loadHighlightCounts } from "./highlightCounts";
 import { readRecording } from "./openRecording";
 import { toast } from "./toasts";
 import { useUi } from "./ui";
 
 /** How far the selected recording is. */
-export type OpenRecording = { kind: "opening" } | { kind: "failed"; message: string } | { kind: "ready"; detail: SessionDetail };
+export type OpenRecording = { kind: "opening" } | { kind: "failed"; message: string; details: string | undefined } | { kind: "ready"; detail: SessionDetail };
 
 type Store = {
   /** `null` until the list was read once. */
@@ -100,7 +102,17 @@ async function read(id: string, patch: Partial<Store> = {}) {
     useRecordings.setState({ recording: { kind: "ready", detail } });
   } catch (e) {
     if (seq !== openSeq) return;
-    if (isOpen) toast.error(e);
-    else useRecordings.setState({ recording: { kind: "failed", message: errorMessage(e) } });
+    // The list may have lost it by now; the open one still says what it is called.
+    const known = [...(isOpen ? [recording.detail.summary] : []), ...(useRecordings.getState().sessions ?? [])];
+    const failure = cannot(isOpen ? "refresh" : "open", id, known, e);
+    if (isOpen) toast.error(failure);
+    else useRecordings.setState({ recording: { kind: "failed", message: failure.message, details: failure.details } });
   }
+}
+
+/** That recording `id` can't be opened or read again, and why. A "not found" names it by its id, which is for Copy. */
+function cannot(what: "open" | "refresh", id: string, known: readonly SessionSummary[], e: unknown): Failure {
+  const deed = `${what} ${recordingName(id, known) ?? "the recording"}`;
+  if (e instanceof IpcError && e.kind === "notFound") return new Failure(`Could not ${deed}: it is gone, or its drive is not connected.`, e.message);
+  return failedTo(deed, e);
 }

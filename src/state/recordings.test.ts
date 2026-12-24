@@ -10,13 +10,16 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../bindings", () => ({ commands: mocks }));
 
+// The name of a recording writes the time as the locale does.
+vi.spyOn(Date.prototype, "toLocaleTimeString").mockReturnValue("20:15");
 const { loadRecordings, openRecording, useRecordings } = await import("./recordings");
 const { useToasts } = await import("./toasts");
 const { useUi } = await import("./ui");
 
 const ok = (data: unknown) => ({ status: "ok", data });
 const failed = (message: string) => ({ status: "error", error: { kind: "io", message } });
-const summary = (id: string) => ({ id, gameName: "Goblin Tunnels", durationS: 60 }) as SessionSummary;
+const startedAt = `${new Date().toLocaleDateString("sv")}T20:15:00`;
+const summary = (id: string) => ({ id, gameName: "Goblin Tunnels", durationS: 60, startedAt }) as SessionSummary;
 const folders = { checkedRoots: [{ path: "/steam", exists: true }], recordingsRootOverride: null } as unknown as DiscoveryInfo;
 const state = () => useRecordings.getState();
 const toasts = () => useToasts.getState().toasts.map((t) => t.text);
@@ -113,7 +116,7 @@ describe("opening a recording", () => {
     await loadRecordings();
     mocks.getSession.mockResolvedValueOnce(failed("chunk folder is gone"));
     await openRecording("a");
-    expect(state()).toMatchObject({ selectedId: "a", recording: { kind: "failed", message: "chunk folder is gone" } });
+    expect(state()).toMatchObject({ selectedId: "a", recording: { kind: "failed", message: "Could not open Goblin Tunnels, Today 20:15: chunk folder is gone." } });
     expect(toasts()).toEqual([]);
     await openRecording("a");
     expect(state().recording?.kind).toBe("ready");
@@ -130,12 +133,40 @@ describe("opening a recording", () => {
     expect(state().recording).toMatchObject({ kind: "ready", detail: { summary: { id: "b" } } });
   });
 
+  const gone = { status: "error", error: { kind: "notFound", message: "session 111/bg/bg_900001_20261222_201530 not found" } };
+
+  it("says in a sentence that a recording to open is gone, with what was not found as details", async () => {
+    await loadRecordings();
+    mocks.getSession.mockResolvedValueOnce(gone);
+    await openRecording("a");
+    expect(state().recording).toEqual({
+      kind: "failed",
+      message: "Could not open Goblin Tunnels, Today 20:15: it is gone, or its drive is not connected.",
+      details: "session 111/bg/bg_900001_20261222_201530 not found",
+    });
+  });
+
+  it("says the same as a toast when a refresh finds the open one gone", async () => {
+    await loadRecordings();
+    await openRecording("a");
+    mocks.listSessions.mockResolvedValue(ok([summary("b")]));
+    mocks.getSession.mockResolvedValue(gone);
+    await loadRecordings();
+    await vi.waitFor(() => expect(useToasts.getState().toasts).toHaveLength(1));
+    expect(useToasts.getState().toasts[0]).toMatchObject({
+      kind: "error",
+      text: "Could not refresh Goblin Tunnels, Today 20:15: it is gone, or its drive is not connected.",
+      details: "session 111/bg/bg_900001_20261222_201530 not found",
+    });
+    expect(state().recording?.kind).toBe("ready");
+  });
+
   it("keeps the open one when a refresh can't read it again, and toasts", async () => {
     await loadRecordings();
     await openRecording("a");
     mocks.getSession.mockResolvedValue(failed("chunk folder is gone"));
     await loadRecordings();
-    await vi.waitFor(() => expect(toasts()).toEqual(["chunk folder is gone"]));
+    await vi.waitFor(() => expect(toasts()).toEqual(["Could not refresh Goblin Tunnels, Today 20:15: chunk folder is gone."]));
     expect(state().recording?.kind).toBe("ready");
   });
 

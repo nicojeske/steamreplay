@@ -38,7 +38,11 @@ _Avoid_: Proposed highlight, pick, candidate, rejected highlight
 
 **Segment**:
 One continuous range of a recording within a **Suggestion**, a **Highlight** or an exported **Clip**, such as the setup, the payoff or the reaction of one joke. Segments are in time order and apart from each other; the **Clip** plays them back to back, joined with a short crossfade. A person makes them for an export by cutting parts out of the selection. Claude suggests at most three, the last ending at most 3 minutes after the first starts; a person can cut a **Suggestion** into more in the app, without a limit.
-_Avoid_: Part, cut, range (for a stored segment)
+_Avoid_: Part, cut, range (for a stored segment, outside **Original range**)
+
+**Original range**:
+What the app calls the **Segments** a **Suggestion** had as Claude suggested it, after a person changed them. The button of this name puts them back, and a changed one says its range is no longer the suggested one. What is stored stays Segments.
+_Avoid_: Original segments, reset
 
 **Running gag**:
 A joke that recurs within one recording, grouping at least two of its **Suggestions** or **Highlights** that lie more than 3 minutes apart, with a title and a reason. One started by a person begins with a single member and has no reason. It has no status of its own, and a record belongs to at most one running gag.

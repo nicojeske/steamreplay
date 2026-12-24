@@ -8,6 +8,11 @@ export type Deed = "export" | "upload" | "save the clip" | "make the video" | "u
 /** `text` as a whole sentence. */
 export const sentence = (text: string) => (/[.!?…]$/.test(text.trimEnd()) ? text : `${text}.`);
 
+/** A failure as a panel shows it: a sentence, and what Copy adds to it. */
+export type Told = { message: string; details: string | undefined };
+
+export const told = (e: unknown): Told => ({ message: sentence(errorMessage(e)), details: errorDetails(e) });
+
 /**
  * "Could not upload “Party time”: Fireshare had an error (500)." `name`: what it was done to, `null`
  * where that stands beside the sentence, as in a row of the Jobs panel.

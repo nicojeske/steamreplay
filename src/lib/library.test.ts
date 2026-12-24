@@ -105,6 +105,20 @@ describe("matchesSearch", () => {
     expect(found("026-12-21")).toBe(false);
   });
 
+  it("does not look for a number in the month's number once the month is named", () => {
+    const on = (day: string) => session({ ...other, gameName: "Cave", startedAt: `2026-12-${day}T08:21:00` });
+    for (const q of ["dec 12", "12 dec", "december 12", "December 12,"]) {
+      expect(found(q, on("12")), q).toBe(true);
+      expect(found(q, on("21")), q).toBe(false);
+    }
+    for (const day of ["01", "10", "19"]) expect(found("dec 1", on(day)), day).toBe(true);
+    for (const day of ["02", "21"]) expect(found("december 1", on(day)), day).toBe(false);
+    expect(found("dec 03", on("03"))).toBe(true);
+    // Without a month in words, the date as 2026-12-21 is searched as before.
+    for (const q of ["2026-12-21", "2026 12 21", "12", "2026 12"]) expect(found(q), q).toBe(true);
+    expect(found("dec 2026-12-21")).toBe(true);
+  });
+
   it("matches times only with a colon", () => {
     expect(found("dec 21", other)).toBe(false);
     expect(found("8:21", other)).toBe(true);

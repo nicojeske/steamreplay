@@ -16,14 +16,18 @@ export function isShortAndIdle(s: SessionSummary, openId: string | null, counts:
 /** Without case and accents. */
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
+/** The day of `d` written out, with the month in words. */
+function datesInWords(d: Date): string[] {
+  // English beside the locale's own: "Today" and "Yesterday" are English in every locale, too.
+  return [undefined, "en-US"].flatMap((locale) =>
+    (["short", "long"] as const).map((month) => d.toLocaleDateString(locale, { day: "numeric", month, year: "numeric" })),
+  );
+}
+
 /** The day of `d` in every way the search knows it: as the card shows it, in words and as 2026-12-21. */
 function searchableDate(d: Date, now: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
-  // English beside the locale's own: "Today" and "Yesterday" are English in every locale, too.
-  const words = [undefined, "en-US"].flatMap((locale) =>
-    (["short", "long"] as const).map((month) => d.toLocaleDateString(locale, { day: "numeric", month, year: "numeric" })),
-  );
-  return fold([formatRelativeDay(d, now), ...words, `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`].join(" | "));
+  return fold([formatRelativeDay(d, now), ...datesInWords(d), `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`].join(" | "));
 }
 
 /** Joins "8:21 pm" to one word, so that am and pm are part of the time. */
@@ -36,14 +40,24 @@ function searchableTime(d: Date): string {
   return fold([card, card.replace(/^0/, ""), clock, clock.padStart(5, "0")].join(" | "));
 }
 
+const literal = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether `word` begins a month's name, at least three letters of it, as `d` is written out. */
+function namesMonth(word: string, d: Date): boolean {
+  return /^\p{L}{3}/u.test(word) && new RegExp(`(?<!\\p{L})${literal(word)}`, "u").test(fold(datesInWords(d).join(" | ")));
+}
+
 /**
  * Whether `word` is in the date or time `text`; one that begins with a digit only at the start of a
- * number. One or two digits are not looked for in the year, or "dec 20" would find all of December.
+ * number. One or two digits are not looked for in the year, or "dec 20" would find all of December,
+ * nor in the month's number once the month is named, or "dec 12" would.
  */
-function isIn(word: string, text: string): boolean {
-  if (/^\d{1,2}$/.test(word)) text = text.replace(/\d{4}/g, "");
-  const literal = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(/^\d/.test(word) ? `(?<!\\d)${literal}` : literal, "u").test(text);
+function isIn(word: string, text: string, monthNamed: boolean): boolean {
+  if (/^\d{1,2}$/.test(word)) {
+    if (monthNamed) text = text.replace(/-\d\d-/, "--");
+    text = text.replace(/\d{4}/g, "");
+  }
+  return new RegExp(/^\d/.test(word) ? `(?<!\\d)${literal(word)}` : literal(word), "u").test(text);
 }
 
 /**
@@ -59,10 +73,11 @@ export function matchesSearch(s: SessionSummary, query: string, now = new Date()
   const known = !Number.isNaN(d.getTime());
   const date = known ? searchableDate(d, now) : "";
   const time = known ? searchableTime(d) : "";
-  return joinAmPm(fold(query))
+  const words = joinAmPm(fold(query))
     .split(/\s+/)
-    .map((word) => word.replace(/,+$/, ""))
-    .every((word) => name.includes(word) || isIn(word, word.includes(":") ? time : date));
+    .map((word) => word.replace(/,+$/, ""));
+  const monthNamed = known && words.some((word) => namesMonth(word, d));
+  return words.every((word) => name.includes(word) || isIn(word, word.includes(":") ? time : date, monthNamed));
 }
 
 /** "8 pending · 5 kept" without the zeros; `null` when there is neither. */
