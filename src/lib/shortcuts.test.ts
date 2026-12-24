@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useClipEditor } from "../state/clipEditor";
-import { SHORTCUTS, shortcutFor, shortcutSections, type ShortcutScreen } from "./shortcuts";
+import { BESIDE_APP, SHORTCUTS, dialogOpen, shortcutFor, shortcutSections, type ShortcutScreen } from "./shortcuts";
 
 const press = (key: string) => ({ key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }) as KeyboardEvent;
 const open = () =>
@@ -101,5 +101,25 @@ describe("searching the ? overlay", () => {
 
   it("is empty without a match", () => {
     expect(shortcutSections("recording", "xyzzy")).toEqual([]);
+  });
+});
+
+describe("what pauses the shortcuts", () => {
+  const dialog = { hasAttribute: () => false };
+  const sheet = { hasAttribute: (name: string) => name === BESIDE_APP };
+  const pausedBy = (...open: { hasAttribute: (name: string) => boolean }[]) => {
+    vi.stubGlobal("document", { querySelectorAll: () => open });
+    return dialogOpen();
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is an open dialog", () => {
+    expect(pausedBy()).toBe(false);
+    expect(pausedBy(dialog)).toBe(true);
+  });
+
+  it("is not the sheet beside the app, but a dialog over it", () => {
+    expect(pausedBy(sheet)).toBe(false);
+    expect(pausedBy(sheet, dialog)).toBe(true);
   });
 });

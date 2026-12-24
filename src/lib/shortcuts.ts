@@ -169,9 +169,13 @@ export function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
 
-/** True while a modal (settings, shortcuts, a popover) is open; the page's shortcuts pause. */
+/** Marks an open dialog that leaves the app usable beside it (`Sheet`), so the shortcuts go on. */
+export const BESIDE_APP = "data-beside-app";
+
+/** True while a dialog or popover is open that pauses the page's shortcuts. */
 export function dialogOpen(): boolean {
-  return document.querySelector('dialog[open], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]') !== null;
+  const open = document.querySelectorAll('dialog[open], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
+  return [...open].some((dialog) => !dialog.hasAttribute(BESIDE_APP));
 }
 
 const ACTIVATE = [" ", "Enter"];

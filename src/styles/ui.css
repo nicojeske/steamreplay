@@ -338,35 +338,60 @@ input[type="checkbox"]:disabled { opacity: 0.42; cursor: default; }
 .menu-item[data-highlighted] { background: var(--accent-fill); color: var(--on-accent); }
 .menu-item[data-disabled] { opacity: 0.42; cursor: default; }
 
+/* The top bar stays free: it moves and closes the window. A dialog over another one, or over the
+ * sheet, comes later in the page and so covers it. */
 .modal-overlay {
   position: fixed;
-  inset: 0;
+  inset: var(--topbar-h) 0 0;
   z-index: 30;
   background: var(--veil);
   animation: fade-in 0.12s ease-out;
 }
+/* Centred below the top bar and never higher than the room there. Its width is in dialogs.css. */
 .modal {
   position: fixed;
-  top: 50%;
+  top: calc(50% + var(--topbar-h) / 2);
   left: 50%;
-  z-index: 31;
+  z-index: 30;
   display: flex;
   flex-direction: column;
-  width: min(640px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - var(--topbar-h) - 16px);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface-1);
   box-shadow: var(--shadow-dialog);
+  font-size: var(--text-sm);
   transform: translate(-50%, -50%);
   animation: modal-in 0.14s ease-out;
 }
 @keyframes modal-in { from { opacity: 0; transform: translate(-50%, -48%) scale(0.98); } to { opacity: 1; transform: translate(-50%, -50%); } }
+/* At the right edge, between the top bar and the status bar. */
+.sheet {
+  position: fixed;
+  top: var(--topbar-h);
+  right: 0;
+  bottom: var(--statusbar-h);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: 420px;
+  border: 1px solid var(--border-strong);
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+  background: var(--surface-1);
+  box-shadow: var(--shadow-dialog);
+  font-size: var(--text-sm);
+  animation: sheet-in 0.16s ease-out;
+}
+@keyframes sheet-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 .modal-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  flex-shrink: 0;
+  height: 36px;
+  padding: 0 5px 0 14px;
   border-bottom: 1px solid var(--border);
 }
 .modal-title { font-size: var(--text-md); font-weight: 600; }
@@ -376,33 +401,36 @@ input[type="checkbox"]:disabled { opacity: 0.42; cursor: default; }
 .field {
   display: flex;
   align-items: center;
-  gap: var(--space-5);
-  padding: var(--space-3) 0;
+  gap: 16px;
+  padding: 9px 0;
   border-bottom: 1px solid var(--border);
 }
 .field:last-child { border-bottom: none; }
 .field-text { flex: 1; min-width: 0; }
 .field-label { font-weight: 500; }
-.field-description { margin-top: 2px; color: var(--muted); font-size: var(--text-xs); }
+.field-description { margin-top: 2px; color: var(--muted); font-size: var(--text-xs); line-height: 1.4; }
 .field-control { flex-shrink: 0; }
 .field-stacked { flex-direction: column; align-items: stretch; gap: var(--space-2); }
 
 /* --- toasts ----------------------------------------------------------------------------------- */
 
+/* Without a video, and under a dialog: in the window's corner, above the status bar. */
 .toasts {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
+  right: 8px;
+  bottom: calc(var(--statusbar-h) + 6px);
   z-index: 60;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   width: 380px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - 16px);
   /* A tall stack scrolls instead of running off the top; `Toasts` keeps the newest in view. */
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - var(--topbar-h) - var(--statusbar-h) - 14px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* What lies between the toasts can be clicked. */
+  pointer-events: none;
 }
 /* A dialog with no room beside it for the toasts makes some (`Toasts` sets the width it needs). */
 :root.toasts-beside-modal .modal {
@@ -413,8 +441,10 @@ input[type="checkbox"]:disabled { opacity: 0.42; cursor: default; }
   flex-shrink: 0;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 8px 10px 12px;
+  gap: 8px;
+  padding: 8px 6px 8px 10px;
+  /* Also under a dialog. */
+  pointer-events: auto;
   border-radius: var(--radius-lg);
   animation: toast-in 0.18s ease-out;
 }

@@ -1,0 +1,22 @@
+/* People to tick, the same in the approve picker and the upload dialog (`PeopleChips`): neutral, with a
+ * dot in the person's colour. */
+
+.tag-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.tag-chip::before { content: ""; flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--tag); }
+.tag-chip:hover { border-color: var(--faint); background: var(--surface-hover); color: var(--text); }
+.tag-chip.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.tag-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tag-num { margin-right: -3px; padding: 0 3px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text) 12%, transparent); font-size: 11px; line-height: 14px; }

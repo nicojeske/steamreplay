@@ -141,6 +141,7 @@
   /* Only for stars and for numbers on icons. */
   --text-mark: 10px;
   --topbar-h: 36px;
+  --statusbar-h: 25px;
   /* Between two panels: the width of a divider. */
   --gap: 6px;
 }
