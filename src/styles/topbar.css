@@ -1,5 +1,5 @@
-/* The top bar: the app's name, the open recording and what counts for the whole app. It stands on the
- * ground between the panels, so its text is never faint. */
+/* The top bar: the app's name, the open recording, what counts for the whole app, and the window's own
+ * buttons. It stands on the ground between the panels, so its text is never faint. */
 
 .topbar {
   display: flex;
@@ -8,6 +8,7 @@
   flex-shrink: 0;
   height: var(--topbar-h);
   padding: 0 6px 0 11px;
+  user-select: none;
 }
 .brand {
   display: inline-flex;
@@ -27,3 +28,12 @@
   white-space: nowrap;
 }
 .topbar-open strong { color: var(--text); font-weight: 600; }
+
+/* As high as the bar and up to the window's corner. */
+.window-buttons { display: flex; align-self: stretch; margin: 0 -6px 0 6px; }
+.window-buttons button { display: grid; place-items: center; width: 44px; padding: 0; border: 0; background: none; color: var(--text); }
+.window-buttons button:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.window-buttons .window-close:hover { background: var(--window-close); color: var(--on-accent); }
+
+/* Another window has the focus. */
+.topbar.is-unfocused :is(.brand, .topbar-open strong, .window-buttons button:not(:hover)) { color: var(--muted); }
