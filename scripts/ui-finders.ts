@@ -116,6 +116,10 @@ export const windowButtonBox = (page: Page, name: "Minimise" | "Maximise" | "Res
     name,
   );
 
+/** The picture that glows behind the panels, or `null` on a plain ground. */
+export const glow = (page: Page) =>
+  page.js<string | null>(`const image = getComputedStyle(document.querySelector(".app")).backgroundImage; return image === "none" ? null : image`);
+
 /** What the top bar says of the open recording; `null` without one, and while a clip is open. */
 export const openRecordingText = (page: Page) => page.js<string | null>(`return document.querySelector("header .topbar-open")?.innerText ?? null`);
 
@@ -125,6 +129,9 @@ export const openRecordingText = (page: Page) => page.js<string | null>(`return 
 export const statusItem = (saying: string) => `//footer[@aria-label="Status"]//button[contains(normalize-space(.),"${saying}")]`;
 
 export const statusText = (page: Page) => page.js<string>(`return document.querySelector('footer[aria-label="Status"]').innerText.replace(/\\s+/g, " ")`);
+
+/** A choice of the theme in the settings. */
+export const themeButton = (name: "System" | "Dark" | "Light") => `//*[@aria-label="Theme"]//button[normalize-space(.)="${name}"]`;
 
 /** The open section of the settings, while they are open. */
 export const settingsSection = (name: string) => `//*[@role="dialog"]//*[@role="tab"][@aria-selected="true"][normalize-space(.)="${name}"]`;

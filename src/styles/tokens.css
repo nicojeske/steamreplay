@@ -18,6 +18,8 @@
   --surface-2: #232323;
   --surface-3: #333333;
   --surface-hover: #2b2b2b;
+  /* How much of a panel is its own colour while the ground glows (used in one place, frame.css). */
+  --panel-share: 84%;
   /* Lines between things, and around controls. */
   --border: #333333;
   --border-strong: #5b5b5b;
