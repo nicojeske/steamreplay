@@ -1,28 +1,18 @@
-/* The clip editor (Transcript review): its panels between the left column and the window's edge. */
+/* The clip editor (Transcript review): the clip bar, the video beside the transcript, and the Speakers
+ * lane, between the left column and the window's edge. */
 
-.clip-editor {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  grid-template-columns: minmax(360px, 1fr) auto var(--side-w);
-  grid-template-rows: minmax(180px, 1fr) auto var(--lane-h);
-  grid-template-areas:
-    "stage vsplit transcript"
-    "hsplit hsplit hsplit"
-    "lane lane lane";
-}
-.clip-editor > .player-panel { grid-area: stage; }
-.clip-editor > .splitter-x { grid-area: vsplit; }
-.clip-editor > .clip-panel { grid-area: transcript; }
-.clip-editor > .splitter-y { grid-area: hsplit; }
-.clip-editor > .clip-lane { grid-area: lane; }
+.clip-upper { display: flex; flex: 1 1 0; min-height: 180px; }
 .clip-stage-opening { align-content: center; gap: 10px; padding: 24px; text-align: center; }
+.clip-words { padding-right: var(--space-2); }
 
-.clip-panel-actions { gap: 2px; flex-wrap: nowrap; }
-.review-bar { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 40px; padding: 4px var(--space-3); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.review-bar-text { font-size: var(--text-sm); white-space: nowrap; }
-/* At the right end, also when the badges push it to a second line. */
-.review-bar-actions { display: inline-flex; gap: 6px; margin-left: auto; }
+.clip-bar { flex: none; flex-direction: row; align-items: center; gap: 6px; height: 46px; padding: 0 10px 0 var(--space-2); }
+.clip-bar-title { display: flex; flex-direction: column; flex: 1; min-width: 0; margin-left: 2px; }
+.clip-bar-title > strong { font-size: var(--text-md); font-weight: 600; line-height: 18px; }
+.clip-bar-title > .muted { font-size: var(--text-xs); line-height: 16px; }
+.clip-state { display: flex; flex-shrink: 0; align-items: center; gap: 10px; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
+.clip-state strong { display: inline-flex; align-items: center; gap: 4px; color: var(--text); font-weight: 600; }
+.clip-state .is-reviewed { color: var(--success); }
+
 .review-flash { padding: 1px 8px; border-radius: var(--radius-sm); background: var(--accent-soft); font-size: var(--text-xs); white-space: nowrap; }
 .clip-notices { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; padding: var(--space-2) var(--space-3) 0; }
 .clip-notices .callout > div { min-width: 0; }
@@ -33,15 +23,22 @@
 .transcript-empty { margin: var(--space-3) 0; }
 .transcript-wrap { position: relative; display: flex; flex: 1; min-height: 0; }
 .transcript-scroll { flex: 1; overflow-y: auto; padding-right: 6px; outline: none; }
-.transcript-turn { margin-bottom: 8px; padding-left: 8px; border-left: 2px solid; }
-/* Wraps: a Crosstalk line's head, indented and with "over …", would else scroll the panel sideways. */
-.transcript-turn-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: var(--text-xs); }
+/* One line per turn: Speaker and time in a column of their own, then the text. */
+.transcript-turn { position: relative; display: grid; grid-template-columns: 178px minmax(0, 1fr); gap: 0 12px; margin-bottom: 4px; padding: 2px 0 2px 9px; border-left: 3px solid; }
 /* Crosstalk: a line that overlaps an earlier one. */
-.transcript-turn.over { margin-left: 24px; }
-.transcript-turn-over { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.transcript-turn-head .turn-speaker { max-width: 160px; height: 26px; line-height: normal; color: var(--text); font-weight: 600; }
-.transcript-turn-seek { display: inline-flex; align-items: center; gap: 6px; }
-.transcript-words { display: flex; flex-wrap: wrap; gap: 0 3px; font-size: var(--text-md); line-height: 1.65; }
+.transcript-turn.over { border-left-style: dashed; }
+.transcript-turn-head { display: flex; align-items: center; gap: 0 6px; height: 24px; font-size: var(--text-xs); }
+.transcript-turn-head .turn-speaker { min-width: 0; max-width: 96px; height: 22px; padding-left: 0; border-color: transparent; background-color: transparent; line-height: normal; color: var(--text); font-weight: 600; }
+.transcript-turn-head .turn-speaker:hover:not(:disabled) { background-color: var(--surface-hover); }
+.turn-speaker:not(:hover, :focus) { background-image: none; }
+.transcript-turn-seek { margin-left: auto; }
+/* A narrow transcript: the Speaker's column gives way first, and the line's menu lies over the text. */
+.clip-panel-body { container-type: inline-size; }
+@container (max-width: 560px) {
+  .transcript-turn { grid-template-columns: 140px minmax(0, 1fr); gap: 0 8px; }
+  .transcript-turn-head .line-menu { position: absolute; top: 4px; right: 0; background: var(--surface-1); }
+}
+.transcript-words { display: flex; flex-wrap: wrap; gap: 0 3px; font-size: var(--text-md); line-height: 24px; }
 .transcript-word { max-width: 100%; overflow-wrap: anywhere; padding: 0 2px; border-radius: 3px; cursor: text; }
 .transcript-word:hover { background: var(--surface-hover); }
 .transcript-word.unsure { background: var(--warn-soft); text-decoration: underline wavy var(--warn-fill); text-underline-offset: 3px; }

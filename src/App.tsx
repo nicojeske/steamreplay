@@ -137,7 +137,7 @@ export default function App() {
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
       <div className="app">
-        <TopBar session={visibleDetail?.summary ?? null} onSettings={() => setSettingsOpen(true)} onShortcuts={() => openShortcuts()} />
+        <TopBar session={clipEntry ? null : (visibleDetail?.summary ?? null)} onSettings={() => setSettingsOpen(true)} onShortcuts={() => openShortcuts()} />
 
         <div className="workspace">
           <LeftRail />
@@ -150,7 +150,7 @@ export default function App() {
           />
           {/* First, so that a library that turns up empty doesn't take the open clip away. */}
           {clipEntry ? (
-            <ClipEditor key={clipEntry.videoId} entry={clipEntry} />
+            <ClipEditor key={clipEntry.videoId} entry={clipEntry} sessions={sessions ?? []} backTo={selectedId} />
           ) : visibleDetail && !noRecordings ? (
             <Editor key={visibleDetail.summary.id} detail={visibleDetail} />
           ) : (
