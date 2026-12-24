@@ -93,6 +93,21 @@ export const dialogBox = (page: Page) => boxOf(page, '[role="dialog"]');
 /** Where the toasts stand in the window. */
 export const toastsBox = (page: Page) => boxOf(page, ".toasts");
 
+/** Watches the toasts from now on, every frame. The function it returns says how many frames had some, and how wide their scrollbar was at most. */
+export async function watchToastScrollbar(page: Page) {
+  await page.js(
+    `const seen = window.toastFrames = { frames: 0, scrollbar: 0 };
+     const look = () => {
+       if (window.toastFrames !== seen) return;
+       const stack = document.querySelector(".toasts");
+       if (stack?.childElementCount) { seen.frames++; seen.scrollbar = Math.max(seen.scrollbar, stack.offsetWidth - stack.clientWidth); }
+       requestAnimationFrame(look);
+     };
+     requestAnimationFrame(look)`,
+  );
+  return () => page.js<{ frames: number; scrollbar: number }>(`const seen = window.toastFrames; window.toastFrames = undefined; return seen`);
+}
+
 /** The keyboard is in the open dialog or sheet. */
 export const focusInDialog = (page: Page) => page.js<boolean>(`return document.activeElement?.closest('[role="dialog"]') != null`);
 

@@ -27,6 +27,7 @@ import {
   shows,
   tab,
   transcript,
+  watchToastScrollbar,
 } from "../ui-finders.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
@@ -63,8 +64,11 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(recording(RECORDING_ID));
   await until("the recording", () => recordingIsReady(page));
   await page.click(tab("Highlights"));
+  const toastsSeen = await watchToastScrollbar(page);
   await approve(FIRST);
   await see("the first clip to await its review", highlightRow(FIRST, "Awaiting review"));
+  const { frames, scrollbar } = await toastsSeen();
+  check("a toast that comes in shows no scrollbar", frames > 10 && scrollbar === 0);
   await page.click(reviewChip(FIRST));
   await see("its transcript", transcript("knap"));
   await allClickable("Transcript");
