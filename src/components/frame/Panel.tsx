@@ -6,7 +6,8 @@ import { IconButton } from "../ui/Button";
 export type PanelTab<T extends string> = {
   value: T;
   label: string;
-  count?: number;
+  /** Beside the label; a string can say what is counted. */
+  count?: number | string;
   /** Shows a dot; the text says what it stands for. */
   dot?: string;
   disabled?: boolean;
