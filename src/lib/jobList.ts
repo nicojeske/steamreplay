@@ -77,7 +77,7 @@ function queueEntry(job: Job, recent: ReadonlyMap<string, RecentEntry>): JobEntr
   return {
     key: job.jobId,
     state: QUEUE_STATE[job.status.kind],
-    title: file !== null ? fileName(file) : (job.export?.name ?? job.gameName),
+    title: file !== null ? fileName(file) : (job.export?.name ?? job.defaultFile ?? job.gameName),
     fraction: job.status.kind === "running" ? job.status.fraction : 0,
     file,
     missing: clip !== null && !clip.exists,

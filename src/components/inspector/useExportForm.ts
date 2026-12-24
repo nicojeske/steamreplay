@@ -99,7 +99,7 @@ export function useExportForm(detail: SessionDetail) {
     if (startS === null) return;
     let active = true;
     const timer = window.setTimeout(() => {
-      unwrap(commands.defaultExportPath(id, startS))
+      unwrap(commands.defaultExportPath(id, startS, null))
         .then((p) => active && setPlaceholder(fileName(p).replace(/\.mp4$/i, "")))
         .catch(() => {});
     }, NAME_DEBOUNCE_MS);
