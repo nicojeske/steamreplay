@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type PreviewMode } from "../../bindings";
-import { errorMessage, unwrap } from "../../lib/ipc";
+import { errorMessage, IpcError, unwrap } from "../../lib/ipc";
 import { REPLAY_IS_CUSTOM_SCHEME, reviewClipUrl } from "../../lib/replay";
 import type { Unplayable } from "./ClipStage";
 import { useClipPlayback } from "./playback";
@@ -24,6 +24,8 @@ export type ClipSource =
   | { kind: "ready"; src: string; route: Route; startAt: number; play: boolean }
   | { kind: "failed"; message: string };
 
+const GONE = "The clip's file is gone, or its drive is not connected.";
+
 /** The file's `replay://` URL as a blob URL. The caller revokes it. */
 async function blobUrl(url: string): Promise<string> {
   const res = await fetch(url);
@@ -39,7 +41,7 @@ async function blobUrl(url: string): Promise<string> {
  * the proxy, Original never does.
  */
 export function useClipSource(clipPath: string | null) {
-  const initial: ClipSource = clipPath ? { kind: "opening", proxy: false } : { kind: "failed", message: "The clip file is gone." };
+  const initial: ClipSource = clipPath ? { kind: "opening", proxy: false } : { kind: "failed", message: GONE };
   const [source, setState] = useState<ClipSource>(initial);
   /** The source as last set, for callbacks that run after an await. */
   const current = useRef<ClipSource>(initial);
@@ -69,6 +71,7 @@ export function useClipSource(clipPath: string | null) {
         setSource({ kind: "ready", src, route, startAt, play });
       } catch (e: unknown) {
         if (stale()) return;
+        if (e instanceof IpcError && e.kind === "notFound") return setSource({ kind: "failed", message: GONE });
         const what = route.proxy ? "Could not make a copy this player can show" : "Could not open the clip";
         setSource({ kind: "failed", message: `${what}: ${errorMessage(e)}` });
       }

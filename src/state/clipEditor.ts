@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { QueueEntry } from "../lib/reviewState";
+import { useUi } from "./ui";
 
 /** What the open editor says about its edits, replaced on every change, and what can be done with them. */
 export type ClipEdits = {
@@ -77,10 +78,14 @@ export function setClipEdits(edits: ClipEdits | null) {
   else if (edits.error !== null) useClipEditor.setState({ asking: true });
 }
 
-/** Opens `entry` in the clip editor, once the clip open now may be left. False if it stays. */
+/**
+ * Opens `entry` in the clip editor, once the clip open now may be left. False if it stays. The Jobs
+ * panel switches to To review, where the clip is marked; a hidden one stays hidden.
+ */
 export async function openClipEditor(entry: QueueEntry): Promise<boolean> {
   if (useClipEditor.getState().entry?.videoId !== entry.videoId && !(await leaveClip())) return false;
   useClipEditor.setState({ entry });
+  useUi.getState().set({ jobsTab: "review" });
   return true;
 }
 

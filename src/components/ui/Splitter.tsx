@@ -30,6 +30,11 @@ export function Splitter({ axis, value, min, max, invert, label, onChange }: Pro
       aria-valuemin={min}
       aria-valuemax={max}
       tabIndex={0}
+      onMouseDown={(e) => {
+        // Else the drag selects the text of the panels beside it.
+        e.preventDefault();
+        e.currentTarget.focus();
+      }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);

@@ -56,7 +56,6 @@
   text-align: left;
 }
 button.review-row { cursor: pointer; }
-.review-row:hover { background: var(--surface-hover); }
 .review-row > svg { flex-shrink: 0; color: var(--muted); }
 .review-row > svg.danger { color: var(--danger); }
 .review-row > .truncate { flex: 1; }

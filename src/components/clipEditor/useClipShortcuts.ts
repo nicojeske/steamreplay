@@ -1,5 +1,6 @@
 import { moveWords, splitWords, unsureWord, wordRange, type OnClash, type Word } from "../../lib/correctionModel";
 import { useShortcut } from "../../lib/shortcuts";
+import { whyNotReviewable } from "../../state/clipTranscript";
 import { nudge } from "./nudge";
 import { seekClip, toggleClip, useClipPlayback } from "./playback";
 import type { ClipReviewEditor } from "./useClipReview";
@@ -109,6 +110,8 @@ export function useClipShortcuts(args: Args) {
   });
   useShortcut("markReviewed", () => {
     if (reviewed) return setFlash("Already reviewed");
+    const why = whyNotReviewable(ed.transcript);
+    if (why) return setFlash(why);
     if (editable) void ed.setReviewed(true);
   });
   useShortcut("clipEscape", () => {

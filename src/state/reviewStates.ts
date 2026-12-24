@@ -33,9 +33,25 @@ export function stopReviewPolling() {
   readSeq++;
 }
 
+/** The clips someone waits for, whatever the last states say. */
+const awaited = new Set<symbol>();
+
+/**
+ * Keeps reading the states every [`POLL_MS`] until the returned function is called, for the open clip:
+ * what Fireshare says of it alone can be newer than the states, which may not have it Transcribing.
+ */
+export function keepPolling(): () => void {
+  const me = Symbol();
+  awaited.add(me);
+  if (timer === null) schedule();
+  return () => void awaited.delete(me);
+}
+
+const pollAgain = (states: ReadonlyMap<string, ClipReviewState>) => awaited.size > 0 || shouldPoll(states.values());
+
 /**
  * Reads the states of every clip SteamReplay uploaded to the connected Fireshare in one call, then
- * schedules the next read in [`POLL_MS`] if a clip is still Transcribing. A Fireshare without review
+ * schedules the next read in [`POLL_MS`] if a clip is still Transcribing or awaited (`keepPolling`). A Fireshare without review
  * support, no connection or no linked upload leaves no states. A failed read keeps the earlier ones.
  */
 export async function refreshReviewStates(): Promise<void> {
@@ -56,18 +72,21 @@ export async function refreshReviewStates(): Promise<void> {
   } catch (e) {
     console.warn("review states", e);
     // Keep what is shown, and keep asking if something was still being transcribed.
-    if (seq === readSeq && shouldPoll(useReviewStates.getState().states.values())) schedule();
+    if (seq === readSeq && pollAgain(useReviewStates.getState().states)) schedule();
     return;
   }
   // A newer read started while this one waited: its answer is the current one.
   if (seq !== readSeq) return;
   useReviewStates.setState({ states, uploads });
-  if (shouldPoll(states.values())) schedule();
+  if (pollAgain(states)) schedule();
 }
 
 function schedule() {
   cancelTimer();
-  timer = setTimeout(() => void refreshReviewStates(), POLL_MS);
+  timer = setTimeout(() => {
+    timer = null;
+    void refreshReviewStates();
+  }, POLL_MS);
 }
 
 /** The chip for a clip's share link; `null` for a foreign, deleted, never-held or unsupported link, or no link. */
