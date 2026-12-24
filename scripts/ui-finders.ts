@@ -212,14 +212,14 @@ export const tracks = (page: Page) =>
     count: t.querySelector(".track-count")?.textContent ?? "",
     height: Math.round(t.getBoundingClientRect().height) }))`);
 
-/** The point at `t` seconds on a track by its name, or on the strip "Whole recording". For a track, all of the recording must be in sight. */
-export const trackPoint = (page: Page, name: string, t: number) =>
+/** The point at `t` seconds on a track by its name, or on a strip ("Whole recording", "Whole clip"). For a track, all of the recording or clip, `shown` seconds long, must be in sight. */
+export const trackPoint = (page: Page, name: string, t: number, shown = SHOWN_S) =>
   page.js<{ x: number; y: number }>(
     `const r = document.querySelector('[role="group"][aria-label="' + arguments[0] + '"] .track-lane').getBoundingClientRect();
      return { x: Math.round(r.left + r.width * arguments[1] / arguments[2]), y: Math.round(r.top + r.height / 2) }`,
     name,
     t,
-    SHOWN_S,
+    shown,
   );
 
 export type TrackBlock = { label: string; title: string; selected: boolean; width: number };
@@ -340,10 +340,58 @@ export const menuItem = (name: string, enabled?: boolean) =>
   `//*[@role="menuitem"][contains(normalize-space(.),"${name}")]${enabled === undefined ? "" : enabled ? "[not(@data-disabled)]" : "[@data-disabled]"}`;
 
 /** What a key said it did, or why it did nothing. */
-export const clipMessage = (saying: string) => `//section[@aria-label="Speakers lane"]//*[contains(@class,"review-flash")][contains(.,"${saying}")]`;
+export const clipMessage = (saying: string) => `//section[@aria-label="Speaker tracks"]//*[contains(@class,"review-flash")][contains(.,"${saying}")]`;
 
 /** The clip's player, once it shows `saying`. */
 export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][contains(.,"${saying}")]`;
 
 /** A word of that transcript. */
 export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(@class,"transcript-word")][normalize-space(.)="${text}"]`;
+
+/** The clip editor's tracks from top to bottom, those of the Speakers by name. */
+export const clipTracks = (page: Page) =>
+  page.js<{ name: string; height: number }[]>(`return [...document.querySelectorAll('section[aria-label="Speaker tracks"] .track')].map((t) => ({
+    name: t.getAttribute("aria-label"),
+    height: Math.round(t.getBoundingClientRect().height) }))`);
+
+/** True while some of those tracks are out of sight. */
+export const clipTracksScroll = (page: Page) =>
+  page.js<boolean>(`const s = document.querySelector('section[aria-label="Speaker tracks"] .tracks-scroll'); return s.scrollHeight > s.clientHeight`);
+
+export type ClipWord = { text: string; speaker: string; showsText: boolean; selected: boolean; x: number; y: number; width: number };
+
+/** The words on the Speakers' tracks in time order, with the point near the lower edge of each. */
+export const clipWords = (page: Page) =>
+  page.js<ClipWord[]>(`const tracks = [...document.querySelectorAll('section[aria-label="Speaker tracks"] .track')];
+    return [...document.querySelectorAll("[data-word]:not([data-handle])")].map((w) => {
+      const r = w.getBoundingClientRect();
+      const y = Math.round(r.bottom - 3);
+      return { text: w.innerText.trim() || w.title.replace(/ \\(.*$/, ""), showsText: w.innerText.trim() !== "", selected: w.classList.contains("selected"),
+        speaker: tracks.find((t) => { const b = t.getBoundingClientRect(); return y >= b.top && y < b.bottom; })?.getAttribute("aria-label") ?? "",
+        x: Math.round(r.left + r.width / 2), y, width: r.width };
+    })`);
+
+/** The texts of whole turns, which show while the words have no room for theirs. */
+export const clipTurnTexts = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll(".sl-turn-text")].map((t) => t.textContent)`);
+
+const speakerTrack = (name: string) => `//section[@aria-label="Speaker tracks"]//*[@role="group"][@aria-label="${name}"]`;
+
+/** Fireshare's suggestion in a Speaker's header; a click accepts it. */
+export const speakerSuggestion = (name: string, saying: string) => `${speakerTrack(name)}//button[contains(normalize-space(.),"${saying}")]`;
+
+/** Opens the menu that merges a Speaker into another. */
+export const mergeSpeakerButton = (name: string) => `${speakerTrack(name)}//button[@aria-label="Merge ${name}"]`;
+
+/** The open menu, once it says `saying`. */
+export const openMenu = (saying: string) => `//*[@role="menu"][contains(.,"${saying}")]`;
+
+export const addSpeakerButton = `${speakerTrack("Add Speaker")}//button`;
+export const acceptAllButton = `//section[@aria-label="Speaker tracks"]//button[normalize-space(.)="Accept all"]`;
+
+/** What the Add Speaker row says beside its button. */
+export const addSpeakerHint = (page: Page) =>
+  page.js<string>(`return document.querySelector('section[aria-label="Speaker tracks"] [aria-label="Add Speaker"] .track-lane').innerText.trim()`);
+
+/** The playhead's time over the clip's tracks; `null` while the clip's length isn't known. */
+export const clipPlayhead = (page: Page) =>
+  page.js<string | null>(`return document.querySelector('section[aria-label="Speaker tracks"] .timeline-clock')?.textContent ?? null`).then((t) => (t === null ? null : seconds(t)));
