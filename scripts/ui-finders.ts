@@ -259,6 +259,25 @@ export const gagHeader = (title: string, ...saying: string[]) => `${highlightRow
 
 export const gagButton = (title: string, name: string) => `${gagHeader(title)}${button(name)}`;
 
+/** The name in a gag's name field while the keyboard is in it, else null. */
+export const gagNameField = (page: Page) =>
+  page.js<string | null>(`const a = document.activeElement; return a?.getAttribute("aria-label") === "Running gag title" ? a.value : null`);
+
+/** A button of the gag whose name field is open, and which so has no title to find it by. */
+export const namingGagButton = (name: string) => `//li[contains(@class,"gag-header")][.//input]${button(name)}`;
+
+/** The texts of the gag picker in the selected row; null without one. */
+export const gagChoices = (page: Page) =>
+  page.js<string[] | null>(`const s = document.querySelector("li.highlight.selected:not(.gag-header) .gag-picker"); return s && [...s.options].map((o) => o.text)`);
+
+/** Chooses `name` there as its menu does, which WebDriver can't press: the system draws it. */
+export const chooseGag = (page: Page, name: string) =>
+  page.js(
+    `const s = document.querySelector("li.highlight.selected:not(.gag-header) .gag-picker");
+     s.focus(); s.value = [...s.options].find((o) => o.text === arguments[0]).value; s.dispatchEvent(new Event("change", { bubbles: true }))`,
+    name,
+  );
+
 /** Which rows and gag headers of the Highlights list have buttons for their file, with the names of these, as "Title: Play in …, …". */
 export const fileButtons = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll("li.highlight")].filter((li) => li.querySelector(".path-actions")).map((li) =>

@@ -35,7 +35,8 @@
 .highlight-approve-hint { display: flex; flex: 1; flex-wrap: wrap; column-gap: 4px; min-width: 0; height: 16px; overflow: hidden; font-size: var(--text-xs); line-height: 16px; }
 .highlight.gag-header { padding-left: 8px; }
 .gag-header .highlight-kind { text-transform: none; }
-.gag-title-input { width: 100%; margin-top: 2px; font-weight: 600; }
+/* Takes no more room than the title's line, so that what a click leaves it for doesn't move away under the pointer. */
+.gag-title-input { display: block; width: 100%; height: 22px; margin: -2px 0; font-weight: 600; }
 /* A line joins the members under their header. */
 .highlight.gag-member { margin-left: 16px; }
 .gag-member::before { content: ""; position: absolute; top: -1px; bottom: 0; left: -7px; border-left: 1px solid var(--border-strong); }
