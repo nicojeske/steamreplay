@@ -92,4 +92,13 @@ describe.each<Theme>(["dark", "light"])("%s: text can be read", (theme) => {
       expect(contrast(colour(theme, text), over(colour(theme, "--pop"), share, behind))).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  test.each(KINDS)("the title in the frame of a kept %s block", (kind) => {
+    const share = parseFloat(value(theme, "--fill-rest")) / 100;
+    expect(contrast(colour(theme, "--on-fill"), over(colour(theme, `--fill-${kind}`), share, colour(theme, "--surface-1")))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test.each(KINDS)("the title on a pending %s block", (kind) => {
+    expect(contrast(colour(theme, "--text"), over(colour(theme, `--kind-${kind}`), 0.22, colour(theme, "--surface-1")))).toBeGreaterThanOrEqual(4.5);
+  });
 });

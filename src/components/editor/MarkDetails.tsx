@@ -1,9 +1,9 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { CloudUpload, ExternalLink, FolderOpen, Link, X } from "lucide-react";
 import { joinedLength } from "../../lib/cuts";
-import type { LaneMark } from "../../lib/exportMarks";
+import { markName, markProgress, type LaneMark } from "../../lib/exportMarks";
 import { presetLabel } from "../../lib/exportPresets";
-import { fileName, formatBytes, formatRelativeDate } from "../../lib/format";
+import { formatBytes, formatRelativeDate } from "../../lib/format";
 import { copyLink, requestUpload, useExports } from "../../state/exports";
 import { defaultTitle, isConfigured, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
@@ -17,9 +17,9 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
     case "pending":
       return (
         <div className="mark-details">
-          <div className="mark-title truncate">{mark.name ?? "Export"}</div>
+          <div className="mark-title truncate">{markName(mark)}</div>
           <div className="muted">
-            {joinedLength(mark.segments).toFixed(1)} s · {presetLabel(mark.preset)} · {mark.fraction > 0 ? `${Math.round(mark.fraction * 100)}%` : "Queued"}
+            {joinedLength(mark.segments).toFixed(1)} s · {presetLabel(mark.preset)} · {markProgress(mark)}
           </div>
           <div className="mark-actions">
             <Button size="sm" icon={<X size={14} />} onClick={() => useExports.getState().cancel(mark.jobId)}>
@@ -33,7 +33,7 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
       const url = clip.fireshareUrl ?? null;
       return (
         <div className="mark-details">
-          <div className="mark-title truncate">{clip.name ?? fileName(clip.path)}</div>
+          <div className="mark-title truncate">{markName(mark)}</div>
           <div className="muted">
             {joinedLength(mark.segments).toFixed(1)} s · {clip.preset && `${presetLabel(clip.preset)} · `}
             {formatBytes(clip.sizeBytes)} · {formatRelativeDate(clip.finishedAt)}

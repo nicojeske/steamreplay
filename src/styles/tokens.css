@@ -59,6 +59,8 @@
   --fill-story: #ab90fb;
   --fill-other: #8fa6bd;
   --on-fill: #0d0d0d;
+  /* How much of that fill a kept block's frame has beside its segments. */
+  --fill-rest: 82%;
 
   /* Kept, done, connected; failed; warning. The last two always come with an icon. */
   --success: #56cf92;

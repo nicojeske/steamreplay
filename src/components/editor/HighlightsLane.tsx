@@ -1,132 +1,87 @@
-import { useEffect, useRef, useState } from "react";
-import type { HighlightRecord } from "../../bindings";
-import { highlightedGag } from "../../lib/gagList";
-import { fillConnectors, segmentBoxes } from "../../lib/laneGeometry";
-import { inTimeOrder, outerBounds } from "../../lib/suggestions";
+import { useMemo, type CSSProperties } from "react";
+import { Check, Repeat2 } from "lucide-react";
+import type { Gag, HighlightRecord } from "../../bindings";
+import { ICON_PX, blocksHeight, inSight, joiningLines, layOut, titleWidth } from "../../lib/blockLayout";
+import { formatTimecode } from "../../lib/format";
+import { gagOf, highlightedGag } from "../../lib/gagList";
+import type { LaneView } from "../../lib/laneGeometry";
+import { outerBounds } from "../../lib/suggestions";
 import { selectHighlight, selectSegment, shownSegments, useHighlights } from "../../state/highlights";
-import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
+import { KIND_ICON, kindColour, kindFill } from "../ui/kinds";
+import { Block } from "./Block";
+import { useTextWidths } from "./useTextWidths";
 
-const HEIGHT = 23;
-/** Marks are at least this wide, so a short suggestion stays clickable at any zoom. */
-const MIN_MARK_PX = 4;
+const NO_GAGS: readonly Gag[] = [];
 
-/** The suggestions of the recording on the timeline's time axis: pending outlined, kept filled per kind. */
-export function HighlightsLane({ sessionId }: { sessionId: string }) {
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [width, setWidth] = useState(0);
-  const records = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.records : null));
+const statusOf = (r: HighlightRecord) => (r.status === "kept" ? "kept" : "pending");
+
+type Props = {
+  sessionId: string;
+  /** The pending and kept ones, in time order. */
+  records: readonly HighlightRecord[];
+  view: LaneView;
+  width: number;
+  /** How many rows their titles stack into. */
+  rows: number;
+};
+
+/** The suggestions and highlights as blocks in their kind's colour: pending outlined, kept filled. */
+export function HighlightsLane({ sessionId, records, view, width, rows }: Props) {
+  const gags = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.gags : NO_GAGS));
   const selectedId = useHighlights((s) => s.selectedId);
-  const draft = useHighlights((s) => s.draft);
-  const edits = useHighlights((s) => s.edits);
-  const gags = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.gags : null));
   const gagId = useHighlights((s) => s.selectedGagId);
-  const gagMembers = highlightedGag(gags ?? [], selectedId, gagId)?.members;
+  // What `shownSegments` reads: a suggestion's segments as the dev trims them.
+  useHighlights((s) => s.draft);
+  useHighlights((s) => s.edits);
+  useView((s) => s.inS);
+  useView((s) => s.outS);
+  useView((s) => s.selectionSeq);
+  const textWidths = useTextWidths(useMemo(() => records.map((r) => r.title), [records]));
+  const ofGag = useMemo(() => new Map(records.map((r) => [r.id, gagOf(gags, r.id)])), [records, gags]);
 
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const marks = records ? inTimeOrder(records) : [];
-    const draw = () => {
-      const canvas = canvasRef.current;
-      if (!canvas || width === 0) return;
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(HEIGHT * dpr);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, HEIGHT);
-      const cs = getComputedStyle(canvas);
-      const { viewStartS, viewEndS } = useView.getState();
-      const span = viewEndS - viewStartS;
-      if (span <= 0) return;
-      const toX = (t: number) => ((t - viewStartS) / span) * width;
-      for (const r of marks) {
-        const segments = shownSegments(r);
-        if (toX(segments[segments.length - 1].endS) + MIN_MARK_PX < 0 || toX(segments[0].startS) > width) continue;
-        // A kept one is filled in the brighter colour of its own.
-        const color = cs.getPropertyValue(`--${r.status === "kept" ? "fill" : "kind"}-${r.kind}`).trim();
-        const selected = r.id === selectedId;
-        ctx.fillStyle = color;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = selected ? 3 : 1.5;
-        const boxes = segmentBoxes(segments, toX, MIN_MARK_PX);
-        fillConnectors(ctx, boxes, HEIGHT);
-        for (const { x: x0, w } of boxes) {
-          const x1 = x0 + w;
-          if (r.status === "kept") ctx.fillRect(x0, 3, x1 - x0, HEIGHT - 6);
-          ctx.strokeRect(x0 + 0.75, 3.75, x1 - x0 - 1.5, HEIGHT - 7.5);
-        }
-        // The members of the selected running gag get a second, outer outline around the whole record.
-        if (gagMembers?.includes(r.id)) {
-          const x0 = toX(segments[0].startS);
-          const last = boxes[boxes.length - 1];
-          ctx.strokeStyle = cs.getPropertyValue("--gag").trim();
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(x0 - 1.25, 0.75, last.x + last.w - x0 + 2.5, HEIGHT - 1.5);
-        }
-      }
-    };
-    draw();
-    let frame = 0;
-    const redraw = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(draw);
-    };
-    const unsubscribe = useView.subscribe(redraw);
-    const unsubscribeTheme = onThemeChange(redraw);
-    return () => {
-      unsubscribe();
-      unsubscribeTheme();
-      cancelAnimationFrame(frame);
-    };
-  }, [records, selectedId, draft, edits, gagMembers, width]);
-
-  /** The record under the pointer, and the index of its segment there (null: in a gap of it). */
-  const pick = (e: React.MouseEvent<HTMLDivElement>): { r: HighlightRecord; segment: number | null } | null => {
-    if (!records) return null;
-    const { viewStartS, viewEndS } = useView.getState();
-    const pxS = (viewEndS - viewStartS) / width;
-    const t = viewStartS + (e.clientX - e.currentTarget.getBoundingClientRect().left) * pxS;
-    // The shortest mark under the pointer wins, so a suggestion inside another stays reachable.
-    const bounds = (r: HighlightRecord) => outerBounds({ segments: shownSegments(r) });
-    const length = (r: HighlightRecord) => bounds(r).endS - bounds(r).startS;
-    const under = inTimeOrder(records).filter((r) => {
-      const { startS, endS } = bounds(r);
-      return t >= startS - 2 * pxS && t <= Math.max(endS, startS + MIN_MARK_PX * pxS) + 2 * pxS;
-    });
-    under.sort((a, b) => length(a) - length(b));
-    const r = under[0];
-    if (!r) return null;
-    const segment = shownSegments(r).findIndex(
-      (s) => t >= s.startS - 2 * pxS && t <= Math.max(s.endS, s.startS + MIN_MARK_PX * pxS) + 2 * pxS,
-    );
-    return { r, segment: segment < 0 ? null : segment };
-  };
-
+  const items = records.map((r, i) => ({
+    segments: shownSegments(r),
+    titleW: titleWidth(textWidths[i], ofGag.get(r.id) ? 2 : 1),
+  }));
+  const laid = layOut(items, { view, width }, rows);
+  const members = highlightedGag(gags, selectedId, gagId)?.members;
   return (
-    <div
-      ref={wrapRef}
-      className="canvas-lane highlights-lane"
-      onClick={(e) => {
-        const hit = pick(e);
-        if (!hit) return;
-        e.preventDefault();
-        // A segment of the selected record becomes the in/out selection; anything else selects the record.
-        const { r, segment } = hit;
-        if (r.id === selectedId && segment !== null && shownSegments(r).length > 1) selectSegment(r, segment);
-        else selectHighlight(r);
-      }}
-    >
-      <canvas ref={canvasRef} style={{ width: "100%", height: HEIGHT }} />
+    <div className="blocks-lane">
+      {members && (
+        <svg className="gag-line" width={width} height={blocksHeight(rows)} aria-hidden>
+          {joiningLines(laid.filter((b) => members.includes(records[b.index].id)), width).map(([a, b], i) => (
+            <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+          ))}
+        </svg>
+      )}
+      {inSight(laid, width).map((block) => {
+        const r = records[block.index];
+        const { segments } = items[block.index];
+        const gag = ofGag.get(r.id);
+        const Icon = r.status === "kept" ? Check : KIND_ICON[r.kind];
+        const kind = r.kind[0].toUpperCase() + r.kind.slice(1);
+        const { startS, endS } = outerBounds({ segments });
+        return (
+          <Block
+            key={r.id}
+            block={block}
+            className={`highlight-block is-${statusOf(r)} ${members?.includes(r.id) ? "in-gag" : ""}`}
+            style={{ "--kind": kindColour(r.kind), "--fill": kindFill(r.kind) } as CSSProperties}
+            tip={`${r.title}\n${kind} · rank ${r.rank} of 5 · ${statusOf(r)}${gag ? `\nRunning gag: ${gag.title}` : ""}`}
+            label={`${r.title}, ${kind}, ${statusOf(r)}, ${formatTimecode(startS)}–${formatTimecode(endS)}`}
+            selected={r.id === selectedId}
+            icon={<Icon size={ICON_PX} aria-hidden />}
+            mark={gag && <Repeat2 size={ICON_PX} aria-hidden />}
+            title={r.title}
+            onPick={(segment) => {
+              // A segment of the selected one becomes the in/out selection; anything else selects all of it.
+              if (r.id === selectedId && segment !== null && segments.length > 1) selectSegment(r, segment);
+              else selectHighlight(r);
+            }}
+          />
+        );
+      })}
     </div>
   );
 }

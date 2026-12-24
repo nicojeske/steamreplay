@@ -2,6 +2,9 @@ import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Eye, EyeOff } from "lucide-react";
 import { IconButton } from "../ui/Button";
 
+/** The height of a hidden or empty track, px. */
+export const THIN_H = 18;
+
 type HeaderProps = {
   name: string;
   count?: number;
@@ -67,7 +70,7 @@ export function Track({ height, grow = false, empty = false, className = "", hea
       className={`track ${thin ? "is-thin" : grow ? "is-growing" : ""} ${className}`}
       role="group"
       aria-label={head.name}
-      style={thin ? undefined : { height }}
+      style={{ height: thin ? THIN_H : height }}
     >
       <TrackHeader {...head} eye={eye} steps={thin ? undefined : steps}>
         {header}
