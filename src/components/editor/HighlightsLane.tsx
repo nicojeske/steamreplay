@@ -71,12 +71,8 @@ export function HighlightsLane({ sessionId, records, view, width, rows }: Props)
             tip={`${r.title}\n${kind} · rank ${r.rank} of 5 · ${statusOf(r)}${gag ? `\nRunning gag: ${gag.title}` : ""}`}
             label={`${r.title}, ${kind}, ${statusOf(r)}, ${formatTimecode(startS)}–${formatTimecode(endS)}`}
             selected={r.id === selectedId}
-            icons={
-              <>
-                <Icon size={ICON_PX} aria-hidden />
-                {gag && <Repeat2 size={ICON_PX} aria-hidden />}
-              </>
-            }
+            icon={<Icon size={ICON_PX} aria-hidden />}
+            mark={gag && <Repeat2 size={ICON_PX} aria-hidden />}
             title={r.title}
             onPick={(segment) => {
               // A segment of the selected one becomes the in/out selection; anything else selects all of it.

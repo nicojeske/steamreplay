@@ -195,6 +195,30 @@ export const trackPoint = (page: Page, name: string, t: number) =>
     SHOWN_S,
   );
 
+export type TrackBlock = { label: string; title: string; selected: boolean; width: number };
+
+/** The blocks in sight on the Highlights or Exports track. `label` says title, kind, status and times; `title` is what stands in or beside the block. */
+export const trackBlocks = (page: Page, name: string) =>
+  page.js<TrackBlock[]>(
+    `return [...document.querySelectorAll('[aria-label="Timeline"] [aria-label="' + arguments[0] + '"] .block')].map((b) => ({
+      label: b.getAttribute("aria-label"),
+      title: b.querySelector(".block-title")?.textContent ?? "",
+      selected: b.getAttribute("aria-current") === "true",
+      width: b.getBoundingClientRect().width }))`,
+    name,
+  );
+
+/** Puts the keyboard on the block of a track with this title. */
+export const focusBlock = (page: Page, name: string, title: string) =>
+  page.js(
+    `[...document.querySelectorAll('[aria-label="Timeline"] [aria-label="' + arguments[0] + '"] .block')].find((b) => b.getAttribute("aria-label").includes(arguments[1])).focus()`,
+    name,
+    title,
+  );
+
+/** What the card at the pointer says over the timeline; null while there is none. */
+export const hoverCardText = (page: Page) => page.js<string | null>(`return document.querySelector(".timeline-frame")?.innerText ?? null`);
+
 /** The times on the ruler. */
 export const rulerTimes = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll(".track-tick")].map((e) => e.textContent)`).then((times) => times.map(seconds));

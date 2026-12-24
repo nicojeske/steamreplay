@@ -114,6 +114,7 @@
 .is-framed > .block-link { top: auto; bottom: 0; }
 .block-title { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; gap: 4px; padding: 0 6px; overflow: hidden; }
 .block-title svg { flex-shrink: 0; }
+.block-title.is-icon { justify-content: center; padding: 0; }
 /* Over the line that joins a running gag. */
 .block-title.is-beside { margin: 2px 0; background: var(--surface-1); }
 .block:hover { filter: brightness(1.12); }

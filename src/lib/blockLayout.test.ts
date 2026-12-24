@@ -7,7 +7,7 @@ const block = (startS: number, endS: number, titleW = 100): BlockItem => ({ segm
 const placeBlocks = (items: BlockItem[], on: ReturnType<typeof lane>, rows: number) => inSight(layOut(items, on, rows), on.width);
 const byIndex = (placed: PlacedBlock[]) => [...placed].sort((a, b) => a.index - b.index);
 const rowsOf = (placed: PlacedBlock[]) => byIndex(placed).map((p) => p.row);
-const titled = (placed: PlacedBlock[]) => byIndex(placed).map((p) => p.title !== null);
+const titled = (placed: PlacedBlock[]) => byIndex(placed).map((p) => p.title !== null && p.title.place !== "icon");
 
 describe("blocks with rows to stack titles into", () => {
   it("keeps titles that don't meet in the first row", () => {
@@ -84,6 +84,18 @@ describe("blocks with one row", () => {
   it("uses the longest segment", () => {
     const item: BlockItem = { segments: [{ startS: 0, endS: 50 }, { startS: 100, endS: 200 }], titleW: 80 };
     expect(placeBlocks([item], lane(), 1)[0].title).toMatchObject({ x: 100, w: 100, place: "in" });
+  });
+});
+
+describe("a block without room for its title", () => {
+  const icon = (placed: PlacedBlock[], index: number) => placed.find((p) => p.index === index)!.title;
+  it("keeps its icon where that fits, in one row and in several", () => {
+    expect(icon(placeBlocks([block(100, 130), block(135, 335)], lane(), 1), 0)).toEqual({ x: 100, w: 30, place: "icon" });
+    expect(icon(placeBlocks([block(0, 100), block(10, 110), block(20, 50)], lane(), 2), 2)).toEqual({ x: 20, w: 30, place: "icon" });
+  });
+  it("shows nothing when it is too short for that", () => {
+    expect(icon(placeBlocks([block(100, 110), block(115, 315)], lane(), 1), 0)).toBeNull();
+    expect(icon(placeBlocks([block(0, 100), block(10, 110), block(20, 30)], lane(), 2), 2)).toBeNull();
   });
 });
 

@@ -11,14 +11,16 @@ type Props = {
   selected?: boolean;
   /** While it is being made: its segments are filled up to here, px from the lane's left edge. */
   filledTo?: number;
-  icons?: ReactNode;
+  /** Before the title, and in the block when only an icon fits; `mark` comes after it, with the title only. */
+  icon?: ReactNode;
+  mark?: ReactNode;
   title: string;
   /** Clicked, or Enter pressed: `segment` is the one under the pointer. */
   onPick: (segment: number | null, e: MouseEvent<HTMLButtonElement>) => void;
 };
 
 /** A highlight or an export on its track: its segments joined by a line, and its title. */
-export function Block({ block, className, style, tip, label, selected = false, filledTo, icons, title, onPick }: Props) {
+export function Block({ block, className, style, tip, label, selected = false, filledTo, icon, mark, title, onPick }: Props) {
   const { x, w, row, boxes, z } = block;
   const last = boxes[boxes.length - 1];
   return (
@@ -44,8 +46,13 @@ export function Block({ block, className, style, tip, label, selected = false, f
       ))}
       {block.title && (
         <span className={`block-title is-${block.title.place}`} style={{ left: block.title.x - x, width: block.title.w }}>
-          {icons}
-          <span className="truncate">{title}</span>
+          {icon}
+          {block.title.place !== "icon" && (
+            <>
+              {mark}
+              <span className="truncate">{title}</span>
+            </>
+          )}
         </span>
       )}
     </button>

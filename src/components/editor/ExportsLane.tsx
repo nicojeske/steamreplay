@@ -54,7 +54,7 @@ export function ExportsLane({ marks, sessionId, gameName, view, width }: Props) 
               tip={`${markName(m)}\nExport · ${details}`}
               label={`Export ${markName(m)}, ${details}, ${formatTimecode(m.startS)}–${formatTimecode(m.endS)}`}
               filledTo={m.kind === "pending" ? timeToPx(view, width, reachedS(m.segments, m.fraction)) : undefined}
-              icons={shared(m) && <Link size={ICON_PX} aria-hidden />}
+              icon={shared(m) && <Link size={ICON_PX} aria-hidden />}
               title={titles[block.index]}
               onPick={(_, e) => {
                 useView.getState().setSelection(m.startS, m.endS, gapsBetween(m.segments));

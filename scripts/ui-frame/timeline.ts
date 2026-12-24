@@ -6,6 +6,8 @@ import { close } from "../ui-cutting.ts";
 import { type Page, RECORDING_ID, check, until } from "../ui-driver.ts";
 import {
   button,
+  focusBlock,
+  hoverCardText,
   playheadSeconds,
   recording,
   recordingIsReady,
@@ -13,6 +15,7 @@ import {
   seconds,
   selectedHighlightRow,
   selectionTimes,
+  trackBlocks,
   trackPoint,
   tracks,
 } from "../ui-finders.ts";
@@ -57,6 +60,20 @@ async function steps(page: Page) {
   await until("the clicked highlight", async () => (await selectedHighlightRow(page))?.title === "Second seeded moment");
   await page.key("k");
   check("a click on a highlight selects it and its range", (await times()).join() === "18,26");
+  const blocks = await trackBlocks(page, "Highlights");
+  check(`the blocks: ${blocks.map((b) => b.label).join("; ")}`, blocks.length === 2 && blocks.every((b) => b.width >= 4 && b.title !== "" && b.label.startsWith(b.title)));
+  check("the block of the selected row is selected", blocks.filter((b) => b.selected).map((b) => b.title).join() === "Second seeded moment");
+  const card = await until("the hover card", () => hoverCardText(page));
+  check(`the card at the pointer: ${card.replaceAll("\n", " / ")}`, /Second seeded moment[\s\S]*rank \d of 5 · pending/.test(card));
+  const other = blocks.find((b) => !b.selected)!.title;
+  await focusBlock(page, "Highlights", other);
+  await page.key("\uE007");
+  await until("the highlight picked with Enter", async () => (await selectedHighlightRow(page))?.title === other);
+  await page.key("k");
+  console.log("ok  Enter on a block selects it");
+  await mouse(await trackPoint(page, "Highlights", 22));
+  await until("the clicked highlight again", async () => (await selectedHighlightRow(page))?.title === "Second seeded moment");
+  await page.key("k");
   await page.key("+");
   await page.key("+");
   const before = await rulerTimes(page);

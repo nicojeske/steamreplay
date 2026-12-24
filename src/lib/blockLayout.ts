@@ -25,6 +25,8 @@ const BESIDE_GAP_PX = 4;
 /** Less room than this isn't worth a title, in a block and beside one. */
 const MIN_INSIDE_PX = 46;
 const MIN_BESIDE_PX = 34;
+/** Without room for the title its icon stands in the block, if that is at least this wide. */
+const MIN_ICON_PX = 16;
 /** Blocks are drawn this far past the lane's edges, so that their own edge there is out of sight. */
 const OVERHANG_PX = 4;
 /** A click this far beside a segment still counts as on it. */
@@ -54,8 +56,8 @@ export type PlacedBlock = Box & {
   row: number;
   /** One per segment that is in sight. `x` and `w` span them, and the title if that is a frame's. */
   boxes: (Box & { segment: number })[];
-  /** `null`: no room for it. */
-  title: (Box & { place: "frame" | "in" | "beside" }) | null;
+  /** `null`: no room for it, not even for its icon alone. */
+  title: (Box & { place: "frame" | "in" | "beside" | "icon" }) | null;
   /** The higher one lies on top: the shorter one, so that both can be clicked. */
   z: number;
 };
@@ -111,7 +113,7 @@ function stacked(blocks: readonly Block[], rows: number): LaidBlock[] {
     const row = framed ? firstFree : free.indexOf(Math.min(...free));
     const w = framed ? Math.max(end - x, Math.min(MAX_TITLE_PX, titleW)) : end - x;
     free[row] = Math.max(free[row], x + w + FRAME_GAP_PX);
-    return { index, row, x, w, end, boxes, title: framed ? { x, w, place: "frame" } : null };
+    return { index, row, x, w, end, boxes, title: framed ? { x, w, place: "frame" } : iconIn(longest(boxes)) };
   });
 }
 
@@ -129,7 +131,7 @@ function inOneRow(blocks: readonly Block[], width: number): LaidBlock[] {
     const taken = blocks.some((o) => o !== b && o.x <= end && (o.end > end || (o.end === end && above(o, b))));
     const next = Math.min(width, ...blocks.filter((o) => o.x > end).map((o) => o.x));
     const room = next - end - 2 * BESIDE_GAP_PX;
-    if (taken || room < MIN_BESIDE_PX) return { ...place, title: null };
+    if (taken || room < MIN_BESIDE_PX) return { ...place, title: iconIn(inside) };
     return { ...place, title: { x: end + BESIDE_GAP_PX, w: Math.min(room, titleW), place: "beside" } };
   });
 }
@@ -146,6 +148,8 @@ function freeIn(box: Box, covers: readonly Block[], width: number): Box[] {
   if (end > x) out.push({ x, w: end - x });
   return out;
 }
+
+const iconIn = (box: Box | null): LaidBlock["title"] => (box && box.w >= MIN_ICON_PX ? { ...box, place: "icon" } : null);
 
 const longest = (boxes: readonly Box[]) => boxes.reduce<Box | null>((best, b) => (best && best.w >= b.w ? best : b), null);
 
