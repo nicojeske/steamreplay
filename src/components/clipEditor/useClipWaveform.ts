@@ -7,11 +7,14 @@ import { useView } from "../../state/view";
 
 /**
  * The waveform of the Clip's file at `clipPath`: decoded once (then read from the waveform cache),
- * `null` while it decodes, without a local file, or when its audio can't be decoded (ffmpeg missing,
- * no audio track). The lane then leaves the waveform row out; nothing else depends on it.
+ * `waveform` is `null` until then. Without `audio` there will be none: no local file, or its sound
+ * can't be decoded (ffmpeg missing, no audio track). There is no Audio track then; nothing else
+ * depends on it.
  */
-export function useClipWaveform(clipPath: string | null): WaveformTiles | null {
+export function useClipWaveform(clipPath: string | null): { waveform: WaveformTiles | null; audio: boolean } {
   const [loaded, setLoaded] = useState<{ path: string; meta: WaveformMeta } | null>(null);
+  /** The file whose sound could not be decoded. */
+  const [failed, setFailed] = useState<string | null>(null);
   // Clearing caches in Settings drops the cached waveform: decode it again.
   const cacheSeq = useView((s) => s.cacheSeq);
 
@@ -19,12 +22,18 @@ export function useClipWaveform(clipPath: string | null): WaveformTiles | null {
     if (!clipPath) return;
     const jobId = crypto.randomUUID();
     let active = true;
-    // Progress is not shown: the lane simply gains the row when the decode is done.
+    // Progress is not shown: the track is empty until the decode is done.
     const progress = new Channel<Progress>();
     unwrap(commands.analyzeClipAudio(clipPath, jobId, progress))
-      .then((meta) => active && setLoaded({ path: clipPath, meta }))
+      .then((meta) => {
+        if (!active) return;
+        setLoaded({ path: clipPath, meta });
+        setFailed(null);
+      })
       .catch((e: unknown) => {
-        if (active) console.warn(`no waveform for ${clipPath}: ${errorMessage(e)}`);
+        if (!active) return;
+        console.warn(`no waveform for ${clipPath}: ${errorMessage(e)}`);
+        setFailed(clipPath);
       });
     return () => {
       active = false;
@@ -32,5 +41,6 @@ export function useClipWaveform(clipPath: string | null): WaveformTiles | null {
     };
   }, [clipPath, cacheSeq]);
 
-  return useMemo(() => (loaded && loaded.path === clipPath ? clipTiles(loaded.path, loaded.meta) : null), [loaded, clipPath]);
+  const waveform = useMemo(() => (loaded && loaded.path === clipPath ? clipTiles(loaded.path, loaded.meta) : null), [loaded, clipPath]);
+  return { waveform, audio: clipPath !== null && failed !== clipPath };
 }

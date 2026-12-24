@@ -1,7 +1,8 @@
 /* Named tracks below a ruler (components/tracks): the recording's timeline and the clip editor. What
  * lies on them belongs to the place that shows them. */
 
-.tracks { display: flex; flex-direction: column; flex: 1; min-height: 0; font-size: var(--text-xs); user-select: none; }
+/* WebKitGTK only knows the prefixed one; without it a drag marks the blocks' texts. */
+.tracks { display: flex; flex-direction: column; flex: 1; min-height: 0; font-size: var(--text-xs); user-select: none; -webkit-user-select: none; }
 .tracks-main { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .tracks-scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden auto; }
 .tracks-measure { flex-shrink: 0; height: 0; margin-left: var(--track-head); }

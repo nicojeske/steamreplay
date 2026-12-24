@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { fitView, followView, limitsFor, panBy, revealView, zoomAround, type LaneView } from "../../lib/laneGeometry";
 
 /**
- * The Speakers lane's view: which stretch of the Clip it shows, on a track `width` px wide. Its own
+ * The view of the clip editor's tracks: which stretch of the Clip they show, on lanes `width` px wide. Its own
  * store, apart from the recording editor's `useView`. One clip editor at a time.
  *
  * While `follow` is on, playback pages the view along. A manual pan, zoom or scroll turns it off
@@ -56,7 +56,7 @@ export function panLane(seconds: number) {
   show(panBy(current(), seconds, limits()), true);
 }
 
-/** The scrollbar moved the view's start to `start`. */
+/** The strip of the whole clip was dragged: the view starts at `start` now. */
 export function scrollLaneTo(start: number) {
   const v = current();
   show(panBy(v, start - v.start, limits()), true);
@@ -79,10 +79,15 @@ export function laneFollowTick(t: number) {
   if (next !== v) show(next);
 }
 
-/** A seek to `t`: following resumes and `t` comes into view. */
-export function laneSeek(t: number) {
-  setLaneFollow(true);
+/** Brings `t` into view, whether following or not. */
+export function revealInLane(t: number) {
   const v = current();
   const next = revealView(v, t, limits());
   if (next !== v) show(next);
+}
+
+/** A seek to `t`: following resumes and `t` comes into view. */
+export function laneSeek(t: number) {
+  setLaneFollow(true);
+  revealInLane(t);
 }

@@ -135,7 +135,7 @@ export function TranscriptPanel({
               >
                 <div className="transcript-turn-head">
                   <select
-                    className="select speaker-select turn-speaker"
+                    className="select turn-speaker"
                     aria-label={`Speaker of the turn at ${formatDuration(tu.start)}`}
                     title={`${nameOf(tu.speaker)}: move this turn to another Speaker`}
                     value={tu.speaker}
@@ -194,7 +194,7 @@ export function TranscriptPanel({
           );
         })}
         {lineSlot(turns.length)}
-        <p className="faint transcript-note">Laughter shows on the lane; it is not editable.</p>
+        <p className="faint transcript-note">Laughter has a track below; it is not editable.</p>
       </div>
       {!follow && (
         <Button

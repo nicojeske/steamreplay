@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { CaptionsOff, CircleAlert, CircleHelp, ExternalLink, RotateCcw, VideoOff } from "lucide-react";
+import { CaptionsOff, CircleAlert, ExternalLink, RotateCcw, Sparkles, VideoOff, X } from "lucide-react";
 import type { SessionSummary } from "../../bindings";
-import { buildTurns, everySpeakerNamed, speakerLabels } from "../../lib/correctionModel";
-import { laneHeightFit, laneLayout } from "../../lib/laneGeometry";
+import { acceptAll, buildTurns, speakerLabels, suggestionFor } from "../../lib/correctionModel";
+import { tracksHeightFit } from "../../lib/laneGeometry";
 import { recordingName } from "../../lib/library";
 import type { QueueEntry } from "../../lib/reviewState";
 import { closeClipEditor } from "../../state/clipEditor";
-import { openShortcuts } from "../../state/shortcutsOverlay";
 import { openInFireshare } from "../../state/reviewQueue";
 import { LIMITS, useUi } from "../../state/ui";
 import { Panel } from "../frame/Panel";
@@ -19,9 +18,8 @@ import { ClipStage } from "./ClipStage";
 import { LaneContextMenu } from "./LaneContextMenu";
 import { LaneViewButtons } from "./LaneViewButtons";
 import { playSpan, seekClip, useClipPlayback } from "./playback";
-import { SpeakerList } from "./SpeakerList";
-import { personNames, speakerName, suggestionText } from "./speakers";
-import { SpeakersLane } from "./SpeakersLane";
+import { personNames, speakerName } from "./speakers";
+import { SpeakerTracks } from "./SpeakerTracks";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
 import { useClipSource } from "./useClipSource";
@@ -48,13 +46,13 @@ type Props = {
 
 /**
  * The clip editor, in the place of a recording's panels: the clip bar over the local clip file with
- * the transcript beside it, and the Speakers lane below. Every edit autosaves as the clip's
+ * the transcript beside it, and the Speakers' tracks below. Every edit autosaves as the clip's
  * Correction on Fireshare. Keyed by the clip in `App`.
  */
 export function ClipEditor({ entry, sessions, backTo }: Props) {
   const ed = useClipReview(entry.videoId);
   const { source, onUnplayable } = useClipSource(entry.clipPath);
-  const waveform = useClipWaveform(entry.clipPath);
+  const { waveform, audio } = useClipWaveform(entry.clipPath);
   const src = source.kind === "ready" ? source.src : null;
   const [flash, setFlash] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
@@ -77,10 +75,12 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   const labels = useMemo(() => (doc ? speakerLabels(doc) : []), [doc]);
   const personName = useMemo(() => personNames(ed.persons, ed.speakers), [ed.persons, ed.speakers]);
   const nameOf = useCallback((l: string) => (doc ? speakerName(doc, personName, l) : l), [doc, personName]);
-  const suggestionOf = useCallback((l: string) => (doc ? suggestionText(doc, ed.suggestions, l) : null), [doc, ed.suggestions]);
+  /** The Speakers with a suggestion nobody has accepted yet. */
+  const suggested = doc ? labels.filter((l) => suggestionFor(doc, ed.suggestions, l)).length : 0;
   const laughter = useMemo(() => ed.ctx?.laughter ?? [], [ed.ctx]);
   const editable = doc !== null && !ed.reviewBusy;
-  const duration = Math.max(1, videoDuration, ed.ctx?.duration ?? 0, ...words.map((w) => w.end), ...laughter.map((l) => l.end));
+  /** 0 while nothing tells it: neither the video, nor its sound, nor Fireshare, nor a transcript. */
+  const duration = Math.max(0, videoDuration, waveform?.meta.durationS ?? 0, ed.ctx?.duration ?? 0, ...words.map((w) => w.end), ...laughter.map((l) => l.end));
   const selection = useClipSelection(words);
   const { selected, onRange } = selection;
   const editing = useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, selection });
@@ -88,14 +88,11 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   const { onClash } = editing;
   /** The word whose field is open in the transcript. */
   const [transcriptField, setTranscriptField] = useState<string | null>(null);
-  /** Decided by the first transcript shown, and from then on only by the person. */
-  const [speakersFolded, setSpeakersFolded] = useState<boolean | null>(null);
-  if (speakersFolded === null && doc && ed.ctx?.transcript) setSpeakersFolded(everySpeakerNamed(doc));
   const laneMenu = useLaneMenu({ doc, words, labels, nameOf, editable, duration, setFlash, selection, editing });
 
-  // The lane's own height, apart from the recording timeline's: until the user drags it, every row fits.
+  // The tracks' own height, apart from the recording timeline's: until the user drags it, every track fits.
   const laneMax = Math.min(LIMITS.clipLaneHeight[1], Math.round(editorHeight * 0.8));
-  const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? laneHeightFit(laneLayout(labels.length, { wave: waveform !== null }), editorHeight)));
+  const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? tracksHeightFit({ speakers: doc && labels.length, audio }, editorHeight)));
 
   const textMax = Math.max(MIN_TEXT, editorWidth - MIN_VIDEO);
   const textWidth = Math.min(textMax, Math.max(MIN_TEXT, Math.round(editorWidth * transcriptShare)));
@@ -165,40 +162,25 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
             <Notices ed={ed} />
             <div className="clip-panel-body">
               {doc ? (
-                <>
-                  <SpeakerList
-                    doc={doc}
-                    labels={labels}
-                    persons={ed.persons}
-                    suggestions={ed.suggestions}
-                    isAddedInEditor={ed.isAddedInEditor}
-                    nameOf={nameOf}
-                    personName={personName}
-                    apply={apply}
-                    onClash={onClash}
-                    folded={speakersFolded ?? false}
-                    onFold={setSpeakersFolded}
-                  />
-                  <TranscriptPanel
-                    words={words}
-                    turns={turns}
-                    nameOf={nameOf}
-                    selected={selected}
-                    labels={labels}
-                    editable={editable}
-                    onSelectTurn={selection.onSelectTurn}
-                    onSelectWord={(w) => selection.onSelectWord(w, true)}
-                    editing={transcriptField}
-                    setEditing={setTranscriptField}
-                    onMoveTurn={editing.onMoveTurn}
-                    onSeek={seekClip}
-                    onEdit={editing.onEdit}
-                    clipEnd={duration}
-                    onInsertLine={editing.onInsertLine}
-                    onDeleteLine={editing.onDeleteLine}
-                    onPlay={playSpan}
-                  />
-                </>
+                <TranscriptPanel
+                  words={words}
+                  turns={turns}
+                  nameOf={nameOf}
+                  selected={selected}
+                  labels={labels}
+                  editable={editable}
+                  onSelectTurn={selection.onSelectTurn}
+                  onSelectWord={(w) => selection.onSelectWord(w, true)}
+                  editing={transcriptField}
+                  setEditing={setTranscriptField}
+                  onMoveTurn={editing.onMoveTurn}
+                  onSeek={seekClip}
+                  onEdit={editing.onEdit}
+                  clipEnd={duration}
+                  onInsertLine={editing.onInsertLine}
+                  onDeleteLine={editing.onDeleteLine}
+                  onPlay={playSpan}
+                />
               ) : (
                 <WithoutTranscript entry={entry} ed={ed} />
               )}
@@ -209,47 +191,66 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
       <Splitter
         axis="y"
         invert
-        label="Resize the Speakers lane"
+        label="Resize the Speaker tracks"
         value={laneHeight}
         min={LIMITS.clipLaneHeight[0]}
         max={laneMax}
         onChange={(v) => set({ clipLaneHeight: v })}
       />
-      <Panel label="Speakers lane" height={laneHeight}>
+      <Panel label="Speaker tracks" height={laneHeight}>
         <div className="timeline-toolbar">
           <LaneViewButtons />
-          <span className="toolbar-text muted">Speakers lane</span>
-          <span className="toolbar-text faint">{selected.size ? `${selected.size} word(s) selected` : "Drag on the ruler to select words"}</span>
+          {selection.range ? (
+            <span className="selection-readout">
+              <span className="selection-length num">
+                {selected.size} {selected.size === 1 ? "word" : "words"}
+              </span>
+              <IconButton label="Clear the selection" shortcut="clipEscape" size="sm" icon={<X size={13} />} onClick={() => onRange(null)} />
+            </span>
+          ) : (
+            doc && <span className="toolbar-text faint hide-narrow">Drag on the ruler to select words</span>
+          )}
           {/* What a key did, or why it did nothing; here, so the clip bar never reflows. */}
           {flash && <span className="review-flash">{flash}</span>}
           <span className="spacer" />
-          <IconButton label="Keyboard shortcuts" shortcut="shortcuts" size="sm" icon={<CircleHelp size={16} />} onClick={openShortcuts} />
-        </div>
-        <div className="timeline-body sl-body">
-          {ed.ctx && (
-            <SpeakersLane
-              words={words}
-              turns={turns}
-              labels={labels}
-              nameOf={nameOf}
-              suggestionOf={suggestionOf}
-              selection={selection}
-              onRetime={editing.onRetime}
-              onMoveWords={editing.onMoveWords}
-              onDraw={editing.onDraw}
-              onEditWord={editing.editWordOnLane}
-              onContextMenu={laneMenu.onLaneMenu}
-              field={editable ? editing.field : null}
-              onFieldDone={editing.onFieldDone}
-              editable={editable}
-              onSeek={seekClip}
-              onBoundary={editing.onBoundary}
-              duration={duration}
-              laughter={laughter}
-              waveform={waveform}
-            />
+          {suggested > 0 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Sparkles size={13} />}
+              disabled={!editable}
+              title={`${suggested} ${suggested === 1 ? "suggestion" : "suggestions"} from Fireshare's voice model; nobody is named until you accept`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => apply((d) => acceptAll(d, ed.suggestions))}
+            >
+              Accept all
+            </Button>
           )}
         </div>
+        <SpeakerTracks
+          words={words}
+          turns={turns}
+          labels={labels}
+          nameOf={nameOf}
+          speakers={
+            doc && { doc, labels, persons: ed.persons, suggestions: ed.suggestions, isAddedInEditor: ed.isAddedInEditor, nameOf, personName, editable, apply, onClash }
+          }
+          selection={selection}
+          onRetime={editing.onRetime}
+          onMoveWords={editing.onMoveWords}
+          onDraw={editing.onDraw}
+          onEditWord={editing.editWordOnLane}
+          onContextMenu={laneMenu.onLaneMenu}
+          field={editable ? editing.field : null}
+          onFieldDone={editing.onFieldDone}
+          editable={editable}
+          onSeek={seekClip}
+          onBoundary={editing.onBoundary}
+          duration={duration}
+          laughter={laughter}
+          waveform={waveform}
+          audio={audio}
+        />
       </Panel>
       <LaneContextMenu menu={laneMenu.menu} onClose={laneMenu.close} onPick={laneMenu.onPick} />
       <Modal open={confirmRevert} onClose={() => setConfirmRevert(false)} title="Revert to Scribe?" className="confirm-modal">
