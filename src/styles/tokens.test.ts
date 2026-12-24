@@ -58,7 +58,7 @@ const KINDS = ["funny", "hype", "fail", "story", "other"];
 
 /** Each text colour with every ground it is used on. */
 const TEXT_ON: [text: string, grounds: string[]][] = [
-  ["--text", ["--bg", ...PANELS, "--surface-3", "--row-on", "--accent-soft", "--warn-soft", "--danger-soft"]],
+  ["--text", ["--bg", ...PANELS, "--surface-3", "--border-strong", "--row-on", "--accent-soft", "--warn-soft", "--danger-soft"]],
   ["--muted", ["--bg", ...PANELS, "--surface-3", "--row-on", "--accent-soft"]],
   ["--faint", [...PANELS, "--row-on"]],
   ["--accent", [...PANELS, "--accent-soft"]],

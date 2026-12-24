@@ -17,7 +17,10 @@ export type HighlightsSort = ListSort;
 type Prefs = {
   theme: Theme;
   libraryOpen: boolean;
-  /** The column of the Library, and the right column. */
+  jobsOpen: boolean;
+  /** Below the Library; alone in the column, Jobs takes all of it. */
+  jobsHeight: number;
+  /** The column of Library and Jobs, and the right column. */
   leftWidth: number;
   rightWidth: number;
   /** Closed, the right column keeps its tabs: they show again when it opens. */
@@ -62,6 +65,7 @@ type UiState = Prefs & Session & {
 
 export const LIMITS = {
   leftWidth: [220, 480],
+  jobsHeight: [120, 640],
   rightWidth: [300, 560],
   exportHeight: [150, 560],
   timelineHeight: [170, 640],
@@ -75,6 +79,8 @@ const OLD_KEY = "ui";
 const DEFAULTS: Prefs = {
   theme: "system",
   libraryOpen: true,
+  jobsOpen: true,
+  jobsHeight: 190,
   leftWidth: 264,
   rightWidth: 344,
   rightOpen: true,

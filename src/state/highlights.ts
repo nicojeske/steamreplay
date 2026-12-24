@@ -40,6 +40,8 @@ export type InFlight = {
   recording: string;
   id: string;
   jobId: string;
+  /** The highlight's title, as it is saved. */
+  title: string;
   phase: "saving" | "uploading";
   fraction: number;
   undone?: boolean;
@@ -75,9 +77,36 @@ export type GagJob = {
   recording: string;
   gagId: string;
   jobId: string;
+  /** The running gag's title. */
+  title: string;
   phase: "making" | "uploading";
   fraction: number;
 };
+
+/** A highlight or gag video job that failed, with what Retry needs to run it again (`retryFailed`). */
+export type FailedJob = {
+  jobId: string;
+  recording: string;
+  /** Of the highlight or the running gag. */
+  title: string;
+  message: string;
+  /** When it failed (ms). */
+  endedAt: number;
+} & (
+  | {
+      /** The clip could not be saved, so the record is still as it was. */
+      kind: "approve";
+      id: string;
+      /** The record's status when it was approved. */
+      from: Status;
+      saved: TitledSegments;
+      people: string[];
+      upload: HighlightUpload | null;
+    }
+  /** The record is kept, its upload failed. */
+  | { kind: "upload"; id: string; gameName: string }
+  | { kind: "gag"; gagId: string; make: boolean; upload: HighlightUpload | null }
+);
 
 type Store = {
   /** The recording the state belongs to. */
@@ -101,6 +130,8 @@ type Store = {
   inFlight: readonly InFlight[];
   /** Gag video jobs still running. They outlive the open recording. */
   gagJobs: readonly GagJob[];
+  /** Highlight and gag video jobs that failed, until they are retried or cleared. At most one of each record and gag. */
+  failedJobs: readonly FailedJob[];
   /** Reads the recording's highlights file again. Keeps showing the old list while it reads. */
   load: (id: string) => Promise<void>;
 };
@@ -117,6 +148,7 @@ export const useHighlights = create<Store>((set, get) => ({
   approvingId: null,
   inFlight: [],
   gagJobs: [],
+  failedJobs: [],
   load: async (id) => {
     if (get().id !== id)
       set({
@@ -180,8 +212,17 @@ export const inFlightOf = (
   id: string,
 ) => inFlight.find(sameApproval(recording, id));
 
+/** Forgets the failed jobs that `over` picks. */
+function forgetFailed(over: (job: FailedJob) => boolean) {
+  useHighlights.setState((s) => ({ failedJobs: s.failedJobs.filter((j) => !over(j)) }));
+}
+
+/** The failed job of record `id` of `recording`. */
+const failedOf = (recording: string, id: string) => (j: FailedJob) => j.kind !== "gag" && j.recording === recording && j.id === id;
+
 /** Shows `job` as the publish job of its record, in place of an earlier one. */
 function startInFlight(job: InFlight) {
+  forgetFailed(failedOf(job.recording, job.id));
   useHighlights.setState((s) => ({
     inFlight: [...s.inFlight.filter((x) => !sameApproval(job.recording, job.id)(x)), job],
   }));
@@ -568,6 +609,8 @@ async function undoApprove(
     commands.undoHighlightApprove(recording, r.id, before),
   );
   forgetEdits(recording, r.id);
+  // Its upload may have failed; with the approve undone there is nothing to retry.
+  forgetFailed(failedOf(recording, r.id));
   if (useHighlights.getState().id === recording)
     selectHighlight(restored ? { ...r, ...before } : r);
   if (restored?.fireshareUrl)
@@ -689,8 +732,8 @@ export function confirmApprove(
 /**
  * Approves `r` with `saved` and `people` as one publish job: exports the clip and keeps the record,
  * then uploads it when `upload` is given and Fireshare is connected. Undo cancels the job, or restores
- * the record with the range and title it had. A failed export leaves it as it was, with Retry; a
- * failed upload leaves it kept without a link, with Retry of the upload.
+ * the record with the range and title it had. A failed export leaves it as it was, a failed upload
+ * leaves it kept without a link; both stay as a failed job, with Retry.
  */
 function approve(
   recording: string,
@@ -707,7 +750,7 @@ function approve(
       run: () => void undoApprove(recording, r, before, saved.title),
     },
   ];
-  startInFlight({ recording, id: r.id, jobId, phase: "saving", fraction: 0, saved });
+  startInFlight({ recording, id: r.id, jobId, title: saved.title, phase: "saving", fraction: 0, saved });
   const toastId = toast.success(`Saving “${saved.title}”…`, undo);
   // Still offers Undo, which now restores the record.
   const approved = () =>
@@ -735,77 +778,119 @@ function approve(
       show(e);
     },
   ).then(async (end) => {
-    const kept = end.kind === "done" || (end.kind === "failed" && end.phase === "upload");
+    const kept = end.kind === "done" || (end.kind === "failed" ? end.phase === "upload" : jobOf(jobId)?.phase === "uploading");
     // A kept record's entry stays until the file is read, so that its clip counts throughout.
     if (kept) await refresh(recording);
     const entry = endJob(jobId);
     if (!kept) await refresh(recording);
-    // Undo puts things right; a cancelled job was cancelled by it.
-    if (entry?.undone || end.kind === "cancelled") return;
+    // Undo puts things right.
+    if (entry?.undone) return;
     if (kept && entry?.phase === "saving") approved();
-    if (end.kind === "done") {
+    if (end.kind === "cancelled") {
+      if (kept) return;
+      // Cancelled just after its clip was saved, it is kept all the same, which only the file tells.
+      if (await isKept(recording, r.id)) approved();
+      else toast.dismiss(toastId);
+    } else if (end.kind === "done") {
       if (end.upload) void refreshReviewStates();
     } else if (end.phase === "export") {
       toast.dismiss(toastId);
-      toast.error(
-        new Error(
-          `Could not save the clip of “${saved.title}”: ${end.error.message}`,
-        ),
-        [
-          {
-            label: "Retry",
-            run: () => retryApprove(recording, r.id, saved, people, upload),
-          },
-        ],
+      jobFailed(
+        { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, saved, people, upload },
+        end,
+        `Could not save the clip of “${saved.title}”`,
       );
-    } else if (upload) uploadFailed(recording, r.id, saved.title, upload.steamGame, end);
+    } else if (upload) uploadFailed(jobId, recording, r.id, saved.title, upload.steamGame, end);
   });
 }
 
-/**
- * Retry of an approve that failed to save: acts on the record as it is now, and only if it is still
- * the pending record the approve started from (not approved, undone or in flight again meanwhile).
- */
-function retryApprove(
-  recording: string,
-  id: string,
-  saved: TitledSegments,
-  people: string[],
-  upload: HighlightUpload | null,
-) {
-  if (useHighlights.getState().id !== recording || isInFlight(recording, id)) return;
-  const now = currentRecords().find((x) => x.id === id);
-  if (!now || now.status === "kept") return;
-  approve(recording, now, saved, people, upload);
+/** Whether record `id` of `recording` is kept in the file; false when that can't be read. */
+async function isKept(recording: string, id: string): Promise<boolean> {
+  try {
+    const { records } = await unwrap(commands.getHighlights(recording));
+    return records.some((r) => r.id === id && r.status === "kept");
+  } catch {
+    return false;
+  }
 }
 
-/** Shows why the upload of record `id` failed, with Retry of the upload. */
-function uploadFailed(
-  recording: string,
-  id: string,
-  title: string,
-  gameName: string,
-  end: Extract<JobEnd, { kind: "failed" }>,
-) {
-  toast.error(
-    new Error(
-      `Could not upload “${title}” to Fireshare: ${end.error.message}`,
-    ),
-    [{ label: "Retry", run: () => upload(recording, id, title, gameName) }],
-  );
+type FailedEnd = Extract<JobEnd, { kind: "failed" }>;
+/** Without the fields that `jobFailed` fills in. */
+type NewFailedJob = FailedJob extends infer J ? (J extends FailedJob ? Omit<J, "message" | "endedAt"> : never) : never;
+
+/** Keeps `job` as failed and says so, with Retry. `what` could not be done. */
+function jobFailed(job: NewFailedJob, end: FailedEnd, what: string) {
+  const { message } = end.error;
+  useHighlights.setState((s) => ({ failedJobs: [...s.failedJobs, { ...job, message, endedAt: Date.now() }] }));
+  toast.error(new Error(`${what}: ${message}`), [{ label: "Retry", run: () => void retryFailed(job.jobId) }]);
+}
+
+/**
+ * Runs failed job `jobId` again on what is stored of its record or running gag now, whichever
+ * recording is open. If there is nothing left to retry, it says so and the job is gone. Nothing for
+ * a job that was cleared or is running again.
+ */
+export async function retryFailed(jobId: string) {
+  const find = () => useHighlights.getState().failedJobs.find((j) => j.jobId === jobId);
+  const job = find();
+  if (!job) return;
+  let listing: Listing;
+  try {
+    listing = await unwrap(commands.getHighlights(job.recording));
+  } catch (e) {
+    toast.error(e);
+    return;
+  }
+  // Cleared or run again while the file was read.
+  if (!find()) return;
+  const nothing = (why: string) => {
+    clearFailed(jobId);
+    toast.info(`Nothing to retry: ${why}`);
+  };
+  if (job.kind === "gag") {
+    const gag = listing.gags.find((g) => g.id === job.gagId);
+    if (gag) runGagJob(job.recording, gag, job.make, job.upload);
+    else nothing(`the running gag “${job.title}” is gone`);
+    return;
+  }
+  const r = listing.records.find((x) => x.id === job.id);
+  if (!r) nothing(`“${job.title}” is gone`);
+  else if (job.kind === "approve") {
+    if (r.status === job.from) approve(job.recording, r, job.saved, job.people, job.upload);
+    else nothing(`“${job.title}” is ${r.status === "kept" ? "already kept" : r.status === "ignored" ? "ignored now" : "pending again"}`);
+  } else if (r.status === "kept") upload(job.recording, r.id, r.title, job.gameName);
+  else nothing(`“${job.title}” is no longer kept`);
+}
+
+/** Forgets failed job `jobId`, by default all of them. */
+export function clearFailed(jobId?: string) {
+  forgetFailed((j) => jobId === undefined || j.jobId === jobId);
+}
+
+/**
+ * Cancels the running highlight or gag video job `jobId`. A highlight being saved stays pending, one
+ * being uploaded stays kept without a link, and a running gag keeps the video it had.
+ */
+export function cancelHighlightJob(jobId: string) {
+  void commands.cancelJob(jobId);
+}
+
+/** Keeps the failed upload of record `id`, with Retry of the upload. */
+function uploadFailed(jobId: string, recording: string, id: string, title: string, gameName: string, end: FailedEnd) {
+  jobFailed({ kind: "upload", jobId, recording, id, title, gameName }, end, `Could not upload “${title}” to Fireshare`);
 }
 
 /**
  * Uploads record `id` of `recording` as a publish job from the upload step, with the Fireshare game
  * remembered for `gameName`. Rust reads the record as it is now: one that was undone or un-approved
  * meanwhile is not uploaded, and a re-approved title and people are the current ones. A failure
- * leaves the record kept without a link ("not on Fireshare"), with Retry. Nothing happens while the
+ * leaves the record kept without a link ("not on Fireshare") and a failed job. Nothing happens while the
  * record is already saving or uploading.
  */
 function upload(recording: string, id: string, title: string, gameName: string) {
   if (isInFlight(recording, id)) return;
   const jobId = crypto.randomUUID();
-  startInFlight({ recording, id, jobId, phase: "uploading", fraction: 0 });
+  startInFlight({ recording, id, jobId, title, phase: "uploading", fraction: 0 });
   void runJob(
     (events) =>
       commands.publishHighlight(
@@ -821,7 +906,7 @@ function upload(recording: string, id: string, title: string, gameName: string) 
   ).then(async (end) => {
     endJob(jobId);
     await refresh(recording);
-    if (end.kind === "failed") uploadFailed(recording, id, title, gameName, end);
+    if (end.kind === "failed") uploadFailed(jobId, recording, id, title, gameName, end);
     else if (end.kind === "done") {
       if (end.upload) void refreshReviewStates();
       else if (end.record?.status !== "kept")
@@ -1001,13 +1086,14 @@ export const gagJobOf = (jobs: readonly GagJob[], recording: string, gagId: stri
  * Runs the gag video job of `gag` of `recording`: with `make`, joins its kept members' clips
  * into the video; with `upload`, sends the video it has to Fireshare. Nothing happens while the
  * gag already has a job running. The listing is read again when it ends, so the header shows the
- * new video or link; a failure is shown with Retry.
+ * new video or link; a failure stays as a failed job, with Retry.
  */
 function runGagJob(recording: string, gag: Gag, make: boolean, upload: HighlightUpload | null) {
   if (gagJobOf(useHighlights.getState().gagJobs, recording, gag.id)) return;
   const jobId = crypto.randomUUID();
   const phase = make ? "making" : "uploading";
-  useHighlights.setState((s) => ({ gagJobs: [...s.gagJobs, { recording, gagId: gag.id, jobId, phase, fraction: 0 }] }));
+  forgetFailed((j) => j.kind === "gag" && j.recording === recording && j.gagId === gag.id);
+  useHighlights.setState((s) => ({ gagJobs: [...s.gagJobs, { recording, gagId: gag.id, jobId, title: gag.title, phase, fraction: 0 }] }));
   const change = (patch: Partial<GagJob>) =>
     useHighlights.setState((s) => ({ gagJobs: s.gagJobs.map((j) => (j.jobId === jobId ? { ...j, ...patch } : j)) }));
   void runJob(
@@ -1018,18 +1104,10 @@ function runGagJob(recording: string, gag: Gag, make: boolean, upload: Highlight
     // Removes only the entry this job added.
     useHighlights.setState((s) => ({ gagJobs: s.gagJobs.filter((j) => j.jobId !== jobId) }));
     await refresh(recording);
-    if (end.kind === "cancelled") return;
     if (end.kind === "failed") {
       const what = end.phase === "export" ? "make the video of" : "upload the video of";
-      toast.error(new Error(`Could not ${what} “${gag.title}”: ${end.error.message}`), [
-        { label: "Retry", run: () => runGagJob(recording, gag, make, upload) },
-      ]);
-      return;
-    }
-    if (end.upload) {
-      void refreshReviewStates();
-      toast.success(`Uploaded “${gag.title}” to Fireshare`);
-    } else if (make) toast.success(`Made the video of “${gag.title}”`);
+      jobFailed({ kind: "gag", jobId, recording, gagId: gag.id, title: gag.title, make, upload }, end, `Could not ${what} “${gag.title}”`);
+    } else if (end.kind === "done" && end.upload) void refreshReviewStates();
   });
 }
 

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { CircleAlert, Sparkles } from "lucide-react";
 import { errorMessage } from "../lib/ipc";
-import { installUpdate, waitForExports, type Update } from "../lib/updater";
+import { installUpdate, type Update } from "../lib/updater";
+import { waitForJobs } from "../state/jobs";
 import { Button } from "./ui/Button";
 import { ProgressBar } from "./ui/misc";
 
@@ -13,7 +14,7 @@ export function UpdatePrompt({ update, onLater }: { update: Update; onLater: () 
 
   const install = async () => {
     setPhase({ kind: "waiting" });
-    await waitForExports();
+    await waitForJobs();
     setPhase({ kind: "installing", fraction: null });
     try {
       const installed = await installUpdate(
@@ -34,7 +35,7 @@ export function UpdatePrompt({ update, onLater }: { update: Update; onLater: () 
         <div className="toast-text">
           <strong>SteamReplay {update.version}</strong> is available.
         </div>
-        {phase.kind === "waiting" && <div className="muted">Waiting for exports to finish…</div>}
+        {phase.kind === "waiting" && <div className="muted">Waiting for jobs to finish…</div>}
         {phase.kind === "installing" && <ProgressBar value={phase.fraction} label="Downloading update" />}
         {phase.kind === "failed" && (
           <div className="danger">

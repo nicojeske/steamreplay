@@ -18,7 +18,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir:
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { clipOfJob, recentBeside, requestUpload, useExports, type ExportSpec } from "./exports";
+import { clipOfJob, requestUpload, useExports, type ExportSpec } from "./exports";
 import { useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
 import { useToasts } from "./toasts";
@@ -102,16 +102,17 @@ describe("the export queue runs each job as one job and shows its events", () =>
     run.end({ kind: "done", record: null, export: result, upload });
     await flush();
     expect(status()).toEqual({ kind: "done", path: result.path, result, upload });
-    expect(toastTexts()).toEqual(["Uploaded ace.mp4. Fireshare shows it once it has processed it (seconds to a minute)."]);
+    expect(toastTexts()).toEqual([]);
   });
 
-  it("finishes an export-only job with Show in folder and Upload to Fireshare", async () => {
+  it("finishes an export-only job without a toast, and says when", async () => {
+    const before = Date.now();
     enqueue();
     runs[0].end({ kind: "done", record: null, export: result, upload: null });
     await flush();
     expect(status()).toEqual({ kind: "done", path: result.path, result, upload: null });
-    expect(useToasts.getState().toasts[0]).toMatchObject({ text: "Exported ace.mp4" });
-    expect(useToasts.getState().toasts[0].actions?.map((a) => a.label)).toEqual(["Show in folder", "Upload to Fireshare"]);
+    expect(toastTexts()).toEqual([]);
+    expect(useExports.getState().jobs[0].endedAt).toBeGreaterThanOrEqual(before);
     expect(useExports.getState().recentSeq).toBeGreaterThan(0);
   });
 
@@ -132,7 +133,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
     runs[0].end({ kind: "done", record: null, export: null, upload: { videoId: "abc", url: URL, duplicate: true } });
     await flush();
     expect(status()).toMatchObject({ kind: "done", path: "/videos/old.mp4", result: null });
-    expect(toastTexts()).toEqual(["old.mp4 is already on Fireshare"]);
+    expect(toastTexts()).toEqual([]);
   });
 
   it("keeps the exported file for Retry when the upload failed", async () => {
@@ -187,14 +188,6 @@ describe("the upload dialog is told what the file plays", () => {
     expect(request()?.clip).toBeNull();
     request()!.onSubmit(meta);
     expect(runs[0].args[0]).toMatchObject({ recording: null });
-  });
-
-  it("from the toast of a finished export", async () => {
-    enqueue();
-    runs[0].end({ kind: "done", record: null, export: result, upload: null });
-    await flush();
-    useToasts.getState().toasts[0].actions?.find((a) => a.label === "Upload to Fireshare")?.run();
-    expect(request()).toMatchObject({ clip: { recording: "rec", segments: spec.segments }, showRange: false });
   });
 });
 
@@ -256,12 +249,16 @@ describe("a failed export", () => {
     expect(useExports.getState().jobs).toEqual([]);
   });
 
-  it("leaves a failed upload to its own retry, which doesn't export again", async () => {
+  it("whose upload failed doesn't export again: Retry opens the upload dialog for its file", async () => {
+    useFireshare.setState({ request: null });
     enqueue({ upload: meta });
     await fail(0, { phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
-    expect(useToasts.getState().toasts[0].actions).toBeUndefined();
-    await retry();
+    useToasts.getState().toasts[0].actions!.find((a) => a.label === "Retry")!.run();
     expect(runs).toHaveLength(1);
+    expect(useFireshare.getState().request).toMatchObject({ submitLabel: "Upload", defaultTitle: "Ace", clip: { recording: "rec", segments: spec.segments } });
+    useFireshare.getState().request!.onSubmit(meta);
+    expect(runs[1].args[0]).toEqual({ export: null, path: result.path, recording: "rec", upload: meta });
+    expect(useExports.getState().jobs).toHaveLength(1);
   });
 });
 
@@ -576,48 +573,36 @@ describe("exporting a clipped selection", () => {
   });
 });
 
-describe("Recent leaves out the exports the jobs above list", () => {
-  const recent = [onDisk(), onDisk({ path: "/videos/old.mp4" })];
-  const shown = () => recentBeside(recent, useExports.getState().jobs).map((e) => e.entry.path);
-  const both = ["/videos/ace.mp4", "/videos/old.mp4"];
-  const rest = ["/videos/old.mp4"];
-  const end = async (e: JobEnd, i = 0) => {
-    runs[i].end(e);
-    await flush();
-  };
-
-  it("once it is done, until the job is cleared", async () => {
-    enqueue();
-    expect(shown()).toEqual(both);
-    await end({ kind: "done", record: null, export: result, upload: null });
-    expect(shown()).toEqual(rest);
-    useExports.getState().clearFinished();
-    expect(shown()).toEqual(both);
-  });
-
-  it("while it is uploading, and when the upload failed", async () => {
+describe("a job cancelled during its upload", () => {
+  it("still stands for the file it wrote, which can be uploaded again in its row", async () => {
     enqueue({ upload: meta });
     runs[0].send({ kind: "running", phase: "upload", fraction: 0, exported: result.path });
-    expect(shown()).toEqual(rest);
     runs[0].send({ kind: "running", phase: "upload", fraction: 0.5 });
-    expect(shown()).toEqual(rest);
-    await end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
-    expect(shown()).toEqual(rest);
-    useExports.getState().clearFinished();
-    expect(shown()).toEqual(both);
+    runs[0].end({ kind: "cancelled" });
+    await flush();
+    expect(status()).toEqual({ kind: "cancelled", path: result.path });
+    enqueue({ export: null, path: result.path, upload: meta, label: "Upload" });
+    expect(useExports.getState().jobs).toHaveLength(1);
+    expect(status()).toMatchObject({ kind: "running", phase: "upload" });
   });
+});
 
-  it("also a file that only waits to be uploaded", () => {
+describe("taking ended jobs off the list", () => {
+  const jobs = () => useExports.getState().jobs;
+
+  it("removes one, with the other ended ones of its file, and never one under way", async () => {
+    const upload = { export: null, path: "/videos/old.mp4", upload: meta, label: "Upload" };
+    enqueue(upload);
+    enqueue(upload);
     enqueue();
-    enqueue({ export: null, path: "/videos/old.mp4", upload: meta, label: "Upload" });
-    expect(shown()).toEqual(["/videos/ace.mp4"]);
-  });
-
-  it("not one whose upload was cancelled, which the job's row no longer offers", async () => {
-    enqueue({ upload: meta });
-    runs[0].send({ kind: "running", phase: "upload", fraction: 0, exported: result.path });
-    await end({ kind: "cancelled" });
-    expect(shown()).toEqual(both);
+    for (const i of [0, 1]) {
+      runs[i].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: "/videos/old.mp4" });
+      await flush();
+    }
+    useExports.getState().removeFinished(jobs()[2].jobId);
+    expect(jobs()).toHaveLength(3);
+    useExports.getState().removeFinished(jobs()[1].jobId);
+    expect(jobs().map((j) => j.export?.name)).toEqual(["ace"]);
   });
 });
 

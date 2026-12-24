@@ -22,7 +22,6 @@ import { defaultTitle } from "../../state/fireshare";
 import { openPanel } from "../../state/panels";
 import { toast } from "../../state/toasts";
 import { useView } from "../../state/view";
-import { RecordingJobs } from "../exports/RecordingJobs";
 import { Button, IconButton } from "../ui/Button";
 import { Callout, Kbd } from "../ui/misc";
 import { Slider } from "../ui/Slider";
@@ -349,8 +348,6 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
           Export & upload to Fireshare
         </Button>
       </div>
-
-      <RecordingJobs id={id} />
     </div>
   );
 }

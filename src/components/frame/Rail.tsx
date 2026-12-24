@@ -11,12 +11,27 @@ type RailButtonProps = {
   side: "left" | "right";
   shortcut?: ShortcutId;
   disabled?: boolean;
+  /** A number on the icon, red for something that failed; `text` says what it counts. */
+  badge?: { count: number; failed: boolean; text: string };
   onClick: () => void;
 };
 
 /** The icon of a panel at the window's edge, lit while the panel is in sight. */
-export function RailButton({ lit, side, ...button }: RailButtonProps) {
-  return <IconButton {...button} active={lit} tooltipSide={side === "left" ? "right" : "left"} />;
+export function RailButton({ lit, side, icon, badge, ...button }: RailButtonProps) {
+  return (
+    <IconButton
+      {...button}
+      icon={
+        <>
+          {icon}
+          {badge && <span className={`rail-badge num ${badge.failed ? "is-failed" : ""}`}>{badge.count}</span>}
+        </>
+      }
+      active={lit}
+      aria-description={badge?.text}
+      tooltipSide={side === "left" ? "right" : "left"}
+    />
+  );
 }
 
 /** A column of icons at the window's edge. */

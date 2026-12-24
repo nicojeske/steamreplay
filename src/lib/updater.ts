@@ -2,7 +2,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { commands } from "../bindings";
 import { closeClipEditor } from "../state/clipEditor";
-import { selectBusy, useExports } from "../state/exports";
+import { jobsUnderWay, waitForJobs } from "../state/jobs";
 
 export type { Update };
 
@@ -15,25 +15,13 @@ export async function checkForUpdate(): Promise<Update | null> {
   return check();
 }
 
-/** Resolves once no export is queued or running. */
-export function waitForExports(): Promise<void> {
-  if (!selectBusy(useExports.getState())) return Promise.resolve();
-  return new Promise((resolve) => {
-    const unsubscribe = useExports.subscribe((s) => {
-      if (selectBusy(s)) return;
-      unsubscribe();
-      resolve();
-    });
-  });
-}
-
 /** Updates whose download is there, so that asking again after a "Keep editing" doesn't repeat it. */
 const downloaded = new WeakSet<Update>();
 
 /**
  * Downloads and installs `update`, then restarts the app. False if the person stays in the clip editor
  * with an unsaved edit: nothing is installed then. `onProgress` gets 0–1, or null when the size is unknown.
- * `onWaiting` says that exports started meanwhile are waited for.
+ * `onWaiting` says that jobs started meanwhile are waited for.
  */
 export async function installUpdate(
   update: Update,
@@ -54,13 +42,13 @@ export async function installUpdate(
     });
     downloaded.add(update);
   }
-  // Only now, as edits and exports go on during the download; the editor is closed, so that none is
-  // made during the install. Exports can also start while closing waits for the last save.
+  // Only now, as edits and jobs go on during the download; the editor is closed, so that no edit is
+  // made during the install. Jobs can also start while closing waits for the last save.
   do {
-    if (selectBusy(useExports.getState())) onWaiting();
-    await waitForExports();
+    if (jobsUnderWay()) onWaiting();
+    await waitForJobs();
     if (!(await closeClipEditor())) return false;
-  } while (selectBusy(useExports.getState()));
+  } while (jobsUnderWay());
   downloaded.delete(update); // The install uses it up, even if it fails.
   await update.install();
   // On Windows the passive installer has already closed the app; this covers the AppImage.

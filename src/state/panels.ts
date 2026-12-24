@@ -30,3 +30,7 @@ export function toggleRightPanel(panel: RightPanel, hasMedia = true) {
 export function toggleLibrary() {
   useUi.getState().set({ libraryOpen: !useUi.getState().libraryOpen });
 }
+
+export function toggleJobs() {
+  useUi.getState().set({ jobsOpen: !useUi.getState().jobsOpen });
+}
