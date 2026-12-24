@@ -1,11 +1,12 @@
 import { Trash2 } from "lucide-react";
 import type { JobList as Jobs } from "../../lib/jobList";
 import { useConnectedServer } from "../../state/fireshare";
-import { clearFinishedJobs, useJobList, useLoadRecentExports } from "../../state/jobs";
+import { clearFinishedJobs, loadRecentExports, useJobList, useLoadRecentExports, useRecentExports } from "../../state/jobs";
 import { useReviewQueue } from "../../state/reviewStates";
 import { useUi, type JobsTab } from "../../state/ui";
 import { Panel, type PanelTab } from "../frame/Panel";
 import { Button } from "../ui/Button";
+import { LoadFailedLine } from "../ui/states";
 import { JobRow } from "./JobRow";
 import { ReviewList } from "./ReviewList";
 
@@ -29,9 +30,11 @@ export function JobsPanel({ height }: { height?: number }) {
 
 /** What is under way, then what has finished. */
 function JobList({ active, finished }: Jobs) {
+  const error = useRecentExports((s) => s.error);
   return (
     <div className="jobs">
-      {active.length === 0 && finished.length === 0 && <p className="muted jobs-empty">No jobs yet. Exports and uploads show up here.</p>}
+      {error !== null && <LoadFailedLine title="Earlier exports could not be read" message={error} onRetry={() => void loadRecentExports()} />}
+      {error === null && active.length === 0 && finished.length === 0 && <p className="muted jobs-empty">No jobs yet. Exports and uploads show up here.</p>}
       {active.length > 0 && (
         <ul className="job-list" aria-label="Waiting and running">
           {active.map((e) => (

@@ -88,7 +88,6 @@ export function useAnalysis(detail: SessionDetail) {
           setStatus({ kind: "cancelled" });
         } else {
           setStatus({ kind: "failed", message: errorMessage(e) });
-          toast.error(e);
         }
       });
     return () => {

@@ -10,7 +10,8 @@ type RailButtonProps = {
   lit: boolean;
   side: "left" | "right";
   shortcut?: ShortcutId;
-  disabled?: boolean;
+  /** Why there is no such panel now. */
+  unavailable?: string;
   /** A number on the icon, red for something that failed; `text` says what it counts. */
   badge?: { count: number; failed: boolean; text: string };
   onClick: () => void;

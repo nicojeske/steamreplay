@@ -45,7 +45,7 @@ function Analysis() {
   if (!progress) return null;
   const laughs = progress.step === "laughs";
   return (
-    <button type="button" title="Show the moments" onClick={() => openPanel("moments")}>
+    <button type="button" className="late" title="Show the moments" onClick={() => openPanel("moments")}>
       {laughs ? <Laugh size={13} /> : <AudioWaveform size={13} />}
       {laughs ? "Finding laughs" : "Analysing audio"}
       {progress.fraction !== null && <span className="num statusbar-percent">{percent(progress.fraction)}</span>}

@@ -1,5 +1,5 @@
 import { RefreshCw } from "lucide-react";
-import type { SessionSummary } from "../../bindings";
+import { loadRecordings, useRecordings } from "../../state/recordings";
 import { LIMITS, useUi } from "../../state/ui";
 import { JobsPanel } from "../exports/JobsPanel";
 import { Library } from "../library/Library";
@@ -7,17 +7,9 @@ import { IconButton } from "../ui/Button";
 import { Splitter } from "../ui/Splitter";
 import { Panel } from "./Panel";
 
-type Props = {
-  /** `null` while the first list loads. */
-  sessions: SessionSummary[] | null;
-  selectedId: string | null;
-  loading: boolean;
-  onSelect: (id: string) => void;
-  onRefresh: () => void;
-};
-
 /** Library above Jobs, with the divider beside them; nothing while both are hidden. */
-export function LeftColumn({ sessions, selectedId, loading, onSelect, onRefresh }: Props) {
+export function LeftColumn({ onSelect }: { onSelect: (id: string) => void }) {
+  const { sessions, listError, reading, selectedId } = useRecordings();
   const library = useUi((s) => s.libraryOpen);
   const jobs = useUi((s) => s.jobsOpen);
   const width = useUi((s) => s.leftWidth);
@@ -36,13 +28,13 @@ export function LeftColumn({ sessions, selectedId, loading, onSelect, onRefresh 
                 label="Refresh the recordings"
                 size="sm"
                 tooltipSide="bottom"
-                icon={<RefreshCw size={14} className={loading ? "spin" : undefined} />}
-                disabled={loading}
-                onClick={onRefresh}
+                icon={<RefreshCw size={14} className={reading ? "spin" : undefined} />}
+                disabled={reading}
+                onClick={() => void loadRecordings()}
               />
             }
           >
-            <Library sessions={sessions} selectedId={selectedId} onSelect={onSelect} />
+            <Library sessions={sessions} error={listError} onRetry={() => void loadRecordings()} selectedId={selectedId} onSelect={onSelect} />
           </Panel>
         )}
         {library && jobs && (

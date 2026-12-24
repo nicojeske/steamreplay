@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { CircleAlert } from "lucide-react";
 import type { Gap, Marker, Spike } from "../../bindings";
 import { blocksHeight, highlightRows } from "../../lib/blockLayout";
 import type { LaneMark } from "../../lib/exportMarks";
@@ -37,7 +38,10 @@ type Props = {
   /** Session id. */
   id: string;
   gameName: string;
-  tiles: WaveformTiles;
+  /** `null` until the audio is analysed: the waveform is missing, and the curve. */
+  tiles: WaveformTiles | null;
+  /** In the Moments track while there is no waveform. */
+  analysisStatus: ReactNode;
   spikes: Spike[];
   /** Which of `spikes` are clipped, and by what. */
   clipped: ClippedMoments;
@@ -46,6 +50,9 @@ type Props = {
   /** Laughs are still being found. */
   finding: boolean;
   exports: readonly LaneMark[];
+  /** Why the exports could not be read, and reads them again. */
+  exportsError: string | null;
+  onRetryExports: () => void;
   markers: Marker[];
   gaps: Gap[];
   /** Chunk length: the hover frames are one per chunk. */
@@ -75,7 +82,23 @@ function useSteps(starts: readonly number[], go: (i: number) => void) {
 }
 
 /** The recording as named tracks, with the ruler on top and all of the recording as a strip at the bottom. */
-export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding, exports, markers, gaps, segS, curve }: Props) {
+export function Timeline({
+  id,
+  gameName,
+  tiles,
+  analysisStatus,
+  spikes,
+  clipped,
+  laughs,
+  finding,
+  exports,
+  exportsError,
+  onRetryExports,
+  markers,
+  gaps,
+  segS,
+  curve,
+}: Props) {
   const [width, setWidth] = useState(0);
   /** For all tracks, px. */
   const [room, setRoom] = useState(0);
@@ -93,10 +116,11 @@ export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding
     hidden: hidden.includes(track),
     onToggle: () => useUi.getState().set({ hiddenTracks: hidden.includes(track) ? hidden.filter((t) => t !== track) : [...hidden, track] }),
   });
+  const noExports = exports.length === 0 && exportsError === null;
   const thinOr = (track: TrackId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
   const others =
     thinOr("moments", WAVE_H) +
-    thinOr("exports", ROW_H, exports.length === 0) +
+    thinOr("exports", ROW_H, noExports) +
     thinOr("markers", ROW_H, markers.length === 0) +
     (curve ? thinOr("curve", CURVE_H + 1) : 0);
   // What the other tracks leave, less this one's line below.
@@ -155,14 +179,15 @@ export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding
         <Track
           eye={eye("moments")}
           name={laughs ? "Moments" : "Loud moments"}
-          count={spikes.length}
+          count={tiles ? spikes.length : undefined}
           hint="The waveform, coloured where a moment is, with its rank. Double-click a moment to zoom to it."
           steps={{ item: "moment", go: stepMoment }}
           height={WAVE_H}
           grow
           className="track-moments"
         >
-          {drawn && <MomentsLane tiles={tiles} spikes={spikes} clipped={clipped} finding={finding} view={view} width={width} />}
+          {!tiles && analysisStatus}
+          {drawn && tiles && <MomentsLane tiles={tiles} spikes={spikes} clipped={clipped} finding={finding} view={view} width={width} />}
         </Track>
         <Track
           eye={eye("exports")}
@@ -171,8 +196,27 @@ export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding
           hint="Clips you exported from this recording. Click one to select its range and see what you can do with it."
           steps={{ item: "export", go: stepExport }}
           height={ROW_H}
-          empty={exports.length === 0}
+          empty={noExports}
         >
+          {exports.length === 0 && exportsError !== null && (
+            <div className="analysis-status">
+              <CircleAlert size={14} className="danger" aria-hidden />
+              <span className="truncate" title={exportsError}>
+                Exports could not be read: {exportsError}
+              </span>
+              <button
+                type="button"
+                className="link-button"
+                onClick={(e) => {
+                  // Not a click on the track, which seeks.
+                  e.preventDefault();
+                  onRetryExports();
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {drawn && <ExportsLane marks={exports} sessionId={id} gameName={gameName} view={view} width={width} />}
         </Track>
         <Track
@@ -186,7 +230,7 @@ export function Timeline({ id, gameName, tiles, spikes, clipped, laughs, finding
         >
           {drawn && <MarkersLane markers={markers} view={view} width={width} />}
         </Track>
-        {curve && (
+        {curve && tiles && (
           <Track
             eye={eye("curve")}
             name={laughs ? "Laughter" : "Loudness"}
@@ -217,7 +261,7 @@ function Clock() {
 }
 
 /** What the strip shows of the whole recording: waveform, highlights in their kind's colour, selection, playhead. */
-function WholeRecording({ tiles, duration, width, id }: { tiles: WaveformTiles; duration: number; width: number; id: string }) {
+function WholeRecording({ tiles, duration, width, id }: { tiles: WaveformTiles | null; duration: number; width: number; id: string }) {
   const records = useHighlights((s) => (s.id === id && s.state.kind === "ready" ? s.state.listing.records : null));
   // A suggestion's segments as the dev left them.
   useHighlights((s) => s.draft);
@@ -227,7 +271,7 @@ function WholeRecording({ tiles, duration, width, id }: { tiles: WaveformTiles; 
   const toX = (t: number) => timeToPx(whole, width, t);
   return (
     <>
-      <Wave tiles={tiles} view={whole} width={width} height={STRIP_H} coarse />
+      {tiles && <Wave tiles={tiles} view={whole} width={width} height={STRIP_H} coarse />}
       {inTimeOrder(records ?? []).map((r) =>
         segmentBoxes(shownSegments(r), toX, 2).map(({ x, w }, i) => (
           <div key={`${r.id}-${i}`} className="strip-highlight" style={{ left: x, width: w, background: kindColour(r.kind) }} />

@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { commands, type ClipReviewState, type UploadedClip } from "../bindings";
-import { unwrap } from "../lib/ipc";
+import { errorMessage, unwrap } from "../lib/ipc";
 import { chipOf, entryOfUrl, queueOf, shouldPoll, videoIdOf, type Chip, type QueueEntry } from "../lib/reviewState";
 import { useExports } from "./exports";
 import { connectedServer, fireshareCall, useConnectedServer, useFireshare } from "./fireshare";
@@ -14,9 +14,11 @@ type Store = {
   states: ReadonlyMap<string, ClipReviewState>;
   /** The clips SteamReplay uploaded, as of the last read. */
   uploads: readonly UploadedClip[];
+  /** Why the last read failed. */
+  error: string | null;
 };
 
-export const useReviewStates = create<Store>(() => ({ states: new Map(), uploads: [] }));
+export const useReviewStates = create<Store>(() => ({ states: new Map(), uploads: [], error: null }));
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Counts reads; an answer that arrives after a newer read started is dropped. */
@@ -56,12 +58,14 @@ export async function refreshReviewStates(): Promise<void> {
   } catch (e) {
     console.warn("review states", e);
     // Keep what is shown, and keep asking if something was still being transcribed.
-    if (seq === readSeq && shouldPoll(useReviewStates.getState().states.values())) schedule();
+    if (seq !== readSeq) return;
+    useReviewStates.setState({ error: errorMessage(e) });
+    if (shouldPoll(useReviewStates.getState().states.values())) schedule();
     return;
   }
   // A newer read started while this one waited: its answer is the current one.
   if (seq !== readSeq) return;
-  useReviewStates.setState({ states, uploads });
+  useReviewStates.setState({ states, uploads, error: null });
   if (shouldPoll(states.values())) schedule();
 }
 

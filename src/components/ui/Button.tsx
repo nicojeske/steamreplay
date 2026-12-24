@@ -24,6 +24,8 @@ type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">
   /** Accessible name and tooltip. */
   label: string;
   shortcut?: ShortcutId;
+  /** Why it can't be used now: stands in the tooltip, and a click does nothing. Unlike with `disabled`, pointer and keyboard still reach it. */
+  unavailable?: string;
   icon: ReactNode;
   variant?: "ghost" | "secondary" | "primary";
   size?: "sm" | "md" | "lg";
@@ -40,6 +42,7 @@ type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">
 export function IconButton({
   label,
   shortcut,
+  unavailable,
   icon,
   variant = "ghost",
   size = "md",
@@ -47,20 +50,23 @@ export function IconButton({
   tooltipSide,
   className,
   onMouseDown,
+  onClick,
   type = "button",
   ...rest
 }: IconButtonProps) {
   return (
-    <Tip label={label} shortcut={shortcut} side={tooltipSide}>
+    <Tip label={unavailable ? `${label}: ${unavailable}` : label} shortcut={shortcut} side={tooltipSide}>
       <button
         type={type}
         aria-label={label}
         aria-pressed={active}
+        aria-disabled={unavailable !== undefined || undefined}
         className={`btn btn-icon btn-${variant} btn-${size} ${active ? "is-active" : ""} ${className ?? ""}`}
         onMouseDown={(e) => {
           e.preventDefault();
           onMouseDown?.(e);
         }}
+        onClick={unavailable === undefined ? onClick : undefined}
         {...rest}
       >
         {icon}
