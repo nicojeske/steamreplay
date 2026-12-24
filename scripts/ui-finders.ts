@@ -36,6 +36,13 @@ export const dialogSubmit = `//*[@role="dialog"]//button[@type="submit"][not(@di
 export const dialogSubmitText = (page: Page) =>
   page.js<string>(`return document.querySelector('[role="dialog"] button[type="submit"]').textContent`);
 
+/** What the list of keyboard shortcuts says `keys` does, while it is open. */
+export const shortcutText = (page: Page, keys: string) =>
+  page.js<string | null>(
+    `return [...document.querySelectorAll('[role="dialog"] .shortcut-row')].find((r) => r.querySelector("dd").textContent === arguments[0])?.querySelector("dt").textContent ?? null`,
+    keys,
+  );
+
 /** "1:02.5" as seconds. */
 export const seconds = (time: string) => time.split(":").reduce((t, part) => t * 60 + Number(part), 0);
 
@@ -177,11 +184,27 @@ export const exportDetailsText = (page: Page) =>
 export const exportClipButton = `//button[contains(.,"Export clip")]`;
 export const exportAndUploadButton = `//button[contains(.,"Export & upload")]`;
 
-/** All of the Export tab's card for the selection. */
-export const exportCardText = (page: Page) => page.js<string>(`return document.querySelector(".selection-card").textContent`);
+/** The main button in the title line of the folded panel. */
+export const foldedExportButton = (name: string) => `//section[@aria-label="Export and Info"]/header//button[normalize-space(.)="${name}"]`;
 
-/** The range in large type on that card, "in → out". */
-export const exportCardRange = (page: Page) => page.js<string>(`return document.querySelector(".selection-big").textContent`);
+/** All of the Export form's row for the selection. */
+export const exportCardText = (page: Page) => page.js<string>(`return document.querySelector(".export-selection").textContent`);
+
+/** The range in that row, "in → out". */
+export const exportCardRange = (page: Page) => page.js<string>(`return document.querySelector(".export-range").textContent`);
+
+/** The buttons of the Export form that are wholly in sight, the main one first, with their keys. */
+export const exportButtonsInSight = (page: Page) =>
+  page.js<string[]>(`const panel = document.querySelector('section[aria-label="Export and Info"]').getBoundingClientRect();
+    return [...document.querySelectorAll(".export-actions button")].filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.height > 0 && r.top >= panel.top && r.bottom <= Math.min(panel.bottom, innerHeight) && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }).map((b) => b.textContent)`);
+
+/** A notice of the Export form that says `saying`. */
+export const exportNotice = (saying: string) => `//*[contains(@class,"export-notices")]//*[contains(@class,"callout")][contains(.,"${saying}")]`;
+
+export const exportFolderField = `//input[@aria-label="Export folder"]`;
 
 /** What the upload dialog says it sends. */
 export const uploadRangeText = (page: Page) =>

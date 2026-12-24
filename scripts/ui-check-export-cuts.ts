@@ -4,11 +4,10 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-export-cuts.ts [--visible]
 
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { statSync } from "node:fs";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { type Segment, checkClip, close, combo, CTRL, ENTER, ESC, joinedS, seek, SHIFT } from "./ui-cutting.ts";
-import { type Page, RECORDING_ID, check, dataDir, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
+import { type Segment, checkClip, close, combo, CTRL, ENTER, ESC, joinedS, ledger, seek, SHIFT } from "./ui-cutting.ts";
+import { type Page, RECORDING_ID, check, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
 import {
   dialogButton,
   dialogSubmit,
@@ -35,16 +34,9 @@ import {
   waveformPoint,
 } from "./ui-finders.ts";
 
-type Logged = { path: string; inS: number; outS: number; segments: Segment[]; fireshareUrl?: string };
 const TITLE = "Second seeded moment";
 
 const fireshare = await mockFireshare({ games: [{ id: 7, name: "Deadlock" }], tags: [] });
-
-/** The recording's export log as it is on disk now. */
-function ledger(): Logged[] {
-  const file = join(dataDir, "exports", `${RECORDING_ID.replaceAll("/", "__")}.exports.json`);
-  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { clips: Logged[] }).clips : [];
-}
 
 async function cutAndExport(page: Page) {
   const card = () => exportCardText(page);
