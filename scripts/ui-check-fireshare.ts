@@ -62,6 +62,7 @@ async function steps(page: Page) {
   await see(page, "the last person is ticked again", personChip("Ben", true));
   await page.key(ENTER);
   await see(page, "a refused upload shows Fireshare's reason", toast("The disk is full."));
+  await page.click(highlightRow("Second seeded moment"));
   await see(page, "the row is kept but not on Fireshare", highlightRow("Second seeded moment", "kept", "not on Fireshare"));
   check("no second upload arrived", fireshare.uploads.length === 1);
   await page.screenshot("refused");

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ExternalLink, Merge, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
+import { Check, ExternalLink, Merge, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
 import type { Gag, HighlightRecord, Segment, SessionDetail } from "../../bindings";
 import { formatTimecode } from "../../lib/format";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
@@ -32,6 +32,7 @@ import { useUi, type HighlightsSort } from "../../state/ui";
 import { useView } from "../../state/view";
 import { ReviewChip } from "../fireshare/ReviewChip";
 import { Button } from "../ui/Button";
+import { KIND_ICON, kindColour } from "../ui/kinds";
 import { Segmented } from "../ui/Segmented";
 import { EmptyState } from "../ui/misc";
 import { ApproveRow } from "./ApproveRow";
@@ -68,8 +69,10 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   const collapsed = useHighlights((s) => s.collapsedGags);
 
   // The selected row stays in sight: on every selection, when a decision or the sort moves it, and when the closed column opens.
+  // So does a gag header, which gets its buttons when it is selected.
   const listRef = useRef<HTMLUListElement>(null);
   const selectedId = useHighlights((s) => s.selectedId);
+  const selectedGagId = useHighlights((s) => s.selectedGagId);
   const selectionCount = useHighlights((s) => s.selectionCount);
   const columnOpen = useUi((s) => s.rightOpen);
   const layout = listedRecords(rows)
@@ -78,6 +81,9 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   useEffect(() => {
     listRef.current?.querySelector("li.highlight.selected:not(.gag-header)")?.scrollIntoView({ block: "nearest" });
   }, [selectedId, selectionCount, layout, columnOpen]);
+  useEffect(() => {
+    if (selectedGagId !== null) listRef.current?.querySelector("li.gag-header.selected")?.scrollIntoView({ block: "nearest" });
+  }, [selectedGagId]);
 
   if (!state || state.kind === "loading") return <p className="muted highlights-note">Loading…</p>;
   if (state.kind === "error") {
@@ -101,6 +107,8 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
     );
   }
 
+  const allIgnored = !showIgnored && counts.ignored === records.length;
+  const setShowIgnored = (show: boolean) => useUi.getState().set({ highlightsShowIgnored: show });
   return (
     <div className="highlights-tab">
       <p className="highlights-counts num">
@@ -111,7 +119,7 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
           <input
             type="checkbox"
             checked={showIgnored}
-            onChange={(e) => useUi.getState().set({ highlightsShowIgnored: e.target.checked })}
+            onChange={(e) => setShowIgnored(e.target.checked)}
           />
           Show ignored
         </label>
@@ -133,6 +141,14 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
           ),
         )}
       </ul>
+      {allIgnored && (
+        <p className="highlights-ignored muted">
+          {records.length === 1 ? "The only one is ignored" : `All ${records.length} are ignored`}
+          <Button size="sm" variant="secondary" onClick={() => setShowIgnored(true)}>
+            Show
+          </Button>
+        </p>
+      )}
     </div>
   );
 }
@@ -160,10 +176,11 @@ function GagRows({
 
 /**
  * A suggestion of the list. A member of a running gag (`member`) can be taken out of it; any other
- * record can be added to one of `gags` while it is selected. A pending one shows its actions only
- * then.
+ * record can be added to one of `gags`. Its buttons, and whether it is on Fireshare, show only while
+ * it is selected.
  */
 function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; gameName: string; member?: Gag; gags?: readonly Gag[] }) {
+  const KindIcon = KIND_ICON[r.kind];
   const selected = useIsSelected(r);
   const approving = useHighlights((s) => s.approvingId === r.id);
   const inFlight = useHighlights((s) => (s.id ? inFlightOf(s.inFlight, s.id, r.id) : undefined));
@@ -181,14 +198,12 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
   const picking = useHighlights((s) => s.approvingId !== null);
   const idle = !inFlight && !approving;
   const pending = r.status === "suggested";
-  // A pending row shows nothing until it is selected.
-  const showActions = idle && (!pending || (selected && link !== null));
+  const showActions = selected && idle && (!pending || link !== null);
   const gagAction = member ? (
     <Button size="sm" variant="ghost" onClick={() => void takeOutOfGag(member, r)} title="Take it out of the running gag; it stays as it is">
       Take out
     </Button>
   ) : (
-    selected &&
     gags.length > 0 && (
       <select
         className="select gag-picker"
@@ -211,16 +226,21 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
   return (
     <li
       className={`highlight status-${r.status}${member ? " gag-member" : ""}${selected ? " selected" : ""}`}
+      style={{ "--kind": kindColour(r.kind) } as CSSProperties}
       tabIndex={0}
       aria-current={selected || undefined}
       onClick={() => selectHighlight(r)}
     >
       <div className="highlight-head">
+        <KindIcon className="highlight-icon" size={14} aria-hidden />
         <span className="highlight-kind">{r.kind}</span>
         <span className="highlight-rank num" title={`Rank ${r.rank} of 5`}>
           {"★".repeat(r.rank)}
         </span>
-        <span className="highlight-status faint num">{status}</span>
+        <span className="highlight-status faint num">
+          {r.status === "kept" && !inFlight && <Check className="highlight-check" size={12} aria-hidden />}
+          {status}
+        </span>
         <ReviewChip url={r.fireshareUrl} />
         <span className="spacer" />
         <SegmentRanges r={r} segments={segments} active={active} />
@@ -295,9 +315,8 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
             <Button
               size="sm"
               variant="ghost"
-              disabled={!hasSelection && !selected}
               onClick={() => openApproveFor(r)}
-              title={hasSelection ? "Keep it with the current selection as its range" : selected ? "Keep it with its range" : "Select a range first"}
+              title={hasSelection ? "Keep it with the current selection as its range" : "Keep it with its range"}
             >
               Approve
             </Button>

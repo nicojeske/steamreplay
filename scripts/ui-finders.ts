@@ -84,6 +84,9 @@ export const rowButton = (title: string, name: string) => `${highlightRow(title)
 /** The row's badge for where its Clip transcript stands; a click opens the clip editor. */
 export const reviewChip = (title: string) => `${highlightRow(title)}//button[contains(@class,"review-chip")]`;
 
+/** The button beside "All 6 are ignored". */
+export const showIgnoredButton = `//section[@aria-label="Highlights and Moments"]//button[normalize-space(.)="Show"]`;
+
 /** The title field of the approve picker. */
 export const titleField = `//input[@aria-label="Highlight title"]`;
 
@@ -97,6 +100,10 @@ export type HighlightRow = {
   times: string;
   selected: boolean;
 };
+
+/** What the Highlights tab says, all of it. */
+export const highlightsText = (page: Page) =>
+  page.js<string>(`return document.querySelector('section[aria-label="Highlights and Moments"] [role="tabpanel"][data-state="active"]').innerText`);
 
 /** The rows of the Highlights tab. A row has no title while its approve picker is open. */
 export const highlightRows = (page: Page) =>
