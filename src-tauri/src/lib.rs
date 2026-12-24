@@ -98,17 +98,32 @@ fn specta_builder() -> Builder<tauri::Wry> {
         .constant("CROSSFADE_S", media::export::CROSSFADE_S)
 }
 
+/// Where the app and `cargo test` keep the frontend's bindings current.
 #[cfg(debug_assertions)]
-fn export_bindings(builder: &Builder<tauri::Wry>) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/bindings.ts");
-    builder.export(specta_typescript::Typescript::default(), path).expect("failed to export TypeScript bindings");
+const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts");
+
+/// Writes `path` only when the bindings differ from it: Vite reloads every app running from this
+/// worktree on any write, also in the middle of a UI check of another one.
+#[cfg(debug_assertions)]
+fn export_bindings(builder: &Builder<tauri::Wry>, path: &std::path::Path) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // tauri-specta only writes to a file, so to a scratch one first. Its own per call, as tests run side by side.
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let scratch = std::env::temp_dir().join(format!("steamreplay-bindings-{}-{call}.ts", std::process::id()));
+    builder.export(specta_typescript::Typescript::default(), &scratch).expect("failed to export TypeScript bindings");
+    let fresh = std::fs::read(&scratch).expect("failed to read the exported bindings");
+    let _ = std::fs::remove_file(&scratch);
+    if std::fs::read(path).ok().as_ref() != Some(&fresh) {
+        std::fs::write(path, fresh).expect("failed to write TypeScript bindings");
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = specta_builder();
     #[cfg(debug_assertions)]
-    export_bindings(&builder);
+    export_bindings(&builder, BINDINGS.as_ref());
 
     tauri::Builder::default()
         .plugin(
@@ -153,9 +168,30 @@ pub fn run() {
 
 #[cfg(all(test, debug_assertions))]
 mod tests {
+    use std::fs::{self, File};
+    use std::time::{Duration, SystemTime};
+
     /// Keeps `src/bindings.ts` current in `cargo test` without starting the app.
     #[test]
     fn export_bindings() {
-        super::export_bindings(&super::specta_builder());
+        super::export_bindings(&super::specta_builder(), super::BINDINGS.as_ref());
+    }
+
+    /// Every write makes Vite reload the apps that run from this worktree, even one that changes nothing.
+    #[test]
+    fn bindings_are_written_only_when_they_differ() {
+        let path = std::env::temp_dir().join(format!("steamreplay-bindings-test-{}.ts", std::process::id()));
+        let export = || super::export_bindings(&super::specta_builder(), &path);
+        fs::write(&path, "stale").unwrap();
+        export();
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(written.contains("CROSSFADE_S"));
+
+        let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        File::options().write(true).open(&path).unwrap().set_modified(long_ago).unwrap();
+        export();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), long_ago);
+        assert_eq!(fs::read_to_string(&path).unwrap(), written);
+        fs::remove_file(&path).unwrap();
     }
 }
