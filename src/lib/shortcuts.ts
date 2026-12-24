@@ -86,7 +86,7 @@ const DEFS = [
   { id: "setOut", keys: "O", action: "Set the out point at the playhead", group: "Selection", match: plain("o") },
   { id: "selectSpike", keys: "S", action: "Select the current moment", group: "Selection", match: plain("s") },
   { id: "cut", keys: "C", action: "Cut a part out of the selection (the suggestion's or your own): mark one end at the playhead, then the other", group: "Selection", match: plain("c") },
-  { id: "undoCut", keys: "Ctrl+Z", action: "Undo the last cut, drop or merge", group: "Selection", match: ctrl("z") },
+  { id: "undoCut", keys: "Ctrl+Z", action: "Undo the last cut, drop or merge, or a suggestion's last trim", group: "Selection", match: ctrl("z") },
   { id: "redoCut", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo it", group: "Selection", match: redoKeys },
   { id: "clearSelection", keys: "Esc", action: "Cancel a half-made cut; with none, clear the selection", group: "Selection", match: plain("escape") },
   { id: "loop", keys: "Ctrl+L", action: "Loop playback inside the selection", group: "Selection", match: ctrl("l") },

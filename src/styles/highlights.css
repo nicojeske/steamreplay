@@ -15,6 +15,7 @@
 .highlight-check { color: var(--success); stroke-width: 2.5; }
 /* On the selected fill only icons are coloured: as text, some of the colours can't be read there. */
 .highlight.selected :is(.highlight-kind, .highlight-status) { color: var(--text); }
+.highlight-changed { color: var(--text); font-weight: 500; }
 .highlight-rank { color: var(--muted); font-size: var(--text-mark); }
 .highlight-title { font-weight: 600; }
 /* At the right end, also on a line of its own. */
