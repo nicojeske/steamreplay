@@ -86,6 +86,11 @@
 }
 .analysis-status > :not(.truncate, .progress) { flex-shrink: 0; }
 .analysis-status .progress { width: 220px; min-width: 40px; }
+/* Cancel stays in reach in a narrow track. */
+.track-moments .track-lane { container-type: inline-size; }
+@container (max-width: 320px) {
+  .analysis-status > :is(.progress, svg) { display: none; }
+}
 .canvas-lane { position: relative; height: 100%; }
 .moments-lane { position: relative; height: 100%; }
 .moments-lane canvas { position: relative; pointer-events: none; }
