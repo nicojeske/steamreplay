@@ -12,16 +12,20 @@ type Props = {
   children: ReactNode;
   /** Takes the focus on opening instead of the dialog itself. */
   initialFocus?: RefObject<HTMLElement | null>;
+  /** A click outside doesn't close it, only Esc and its buttons do. */
+  keepOnOutsideClick?: boolean;
 };
 
-/** A centred modal dialog. Esc and a click outside close it. */
-export function Modal({ open, onClose, title, description, className, children, initialFocus }: Props) {
+/** A centred modal dialog. Esc and, unless `keepOnOutsideClick`, a click outside close it. */
+export function Modal({ open, onClose, title, description, className, children, initialFocus, keepOnOutsideClick }: Props) {
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="modal-overlay" />
+        {/* A click that doesn't close must not take the focus out of the dialog either. */}
+        <Dialog.Overlay className="modal-overlay" onMouseDown={keepOnOutsideClick ? (e) => e.preventDefault() : undefined} />
         <Dialog.Content
           className={`modal ${className ?? ""}`}
+          onPointerDownOutside={keepOnOutsideClick ? (e) => e.preventDefault() : undefined}
           // Focus the dialog itself, not the close button (its tooltip would pop up at once).
           onOpenAutoFocus={(e) => {
             e.preventDefault();
