@@ -65,11 +65,12 @@ export function useTimelineGestures(width: number) {
     press.current = "header";
     const p = at(e);
     if (e.button !== 0 || !onLanes(p.x)) return;
-    const { inS, outS, setSelection } = useView.getState();
+    const { inS, outS, setSelection, grabEnd } = useView.getState();
     const edge = edgeAt(p);
     if (edge) {
       press.current = "edge";
       drag.current = { kind: "select", anchorS: (edge === "in" ? outS : inS) ?? 0, drawn: false };
+      grabEnd();
     } else if (e.shiftKey) {
       press.current = "dragged";
       const t = timeAt(p.x);

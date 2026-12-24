@@ -71,7 +71,7 @@ await withApp(steps, { fireshare });
 - Upload errors: the app retries 5xx and dropped connections for 13 s before it shows them. Use a 4xx to see an error at once.
 - The state of a transcribing clip is read again only every 30 s, or after another upload.
 - Speaker guesses in the picker come from a cache that `steamreplay-cli` fills. The mock answers that lookup with "nobody"; script `POST /api/voices/identify` for matches.
-- "Open" and Connect hand a link to the system's browser, which may open a tab on your desktop. The mock's pages are harmless, but avoid these buttons in headless runs.
+- "Open" and Connect hand a link to the system's browser. Every run puts stand-ins for the programs that do this first in the app's `PATH`, so no tab opens on your desktop; the links are in `openedLinks`.
 
 The repo's opt-in live tests (`live_review`, `live_speakers`, `live_upload`, `live_connect`) pass against it, so its answers fit the real client. It imitates Fireshare from this repo's code and tests, not from the server itself: a green run doesn't prove the real server behaves the same. One known difference: taking a confirmed name off a Speaker does not bring its old suggestion back.
 
@@ -95,7 +95,7 @@ JS
 - **`TRIAL_FOOTAGE=<video>`** replaces the test picture, looped to 12 minutes. Use it to judge moments, laughs or the look of the player. The made-up tone has no laughs.
 - **Sound:** the app starts muted, also after `restart()`. With a recording open, `await key("m")` turns the sound on.
 - **`answer(…)` ends with its step**, also when the step throws. Wait inside the step until the app has shown the failure; an approve first exports for some seconds.
-- **Links** the app opens are written to `openedLinks` instead of a browser.
+- **Links** the app opens are written to `openedLinks` instead of a browser, as in the checks.
 - **Clip editor:** on Linux every build plays clips from a blob, so a run here tests the route that AppImage users get. Windows plays them straight from their URL.
 - **Real recordings**, for scale: set `recordingsRootOverride` in a separate profile, leave Fireshare unconnected, and compare a checksum of the folder's file list before and after.
 

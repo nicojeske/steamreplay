@@ -48,6 +48,11 @@ type ViewState = {
    * one end moves. A suggestion owns the selection only as long as this stays (`highlights.ts`).
    */
   selectionSeq: number;
+  /**
+   * Bumped by every in and out point set, and when an end is grabbed to drag it: what changes the
+   * selection until the next bump is one trim, which is one step for Undo on a suggestion (`highlights.ts`).
+   */
+  trimSeq: number;
   /** The end of a half-made cut marked so far; the other one will be the playhead. Null while no cut is being made. */
   cutFromS: number | null;
   /** While playing, wrap from the out point back to the in point. */
@@ -95,6 +100,8 @@ type ViewState = {
   setSelection: (a: number, b: number, cuts?: readonly Gap[]) => void;
   /** Makes the selection what a cut, an undo or a redo made of it, with the `steps` after that. */
   editSelection: (selection: CutSelection, steps: Steps<CutSelection>) => void;
+  /** An end of the selection was grabbed: however far `dragSelection` moves it from now on is one trim. */
+  grabEnd: () => void;
   /** Moves one end of the selection to `t` (either side of the fixed end `anchorS`), as by dragging it. */
   dragSelection: (anchorS: number, t: number) => void;
   /** Its cuts go with it, also a half-made one. */
@@ -147,6 +154,7 @@ export const useView = create<ViewState>((set, get) => ({
   cuts: [],
   cutSteps: NO_STEPS,
   selectionSeq: 0,
+  trimSeq: 0,
   cutFromS: null,
   loop: false,
   skips: [],
@@ -199,17 +207,20 @@ export const useView = create<ViewState>((set, get) => ({
   setFollow: (follow) => set({ follow }),
   requestPlay: () => set((st) => ({ playSeq: st.playSeq + 1 })),
   setIn: (t) =>
-    set((st) =>
-      st.outS !== null && clampTime(t, st.durationS) > st.outS
+    set((st) => ({
+      trimSeq: st.trimSeq + 1,
+      ...(st.outS !== null && clampTime(t, st.durationS) > st.outS
         ? newSelection(st, t, st.durationS)
-        : selection(t, st.outS ?? st.durationS, st.durationS),
-    ),
+        : selection(t, st.outS ?? st.durationS, st.durationS)),
+    })),
   setOut: (t) =>
-    set((st) =>
-      st.inS !== null && clampTime(t, st.durationS) < st.inS ? newSelection(st, 0, t) : selection(st.inS ?? 0, t, st.durationS),
-    ),
+    set((st) => ({
+      trimSeq: st.trimSeq + 1,
+      ...(st.inS !== null && clampTime(t, st.durationS) < st.inS ? newSelection(st, 0, t) : selection(st.inS ?? 0, t, st.durationS)),
+    })),
   setSelection: (a, b, cuts) => set((st) => newSelection(st, a, b, cuts)),
   editSelection: ({ inS, outS, cuts }, cutSteps) => set({ inS, outS, cuts, cutSteps, cutFromS: null }),
+  grabEnd: () => set((st) => ({ trimSeq: st.trimSeq + 1 })),
   dragSelection: (anchorS, t) => set((st) => selection(anchorS, t, st.durationS)),
   clearSelection: () =>
     set((st) => ({ inS: null, outS: null, cuts: [], cutSteps: NO_STEPS, cutFromS: null, selectionSeq: st.selectionSeq + 1 })),
