@@ -1,99 +1,170 @@
-import { CircleAlert, CircleCheck, Clock, RotateCcw, TriangleAlert, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { CircleAlert, CircleCheck, CircleSlash, Clock, RotateCcw, TriangleAlert, X } from "lucide-react";
+import type { RecentEntry_Serialize as RecentEntry } from "../../bindings";
 import { joinedLength } from "../../lib/cuts";
-import { fileName, formatBytes, formatTimecode } from "../../lib/format";
+import { presetLabel } from "../../lib/exportPresets";
+import { formatBytes, formatRelativeDate, formatTimecode } from "../../lib/format";
+import type { JobEntry } from "../../lib/jobList";
 import { outerBounds } from "../../lib/suggestions";
-import { canRetry, clipOfJob, requestUpload, useExports, type Job } from "../../state/exports";
+import { clipOfJob, type Job } from "../../state/exports";
+import { defaultTitle } from "../../state/fireshare";
+import type { FailedJob, GagJob, InFlight } from "../../state/highlights";
+import { cancelJob, removeJob, retryJob } from "../../state/jobs";
 import { FireshareActions } from "../fireshare/FireshareActions";
+import { ReviewChip } from "../fireshare/ReviewChip";
 import { PathActions } from "../PathActions";
 import { IconButton } from "../ui/Button";
 import { ProgressBar, Spinner } from "../ui/misc";
 
-/** One job of the queue. `showGame` for the app-wide list. */
-export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
-  const cancel = useExports((s) => s.cancel);
-  const retry = useExports((s) => s.retry);
-  const s = job.status;
-  const spec = job.export;
-  const bounds = spec && outerBounds(spec);
-  const range = bounds && `${formatTimecode(bounds.startS)} – ${formatTimecode(bounds.endS)}`;
-  const title = s.kind === "done" ? fileName(s.path) : showGame || !range ? job.gameName : range;
-  const label = job.upload && spec ? `${job.label} + upload` : job.label;
-  const retryPath = s.kind === "failed" && job.upload ? s.path : null;
+const ICONS: Record<JobEntry["state"], ReactNode> = {
+  waiting: <Clock size={15} />,
+  running: <Spinner size={15} />,
+  done: <CircleCheck size={15} />,
+  failed: <CircleAlert size={15} />,
+  cancelled: <CircleSlash size={15} />,
+};
+
+/** One row of the Jobs panel: a job, or a recent export of an earlier session. */
+export function JobRow({ entry }: { entry: JobEntry }) {
+  const { state, title, source, missing } = entry;
+  const link = linkOf(entry);
+  const underWay = state === "running" || state === "waiting";
+  const message = source.kind === "failed" ? source.job.message : source.kind === "queue" && source.job.status.kind === "failed" ? source.job.status.message : null;
   return (
-    <li className={`job job-${s.kind}`}>
+    <li className={`job job-${state} ${missing ? "job-missing" : ""}`} title={missing ? "The file is gone or its drive is not connected" : undefined}>
       <span className="job-icon" aria-hidden>
-        {s.kind === "queued" && <Clock size={15} />}
-        {s.kind === "running" && <Spinner size={15} />}
-        {s.kind === "done" && <CircleCheck size={15} />}
-        {(s.kind === "failed" || s.kind === "cancelled") && <CircleAlert size={15} />}
+        {ICONS[state]}
       </span>
       <div className="job-main">
-        <div className="job-title">
-          <span className="truncate" title={s.kind === "done" ? s.path : (job.path ?? undefined)}>
-            {title}
-          </span>
+        <div className="job-title truncate" title={missing ? undefined : (entry.file ?? title)}>
+          {title}
         </div>
         <div className="job-meta muted">
-          {showGame && s.kind !== "done" && range && <span className="num">{range} · </span>}
-          {s.kind === "done" ? (
-            <>
-              {s.result && (
-                <>
-                  {joinedLength(s.result.segments).toFixed(1)} s · {formatBytes(s.result.sizeBytes)} ·{" "}
-                  {s.result.encoder}
-                  {s.result.fellBack && (
-                    <span className="warn" title="The hardware encoder failed (e.g. the GPU's session limit while Steam records)">
-                      {" "}
-                      · <TriangleAlert size={12} className="inline-icon" aria-hidden /> software fallback
-                    </span>
-                  )}
-                </>
-              )}
-              {s.upload && (
-                <>
-                  {s.result && " · "}
-                  {s.upload.duplicate ? "already on Fireshare" : "on Fireshare"}
-                </>
-              )}
-            </>
-          ) : (
-            <>
-              {label}
-              {s.kind === "queued" && " · waiting"}
-              {s.kind === "running" && (s.phase === "export" ? " · exporting…" : " · uploading…")}
-              {s.kind === "cancelled" && " · cancelled"}
-            </>
-          )}
+          <Meta entry={entry} />
+          {/* Also for an export whose file is gone: the transcript lives on Fireshare. */}
+          {link && <ReviewChip url={link} />}
         </div>
-        {s.kind === "running" && (
-          <ProgressBar value={s.fraction} label={s.phase === "export" ? "Export progress" : "Upload progress"} />
-        )}
-        {s.kind === "failed" && <div className="job-error danger">{s.message}</div>}
+        {state === "running" && <ProgressBar value={entry.fraction} label={`Progress of ${title}`} />}
+        {message && <div className="job-error danger">{message}</div>}
       </div>
-      {(s.kind === "queued" || s.kind === "running") && (
-        <IconButton label={s.kind === "running" && s.phase === "upload" ? "Cancel upload" : "Cancel export"} size="sm" icon={<X size={15} />} onClick={() => cancel(job.jobId)} />
-      )}
-      {canRetry(job) && <IconButton label="Retry export" size="sm" icon={<RotateCcw size={15} />} onClick={() => void retry(job.jobId)} />}
-      {retryPath && (
-        <IconButton
-          label="Retry upload"
-          size="sm"
-          icon={<RotateCcw size={15} />}
-          onClick={() => requestUpload(retryPath, job.gameName, job.upload?.title ?? job.defaultTitle, clipOfJob(job))}
-        />
-      )}
-      {s.kind === "done" && (
-        <>
-          <FireshareActions
-            path={s.path}
-            url={s.upload?.url ?? null}
-            clip={clipOfJob(job)}
-            gameName={job.gameName}
-            defaultTitle={job.defaultTitle}
-          />
-          <PathActions path={s.path} />
-        </>
-      )}
+      <span className="job-actions">
+        {state === "failed" && <IconButton label="Retry" size="sm" icon={<RotateCcw size={14} />} onClick={() => retryJob(entry)} />}
+        {(state === "done" || state === "cancelled") && !missing && <FileActions entry={entry} link={link} />}
+        {underWay ? (
+          <IconButton label="Cancel" size="sm" icon={<X size={14} />} onClick={() => cancelJob(entry)} />
+        ) : (
+          <IconButton label="Remove from the list" size="sm" icon={<X size={14} />} onClick={() => void removeJob(entry)} />
+        )}
+      </span>
     </li>
+  );
+}
+
+/** The share link of a finished row's clip. */
+function linkOf({ source }: JobEntry): string | null {
+  if (source.kind === "recent") return source.clip.entry.fireshareUrl ?? null;
+  if (source.kind !== "queue") return null;
+  const { status } = source.job;
+  return (status.kind === "done" ? status.upload?.url : null) ?? source.clip?.entry.fireshareUrl ?? null;
+}
+
+/** Upload or the link, Show in folder and Copy path. Nothing for a job without a file. */
+function FileActions({ entry: { source, file }, link }: { entry: JobEntry; link: string | null }) {
+  if (file === null) return null;
+  let upload;
+  if (source.kind === "queue") {
+    const { job } = source;
+    upload = { clip: clipOfJob(job), gameName: job.gameName, defaultTitle: job.defaultTitle };
+  } else if (source.kind === "recent") {
+    const { recording, entry: e } = source.clip;
+    upload = {
+      clip: { recording, segments: e.segments },
+      gameName: e.gameName,
+      defaultTitle: e.name ?? defaultTitle(e.gameName, new Date(e.finishedAt)),
+    };
+  }
+  return (
+    <>
+      {upload && <FireshareActions path={file} url={link} {...upload} />}
+      <PathActions path={file} />
+    </>
+  );
+}
+
+/** The second line: what kind of job it is and where it stands, or what is known of the finished clip. */
+function Meta({ entry: { state, source } }: { entry: JobEntry }) {
+  switch (source.kind) {
+    case "recent":
+      return <ClipMeta clip={source.clip} />;
+    case "queue":
+      return state === "done" ? <DoneMeta job={source.job} clip={source.clip} /> : queueMeta(source.job);
+    case "highlight":
+      return highlightMeta(source.job);
+    case "gag":
+      return gagMeta(source.job);
+    case "failed":
+      return failedMeta(source.job);
+  }
+}
+
+const highlightMeta = ({ phase }: InFlight) => `Highlight · ${phase}…`;
+const gagMeta = ({ phase }: GagJob) => `Gag video · ${phase}…`;
+
+function failedMeta(job: FailedJob): string {
+  if (job.kind === "approve") return "Highlight · not saved";
+  if (job.kind === "upload") return "Highlight · not uploaded";
+  return `Gag video · ${job.make ? "not made" : "not uploaded"}`;
+}
+
+function queueMeta({ export: spec, upload, label, status }: Job): string {
+  const what = !spec ? "Upload" : `${upload ? "Export and upload" : "Export"} · ${label}`;
+  const bounds = spec && outerBounds(spec);
+  const range = bounds && `${formatTimecode(bounds.startS)} – ${formatTimecode(bounds.endS)}`;
+  const where =
+    status.kind === "queued"
+      ? "waiting"
+      : status.kind === "running"
+        ? status.phase === "export"
+          ? "exporting…"
+          : "uploading…"
+        : status.kind === "cancelled"
+          ? status.path !== undefined
+            ? "upload cancelled"
+            : "cancelled"
+          : null;
+  return [what, range, where].filter(Boolean).join(" · ");
+}
+
+function ClipMeta({ clip: { entry: e } }: { clip: RecentEntry }) {
+  return (
+    <span className="num">
+      {[
+        `${joinedLength(e.segments).toFixed(1)} s`,
+        formatBytes(e.sizeBytes),
+        e.preset && presetLabel(e.preset),
+        formatRelativeDate(e.finishedAt),
+        e.fireshareUrl && "on Fireshare",
+      ]
+        .filter(Boolean)
+        .join(" · ")}
+    </span>
+  );
+}
+
+/** Of a job of this session; the export's own details until the Clip ledger is read. */
+function DoneMeta({ job: { status }, clip }: { job: Job; clip: RecentEntry | null }) {
+  if (status.kind !== "done") return null;
+  const { result, upload } = status;
+  return (
+    <>
+      {clip ? <ClipMeta clip={clip} /> : result && <span className="num">{`${joinedLength(result.segments).toFixed(1)} s · ${formatBytes(result.sizeBytes)}`}</span>}
+      {upload && !clip?.entry.fireshareUrl && `${clip || result ? " · " : ""}${upload.duplicate ? "already on Fireshare" : "on Fireshare"}`}
+      {result?.fellBack && (
+        <span className="warn" title="The hardware encoder failed (e.g. the GPU's session limit while Steam records)">
+          {" "}
+          · <TriangleAlert size={12} className="inline-icon" aria-hidden /> software fallback
+        </span>
+      )}
+    </>
   );
 }

@@ -230,7 +230,21 @@ export const uploadRangeText = (page: Page) =>
 
 // --- Jobs ---
 
-/** The rows of finished export jobs. */
+/** A row of the Jobs panel by its title; with `saying`, only while it shows each of these texts. */
+export const jobRow = (title: string, ...saying: string[]) =>
+  `//section[@aria-label="Jobs"]//li[.//*[contains(@class,"job-title")][contains(.,"${title}")]]` + saying.map((text) => `[contains(.,"${text}")]`).join("");
+
+/** A button in that row, by its name. */
+export const jobButton = (title: string, name: string) => `${jobRow(title)}//button[@aria-label="${name}"]`;
+
+/** All of the Jobs panel. */
+export const jobsText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Jobs"] .jobs').innerText`);
+
+/** What the number on the Jobs icon counts, "1 failed" for example; `null` without one. */
+export const jobsBadge = (page: Page) =>
+  page.js<string | null>(`return document.querySelector('nav button[aria-label="Jobs"]').getAttribute("aria-description")`);
+
+/** The rows of what was exported or uploaded, recent exports included. */
 export const finishedJobTexts = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll(".job-done")].map((e) => e.textContent)`);
 

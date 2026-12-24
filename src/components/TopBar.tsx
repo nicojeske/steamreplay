@@ -3,7 +3,6 @@ import type { SessionSummary } from "../bindings";
 import { formatDuration, formatRelativeDate } from "../lib/format";
 import { useClipEditor } from "../state/clipEditor";
 import { useWindowState } from "../state/window";
-import { ExportsMenu } from "./exports/ExportsMenu";
 import { IconButton } from "./ui/Button";
 import { WindowButtons } from "./WindowButtons";
 
@@ -41,7 +40,6 @@ export function TopBar({ session, onSettings, onShortcuts }: Props) {
         )
       )}
       <span className="spacer" />
-      <ExportsMenu />
       <IconButton label="Keyboard shortcuts" shortcut="shortcuts" tooltipSide="bottom" icon={<Keyboard size={17} />} onClick={onShortcuts} />
       <IconButton label="Settings" shortcut="settings" tooltipSide="bottom" icon={<Settings size={17} />} onClick={onSettings} />
       {!decorated && <WindowButtons maximized={maximized} />}
