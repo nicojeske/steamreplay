@@ -1,4 +1,5 @@
-//! A person's decisions on a recording's records, through `highlights::ignore` and `restore`.
+//! A person's decisions on a recording's records, through `highlights::ignore`, `approve`, `unapprove`
+//! and their Undo.
 
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{self, ClipRequest, HighlightRecord, Segment, Status, Suggestion, TitledSegments};
@@ -216,14 +217,15 @@ fn a_failing_export_leaves_the_file_byte_identical_and_no_clip() {
 }
 
 #[test]
-fn un_approving_deletes_the_clip_and_keeps_the_saved_range_and_title() {
+fn un_approving_sets_the_clip_aside_until_it_is_discarded_and_keeps_the_saved_range_and_title() {
     let dir = tempfile::tempdir().unwrap();
     let added = gathered(dir.path(), &[100.0]);
     let saved = titled(95.0, 128.0, "Gespeichert");
     let kept = highlights::approve(dir.path(), ID, &added[0].id, Status::Suggested, &saved, &[], exporter).unwrap();
     let clip = kept.clip.clone().unwrap();
 
-    let ignored = highlights::unapprove(dir.path(), ID, &added[0].id).unwrap();
+    let unapproved = highlights::unapprove(dir.path(), ID, &added[0].id).unwrap();
+    let ignored = unapproved.record;
 
     assert_eq!(ignored, HighlightRecord { status: Status::Ignored, clip: None, ..kept });
     assert_eq!(
@@ -232,7 +234,178 @@ fn un_approving_deletes_the_clip_and_keeps_the_saved_range_and_title() {
     );
     assert_eq!(listed(dir.path(), &added[0].id), ignored);
     assert!(!std::path::Path::new(&clip).exists());
-    assert!(!on_disk(dir.path()).contains("\"clip\""));
+    let file = on_disk(dir.path());
+    assert!(!file.contains("\"clip\""));
+    // The clip is only set aside, under a name the record doesn't have.
+    let aside = clip_files(dir.path());
+    assert!(aside.len() == 1 && !file.contains(&aside[0]), "{aside:?}");
+    highlights::discard_set_aside(dir.path(), &unapproved.set_aside.unwrap().file);
+    assert!(clip_files(dir.path()).is_empty());
+}
+
+/// Sets the modified time of `path` to `secs` seconds after the epoch.
+fn touch(path: &std::path::Path, secs: u64) {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+}
+
+/// Every file below the highlights folder except the highlights files, by its name.
+fn clip_files(dir: &std::path::Path) -> Vec<String> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.path().is_dir() {
+                walk(&entry.path(), out);
+            } else {
+                out.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&dir.join("highlights"), &mut out);
+    out.retain(|name| !name.ends_with(".json"));
+    out
+}
+
+/// Record `id` kept with `saved`, tagged with Nico and uploaded.
+fn kept_with_link(dir: &std::path::Path, id: &str, saved: &TitledSegments) -> HighlightRecord {
+    highlights::approve(dir, ID, id, Status::Suggested, saved, &["Nico".to_owned()], exporter).unwrap();
+    highlights::record_upload(dir, ID, id, LINK).unwrap()
+}
+
+#[test]
+fn undoing_an_un_approve_puts_back_the_record_and_its_clip_as_they_were() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0, 300.0]);
+    let kept = kept_with_link(dir.path(), &added[0].id, &titled(95.0, 128.0, "Gespeichert"));
+    let clip = std::path::PathBuf::from(kept.clip.clone().unwrap());
+    touch(&clip, 1_000);
+    let json = || serde_json::from_str::<serde_json::Value>(&on_disk(dir.path())).unwrap();
+    let before = json();
+
+    let unapproved = highlights::unapprove(dir.path(), ID, &added[0].id).unwrap();
+    let back = highlights::undo_unapprove(dir.path(), ID, &unapproved).unwrap();
+
+    assert_eq!(back, kept);
+    assert_eq!(json(), before);
+    assert_eq!(clip_text(&back), "95..128 Gespeichert");
+    let modified = std::fs::metadata(&clip).unwrap().modified().unwrap();
+    assert_eq!(modified, std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000));
+    assert_eq!(clip_files(dir.path()).len(), 1);
+}
+
+#[test]
+fn an_un_approve_can_not_be_undone_once_the_record_was_approved_again_or_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let id = &added[0].id;
+    kept_with_link(dir.path(), id, &titled(95.0, 128.0, "Eins"));
+    let first = highlights::unapprove(dir.path(), ID, id).unwrap();
+    let refused = || {
+        let (file, clips) = (on_disk(dir.path()), clip_files(dir.path()));
+        let err = highlights::undo_unapprove(dir.path(), ID, &first).unwrap_err();
+        assert!(matches!(err, AppError::Conflict(_)), "{err:?}");
+        assert_eq!((on_disk(dir.path()), clip_files(dir.path())), (file, clips));
+    };
+
+    let again =
+        highlights::approve(dir.path(), ID, id, Status::Ignored, &titled(90.0, 140.0, "Zwei"), &[], exporter).unwrap();
+    refused();
+    assert_eq!(clip_text(&again), "90..140 Zwei");
+
+    // Un-approved once more, it is ignored as after the first time, but with the other range.
+    let second = highlights::unapprove(dir.path(), ID, id).unwrap();
+    refused();
+    assert_eq!(clip_text(&highlights::undo_unapprove(dir.path(), ID, &second).unwrap()), "90..140 Zwei");
+    highlights::unapprove(dir.path(), ID, id).unwrap();
+    highlights::restore(dir.path(), ID, id, None).unwrap();
+    refused();
+}
+
+#[test]
+fn a_link_that_came_after_the_un_approve_stays_when_it_is_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let id = &added[0].id;
+    let range = titled(95.0, 128.0, "T");
+    let kept = highlights::approve(dir.path(), ID, id, Status::Suggested, &range, &[], exporter).unwrap();
+    let unapproved = highlights::unapprove(dir.path(), ID, id).unwrap();
+    highlights::record_upload(dir.path(), ID, id, LINK).unwrap();
+
+    let back = highlights::undo_unapprove(dir.path(), ID, &unapproved).unwrap();
+
+    assert_eq!(back, HighlightRecord { fireshare_url: Some(LINK.into()), ..kept });
+    assert_eq!(listed(dir.path(), id), back);
+}
+
+#[test]
+fn an_un_approve_without_its_clip_can_not_be_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0, 300.0]);
+    let range = titled(95.0, 128.0, "T");
+    let kept = kept_with_link(dir.path(), &added[0].id, &range);
+    std::fs::remove_file(kept.clip.unwrap()).unwrap();
+    kept_with_link(dir.path(), &added[1].id, &range);
+
+    let never_had_one = highlights::unapprove(dir.path(), ID, &added[0].id).unwrap();
+    let discarded = highlights::unapprove(dir.path(), ID, &added[1].id).unwrap();
+    highlights::discard_set_aside(dir.path(), &discarded.set_aside.as_ref().unwrap().file);
+    let before = on_disk(dir.path());
+
+    assert_eq!(never_had_one.set_aside, None);
+    for unapproved in [never_had_one, discarded] {
+        let err = highlights::undo_unapprove(dir.path(), ID, &unapproved).unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
+    }
+    assert_eq!(on_disk(dir.path()), before);
+}
+
+#[test]
+fn a_failure_on_the_way_never_leaves_a_kept_highlight_without_its_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let id = &added[0].id;
+    let kept = kept_with_link(dir.path(), id, &titled(95.0, 128.0, "T"));
+    // A folder where the highlights file is written first, so that every write fails.
+    let no_write = std::path::PathBuf::from(format!("{}.tmp", highlights::path(dir.path(), ID).display()));
+    // A file in place of the folder for clips set aside, so that none can be moved there.
+    let no_move = dir.path().join("highlights").join("clips").join("set-aside");
+
+    std::fs::create_dir(&no_write).unwrap();
+    assert!(highlights::unapprove(dir.path(), ID, id).is_err());
+    std::fs::remove_dir(&no_write).unwrap();
+    assert_eq!((listed(dir.path(), id), clip_text(&kept).as_str()), (kept.clone(), "95..128 T"));
+
+    std::fs::write(&no_move, "").unwrap();
+    let err = highlights::unapprove(dir.path(), ID, id).unwrap_err();
+    assert!(err.to_string().contains("“T” stays kept"), "{err}");
+    std::fs::remove_file(&no_move).unwrap();
+    assert_eq!((listed(dir.path(), id), clip_text(&kept).as_str()), (kept.clone(), "95..128 T"));
+
+    let unapproved = highlights::unapprove(dir.path(), ID, id).unwrap();
+    std::fs::create_dir(&no_write).unwrap();
+    assert!(highlights::undo_unapprove(dir.path(), ID, &unapproved).is_err());
+    std::fs::remove_dir(&no_write).unwrap();
+    assert_eq!(listed(dir.path(), id), unapproved.record);
+    // The clip is set aside as before, so Undo works once writing does.
+    assert_eq!(highlights::undo_unapprove(dir.path(), ID, &unapproved).unwrap(), kept);
+    assert_eq!(clip_text(&kept), "95..128 T");
+}
+
+#[test]
+fn clips_left_set_aside_are_removed_at_the_start_and_the_kept_ones_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    // Nothing was ever set aside.
+    highlights::clear_set_aside(dir.path());
+    let added = gathered(dir.path(), &[100.0, 300.0]);
+    let kept = kept_with_link(dir.path(), &added[0].id, &titled(95.0, 128.0, "Bleibt"));
+    kept_with_link(dir.path(), &added[1].id, &titled(300.0, 320.0, "Geht"));
+    highlights::unapprove(dir.path(), ID, &added[1].id).unwrap();
+    assert_eq!(clip_files(dir.path()).len(), 2);
+
+    highlights::clear_set_aside(dir.path());
+
+    assert_eq!(clip_files(dir.path()).len(), 1);
+    assert_eq!(clip_text(&kept), "95..128 Bleibt");
 }
 
 #[test]
@@ -253,8 +426,8 @@ fn approving_again_with_a_new_range_replaces_the_clip() {
         (again.status, again.start_s(), again.end_s(), again.title.as_str()),
         (Status::Kept, 90.0, 140.0, "Zwei")
     );
-    let clips = std::fs::read_dir(dir.path().join("highlights").join("clips")).unwrap().count();
-    assert_eq!(clips, 1);
+    highlights::clear_set_aside(dir.path());
+    assert_eq!(clip_files(dir.path()).len(), 1);
 }
 
 #[test]
@@ -315,8 +488,8 @@ fn a_decision_the_status_does_not_allow_is_a_conflict_and_changes_nothing() {
         ("restore h1", highlights::restore(dir.path(), ID, "h1", None)),
         ("ignore h2", highlights::ignore(dir.path(), ID, "h2")),
         ("ignore h3", highlights::ignore(dir.path(), ID, "h3")),
-        ("unapprove h1", highlights::unapprove(dir.path(), ID, "h1")),
-        ("unapprove h2", highlights::unapprove(dir.path(), ID, "h2")),
+        ("unapprove h1", highlights::unapprove(dir.path(), ID, "h1").map(|u| u.record)),
+        ("unapprove h2", highlights::unapprove(dir.path(), ID, "h2").map(|u| u.record)),
         ("approve h3", approve("h3", Status::Kept)),
         // The app read a status the record no longer has.
         ("approve h1 read as ignored", approve("h1", Status::Ignored)),
@@ -361,7 +534,7 @@ fn a_record_that_is_gone_is_not_found_and_changes_nothing() {
     for result in [
         highlights::ignore(dir.path(), ID, "h99"),
         highlights::restore(dir.path(), ID, "h99", Some(&range)),
-        highlights::unapprove(dir.path(), ID, "h99"),
+        highlights::unapprove(dir.path(), ID, "h99").map(|u| u.record),
         highlights::approve(dir.path(), ID, "h99", Status::Suggested, &range, &[], no_export),
         highlights::record_upload(dir.path(), ID, "h99", "https://fireshare.example/w/x"),
     ] {
@@ -444,7 +617,7 @@ fn a_broken_or_newer_file_is_refused_and_not_rewritten() {
         for result in [
             highlights::ignore(dir.path(), ID, "h1"),
             highlights::restore(dir.path(), ID, "h1", None),
-            highlights::unapprove(dir.path(), ID, "h1"),
+            highlights::unapprove(dir.path(), ID, "h1").map(|u| u.record),
             highlights::approve(dir.path(), ID, "h1", Status::Suggested, &range, &[], no_export),
             highlights::record_upload(dir.path(), ID, "h1", "https://fireshare.example/w/x"),
         ] {
@@ -516,7 +689,7 @@ fn un_approve_ignore_restore_and_approving_again_keep_the_link() {
     highlights::record_upload(dir.path(), ID, a, LINK).unwrap();
     highlights::record_upload(dir.path(), ID, b, LINK).unwrap();
 
-    let unapproved = highlights::unapprove(dir.path(), ID, a).unwrap();
+    let unapproved = highlights::unapprove(dir.path(), ID, a).unwrap().record;
     let again = highlights::approve(dir.path(), ID, a, Status::Ignored, &range, &[], exporter).unwrap();
     let restored = highlights::restore(dir.path(), ID, a, None).unwrap();
     let ignored = highlights::ignore(dir.path(), ID, b).unwrap();
@@ -538,7 +711,7 @@ fn re_approving_a_record_with_a_link_keeps_it_until_a_new_upload_replaces_it() {
     let first = titled(95.0, 128.0, "Erst");
     highlights::approve(dir.path(), ID, a, Status::Suggested, &first, &[], exporter).unwrap();
     highlights::record_upload(dir.path(), ID, a, LINK).unwrap();
-    let unapproved = highlights::unapprove(dir.path(), ID, a).unwrap();
+    let unapproved = highlights::unapprove(dir.path(), ID, a).unwrap().record;
 
     let again =
         highlights::approve(dir.path(), ID, a, Status::Ignored, &titled(96.0, 130.0, "Neu"), &[], exporter).unwrap();

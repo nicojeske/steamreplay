@@ -63,6 +63,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::publish_gag_video,
             commands::undo_highlight_approve,
             commands::unapprove_highlight,
+            commands::undo_unapprove_highlight,
+            commands::discard_set_aside_clip,
             commands::get_export_dir_override,
             commands::set_export_dir_override,
             commands::get_logged_clips,
@@ -146,6 +148,7 @@ pub fn run() {
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
             app.manage(commands::init_preview(app.handle())?);
             commands::clean_export_cache();
+            commands::clear_set_aside_clips();
             settings::import_legacy_recent_exports(app.handle());
             Ok(())
         })

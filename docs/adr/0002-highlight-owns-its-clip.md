@@ -8,6 +8,8 @@ Steam rotates background recordings out (the M14/M15 labelled sessions' videos a
 
 **Amended 2026-12-23:** 3 segments is Claude's limit, checked where suggestions come in through the CLI (with the 180 s from the first start to the last end). A person can cut parts out of a suggestion in the app before approving it (spec #123), into any number of segments; the clip joins them all in the same way. A cut leaves no piece shorter than the crossfade.
 
+**Amended 2026-12-24:** un-approving deletes the clip only once its Undo has passed (spec #177). Until then the clip is set aside in `clips/set-aside`, and no record names it. Undo puts the same file back, so it needs no export and works after Steam has deleted the recording. The clip is deleted when the message with the Undo goes, or at the next start of the app if it quit before. No clip, no highlight still holds: the record stops being kept before its clip is set aside, and is kept again only after the clip is back.
+
 ## Considered Options
 
 - **Metadata only, preserve footage later**: cheaper and never fails on ffmpeg, but a gaming night's highlights can quietly lose their footage.

@@ -943,6 +943,8 @@ enum ClipChange {
     Set(String),
     /// Removes the field and, once the file is written, the clip file it named.
     Delete,
+    /// Removes the field; the clip file stays, for the caller to set aside.
+    Detach,
 }
 
 /// The fields a decision writes besides `status`.
@@ -1033,7 +1035,7 @@ fn decide(
             fields.set("clip", clip)?;
             after.clip = Some(clip.clone());
         }
-        ClipChange::Delete => {
+        ClipChange::Delete | ClipChange::Detach => {
             fields.remove("clip");
             after.clip = None;
         }
@@ -1042,16 +1044,15 @@ fn decide(
     write_atomic(&path, &stored.render())?;
     // Only once the record no longer names it, so a failed write never leaves a kept highlight without footage.
     if let (ClipChange::Delete, Some(clip)) = (&change.clip, &record.clip) {
-        delete_clip(data_dir, clip);
+        remove_clip_file(&named_clip(data_dir, clip));
     }
     Ok(after)
 }
 
-/// Deletes a clip a record named; a relative path is taken from the highlights folder. A clip
-/// that is already gone is fine; one that can't be deleted stays behind as a stray file.
-fn delete_clip(data_dir: &Path, clip: &str) {
-    let path = data_dir.join("highlights").join(clip);
-    match std::fs::remove_file(&path) {
+/// Deletes a clip file. One that is already gone is fine; one that can't be deleted stays behind as
+/// a stray file.
+fn remove_clip_file(path: &Path) {
+    match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => log::warn!("could not delete {}: {e}", path.display()),
         _ => {}
     }
@@ -1122,11 +1123,139 @@ pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<Highlight
     decide(data_dir, recording, id, check, Some(Status::Ignored), &NO_EDIT)
 }
 
+/// A highlight that was un-approved, with what [`undo_unapprove`] needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Unapproved {
+    /// The record as written: ignored, without a clip.
+    pub record: HighlightRecord,
+    /// `None` when the clip file was gone already: then there is nothing to undo with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_aside: Option<SetAside>,
+}
+
+/// The clip of an un-approved highlight, kept until its Undo is no longer offered. No record names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAside {
+    /// The clip as the record named it.
+    pub clip: String,
+    /// The file's name in the folder of clips set aside.
+    pub file: String,
+}
+
+/// The clip file a record names; a relative path is taken from the highlights folder.
+fn named_clip(data_dir: &Path, clip: &str) -> PathBuf {
+    data_dir.join("highlights").join(clip)
+}
+
+/// The folder of clips set aside. Inside the `clips` folder, so that a clip only has to be renamed
+/// into it, also when that folder is a link to another drive.
+fn set_aside_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("highlights").join("clips").join("set-aside")
+}
+
+/// Moves the clip a record named into [`set_aside_dir`] under a name of its own, which it returns;
+/// `None` when the file is gone. Its modified time stays.
+fn set_clip_aside(data_dir: &Path, clip: &str) -> std::io::Result<Option<String>> {
+    let from = named_clip(data_dir, clip);
+    if !from.try_exists()? {
+        return Ok(None);
+    }
+    let stem = from.file_stem().unwrap_or_default().to_string_lossy();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    // Un-approved twice, a record has two clips set aside for a moment.
+    let file = format!("{stem}.{}.mp4", now.as_nanos());
+    let dir = set_aside_dir(data_dir);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::rename(&from, dir.join(&file))?;
+    Ok(Some(file))
+}
+
 /// Un-approves kept highlight `id`: it becomes ignored with the range and title the person saved,
-/// and its clip is deleted. See [`decide`] for errors.
-pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
-    let check = |r: &HighlightRecord| allow(r, "un-approved", &[Status::Kept]);
-    decide(data_dir, recording, id, check, Some(Status::Ignored), &RecordEdit { clip: ClipChange::Delete, ..NO_EDIT })
+/// and its clip is set aside for [`undo_unapprove`] until [`discard_set_aside`]. If the clip can't be
+/// moved (open in a player on Windows), the highlight stays kept. See [`decide`] for errors.
+pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<Unapproved> {
+    let mut clip = None;
+    let check = |r: &HighlightRecord| {
+        allow(r, "un-approved", &[Status::Kept])?;
+        clip.clone_from(&r.clip);
+        Ok(())
+    };
+    let edit = RecordEdit { clip: ClipChange::Detach, ..NO_EDIT };
+    let record = decide(data_dir, recording, id, check, Some(Status::Ignored), &edit)?;
+    let Some(clip) = clip else { return Ok(Unapproved { record, set_aside: None }) };
+    // Only once the record no longer names it, so that breaking off in between never leaves a kept
+    // highlight without footage.
+    match set_clip_aside(data_dir, &clip) {
+        Ok(file) => Ok(Unapproved { record, set_aside: file.map(|file| SetAside { clip, file }) }),
+        Err(e) => {
+            keep_again(data_dir, recording, &record, clip)?;
+            let what = format!("“{}” stays kept, its clip could not be set aside", record.title);
+            Err(AppError::io(what, e))
+        }
+    }
+}
+
+/// [`AppError::Conflict`] unless `now` is still `unapproved`, the record as un-approving it left it.
+/// A link may have come since, from an upload that was still running.
+fn still_unapproved(now: &HighlightRecord, unapproved: &HighlightRecord) -> AppResult<()> {
+    let without_link = |r: &HighlightRecord| HighlightRecord { fireshare_url: None, ..r.clone() };
+    if without_link(now) == without_link(unapproved) {
+        return Ok(());
+    }
+    Err(AppError::Conflict(format!("“{}” has changed since it was un-approved, so that can't be undone", now.title)))
+}
+
+/// Makes `unapproved` a kept highlight with the clip file `clip` again, if it is still as un-approving left it.
+fn keep_again(
+    data_dir: &Path,
+    recording: &str,
+    unapproved: &HighlightRecord,
+    clip: String,
+) -> AppResult<HighlightRecord> {
+    let check = |now: &HighlightRecord| still_unapproved(now, unapproved);
+    let edit = RecordEdit { clip: ClipChange::Set(clip), ..NO_EDIT };
+    decide(data_dir, recording, &unapproved.id, check, Some(Status::Kept), &edit)
+}
+
+/// Undo of [`unapprove`]: the record is kept again and has its clip file back, both as they were. A
+/// record that changed since is an [`AppError::Conflict`], a clip that is no longer set aside is
+/// [`AppError::NotFound`]; either way, and on any other error, the record stays as it is.
+pub fn undo_unapprove(data_dir: &Path, recording: &str, unapproved: &Unapproved) -> AppResult<HighlightRecord> {
+    let Unapproved { record, set_aside } = unapproved;
+    still_unapproved(&find(data_dir, recording, &record.id)?.record, record)?;
+    let gone = || AppError::NotFound(format!("the clip of “{}” is gone, so it stays un-approved", record.title));
+    let SetAside { clip, file } = set_aside.as_ref().ok_or_else(gone)?;
+    let (aside, back) = (set_aside_path(data_dir, file), named_clip(data_dir, clip));
+    // The clip first: a kept highlight always has its footage.
+    std::fs::rename(&aside, &back).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => gone(),
+        _ => AppError::io(back.display(), e),
+    })?;
+    keep_again(data_dir, recording, record, clip.clone()).inspect_err(|_| {
+        if let Err(e) = std::fs::rename(&back, &aside) {
+            log::warn!("could not set {} aside again: {e}", back.display());
+        }
+    })
+}
+
+/// Where the clip `file` is set aside. Only the file name counts, so nothing outside the folder is reached.
+fn set_aside_path(data_dir: &Path, file: &str) -> PathBuf {
+    set_aside_dir(data_dir).join(Path::new(file).file_name().unwrap_or_default())
+}
+
+/// Deletes the clip `file` that was set aside, once its Undo is no longer offered. One that is gone
+/// already is fine; one that can't be deleted goes with [`clear_set_aside`].
+pub fn discard_set_aside(data_dir: &Path, file: &str) {
+    remove_clip_file(&set_aside_path(data_dir, file));
+}
+
+/// Deletes every clip that is still set aside: at the start of the app, when no Undo is offered.
+pub fn clear_set_aside(data_dir: &Path) {
+    for entry in std::fs::read_dir(set_aside_dir(data_dir)).into_iter().flatten().flatten() {
+        remove_clip_file(&entry.path());
+    }
 }
 
 /// Puts record `id` back among the suggestions: Undo of an ignore, or of an approve, which also

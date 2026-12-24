@@ -162,6 +162,25 @@ fn a_video_made_from_the_current_kept_members_is_not_stale_until_they_change() {
 }
 
 #[test]
+fn a_video_is_as_up_to_date_after_the_undo_of_an_un_approve_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let gag = with_gag(dir.path());
+    keep(dir.path(), "h1", &[], b"1");
+    keep(dir.path(), "h3", &[], b"3");
+    make(dir.path(), &gag);
+    for id in ["h1", "h3"] {
+        touch(&highlights::clip_path(dir.path(), ID, id), 500);
+    }
+    touch(&highlights::clip_path(dir.path(), ID, &gag), 1_000);
+    assert!(stale(dir.path()).is_empty());
+
+    let unapproved = highlights::unapprove(dir.path(), ID, "h3").unwrap();
+    assert_eq!(stale(dir.path()), std::slice::from_ref(&gag));
+    highlights::undo_unapprove(dir.path(), ID, &unapproved).unwrap();
+    assert!(stale(dir.path()).is_empty());
+}
+
+#[test]
 fn making_the_video_again_drops_the_link_of_the_one_it_replaces() {
     let dir = tempfile::tempdir().unwrap();
     let gag = with_gag(dir.path());

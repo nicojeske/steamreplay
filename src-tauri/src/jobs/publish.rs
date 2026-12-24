@@ -14,7 +14,7 @@ use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
 use crate::fireshare::{Client, FireshareOptions, UploadMeta, UploadResult};
 use crate::media::clip_export::{self, highlight_request};
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::highlights::{self, HighlightRecord, Status, TitledSegments};
+use steamreplay_core::highlights::{self, HighlightRecord, Status, TitledSegments, Unapproved};
 
 /// The approve step: what the person confirmed in the picker.
 pub struct Approval {
@@ -128,25 +128,45 @@ impl Publishing {
         before: &TitledSegments,
     ) -> AppResult<Option<HighlightRecord>> {
         let key = key(recording, id);
-        let turn = self.slot(&key, |slot| {
-            slot.jobs.iter().for_each(|(_, cancel)| cancel.cancel());
-            slot.turn.clone()
-        });
-        let restored = {
+        self.slot(&key, |slot| slot.jobs.iter().for_each(|(_, cancel)| cancel.cancel()));
+        let (data_dir, recording, id, before) =
+            (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
+        self.in_turn(&key, move || match find(&data_dir, &recording, &id)? {
+            Some(r) if r.status == Status::Kept => {
+                highlights::restore(&data_dir, &recording, &id, Some(&before)).map(Some)
+            }
+            _ => Ok(None),
+        })
+        .await
+    }
+
+    /// Undo of an un-approve (see [`highlights::undo_unapprove`]). If the record is being approved
+    /// again, waits for that job to end: both would write the same clip file.
+    pub async fn undo_unapprove(
+        &self,
+        data_dir: &Path,
+        recording: &str,
+        unapproved: Unapproved,
+    ) -> AppResult<HighlightRecord> {
+        let (data_dir, recording) = (data_dir.to_owned(), recording.to_owned());
+        let key = key(&recording, &unapproved.record.id);
+        self.in_turn(&key, move || highlights::undo_unapprove(&data_dir, &recording, &unapproved)).await
+    }
+
+    /// Does `work` on the record once the jobs before it have ended; later jobs wait for it.
+    async fn in_turn<T: Send + 'static>(
+        &self,
+        key: &str,
+        work: impl FnOnce() -> AppResult<T> + Send + 'static,
+    ) -> AppResult<T> {
+        let turn = self.slot(key, |slot| slot.turn.clone());
+        let done = {
             let _turn = turn.lock().await;
-            let (data_dir, recording, id, before) =
-                (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
-            blocking(move || match find(&data_dir, &recording, &id)? {
-                Some(r) if r.status == Status::Kept => {
-                    highlights::restore(&data_dir, &recording, &id, Some(&before)).map(Some)
-                }
-                _ => Ok(None),
-            })
-            .await
+            blocking(work).await
         };
         drop(turn);
-        self.release(&key);
-        restored
+        self.release(key);
+        done
     }
 }
 
@@ -691,5 +711,58 @@ mod tests {
         let restored = publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap().expect("restored");
         assert_eq!(restored.status, Status::Suggested);
         assert!(restored.fireshare_url.is_some(), "the video is still on Fireshare");
+    }
+
+    /// `h1` approved and un-approved again, with a clip of `CLIP` set aside.
+    async fn unapproved(data: &Path) -> Unapproved {
+        let (ctx, _) = stub::ctx(data, None);
+        Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
+        highlights::unapprove(data, RECORDING, "h1").unwrap()
+    }
+
+    /// Approving `h1` once more after it was un-approved.
+    fn approve_again(stub: Stub) -> Publish {
+        let again = Approval { expected: Status::Ignored, ..approval(stub, &["ben"]) };
+        Publish { approve: Some(again), ..approve(Stub::Fails, None) }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn undoing_an_un_approve_waits_for_an_approve_under_way_and_spares_its_new_clip() {
+        let data = with_suggestion();
+        let unapproved = unapproved(data.path()).await;
+        let publishing = Publishing::default();
+        // The approve has its turn, but hasn't exported yet.
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let entry = publishing.enter(RECORDING, "h1", ctx.cancel.clone());
+        let turn = publishing.slot(&entry.key, |slot| slot.turn.clone()).lock_owned().await;
+        let undo = tokio::spawn({
+            let (publishing, dir, unapproved) = (publishing.clone(), data.path().to_owned(), unapproved.clone());
+            async move { publishing.undo_unapprove(&dir, RECORDING, unapproved).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(record(data.path()).status, Status::Ignored);
+        let end = run(&ctx, approve_again(Stub::Writes(b"new clip"))).await;
+        assert!(matches!(end, JobEvent::Done { .. }), "{end:?}");
+        drop((turn, entry));
+
+        let refused = undo.await.unwrap().unwrap_err();
+        assert!(matches!(refused, AppError::Conflict(_)), "{refused:?}");
+        let kept = record(data.path());
+        assert_eq!((kept.status, kept.people), (Status::Kept, vec!["ben".to_owned()]));
+        assert_eq!(std::fs::read(kept.clip.unwrap()).unwrap(), b"new clip");
+    }
+
+    #[tokio::test]
+    async fn undoing_an_un_approve_works_after_approving_again_failed() {
+        let data = with_suggestion();
+        let unapproved = unapproved(data.path()).await;
+        let publishing = Publishing::default();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let end = publishing.publish(&ctx, approve_again(Stub::Fails)).await;
+        assert!(matches!(end, JobEvent::Failed { .. }), "{end:?}");
+
+        let back = publishing.undo_unapprove(data.path(), RECORDING, unapproved).await.unwrap();
+        assert_eq!((back.status, &back), (Status::Kept, &record(data.path())));
+        assert_eq!(std::fs::read(back.clip.unwrap()).unwrap(), CLIP);
     }
 }
