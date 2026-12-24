@@ -822,7 +822,7 @@ type NewFailedJob = FailedJob extends infer J ? (J extends FailedJob ? Omit<J, "
 function jobFailed(job: NewFailedJob, end: FailedEnd, what: string) {
   const { message } = end.error;
   useHighlights.setState((s) => ({ failedJobs: [...s.failedJobs, { ...job, message, endedAt: Date.now() }] }));
-  toast.error(new Error(`${what}: ${message}`), [{ label: "Retry", run: () => void retryFailed(job.jobId) }]);
+  toast.jobFailed(job.jobId, new Error(`${what}: ${message}`), () => void retryFailed(job.jobId));
 }
 
 /**

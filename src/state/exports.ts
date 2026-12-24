@@ -257,7 +257,7 @@ export const useExports = create<ExportsState>((set, get) => {
     } else if (end.kind === "failed") {
       const error = jobError(end);
       update(job.jobId, { kind: "failed", message: error.message, path: end.path ?? job.path });
-      toast.error(error, [{ label: "Retry", run: () => void get().retry(job.jobId) }]);
+      toast.jobFailed(job.jobId, error, () => void get().retry(job.jobId));
     } else {
       update(job.jobId, { kind: "done", path: end.export?.path ?? job.path ?? "", result: end.export, upload: end.upload });
     }

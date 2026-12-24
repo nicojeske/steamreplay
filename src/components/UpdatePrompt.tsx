@@ -30,7 +30,7 @@ export function UpdatePrompt({ update, onLater }: { update: Update; onLater: () 
 
   return (
     <div className="toast toast-update" role="status">
-      <Sparkles size={18} className="toast-icon" aria-hidden />
+      <Sparkles size={16} className="toast-icon" aria-hidden />
       <div className="toast-body">
         <div className="toast-text">
           <strong>SteamReplay {update.version}</strong> is available.

@@ -9,7 +9,7 @@ import { unwrap } from "../lib/ipc";
 import { isActive, joinJobs, type JobEntry, type JobList } from "../lib/jobList";
 import { useExports } from "./exports";
 import { cancelHighlightJob, clearFailed, retryFailed, useHighlights } from "./highlights";
-import { toast } from "./toasts";
+import { toast, useToasts } from "./toasts";
 
 /** The Clip ledger's recent exports, as last read. */
 export const useRecentExports = create<{ recent: readonly RecentEntry[] }>(() => ({ recent: [] }));
@@ -108,6 +108,17 @@ export function jobsUnderWay(): boolean {
   const { inFlight, gagJobs } = useHighlights.getState();
   return inFlight.length > 0 || gagJobs.length > 0 || useExports.getState().jobs.some(isActive);
 }
+
+/** Takes away the toasts of jobs that failed and were retried or cleared since, however that was done. */
+function dropOldFailures() {
+  const { toasts } = useToasts.getState();
+  if (!toasts.some((t) => t.jobId !== undefined)) return;
+  const failed = new Set(useHighlights.getState().failedJobs.map((j) => j.jobId));
+  for (const j of useExports.getState().jobs) if (j.status.kind === "failed") failed.add(j.jobId);
+  for (const t of toasts) if (t.jobId !== undefined && !failed.has(t.jobId)) toast.dismiss(t.id);
+}
+useExports.subscribe(dropOldFailures);
+useHighlights.subscribe(dropOldFailures);
 
 /** Resolves once no job is waiting or running. */
 export function waitForJobs(): Promise<void> {
