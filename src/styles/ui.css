@@ -365,6 +365,8 @@ input[type="checkbox"]:disabled { opacity: 0.42; cursor: default; }
   transform: translate(-50%, -50%);
   animation: modal-in 0.14s ease-out;
 }
+/* It only takes the focus so that its keys work. */
+.modal:focus { outline: none; }
 @keyframes modal-in { from { opacity: 0; transform: translate(-50%, -48%) scale(0.98); } to { opacity: 1; transform: translate(-50%, -50%); } }
 /* At the right edge, between the top bar and the status bar. */
 .sheet {
