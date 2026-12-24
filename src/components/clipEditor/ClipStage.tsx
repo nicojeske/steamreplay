@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { createDecodeWatch } from "../../lib/decodeWatch";
 import { formatTimecode } from "../../lib/format";
@@ -113,10 +113,22 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
     };
   }, [el, startAt, autoPlay, onUnplayable]);
 
+  // After the listeners above, so that they are gone when the video is emptied. A video element
+  // that leaves the page keeps its GStreamer pipeline and decoder until it is emptied: going
+  // back and forth between a clip and its recording piled them up.
+  useLayoutEffect(() => {
+    if (!el) return;
+    el.setAttribute("src", src);
+    return () => {
+      el.removeAttribute("src");
+      el.load();
+    };
+  }, [el, src]);
+
   return (
     <div className="player">
       <div className="video-frame" ref={videoAreaRef}>
-        <video ref={setEl} preload={preloadFor(src)} src={src} playsInline onClick={toggleClip} />
+        <video ref={setEl} preload={preloadFor(src)} playsInline onClick={toggleClip} />
       </div>
       <div className="transport">
         <div className="transport-group">
