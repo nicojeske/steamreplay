@@ -70,7 +70,7 @@ export const panelSize = (page: Page, name: string) =>
 export const activeTabs = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll('.column-right [role="tab"][aria-selected="true"]')].filter((t) => t.offsetParent).map((t) => t.firstChild.textContent)`);
 
-/** What the top bar says of the open recording or clip. */
+/** What the top bar says of the open recording; `null` without one, and while a clip is open. */
 export const openRecordingText = (page: Page) => page.js<string | null>(`return document.querySelector("header .topbar-open")?.innerText ?? null`);
 
 // --- Status bar ---
@@ -87,6 +87,9 @@ export const settingsSection = (name: string) => `//*[@role="dialog"]//*[@role="
 
 /** A recording in the Library; part of its id is enough. */
 export const recording = (id: string) => `//*[@role="option"][contains(@data-id,"${id}")]`;
+
+/** Whether the Library marks a recording as the open one. */
+export const recordingIsMarked = (page: Page) => page.js<boolean>(`return document.querySelector('[role="option"][aria-selected="true"]') !== null`);
 
 // --- Highlights ---
 
@@ -273,6 +276,9 @@ export const jobsTabs = (page: Page) =>
 export const reviewEntry = (title: string, group = "Awaiting review") =>
   `//section[@aria-label="Jobs"]//section[@aria-label="${group}"]//li[contains(.,"${title}")]`;
 
+/** That clip while it is marked as the open one. */
+export const openReviewEntry = (title: string) => `${reviewEntry(title)}[@aria-current="true"]`;
+
 /** What a clip that can't be reviewed here offers. */
 export const reviewInFireshare = (title: string, group?: string) => `${reviewEntry(title, group)}//button[@aria-label="Open in Fireshare"]`;
 
@@ -288,3 +294,21 @@ export const finishedJobTexts = (page: Page) =>
 
 /** The clip editor's transcript, once it shows `saying`. */
 export const transcript = (saying: string) => `//*[@aria-label="Transcript"][contains(.,"${saying}")]`;
+
+/** The bar over an open clip, once it shows `saying`. */
+export const clipBar = (saying: string) => `//section[@aria-label="Clip"][contains(.,"${saying}")]`;
+
+export const clipBarText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Clip"]').innerText.replace(/\\s+/g, " ")`);
+
+/** A button of that bar, by its text or name. */
+export const clipBarButton = (name: string) => `//section[@aria-label="Clip"]//button[@aria-label="${name}" or starts-with(normalize-space(.),"${name}")]`;
+
+/** An entry of the open menu; with `enabled`, only while it can be picked or not. */
+export const menuItem = (name: string, enabled?: boolean) =>
+  `//*[@role="menuitem"][contains(normalize-space(.),"${name}")]${enabled === undefined ? "" : enabled ? "[not(@data-disabled)]" : "[@data-disabled]"}`;
+
+/** What a key said it did, or why it did nothing. */
+export const clipMessage = (saying: string) => `//section[@aria-label="Speakers lane"]//*[contains(@class,"review-flash")][contains(.,"${saying}")]`;
+
+/** The clip's player, once it shows `saying`. */
+export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][contains(.,"${saying}")]`;

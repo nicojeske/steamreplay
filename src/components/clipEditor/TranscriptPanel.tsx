@@ -153,10 +153,10 @@ export function TranscriptPanel({
                     ))}
                     <option value={NEW_SPEAKER}>New Speaker</option>
                   </select>
+                  <LineMenu editable={editable} onPlay={() => onPlay(tu.start, tu.end)} onDelete={() => onDeleteLine(tu.words.map((w) => w.id))} />
                   <button type="button" className="link-button transcript-turn-seek" onClick={() => onSelectTurn(tu)} title="Select this turn and seek">
                     <span className="num faint">{formatDuration(tu.start)}</span>
                   </button>
-                  <LineMenu editable={editable} onPlay={() => onPlay(tu.start, tu.end)} onDelete={() => onDeleteLine(tu.words.map((w) => w.id))} />
                 </div>
                 <div className="transcript-words">
                   {tu.words.map((w) =>

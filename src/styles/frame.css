@@ -114,7 +114,7 @@
 /* --- dividers ---------------------------------------------------------------------------------- */
 
 /* The gap between two panels; a grip shows under the pointer. */
-.splitter { position: relative; z-index: 2; flex-shrink: 0; outline: none; touch-action: none; }
+.splitter { position: relative; z-index: 2; flex-shrink: 0; outline: none; touch-action: none; user-select: none; }
 .splitter-x { width: var(--gap); cursor: col-resize; }
 .splitter-y { height: var(--gap); cursor: row-resize; }
 /* A wider invisible hit area. */

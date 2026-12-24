@@ -139,7 +139,9 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
             <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
           ) : source.kind === "failed" ? (
             <EmptyState icon={<VideoOff size={28} />} title="Cannot play the clip here">
-              <p className="muted">{source.message}</p>
+              <p className="muted load-error" title={source.message}>
+                {source.message}
+              </p>
               <OpenInFireshare entry={entry} />
             </EmptyState>
           ) : (

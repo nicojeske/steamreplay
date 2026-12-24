@@ -22,11 +22,11 @@ export function whyNotReviewable(transcript: TranscriptState): string | null {
     case "loading":
       return "The transcript is still loading";
     case "loadFailed":
-      return "The transcript could not be loaded, so there is nothing to mark reviewed";
+      return "The transcript could not be loaded";
     case "transcribing":
       return "Fireshare is still transcribing this clip";
     case "failed":
-      return "The transcription failed, so there is nothing to mark reviewed";
+      return "The transcription of this clip failed";
     case "none":
       return "This clip has no transcript to mark reviewed";
   }
