@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CaptionsOff, CircleAlert, ExternalLink, RotateCcw, Sparkles, VideoOff, X } from "lucide-react";
 import type { SessionSummary } from "../../bindings";
 import { acceptAll, buildTurns, speakerLabels, suggestionFor } from "../../lib/correctionModel";
@@ -6,7 +6,7 @@ import { tracksHeightFit } from "../../lib/laneGeometry";
 import { recordingName } from "../../lib/library";
 import type { QueueEntry } from "../../lib/reviewState";
 import { LIMITS } from "../../lib/windowFit";
-import { closeClipEditor } from "../../state/clipEditor";
+import { closeClipEditor, useClipEditor } from "../../state/clipEditor";
 import { openInFireshare } from "../../state/reviewQueue";
 import { useUi } from "../../state/ui";
 import { useFit } from "../../state/windowFit";
@@ -64,6 +64,11 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   const videoDuration = useClipPlayback((s) => s.duration);
   const { middle: editorWidth, body: editorHeight, clipTracksMax: laneMax, clipNarrow } = useFit();
 
+  // What was clicked to open the clip would keep the focus, and with it Enter.
+  const openings = useClipEditor((s) => s.openings);
+  const main = useRef<HTMLElement>(null);
+  useEffect(() => main.current?.focus({ preventScroll: true }), [openings]);
+
   useEffect(() => {
     if (!flash) return;
     const t = window.setTimeout(() => setFlash(null), FLASH_MS);
@@ -119,7 +124,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   });
 
   return (
-    <main className="column column-middle">
+    <main ref={main} tabIndex={-1} className="column column-middle clip-editor">
       <ClipBar
         entry={entry}
         ed={ed}
