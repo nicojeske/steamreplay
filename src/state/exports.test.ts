@@ -410,6 +410,32 @@ describe("Export & upload", () => {
   });
 });
 
+describe("the main export, on the main button and Ctrl+E", () => {
+  const request = () => useFireshare.getState().request;
+  const exportMain = (onQueued?: () => void) => useExports.getState().exportMain(clipJob(), onQueued);
+
+  beforeEach(() => useFireshare.setState({ request: null }));
+
+  it("exports and uploads while Fireshare is connected", async () => {
+    const queued = vi.fn();
+    await exportMain(queued);
+    expect(request()).toMatchObject({ submitLabel: "Export & upload" });
+    expect(runs).toHaveLength(0);
+    request()!.onSubmit(meta);
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(runs[0].args[0]).toMatchObject({ export: { id: "rec" }, upload: meta });
+  });
+
+  it.each([null, { url: "https://clips.example.com", hasToken: false }])("only exports while it isn't (%o)", async (config) => {
+    useFireshare.setState({ config });
+    const queued = vi.fn();
+    await exportMain(queued);
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(request()).toBeNull();
+    expect(runs[0].args[0]).toMatchObject({ export: { id: "rec" }, upload: null });
+  });
+});
+
 describe("exporting a clipped selection", () => {
   const question = () => useExports.getState().clippedQuestion;
   const answer = (exportAnyway: boolean) => useExports.getState().answerClipped(exportAnyway);
