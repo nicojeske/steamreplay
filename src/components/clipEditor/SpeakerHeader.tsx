@@ -3,7 +3,7 @@ import { DropdownMenu } from "radix-ui";
 import { Check, ChevronRight, MoreHorizontal } from "lucide-react";
 import type { Person } from "../../bindings";
 import { mergeSpeakers, personsToKeep, setPerson, suggestionFor, type Doc, type OnClash, type Suggestion } from "../../lib/correctionModel";
-import { percent, speakerColor, speakerNumberName } from "./speakers";
+import { percent, speakerColor, speakerNumberName, wordCount } from "./speakers";
 
 export type SpeakerHeaderProps = {
   doc: Doc;
@@ -58,7 +58,7 @@ export function SpeakerHeader({ label, index, narrow, ...p }: SpeakerHeaderProps
       <select
         className={`select speaker-person ${mine === null ? "is-anonymous" : ""}`}
         aria-label={`Person of ${nameOf(label)}`}
-        title={`${nameOf(label)} · ${count} ${count === 1 ? "word" : "words"}${why}`}
+        title={`${nameOf(label)} · ${wordCount(count)}${why}`}
         value={mine ?? ""}
         disabled={!editable}
         onChange={onPick}

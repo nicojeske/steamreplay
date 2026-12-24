@@ -20,7 +20,7 @@ import { ClipStage } from "./ClipStage";
 import { LaneContextMenu } from "./LaneContextMenu";
 import { LaneViewButtons } from "./LaneViewButtons";
 import { playSpan, seekClip, useClipPlayback } from "./playback";
-import { personNames, speakerName } from "./speakers";
+import { personNames, speakerName, wordCount } from "./speakers";
 import { SpeakerTracks } from "./SpeakerTracks";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
@@ -204,7 +204,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
           {selection.range ? (
             <span className="selection-readout">
               <span className="selection-length num">
-                {selected.size} {selected.size === 1 ? "word" : "words"}
+                {wordCount(selected.size)}
               </span>
               <IconButton label="Clear the selection" shortcut="clipEscape" size="sm" icon={<X size={13} />} onClick={() => onRange(null)} />
             </span>
