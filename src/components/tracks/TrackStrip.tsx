@@ -1,8 +1,6 @@
 import { useRef, type PointerEvent, type ReactNode } from "react";
-import { spanOf, type LaneView } from "../../lib/laneGeometry";
+import { STRIP_H, spanOf, type LaneView } from "../../lib/laneGeometry";
 
-/** Height of the strip's contents, px. */
-export const STRIP_H = 24;
 /** The pointer must travel this far, in px, before a press is no click any more. */
 const DRAG_PX = 3;
 

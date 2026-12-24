@@ -1,24 +1,24 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { CircleAlert } from "lucide-react";
 import type { Gap, Marker, Spike } from "../../bindings";
 import { blocksHeight, highlightRows } from "../../lib/blockLayout";
 import type { LaneMark } from "../../lib/exportMarks";
 import { formatDuration } from "../../lib/format";
-import { itemInTime, segmentBoxes, timeToPx } from "../../lib/laneGeometry";
+import { itemInTime, segmentBoxes, STRIP_H, timeToPx } from "../../lib/laneGeometry";
 import { formatLaughThreshold } from "../../lib/spikeTuning";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
 import type { WaveformTiles } from "../../lib/waveform";
 import type { ClippedMoments } from "../../state/clippedMoments";
 import { useSelectionSegments } from "../../state/cutting";
-import { selectHighlight, shownSegments, useHighlights } from "../../state/highlights";
+import { selectHighlight, shownSegments, useHighlights, useRecords, useShownSegmentChanges } from "../../state/highlights";
 import { useUi, type TrackId } from "../../state/ui";
 import { goToMarker, goToMoment, momentInTime, reveal, useView } from "../../state/view";
 import { Ticks } from "../tracks/marks";
 import { THIN_H, Track } from "../tracks/Track";
 import { TrackFrame } from "../tracks/TrackFrame";
-import { STRIP_H, TrackStrip } from "../tracks/TrackStrip";
+import { TrackStrip } from "../tracks/TrackStrip";
 import { Wave } from "../tracks/Wave";
 import { kindColour } from "../ui/kinds";
+import { LoadFailedLine } from "../ui/states";
 import { ExportsLane } from "./ExportsLane";
 import { HighlightsLane } from "./HighlightsLane";
 import { HoverCard } from "./HoverCard";
@@ -107,7 +107,7 @@ export function Timeline({
   const duration = useView((s) => s.durationS);
   const view = useMemo(() => ({ start, end }), [start, end]);
   const gestures = useTimelineGestures(width);
-  const records = useHighlights((s) => (s.id === id && s.state.kind === "ready" ? s.state.listing.records : null));
+  const records = useRecords(id);
   const highlights = useMemo(() => inTimeOrder(records ?? []), [records]);
   const hidden = useUi((s) => s.hiddenTracks);
   const drawn = width > 0 && end > start;
@@ -199,23 +199,16 @@ export function Timeline({
           empty={noExports}
         >
           {exports.length === 0 && exportsError !== null && (
-            <div className="analysis-status">
-              <CircleAlert size={14} className="danger" aria-hidden />
-              <span className="truncate" title={exportsError}>
-                Exports could not be read: {exportsError}
-              </span>
-              <button
-                type="button"
-                className="link-button"
-                onClick={(e) => {
-                  // Not a click on the track, which seeks.
-                  e.preventDefault();
-                  onRetryExports();
-                }}
-              >
-                Retry
-              </button>
-            </div>
+            <LoadFailedLine
+              className="is-compact"
+              title="Exports could not be read"
+              message={exportsError}
+              onRetry={(e) => {
+                // Not a click on the track, which seeks.
+                e.preventDefault();
+                onRetryExports();
+              }}
+            />
           )}
           {drawn && <ExportsLane marks={exports} sessionId={id} gameName={gameName} view={view} width={width} />}
         </Track>
@@ -262,10 +255,8 @@ function Clock() {
 
 /** What the strip shows of the whole recording: waveform, highlights in their kind's colour, selection, playhead. */
 function WholeRecording({ tiles, duration, width, id }: { tiles: WaveformTiles | null; duration: number; width: number; id: string }) {
-  const records = useHighlights((s) => (s.id === id && s.state.kind === "ready" ? s.state.listing.records : null));
-  // A suggestion's segments as the dev left them.
-  useHighlights((s) => s.draft);
-  useHighlights((s) => s.edits);
+  const records = useRecords(id);
+  useShownSegmentChanges();
   const selection = useSelectionSegments();
   const whole = useMemo(() => ({ start: 0, end: duration }), [duration]);
   const toX = (t: number) => timeToPx(whole, width, t);

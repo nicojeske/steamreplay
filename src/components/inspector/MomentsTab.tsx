@@ -12,7 +12,7 @@ import { Button, IconButton } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
 import { Tip } from "../ui/Tooltip";
 import { EmptyState } from "../ui/misc";
-import type { Analysis } from "../editor/useAnalysis";
+import { stoppedText, type Analysis } from "../editor/useAnalysis";
 import { Detection } from "./Detection";
 
 /** Goes to moment `i` and plays it. */
@@ -58,7 +58,7 @@ const filters = (laughs: boolean): { value: MomentsFilter; label: string }[] => 
 function AnalysisBanner({ analysis }: { analysis: Analysis }) {
   const { status, laugh } = analysis;
   if (status.kind === "failed" || status.kind === "cancelled") {
-    const text = status.kind === "failed" ? `Analysis failed: ${status.message}` : "Analysis cancelled";
+    const text = stoppedText(status);
     return (
       <div className="laugh-banner">
         <TriangleAlert size={15} className="warn" aria-hidden />

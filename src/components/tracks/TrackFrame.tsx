@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
-import { wheelIntent, type WheelIntent } from "../../lib/laneGeometry";
+import { RULER_H, wheelIntent, type WheelIntent } from "../../lib/laneGeometry";
 
 export const HEAD_W = 150;
-/** The ruler's height, px. */
-export const RULER_H = 24;
 
 type Props = Omit<HTMLAttributes<HTMLDivElement>, "onWheel"> & {
   /** Width of the headers, px. */

@@ -1011,6 +1011,20 @@ export function useIsSelected(r: HighlightRecord): boolean {
   return useHighlights((s) => s.selectedId === r.id);
 }
 
+/** The records of recording `id` while it is the open one and read, else null. */
+export function useRecords(id: string): readonly HighlightRecord[] | null {
+  return useHighlights((s) => (s.id === id && s.state.kind === "ready" ? s.state.listing.records : null));
+}
+
+/** Renders again when `shownSegments` can say something else of any record: for what draws them all. */
+export function useShownSegmentChanges() {
+  useHighlights((s) => s.draft);
+  useHighlights((s) => s.edits);
+  useView((s) => s.inS);
+  useView((s) => s.outS);
+  useView((s) => s.selectionSeq);
+}
+
 /** The segments to show of `r` (see `shownSegments`), kept current while it is selected and trimmed. */
 export function useShownSegments(r: HighlightRecord): readonly Segment[] {
   const selected = useHighlights((s) => s.selectedId === r.id);

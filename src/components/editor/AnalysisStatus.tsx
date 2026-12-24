@@ -2,7 +2,7 @@ import type { MouseEvent } from "react";
 import { AudioLines, CircleAlert, RotateCcw } from "lucide-react";
 import { Button } from "../ui/Button";
 import { ProgressBar } from "../ui/misc";
-import type { Analysis } from "./useAnalysis";
+import { stoppedText, type Analysis } from "./useAnalysis";
 
 /** In the Moments track instead of the waveform: how far the audio's analysis is, or why there is none. */
 export function AnalysisStatus({ analysis: { status, cancel, retry } }: { analysis: Pick<Analysis, "status" | "cancel" | "retry"> }) {
@@ -25,7 +25,7 @@ export function AnalysisStatus({ analysis: { status, cancel, retry } }: { analys
     );
   }
   const failed = status.kind === "failed";
-  const text = failed ? `Analysis failed: ${status.message}` : "Analysis cancelled";
+  const text = stoppedText(status);
   return (
     <div className="analysis-status">
       {failed && <CircleAlert size={16} className="danger" aria-hidden />}

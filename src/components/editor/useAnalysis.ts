@@ -32,6 +32,10 @@ export type AnalysisStatus =
   | { kind: "cancelled" }
   | { kind: "failed"; message: string };
 
+/** What is said of an analysis that stopped without a result. */
+export const stoppedText = (status: Extract<AnalysisStatus, { kind: "failed" | "cancelled" }>) =>
+  status.kind === "failed" ? `Analysis failed: ${status.message}` : "Analysis cancelled";
+
 /** At most one spike request per this many ms while a slider moves (the last value always runs). */
 const SPIKES_THROTTLE_MS = 150;
 /** The game's preset is saved this long after the last change. */

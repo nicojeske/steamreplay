@@ -1,5 +1,6 @@
 // What a panel shows instead of its content: it is on its way, or it could not be read.
 
+import type { MouseEvent } from "react";
 import { RotateCcw, TriangleAlert } from "lucide-react";
 import { Button } from "./Button";
 import { EmptyState, Spinner } from "./misc";
@@ -35,12 +36,12 @@ export function LoadFailed({ title, message, onRetry, className }: FailedProps) 
   );
 }
 
-/** The same as a line, for a part of a panel. */
-export function LoadFailedLine({ title, message, onRetry }: FailedProps) {
+/** The same as a line, for a part of a panel. `onRetry` gets the click, for a line in a place that takes clicks itself. */
+export function LoadFailedLine({ title, message, onRetry, className }: Omit<FailedProps, "onRetry"> & { onRetry: (e: MouseEvent) => void }) {
   return (
-    <div className="load-failed-line">
+    <div className={`load-failed-line ${className ?? ""}`}>
       <TriangleAlert size={14} className="warn" aria-hidden />
-      <span className="break-words">
+      <span className="break-words" title={message}>
         {title}: {message}
       </span>
       <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={onRetry}>
