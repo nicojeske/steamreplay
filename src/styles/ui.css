@@ -251,6 +251,10 @@ input[type="checkbox"]:disabled { opacity: 0.42; cursor: default; }
 .load-failed-line { display: flex; align-items: flex-start; gap: 6px; padding: 6px 4px 6px 10px; font-size: var(--text-sm); }
 .load-failed-line > svg { flex-shrink: 0; margin-top: 2px; }
 .load-failed-line > span { flex: 1; min-width: 0; }
+/* In a row of fixed height: one line, the rest in the tooltip. */
+.load-failed-line.is-compact { align-items: center; height: 100%; padding-block: 0; }
+.load-failed-line.is-compact > svg { margin-top: 0; }
+.load-failed-line.is-compact > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* A placeholder or spinner: what comes within this time doesn't flicker. */
 .late { animation: late 0s 0.3s both; }

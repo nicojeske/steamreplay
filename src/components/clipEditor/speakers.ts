@@ -32,5 +32,3 @@ export function speakerName(doc: Doc, personName: (id: number) => string, label:
   const id = doc.persons[label];
   return id != null ? personName(id) : speakerNumberName(label);
 }
-
-export const percent = (score: number) => `${Math.round(score * 100)}%`;

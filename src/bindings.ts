@@ -114,8 +114,8 @@ export const commands = {
 /**  libx264. Works everywhere, but needs many CPU cores. */
 "software" | null, cacheMb: number) => typedError<null, AppError>(__TAURI_INVOKE("set_preview_settings", { mode, backend, cacheMb })),
 	clearPreviewCache: () => typedError<null, AppError>(__TAURI_INVOKE("clear_preview_cache")),
-	/**  `<export folder>/<Game>_<date>.mp4` for the in point, made unique. */
-	defaultExportPath: (id: string, inS: number | null) => typedError<string, AppError>(__TAURI_INVOKE("default_export_path", { id, inS })),
+	/**  `<dir>/<Game>_<date>.mp4` for the in point, made unique; `dir`: the export folder when `None`. */
+	defaultExportPath: (id: string, inS: number | null, dir: string | null) => typedError<string, AppError>(__TAURI_INVOKE("default_export_path", { id, inS, dir })),
 	/**  The folder an export goes to when the user does not choose one. */
 	defaultExportDir: (id: string) => typedError<string, AppError>(__TAURI_INVOKE("default_export_dir", { id })),
 	/**  Whether an export can go into `dir`, a folder the user typed. */
@@ -643,7 +643,7 @@ export type ExportedClip_Deserialize = {
 	fireshareUrl?: string | null,
 	/**  The title given on upload, kept beside `name`: an export is compared with the clips by name. */
 	uploadTitle?: string | null,
-	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports track. */
 	removedFromRecent?: boolean,
 };
 
@@ -677,7 +677,7 @@ export type ExportedClip_Serialize = {
 	fireshareUrl?: string | null,
 	/**  The title given on upload, kept beside `name`: an export is compared with the clips by name. */
 	uploadTitle?: string | null,
-	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports track. */
 	removedFromRecent: boolean,
 };
 

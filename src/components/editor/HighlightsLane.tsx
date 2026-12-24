@@ -6,8 +6,7 @@ import { formatTimecode } from "../../lib/format";
 import { gagOf, highlightedGag } from "../../lib/gagList";
 import type { LaneView } from "../../lib/laneGeometry";
 import { outerBounds } from "../../lib/suggestions";
-import { selectHighlight, selectSegment, shownSegments, useHighlights } from "../../state/highlights";
-import { useView } from "../../state/view";
+import { selectHighlight, selectSegment, shownSegments, useHighlights, useShownSegmentChanges } from "../../state/highlights";
 import { KIND_ICON, kindColour, kindFill } from "../ui/kinds";
 import { Block } from "./Block";
 import { useTextWidths } from "./useTextWidths";
@@ -31,12 +30,7 @@ export function HighlightsLane({ sessionId, records, view, width, rows }: Props)
   const gags = useHighlights((s) => (s.id === sessionId && s.state.kind === "ready" ? s.state.listing.gags : NO_GAGS));
   const selectedId = useHighlights((s) => s.selectedId);
   const gagId = useHighlights((s) => s.selectedGagId);
-  // What `shownSegments` reads: a suggestion's segments as the dev trims them.
-  useHighlights((s) => s.draft);
-  useHighlights((s) => s.edits);
-  useView((s) => s.inS);
-  useView((s) => s.outS);
-  useView((s) => s.selectionSeq);
+  useShownSegmentChanges();
   const textWidths = useTextWidths(useMemo(() => records.map((r) => r.title), [records]));
   const ofGag = useMemo(() => new Map(records.map((r) => [r.id, gagOf(gags, r.id)])), [records, gags]);
 

@@ -6,8 +6,8 @@
 
 import { statSync } from "node:fs";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { type Segment, checkClip, close, combo, CTRL, ENTER, ESC, joinedS, ledger, seek, SHIFT } from "./ui-cutting.ts";
-import { type Page, RECORDING_ID, check, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
+import { type Segment, checkClip, close, joinedS, ledger, seek } from "./ui-cutting.ts";
+import { type Page, RECORDING_ID, check, sleep, storedRecords, until, withApp, combo, CTRL, ENTER, ESC, SHIFT } from "./ui-driver.ts";
 import {
   dialogButton,
   dialogSubmit,
@@ -40,7 +40,7 @@ const fireshare = await mockFireshare({ games: [{ id: 7, name: "Deadlock" }], ta
 
 async function cutAndExport(page: Page) {
   const card = () => exportCardText(page);
-  const says = (text: string) => until(`the Export card to say "${text}"`, async () => (await card()).includes(text));
+  const says = (text: string) => until(`the Export form to say "${text}"`, async () => (await card()).includes(text));
   /**
    * Waits until the card shows how long these ranges (start, end, start, end …) are joined, and how many
    * cuts that takes; the length as shown. The times are where the clicks went to, to a pixel of the timeline.
@@ -48,7 +48,7 @@ async function cutAndExport(page: Page) {
   const saysJoined = (...times: number[]) => {
     const segments = times.flatMap((t, i) => (i % 2 === 0 ? [{ startS: t, endS: times[i + 1] }] : []));
     const cuts = segments.length - 1;
-    return until(`the Export card to say ${joinedS(segments).toFixed(1)} s and ${cuts} cuts`, async () => {
+    return until(`the Export form to say ${joinedS(segments).toFixed(1)} s and ${cuts} cuts`, async () => {
       // The text has no space before the length: "0:28.012.4 s · 2 cuts".
       const [, shown, shownCuts = "0"] = /(\d+\.\d) s(?: · (\d+) cut)?/.exec(await card()) ?? [];
       return close(Number(shown), joinedS(segments), 0.1) && Number(shownCuts) === cuts && `${Number(shown).toFixed(1)} s`;
@@ -61,7 +61,7 @@ async function cutAndExport(page: Page) {
     await page.key("c");
     return [a, b];
   };
-  /** Clicks the Exports lane at `t` seconds. */
+  /** Clicks the Exports track at `t` seconds. */
   const clickLane = async (t: number) => {
     const at = await exportsTrackPoint(page, t);
     await page.perform({
@@ -133,7 +133,7 @@ async function cutAndExport(page: Page) {
   );
   checkClip(exported.path, exported.segments);
   await until("the job row to show the joined length", async () => (await finishedJobTexts(page)).some((job) => job.includes(length)));
-  await until("the Exports lane", () => hasExportsTrack(page));
+  await until("the Exports track", () => hasExportsTrack(page));
   await page.screenshot("exported");
   await page.key(ESC);
   await says("Press");

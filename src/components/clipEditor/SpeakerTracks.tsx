@@ -19,8 +19,8 @@ import { useTrackGestures, type TrackEdits } from "./useTrackGestures";
 import { WordBlock } from "./WordBlock";
 import { WordField, type FieldStep } from "./WordField";
 
-const HEAD_W = 250;
-const NARROW_HEAD_W = 200;
+const SPEAKER_HEAD_W = 250;
+const NARROW_SPEAKER_HEAD_W = 200;
 /** A block sits this far in from its row's top and bottom, px. */
 const BLOCK_INSET = 5;
 /** Room kept for the floating field at the lanes' right end, px. */
@@ -93,7 +93,7 @@ export function SpeakerTracks({
   ...edits
 }: Props) {
   const { selected, range } = selection;
-  const headWidth = narrow ? NARROW_HEAD_W : HEAD_W;
+  const headWidth = narrow ? NARROW_SPEAKER_HEAD_W : SPEAKER_HEAD_W;
   const rowsRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const viewStart = useClipLaneView((s) => s.start);

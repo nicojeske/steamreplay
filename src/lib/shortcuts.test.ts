@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useClipEditor } from "../state/clipEditor";
-import { BESIDE_APP, SHORTCUTS, dialogOpen, shortcutFor, shortcutSections, type ShortcutScreen } from "./shortcuts";
+import { BESIDE_APP, SHORTCUTS, dialogOpen, layerOpen, shortcutFor, shortcutSections, type ShortcutScreen } from "./shortcuts";
 
 const press = (key: string) => ({ key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }) as KeyboardEvent;
 const open = () =>
@@ -121,5 +121,22 @@ describe("what pauses the shortcuts", () => {
   it("is not the sheet beside the app, but a dialog over it", () => {
     expect(pausedBy(sheet)).toBe(false);
     expect(pausedBy(sheet, dialog)).toBe(true);
+  });
+});
+
+describe("what stands on top of a floating panel", () => {
+  const sheet = `[${BESIDE_APP}]`;
+  // The sheet is the one thing open: a selector finds it unless it leaves it out.
+  const withSheet = () => vi.stubGlobal("document", { querySelector: (q: string) => (q.includes(`:not(${sheet})`) ? null : {}) });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("takes the next Esc while it is the sheet", () => {
+    withSheet();
+    expect(layerOpen()).toBe(true);
+  });
+
+  it("leaves a click beside the panel to it, the sheet being beside the app", () => {
+    withSheet();
+    expect(layerOpen({ besideApp: false })).toBe(false);
   });
 });

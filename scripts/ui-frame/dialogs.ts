@@ -2,8 +2,7 @@
 // which the shortcuts act.
 
 import type { Part } from "../ui-check-frame.ts";
-import { combo, CTRL, ESC } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, storedRecords, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, storedRecords, until, combo, CTRL, ESC } from "../ui-driver.ts";
 import {
   button,
   dialog,
@@ -21,6 +20,8 @@ import {
   toast,
   toastsBox,
   windowTitle,
+  seer,
+  goner,
 } from "../ui-finders.ts";
 
 const TITLE = "First seeded moment";
@@ -30,8 +31,8 @@ const BAR = 36;
 const STATUS = 25;
 
 async function steps(page: Page) {
-  const see = (what: string, xpath: string) => until(what, () => shows(page, xpath));
-  const gone = (what: string, xpath: string) => until(`${what} to go`, async () => !(await shows(page, xpath)));
+  const see = seer(page);
+  const gone = goner(page);
   const selected = (title: string) => until(`"${title}" to be selected`, async () => (await selectedHighlightRow(page))?.title.includes(title));
   const status = () => storedRecords().find((r) => r.title === TITLE)?.status;
 

@@ -5,8 +5,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { ENTER } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, dataDir, runDir, storedRecords, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, dataDir, runDir, storedRecords, until, ENTER } from "../ui-driver.ts";
 import {
   button,
   divider,
@@ -27,6 +26,7 @@ import {
   tab,
   toast,
   toastTexts,
+  seer,
 } from "../ui-finders.ts";
 
 const TITLE = "First seeded moment";
@@ -34,7 +34,7 @@ const EMPTY = "No jobs yet. Exports and uploads show up here.";
 const CHUNKS = "POST /api/upload/token/chunked";
 
 async function steps(page: Page, fireshare: FireshareMock) {
-  const see = (what: string, xpath: string) => until(what, () => shows(page, xpath), 30_000);
+  const see = seer(page);
   const isEmpty = () => until("the empty Jobs panel", async () => (await jobsText(page)).trim() === EMPTY);
   const stored = () => storedRecords().find((r) => r.title === TITLE);
 
@@ -53,7 +53,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.key(ENTER);
   await see("the refused upload to stay with its message", jobRow(TITLE, "Highlight", "The disk is full."));
   check("the icon says 1 failed", (await jobsBadge(page)) === "1 failed");
-  check("and a toast offers Retry", await shows(page, `${toast("The disk is full.")}//button[.="Retry"]`));
+  check("and a toast offers Retry", await shows(page, `${toast("The disk is full.")}${button("Retry")}`));
   await page.screenshot("job failed");
 
   accept();

@@ -1,5 +1,4 @@
-// What the checks of cutting share (`ui-check-cuts.ts`, `ui-check-export-cuts.ts`): seeking, key
-// combinations, the export log, and comparing a joined clip with the recording it was cut from.
+// What the checks of cutting share (`ui-check-cuts.ts`, `ui-check-export-cuts.ts`): seeking, the export log, and comparing a joined clip with the recording it was cut from.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -10,7 +9,6 @@ import { playheadSeconds, videoStandsStill, waveformPoint } from "./ui-finders.t
 
 export type Segment = { startS: number; endS: number };
 type Logged = { path: string; inS: number; outS: number; segments: Segment[]; fireshareUrl?: string };
-export const [CTRL, SHIFT, ESC, ENTER] = ["\uE009", "\uE008", "\uE00C", "\uE007"];
 
 export const close = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance;
 /** How long `segments` are when they are joined with crossfades. */
@@ -34,13 +32,6 @@ export async function seek(page: Page, t: number) {
   await until(`the video paused at ${t} s`, async () => (await videoStandsStill(page)) && close(await playheadSeconds(page), t, 0.1));
   return playheadSeconds(page);
 }
-
-export const combo = (page: Page, ...keys: string[]) =>
-  page.perform({
-    type: "key",
-    id: "keys",
-    actions: [...keys.map((value) => ({ type: "keyDown", value })), ...[...keys].reverse().map((value) => ({ type: "keyUp", value }))],
-  });
 
 /** How alike the clip at `clipS` and the recording at `recordingS` look, in dB. */
 function likeness(clip: string, clipS: number, recordingS: number): number {

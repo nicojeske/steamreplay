@@ -8,7 +8,7 @@ import { useView } from "../../state/view";
 /** By kind; every other kind is a flag. */
 const ICONS: Record<string, LucideIcon> = { achievement: Trophy, error: TriangleAlert };
 /** What the line and the icon take, and the least room for a title beside them, px. */
-const ICON_PX = 19;
+const ICON_ROOM_PX = 19;
 const MIN_TITLE_PX = 24;
 
 /** The markers with icon and title, cut off at the next marker. One that stands too close to the next is only its line. */
@@ -36,8 +36,8 @@ export function MarkersLane({ markers, view, width }: { markers: readonly Marker
           useView.getState().seek(marker.videoTimeS);
         }}
       >
-        {room >= ICON_PX && <Icon size={13} aria-hidden />}
-        {room >= ICON_PX + MIN_TITLE_PX && <span className="truncate">{name}</span>}
+        {room >= ICON_ROOM_PX && <Icon size={13} aria-hidden />}
+        {room >= ICON_ROOM_PX + MIN_TITLE_PX && <span className="truncate">{name}</span>}
       </button>
     );
   });

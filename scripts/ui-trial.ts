@@ -11,7 +11,7 @@
 
 import { createServer } from "node:http";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { Page, root, runDir, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
+import { Page, root, runDir, sleep, storedRecords, until, withApp, KEYS } from "./ui-driver.ts";
 import * as finders from "./ui-finders.ts";
 import { MAIN_RECORDING, openedLinks, seedTrialLibrary } from "./ui-trial-library.ts";
 
@@ -23,12 +23,6 @@ const fireshare = await mockFireshare({
   tags: PEOPLE.map((name, i) => ({ id: 11 + i, name, color: ["#ff5500", "#0088ff", null, "#22aa55"][i % 4] })),
   persons: PEOPLE.slice(0, 4).map((name, i) => ({ id: i + 1, name })),
 });
-
-/** WebDriver's codes for keys without a character. */
-const KEYS: Record<string, string> = {
-  ...{ Enter: "\uE007", Esc: "\uE00C", Tab: "\uE004", Del: "\uE017", Back: "\uE003", Space: " " },
-  ...{ Left: "\uE012", Up: "\uE013", Right: "\uE014", Down: "\uE015", Ctrl: "\uE009", Shift: "\uE008", Alt: "\uE00A" },
-};
 
 let page: Page;
 /** Scripted answers of the current step; they end with it, so a step that fails leaves none behind. */

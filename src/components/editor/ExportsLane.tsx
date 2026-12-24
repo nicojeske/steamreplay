@@ -41,7 +41,7 @@ export function ExportsLane({ marks, sessionId, gameName, view, width }: Props) 
   return (
     <Popover.Root open={!!current} onOpenChange={(o) => !o && setOpen(null)}>
       <Popover.Anchor virtualRef={anchor as RefObject<HTMLElement>} />
-      <div className="blocks-lane exports-lane">
+      <div className="blocks-lane">
         {inSight(layOut(items, { view, width }, 1), width).map((block) => {
           const m = inOrder[block.index];
           const state = m.kind === "pending" ? markProgress(m) : m.shared ? "on Fireshare" : null;

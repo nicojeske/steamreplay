@@ -2,8 +2,8 @@
 // in sight, and the folded panel exports or says why it can't.
 
 import type { Part } from "../ui-check-frame.ts";
-import { combo, CTRL, ESC, ledger, seek } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, sleep, until } from "../ui-driver.ts";
+import { ledger, seek } from "../ui-cutting.ts";
+import { type Page, RECORDING_ID, check, sleep, until, combo, CTRL, ESC } from "../ui-driver.ts";
 import {
   button,
   dialogButton,
@@ -18,10 +18,11 @@ import {
   recordingIsReady,
   shortcutText,
   shows,
+  seer,
 } from "../ui-finders.ts";
 
 async function steps(page: Page) {
-  const see = (what: string, xpath: string) => until(what, () => shows(page, xpath));
+  const see = seer(page);
   const buttons = async (when: string) => check(`${when}, both buttons are in sight, Export clip first`, (await exportButtonsInSight(page)).join() === "Export clipCtrl+E,Export & upload");
   const fold = async () => {
     await page.click(button("Fold the panel"));

@@ -4,8 +4,7 @@
 import { rmSync } from "node:fs";
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { ENTER, ESC } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, storedRecords, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, storedRecords, until, ENTER, ESC } from "../ui-driver.ts";
 import {
   activeTabs,
   focusedTitle,
@@ -27,6 +26,8 @@ import {
   statusText,
   tab,
   transcript,
+  seer,
+  goner,
 } from "../ui-finders.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
@@ -34,8 +35,8 @@ const CHUNKS = "POST /api/upload/token/chunked";
 const STATES = "POST /api/clips/review-states";
 
 async function steps(page: Page, fireshare: FireshareMock) {
-  const see = (what: string, xpath: string) => until(what, () => shows(page, xpath), 30_000);
-  const gone = (what: string, xpath: string) => until(what, async () => !(await shows(page, xpath)), 30_000);
+  const see = seer(page);
+  const gone = goner(page);
   const tabs = (...names: string[]) => until(`the tabs ${names.join(", ")}`, async () => (await jobsTabs(page)).join() === names.join(), 30_000);
   const approve = async (title: string) => {
     await page.click(highlightRow(title));
@@ -63,7 +64,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const fast = fireshare.answer(CHUNKS, { delayMs: 4000 });
   await approve(FIRST);
   await see("the running job in the status bar", statusItem(FIRST));
-  check(`with its progress: ${await statusText(page)}`, / \d+ %/.test(await statusText(page)));
+  check(`with its progress: ${await statusText(page)}`, / \d+%/.test(await statusText(page)));
   await page.screenshot("status bar running");
   fast();
   await tabs("Jobs", "[To review 1]");

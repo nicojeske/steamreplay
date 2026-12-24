@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { AudioWaveform, Brackets, Check, Flag, Laugh, Play, RotateCcw, TriangleAlert } from "lucide-react";
 import type { Marker, SessionDetail, Spike } from "../../bindings";
 import { clippedText } from "../../lib/clipped";
-import { formatTimecode } from "../../lib/format";
+import { formatPercent, formatTimecode } from "../../lib/format";
 import { markerName } from "../../lib/markers";
 import { useShortcut } from "../../lib/shortcuts";
 import { useClippedMoments } from "../../state/clippedMoments";
@@ -12,7 +12,7 @@ import { Button, IconButton } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
 import { Tip } from "../ui/Tooltip";
 import { EmptyState } from "../ui/misc";
-import type { Analysis } from "../editor/useAnalysis";
+import { stoppedText, type Analysis } from "../editor/useAnalysis";
 import { Detection } from "./Detection";
 
 /** Goes to moment `i` and plays it. */
@@ -58,7 +58,7 @@ const filters = (laughs: boolean): { value: MomentsFilter; label: string }[] => 
 function AnalysisBanner({ analysis }: { analysis: Analysis }) {
   const { status, laugh } = analysis;
   if (status.kind === "failed" || status.kind === "cancelled") {
-    const text = status.kind === "failed" ? `Analysis failed: ${status.message}` : "Analysis cancelled";
+    const text = stoppedText(status);
     return (
       <div className="laugh-banner">
         <TriangleAlert size={15} className="warn" aria-hidden />
@@ -208,7 +208,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
                 <span className="moment-len num faint">{(it.spike.endS - it.spike.startS).toFixed(1)} s</span>
                 <span
                   className="score"
-                  title={laughs ? `Laughter ${Math.round(it.spike.score * 100)} %` : `Score ${it.spike.score.toFixed(1)}`}
+                  title={laughs ? `Laughter ${formatPercent(it.spike.score)}` : `Score ${it.spike.score.toFixed(1)}`}
                 >
                   <span style={{ width: `${(it.spike.score / maxScore) * 100}%` }} />
                 </span>

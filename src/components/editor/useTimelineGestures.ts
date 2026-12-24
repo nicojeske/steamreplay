@@ -1,8 +1,8 @@
 import { useRef, type MouseEvent, type PointerEvent } from "react";
-import { pxToTime, timeToPx, type LaneView, type WheelIntent } from "../../lib/laneGeometry";
+import { RULER_H, pxToTime, timeToPx, type LaneView, type WheelIntent } from "../../lib/laneGeometry";
 import { dragNewSelection } from "../../state/highlights";
 import { useView, zoomAt } from "../../state/view";
-import { HEAD_W, RULER_H } from "../tracks/TrackFrame";
+import { HEAD_W } from "../tracks/TrackFrame";
 import { setTimelineHover } from "./timelineHover";
 
 const DRAG_THRESHOLD_PX = 3;

@@ -147,8 +147,12 @@ export const ROW_H = 34;
 export const ADD_H = 26;
 export const WAVE_H = 40;
 export const LAUGH_H = 20;
-/** What stands in place around the tracks: toolbar, ruler and the strip of the whole clip. */
-const FIXED_H = 32 + 24 + 25;
+/** The ruler over every timeline's tracks. */
+export const RULER_H = 24;
+/** The strip of the whole recording or clip below them. */
+export const STRIP_H = 24;
+/** What stands in place around the tracks: toolbar, ruler and the strip with its line. */
+const FIXED_H = 32 + RULER_H + STRIP_H + 1;
 /** Until the user drags the divider, the tracks take at most this share of the editor. */
 const FIT_SHARE = 0.6;
 

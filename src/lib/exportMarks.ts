@@ -1,6 +1,6 @@
 import type { ExportPreset, ExportedClip_Serialize as ExportedClip, Segment } from "../bindings";
 import type { ExportSpec, Job } from "../state/exports";
-import { fileName } from "./format";
+import { fileName, formatPercent } from "./format";
 import { outerBounds } from "./suggestions";
 
 /** Where a mark is, in seconds from the recording's start: the segments the clip joins and their outer range. */
@@ -35,11 +35,11 @@ export function stillCutting(job: Job, id: string): ExportSpec | null {
   return status.kind === "queued" || (status.kind === "running" && status.phase === "export") ? asked : null;
 }
 
-/** What the Exports lane draws. */
+/** What the Exports track draws. */
 export type LaneMark = FinishedMark | PendingMark;
 
 /**
- * The marks of the Exports lane: one finished mark per logged clip (overlapping ones included), then one
+ * The marks of the Exports track: one finished mark per logged clip (overlapping ones included), then one
  * pending mark per queued or running export job of recording `id`. A done job is not pending: its logged clip takes over.
  */
 export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: readonly Job[] = []): LaneMark[] {
@@ -76,7 +76,7 @@ export const markName = (m: LaneMark) => (m.kind === "pending" ? (m.name ?? "Exp
 export const markKey = (m: LaneMark) => (m.kind === "pending" ? `pending:${m.jobId}` : `finished:${m.clip.path}`);
 
 /** How far an export has come, as "40%". */
-export const markProgress = (m: PendingMark) => (m.fraction > 0 ? `${Math.round(m.fraction * 100)}%` : "Queued");
+export const markProgress = (m: PendingMark) => (m.fraction > 0 ? formatPercent(m.fraction) : "Queued");
 
 /** The time an export that is done to `fraction` has reached: it runs over `segments`, not over the cuts between them. */
 export function reachedS(segments: readonly Segment[], fraction: number): number {

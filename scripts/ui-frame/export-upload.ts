@@ -1,8 +1,8 @@
 // The Export form with Fireshare connected: Export & upload is the main button and has Ctrl+E.
 
 import type { Part } from "../ui-check-frame.ts";
-import { combo, CTRL, ESC, ledger, seek } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, until } from "../ui-driver.ts";
+import { ledger, seek } from "../ui-cutting.ts";
+import { type Page, RECORDING_ID, check, until, combo, CTRL, ESC } from "../ui-driver.ts";
 import {
   button,
   dialogButton,

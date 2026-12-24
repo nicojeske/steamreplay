@@ -7,7 +7,6 @@ type Props = {
   open: boolean;
   onClose: () => void;
   title: string;
-  className?: string;
   children: ReactNode;
   /** Takes the focus on opening. */
   initialFocus: RefObject<HTMLElement | null>;
@@ -17,7 +16,7 @@ type Props = {
  * A panel at the window's right edge, over the app but not in its way: nothing gets dark, and the app
  * and its shortcuts work while it is open. Only Esc and its × close it.
  */
-export function Sheet({ open, onClose, title, className, children, initialFocus }: Props) {
+export function Sheet({ open, onClose, title, children, initialFocus }: Props) {
   // The app's shortcuts act after a click into it, also where that click takes no focus.
   useEffect(() => {
     if (!open) return;
@@ -33,7 +32,7 @@ export function Sheet({ open, onClose, title, className, children, initialFocus 
     <Dialog.Root modal={false} open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Content
-          className={`sheet ${className ?? ""}`}
+          className="sheet"
           {...{ [BESIDE_APP]: "" }}
           onOpenAutoFocus={(e) => {
             e.preventDefault();

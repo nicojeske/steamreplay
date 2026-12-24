@@ -4,8 +4,7 @@
 import { rmSync } from "node:fs";
 import { type FireshareMock, sampleTranscript } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { ENTER, ESC } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, storedRecords, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, storedRecords, until, ENTER, ESC } from "../ui-driver.ts";
 import {
   activeTabs,
   clipBar,
@@ -32,12 +31,13 @@ import {
   shows,
   tab,
   transcript,
+  seer,
 } from "../ui-finders.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
 
 async function steps(page: Page, fireshare: FireshareMock) {
-  const see = (what: string, xpath: string) => until(what, () => shows(page, xpath), 30_000);
+  const see = seer(page);
   const clip = (title: string) => {
     const id = fireshare.uploads.find((u) => u.title === title)?.videoId;
     const found = id && fireshare.clips.get(id);

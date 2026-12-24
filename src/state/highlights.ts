@@ -99,6 +99,8 @@ export type FailedJob = {
       id: string;
       /** The record's status when it was approved. */
       from: Status;
+      /** The record's title when it was approved; `saved` has the one the dev gave it. */
+      recordTitle: string;
       saved: TitledSegments;
       people: string[];
       upload: HighlightUpload | null;
@@ -112,7 +114,7 @@ type Store = {
   /** The recording the state belongs to. */
   id: string | null;
   state: HighlightsState;
-  /** The suggestion the dev last selected. Cleared when a recording is opened. */
+  /** The suggestion the dev last selected. Cleared when another recording is opened. */
   selectedId: string | null;
   /** The selected record's segments under review; null with nothing selected. */
   draft: SegmentDraft | null;
@@ -172,7 +174,10 @@ export const useHighlights = create<Store>((set, get) => ({
     // The recording may have changed while reading.
     if (get().id !== id) return;
     set({ state });
-    if (state.kind === "ready") dropDecidedEdits(id, state.listing.records);
+    if (state.kind !== "ready") return;
+    const { selectedId } = get();
+    if (selectedId !== null && !state.listing.records.some((r) => r.id === selectedId)) set({ selectedId: null, draft: null });
+    dropDecidedEdits(id, state.listing.records);
   },
 }));
 
@@ -186,10 +191,21 @@ function editsOf(r: HighlightRecord): SegmentEdits | undefined {
 
 function setEdits(r: HighlightRecord, segments: readonly Segment[], steps: SegmentEdits["steps"]) {
   const { id } = useHighlights.getState();
-  if (id === null) return;
+  if (id !== null) storeEdits(id, r, segments, steps);
+}
+
+function storeEdits(recording: string, r: HighlightRecord, segments: readonly Segment[], steps: SegmentEdits["steps"]) {
   useHighlights.setState((s) => ({
-    edits: { ...s.edits, [editsKey(id, r.id)]: { status: r.status, segments, steps } },
+    edits: { ...s.edits, [editsKey(recording, r.id)]: { status: r.status, segments, steps } },
   }));
+}
+
+/** The segments of `r`, a record of `recording`, as they are now: on screen while that is the open one, else as the dev left them. */
+function segmentsNow(recording: string, r: HighlightRecord): Segment[] {
+  const { id, edits } = useHighlights.getState();
+  if (id === recording) return [...shownSegments(r)];
+  const left = edits[editsKey(recording, r.id)];
+  return [...(left?.status === r.status ? left.segments : r.segments)];
 }
 
 /** Drops the edits of `recording`'s records that are gone from `records` or were approved or ignored since. */
@@ -271,18 +287,26 @@ export function retryHighlights() {
 }
 
 /**
+ * Recording `id` is shown: opened, or back from a clip of it, where the record selected before still
+ * is (`load` drops the selection of another recording, and of a record that is gone).
+ */
+export function showHighlights(id: string) {
+  // Back from the clip editor, the view still has the selection of before.
+  keepTrim(useView.getState());
+  useView.getState().setCutFrom(null);
+  useHighlights.setState({ selectedGagId: null, approvingId: null });
+  void useHighlights.getState().load(id);
+}
+
+/**
  * Reads the open recording's highlights when it opens and whenever the window is focused again
- * (so a gather run that finished meanwhile shows up), and starts without a selection. Mounted
- * with the editor, so the timeline lane works whatever the right column shows.
+ * (so a gather run that finished meanwhile shows up). Mounted with the editor, so the timeline
+ * lane works whatever the right column shows.
  */
 export function useLoadHighlights(id: string) {
   useEffect(() => {
-    // Back from the clip editor, the view still has the selection of before.
-    keepTrim(useView.getState());
-    useView.getState().setCutFrom(null);
-    useHighlights.setState({ selectedId: null, selectedGagId: null, draft: null, approvingId: null });
+    showHighlights(id);
     const load = () => void useHighlights.getState().load(id);
-    load();
     window.addEventListener("focus", load);
     return () => window.removeEventListener("focus", load);
   }, [id]);
@@ -758,6 +782,8 @@ function approve(
       run: () => void undoApprove(recording, r, before, saved.title),
     },
   ];
+  // Kept as the suggestion's own, so that a Retry finds the trim also with another record selected.
+  storeEdits(recording, r, saved.segments, useHighlights.getState().edits[editsKey(recording, r.id)]?.steps ?? NO_STEPS);
   startInFlight({ recording, id: r.id, jobId, title: saved.title, phase: "saving", fraction: 0, saved });
   const toastId = toast.success(`Saving “${saved.title}”…`, undo);
   // Still offers Undo, which now restores the record.
@@ -804,7 +830,7 @@ function approve(
     } else if (end.phase === "export") {
       toast.dismiss(toastId);
       jobFailed(
-        { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, saved, people, upload },
+        { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, recordTitle: r.title, saved, people, upload },
         end,
         `Could not save the clip of “${saved.title}”`,
       );
@@ -864,7 +890,8 @@ export async function retryFailed(jobId: string) {
   const r = listing.records.find((x) => x.id === job.id);
   if (!r) nothing(`“${job.title}” is gone`);
   else if (job.kind === "approve") {
-    if (r.status === job.from) approve(job.recording, r, job.saved, job.people, job.upload);
+    const title = r.title === job.recordTitle ? job.saved.title : r.title;
+    if (r.status === job.from) approve(job.recording, r, { segments: segmentsNow(job.recording, r), title }, job.people, job.upload);
     else nothing(`“${job.title}” is ${r.status === "kept" ? "already kept" : r.status === "ignored" ? "ignored now" : "pending again"}`);
   } else if (r.status === "kept") upload(job.recording, r.id, r.title, job.gameName);
   else nothing(`“${job.title}” is no longer kept`);
@@ -982,6 +1009,20 @@ export function fireshareRowState(
 /** True while `r` is the suggestion the dev selected. */
 export function useIsSelected(r: HighlightRecord): boolean {
   return useHighlights((s) => s.selectedId === r.id);
+}
+
+/** The records of recording `id` while it is the open one and read, else null. */
+export function useRecords(id: string): readonly HighlightRecord[] | null {
+  return useHighlights((s) => (s.id === id && s.state.kind === "ready" ? s.state.listing.records : null));
+}
+
+/** Renders again when `shownSegments` can say something else of any record: for what draws them all. */
+export function useShownSegmentChanges() {
+  useHighlights((s) => s.draft);
+  useHighlights((s) => s.edits);
+  useView((s) => s.inS);
+  useView((s) => s.outS);
+  useView((s) => s.selectionSeq);
 }
 
 /** The segments to show of `r` (see `shownSegments`), kept current while it is selected and trimmed. */

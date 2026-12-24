@@ -1131,13 +1131,16 @@ fn export_dir(app: &AppHandle, account_id: &str) -> AppResult<PathBuf> {
         .map_err(|e| AppError::Io(format!("no export folder: {e}")))
 }
 
-/// `<export folder>/<Game>_<date>.mp4` for the in point, made unique.
+/// `<dir>/<Game>_<date>.mp4` for the in point, made unique; `dir`: the export folder when `None`.
 #[tauri::command]
 #[specta::specta]
-pub async fn default_export_path(app: AppHandle, id: String, in_s: f64) -> AppResult<PathBuf> {
+pub async fn default_export_path(app: AppHandle, id: String, in_s: f64, dir: Option<PathBuf>) -> AppResult<PathBuf> {
     blocking(move || {
         let detail = session(&app, &id)?;
-        let dir = export_dir(&app, &detail.summary.account_id)?;
+        let dir = match dir {
+            Some(dir) => dir,
+            None => export_dir(&app, &detail.summary.account_id)?,
+        };
         clip_export::default_path(&detail, &dir, in_s)
     })
     .await

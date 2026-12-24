@@ -20,7 +20,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 const reviewStates = vi.hoisted(() => ({ refreshReviewStates: vi.fn() }));
 vi.mock("./reviewStates", () => reviewStates);
 
-import { cancelHighlightJob, confirmApprove, retryFailed, selectHighlight, selectSegment, uploadKept, useHighlights } from "./highlights";
+import { cancelHighlightJob, confirmApprove, editSegments, retryFailed, selectHighlight, selectSegment, uploadKept, useHighlights } from "./highlights";
 import { useFireshare } from "./fireshare";
 import { useToasts } from "./toasts";
 import { useView } from "./view";
@@ -227,6 +227,33 @@ describe("Retry of a failed job", () => {
     expect(mocks.getHighlights).toHaveBeenLastCalledWith("rec");
     expect(mocks.publishHighlight.mock.calls[1].slice(0, 2)).toEqual(["rec", "h1"]);
     expect(useHighlights.getState().id).toBe("other");
+  });
+
+  it("saves a trim made since the failure, whichever recording is open by then", async () => {
+    approveWithUpload(2);
+    await failSaving();
+    editSegments(suggestion, [{ startS: 13, endS: 17 }]);
+    useHighlights.setState({ id: "other", state: { kind: "ready", listing: { records: [], gags: [] } as never } });
+    await retry();
+    expect(mocks.publishHighlight.mock.calls[1][2]).toMatchObject({ saved: { segments: [{ startS: 13, endS: 17 }], title: "Ace!" } });
+  });
+
+  it("saves a selection moved since the failure", async () => {
+    selectHighlight(suggestion);
+    approveWithUpload(2);
+    await failSaving();
+    selectHighlight(suggestion);
+    useView.getState().setIn(11);
+    await retry();
+    expect(mocks.publishHighlight.mock.calls[1][2]).toMatchObject({ saved: { segments: [{ startS: 11, endS: 20 }] } });
+  });
+
+  it("saves the title the file has since given the record", async () => {
+    approveWithUpload(2);
+    await failSaving();
+    mocks.getHighlights.mockImplementation(() => ok({ records: [{ ...suggestion, title: "Renamed" }], gags: [] }));
+    await retry();
+    expect(mocks.publishHighlight.mock.calls[1][2]).toMatchObject({ saved: { title: "Renamed" } });
   });
 
   it("says so and ends when the record is not the suggestion it was", async () => {
