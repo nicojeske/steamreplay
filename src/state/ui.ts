@@ -36,7 +36,7 @@ type Prefs = {
   timelineHeight: number;
   /** The clip editor's transcript, as a share of the width it has beside the video. */
   transcriptShare: number;
-  /** The clip editor's Speakers lane; `null` until the user drags its splitter (it then fits its rows). */
+  /** The height of the clip editor's tracks; `null` until the user drags their divider (they then all fit). */
   clipLaneHeight: number | null;
   lastSessionId: string | null;
   /** App ids of the collapsed game groups in the library. */

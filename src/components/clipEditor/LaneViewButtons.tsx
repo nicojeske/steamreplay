@@ -10,7 +10,7 @@ const ZOOM_STEP = 1.6;
 const zoom = (factor: number) => zoomLaneBy(factor, useClipPlayback.getState().t);
 const toggleFollow = () => setLaneFollow(!useClipLaneView.getState().follow);
 
-/** The Speakers lane's zoom and Follow buttons, with the recording timeline's keys. */
+/** The Speaker tracks' zoom and Follow buttons, with the recording timeline's keys. */
 export function LaneViewButtons() {
   const follow = useClipLaneView((s) => s.follow);
   // The recording timeline is not mounted while the clip editor is, so the keys are free.

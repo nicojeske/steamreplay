@@ -21,7 +21,7 @@ type Props = {
 const OPENS_FIELD = new Set<MenuEntry["id"]>(["edit", "insert", "add"]);
 
 /**
- * The Speakers lane's right-click menu, opened at the pointer. Esc and a click away close it. A text
+ * The Speaker tracks' right-click menu, opened at the pointer. Esc and a click away close it. A text
  * field an entry opens only opens once the menu is gone: the closing menu would otherwise move focus
  * back to where it came from and the field, blurring at once, would close (Fireshare's 98f2ee31).
  */

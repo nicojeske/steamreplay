@@ -26,6 +26,7 @@ import {
   insertAfterSpan,
   isAddedInEditor,
   mergeSpeakers,
+  personsToKeep,
   moveBoundary,
   moveGroup,
   moveWord,
@@ -43,7 +44,6 @@ import {
   setEdge,
   setPerson,
   speakerLabels,
-  everySpeakerNamed,
   neighbourWord,
   speakerSpan,
   spanOf,
@@ -460,26 +460,17 @@ describe("addSpeaker", () => {
   });
 });
 
-describe("everySpeakerNamed (whether the speaker list opens folded)", () => {
-  const named = fromTranscript({
-    ...transcript,
-    speakers: [
-      { label: "speaker_0", name: "Ana", personId: 1, status: "confirmed", score: null, hasVoice: true },
-      { label: "speaker_1", name: "Ben", personId: 2, status: "confirmed", score: null, hasVoice: true },
-    ],
+describe("personsToKeep (who a merged Speaker can be)", () => {
+  it("is a question only when the two have different Persons, the one merged into first", () => {
+    const both = setPerson(setPerson(doc, "speaker_0", 3), "speaker_1", 4);
+    expect(personsToKeep(both, "speaker_1", "speaker_0")).toEqual([3, 4]);
+    expect(personsToKeep(setPerson(both, "speaker_1", 3), "speaker_1", "speaker_0")).toEqual([3]);
   });
-
-  it("is true when every Speaker has a Person", () => {
-    expect(everySpeakerNamed(named)).toBe(true);
-  });
-
-  it("is false while a Speaker has none, also one only suggested or one without words", () => {
-    expect(everySpeakerNamed(setPerson(named, "speaker_1", null))).toBe(false);
-    expect(everySpeakerNamed(addSpeaker(named))).toBe(false);
-  });
-
-  it("is false with no Speaker, so Add Speaker is not folded away", () => {
-    expect(everySpeakerNamed(fromTranscript(null))).toBe(false);
+  it("is the only Person there is, whichever Speaker has it, or none", () => {
+    const one = setPerson(setPerson(doc, "speaker_0", null), "speaker_1", 4);
+    expect(personsToKeep(one, "speaker_1", "speaker_0")).toEqual([4]);
+    expect(personsToKeep(one, "speaker_0", "speaker_1")).toEqual([4]);
+    expect(personsToKeep(setPerson(one, "speaker_1", null), "speaker_1", "speaker_0")).toEqual([]);
   });
 });
 

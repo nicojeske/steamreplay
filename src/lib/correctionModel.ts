@@ -535,12 +535,6 @@ export function speakerLabels(doc: Doc): string[] {
   return [...new Set([...doc.words.map((w) => w.speaker), ...Object.keys(doc.persons)])].sort(byLabel);
 }
 
-/** Whether there are Speakers and each has a Person: the speaker list then opens folded. */
-export function everySpeakerNamed(doc: Doc): boolean {
-  const labels = speakerLabels(doc);
-  return labels.length > 0 && labels.every((l) => (doc.persons[l] ?? null) !== null);
-}
-
 // Speaker ops. A Speaker is a label: every word label plus every key of `persons` (a Speaker with
 // no words, e.g. one just added, is kept by a `null` Person), as the server counts them.
 
@@ -634,6 +628,12 @@ export function mergeSpeakers(doc: Doc, from: string, into: string, keepPersonId
   const rest = { ...moved.persons };
   delete rest[from];
   return { ...moved, persons: named(moved, rest, into, keepPersonId) };
+}
+
+/** The Persons that Speaker `from` merged into `into` could be, `into`'s first. Two: someone has to say which one stays. */
+export function personsToKeep(doc: Doc, from: string, into: string): number[] {
+  const persons = [doc.persons[into], doc.persons[from]].filter((id) => id != null);
+  return [...new Set(persons)];
 }
 
 /** Fireshare's suggested Person for a Speaker. Not part of the Correction until someone accepts it. */
