@@ -11,7 +11,7 @@ use tokio::process::{Child, ChildStderr, Command};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, Message};
 
 /// `CREATE_NO_WINDOW`: no console window flashes up for child processes on Windows.
 #[cfg(windows)]
@@ -86,15 +86,11 @@ fn version_of(ffmpeg: &Path) -> AppResult<String> {
         .args(["-hide_banner", "-version"])
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| AppError::Ffmpeg(format!("{}: {e}", ffmpeg.display())))?;
+        .map_err(|e| AppError::Ffmpeg(format!("{}: {e}", ffmpeg.display()).into()))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(AppError::Ffmpeg(format!(
-            "{} -version failed ({}): {}",
-            ffmpeg.display(),
-            out.status,
-            stderr.trim()
-        )));
+        let text = format!("{} -version failed ({})", ffmpeg.display(), out.status);
+        return Err(AppError::Ffmpeg(Message::new(text, stderr.trim())));
     }
     Ok(String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().trim().to_owned())
 }
@@ -120,15 +116,18 @@ pub fn locate(override_dir: Option<&Path>) -> AppResult<FfmpegPaths> {
         match version_of(&ffmpeg) {
             Ok(version) => return Ok(FfmpegPaths { ffmpeg, ffprobe, version, source }),
             Err(e) => {
-                log::warn!("{e}");
+                log::warn!("{}", e.full());
                 tried.push(ffmpeg.display().to_string());
             }
         }
     }
-    Err(AppError::Ffmpeg(format!(
-        "ffmpeg not found (tried: {}). Install ffmpeg or choose its folder in Settings.",
-        if tried.is_empty() { "PATH".to_owned() } else { tried.join(", ") }
-    )))
+    Err(AppError::Ffmpeg(
+        format!(
+            "ffmpeg not found (tried: {}). Install ffmpeg or choose its folder in Settings.",
+            if tried.is_empty() { "PATH".to_owned() } else { tried.join(", ") }
+        )
+        .into(),
+    ))
 }
 
 fn command(program: &Path) -> Command {
@@ -155,7 +154,7 @@ pub fn ffprobe_command(paths: &FfmpegPaths) -> Command {
 }
 
 pub fn spawn(cmd: &mut Command) -> AppResult<Child> {
-    cmd.spawn().map_err(|e| AppError::Ffmpeg(format!("could not start {:?}: {e}", cmd.as_std().get_program())))
+    cmd.spawn().map_err(|e| AppError::Ffmpeg(format!("could not start {:?}: {e}", cmd.as_std().get_program()).into()))
 }
 
 /// Keys that ffmpeg writes with `-progress`. Those lines are not error output.
@@ -218,7 +217,7 @@ pub async fn wait_or_kill(child: &mut Child, cancel: &CancellationToken) -> AppR
         () = cancel.cancelled() => None,
     };
     match status {
-        Some(s) => s.map_err(|e| AppError::Ffmpeg(format!("waiting for ffmpeg: {e}"))),
+        Some(s) => s.map_err(|e| AppError::Ffmpeg(format!("waiting for ffmpeg: {e}").into())),
         None => {
             let _ = child.kill().await;
             Err(AppError::Cancelled)
@@ -232,8 +231,7 @@ pub async fn check_exit(status: ExitStatus, stderr: JoinHandle<String>, what: &s
         return Ok(());
     }
     let text = stderr.await.unwrap_or_default();
-    let text = text.trim();
-    Err(AppError::Ffmpeg(if text.is_empty() { format!("{what} failed ({status})") } else { format!("{what}: {text}") }))
+    Err(AppError::Ffmpeg(Message::new(format!("{what} failed ({status})"), text.trim())))
 }
 
 /// Runs a prepared command to completion and returns its stdout.
@@ -263,8 +261,8 @@ pub async fn run(
     let status = wait_or_kill(&mut child, cancel).await?;
     let out = reader
         .await
-        .map_err(|e| AppError::Ffmpeg(format!("reading output: {e}")))?
-        .map_err(|e| AppError::Ffmpeg(format!("reading output: {e}")))?;
+        .map_err(|e| AppError::Ffmpeg(format!("reading output: {e}").into()))?
+        .map_err(|e| AppError::Ffmpeg(format!("reading output: {e}").into()))?;
     check_exit(status, stderr, "ffmpeg").await?;
     Ok(out)
 }

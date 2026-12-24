@@ -264,12 +264,12 @@ async fn decode_run<R: Send + 'static>(
     let stderr = ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), None);
 
     let status = ffmpeg::wait_or_kill(&mut child, cancel).await;
-    let write_result = writer.await.map_err(|e| AppError::Io(format!("writer task: {e}")))?;
+    let write_result = writer.await.map_err(|e| AppError::Io(format!("writer task: {e}").into()))?;
     let status = status?;
     let out = reader
         .await
-        .map_err(|e| AppError::Io(format!("reader task: {e}")))?
-        .map_err(|e| AppError::Ffmpeg(format!("reading ffmpeg output: {e}")))?;
+        .map_err(|e| AppError::Io(format!("reader task: {e}").into()))?
+        .map_err(|e| AppError::Ffmpeg(format!("reading ffmpeg output: {e}").into()))?;
     ffmpeg::check_exit(status, stderr, "audio decode").await?;
     write_result?;
     Ok(out)
@@ -303,7 +303,7 @@ async fn run_starts(
     let video_start = match probe_start(paths, dir, VIDEO_INIT, &video_chunk(inv.first), cancel).await {
         Err(AppError::Cancelled) => return Err(AppError::Cancelled),
         Err(e) => {
-            log::warn!("probing video start: {e}; assuming audio and video start together");
+            log::warn!("probing video start: {}; assuming audio and video start together", e.full());
             None
         }
         Ok(t) => Some(t),
@@ -316,7 +316,7 @@ async fn run_starts(
                 Ok(a) => a - v0,
                 Err(AppError::Cancelled) => return Err(AppError::Cancelled),
                 Err(e) => {
-                    log::warn!("probing audio start of chunk {}: {e}", run.first);
+                    log::warn!("probing audio start of chunk {}: {}", run.first, e.full());
                     nominal
                 }
             },
@@ -433,7 +433,7 @@ async fn probe_duration(paths: &FfmpegPaths, file: &Path, cancel: &CancellationT
         Ok(out) => Ok(String::from_utf8_lossy(&out).trim().parse().ok().filter(|d: &f64| *d > 0.0)),
         Err(AppError::Cancelled) => Err(AppError::Cancelled),
         Err(e) => {
-            log::warn!("probing the length of {}: {e}", file.display());
+            log::warn!("probing the length of {}: {}", file.display(), e.full());
             Ok(None)
         }
     }
@@ -463,11 +463,11 @@ pub async fn extract_file(
     let status = ffmpeg::wait_or_kill(&mut child, cancel).await?;
     let bins = reader
         .await
-        .map_err(|e| AppError::Io(format!("reader task: {e}")))?
-        .map_err(|e| AppError::Ffmpeg(format!("reading ffmpeg output: {e}")))?;
+        .map_err(|e| AppError::Io(format!("reader task: {e}").into()))?
+        .map_err(|e| AppError::Ffmpeg(format!("reading ffmpeg output: {e}").into()))?;
     ffmpeg::check_exit(status, stderr, "audio decode").await?;
     if bins.is_empty() {
-        return Err(AppError::Ffmpeg(format!("{} has no audio", file.display())));
+        return Err(AppError::Ffmpeg(format!("{} has no audio", file.display()).into()));
     }
     on_progress(1.0);
     Ok(bins)

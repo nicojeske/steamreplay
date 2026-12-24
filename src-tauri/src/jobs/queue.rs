@@ -124,7 +124,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
 
 /// Runs a Clip ledger write off the async runtime; a failure is only logged as `what`.
 async fn update_ledger(what: &'static str, update: impl FnOnce() -> AppResult<()> + Send + 'static) {
-    let done = tokio::task::spawn_blocking(update).await.unwrap_or_else(|e| Err(AppError::Io(e.to_string())));
+    let done = tokio::task::spawn_blocking(update).await.unwrap_or_else(|e| Err(AppError::Io(e.to_string().into())));
     if let Err(e) = done {
         log::warn!("{what}: {e}");
     }

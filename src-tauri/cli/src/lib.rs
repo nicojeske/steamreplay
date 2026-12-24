@@ -233,7 +233,7 @@ fn millis(time: DateTime<FixedOffset>) -> DateTime<FixedOffset> {
     time.with_nanosecond(nanos).unwrap_or(time)
 }
 
-/// A failed call:`{kind, message}` on stderr, exit code 2 for usage errors and 1 for the rest.
+/// A failed call: `{kind, message, details?}` on stderr, exit code 2 for usage errors and 1 for the rest.
 pub fn error_output(e: &CliError) -> Output {
     let exit_code = if matches!(e, CliError::Usage(_)) { 2 } else { 1 };
     Output { exit_code, stdout: String::new(), stderr: json(e) }

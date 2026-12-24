@@ -56,7 +56,7 @@ enum Lookup<T> {
 
 impl<T> From<Result<T, AppError>> for Lookup<T> {
     fn from(r: Result<T, AppError>) -> Self {
-        r.map_or_else(|e| Self::Missing { error: e.to_string() }, Self::Found)
+        r.map_or_else(|e| Self::Missing { error: e.full() }, Self::Found)
     }
 }
 

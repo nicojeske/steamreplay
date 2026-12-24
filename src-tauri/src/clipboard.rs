@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult, Message};
 
 /// The app's one clipboard object, made with the first copy. On X11 what was copied is gone once
 /// its owner is, so this stays for as long as the app runs.
@@ -13,15 +13,13 @@ pub struct FileClipboard(Mutex<Option<arboard::Clipboard>>);
 
 impl FileClipboard {
     /// Puts the file itself on the clipboard, not its path. If it is gone, the clipboard stays as it was.
+    /// An error says only the reason: the caller knows what the file is called.
     /// Blocks: call it off the main thread.
     pub fn copy_file(&self, path: &Path) -> AppResult<()> {
         if !path.is_file() {
-            let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-            return Err(AppError::NotFound(format!(
-                "Could not copy the clip: {name} is gone or its drive is not connected"
-            )));
+            return Err(AppError::NotFound("The file is gone, or its drive is not connected".into()));
         }
-        let failed = |e: arboard::Error| AppError::Io(format!("Could not copy the clip: {e}"));
+        let failed = |e: arboard::Error| AppError::Io(Message::new("The clipboard did not take it", e.to_string()));
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let clipboard = match &mut *held {
             Some(clipboard) => clipboard,
@@ -52,10 +50,7 @@ mod tests {
         let clipboard = FileClipboard::default();
         let err = clipboard.copy_file(&dir.path().join("Grüße aus Köln.mp4")).unwrap_err();
         assert!(matches!(err, AppError::NotFound(_)));
-        assert_eq!(
-            err.to_string(),
-            "Could not copy the clip: Grüße aus Köln.mp4 is gone or its drive is not connected"
-        );
+        assert_eq!(err.to_string(), "The file is gone, or its drive is not connected");
         assert!(clipboard.0.lock().unwrap().is_none());
     }
 }
