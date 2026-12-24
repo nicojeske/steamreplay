@@ -234,7 +234,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
       // Only this folder's notice: another one may have come up while it was made.
       setFolderProblem((p) => (p?.dir === folder ? null : p));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : e);
+      toast.error(e);
     }
   };
 
