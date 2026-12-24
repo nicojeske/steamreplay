@@ -42,18 +42,26 @@ export function formatTimecode(totalSeconds: number, decimals = 0): string {
 /** Where a stretch of a recording is, as "3:12–3:40". */
 export const formatRange = (startS: number, endS: number) => `${formatTimecode(startS)}–${formatTimecode(endS)}`;
 
+/** The time of day as cards write it. */
+export const formatClockTime = (d: Date) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+/** "Today", "Yesterday", else a short locale date. */
+export function formatRelativeDay(d: Date, now = new Date()): string {
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((day(now) - day(d)) / 86_400_000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: sameYear ? undefined : "numeric" });
+}
+
 /** "Today 21:01", "Yesterday 18:30", else a short locale date and time. Input like `formatDateTime`. */
 export function formatRelativeDate(iso: string, now = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diffDays = Math.round((day(now) - day(d)) / 86_400_000);
-  if (diffDays === 0) return `Today ${time}`;
-  if (diffDays === 1) return `Yesterday ${time}`;
-  const sameYear = d.getFullYear() === now.getFullYear();
-  const date = d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: sameYear ? undefined : "numeric" });
-  return `${date}, ${time}`;
+  const day = formatRelativeDay(d, now);
+  const separator = day === "Today" || day === "Yesterday" ? " " : ", ";
+  return `${day}${separator}${formatClockTime(d)}`;
 }
 
 /** A share of 1 as the app writes it everywhere: "40%", rounded to the nearest whole. */
