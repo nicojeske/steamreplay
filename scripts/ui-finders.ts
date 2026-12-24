@@ -41,6 +41,9 @@ export const personChip = (name: string, ticked?: boolean) =>
 /** A toast that says `saying`. */
 export const toast = (saying: string) => `//*[@role="status" or @role="alert"][contains(.,"${saying}")]`;
 
+/** A button on the toast that says `saying`. */
+export const toastButton = (saying: string, name: string) => `${toast(saying)}//button[normalize-space(.)="${name}"]`;
+
 /** The toasts on screen, the newest last. */
 export const toastTexts = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll('[role="status"], [role="alert"]')].map((t) => t.innerText)`);
