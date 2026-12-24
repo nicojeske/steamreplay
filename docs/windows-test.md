@@ -24,10 +24,11 @@ Run this on a Windows machine that has never had SteamReplay installed (or unins
 17. **Colours behind the panels.** With a recording open, the ground around the panels takes its colours from the recording, faintly also through the panels, in Light and Dark. All text can be read. Open a menu, a tooltip and a small window such as the one of a block in the *Exports* track while the video plays: they are slightly see-through and blurred, not fully clear and not black. The video keeps playing smoothly.
 18. **Small window.** Make the window as small as it goes (960 × 600). The *Library* and *Jobs* step aside; their icons at the left edge open them over the editor, and `Esc` or a click beside them closes them. Make it large again: the panels are back as they were.
 19. **Right edge of a list.** Make *Jobs* so low, or export so often, that its list scrolls. The scrollbar stands beside the rows, thin and in the app's grey, and covers nothing: every button at the right end of a row reacts over its whole width. The same in *Highlights* and the *Library* while they scroll. Where nothing scrolls, there is no empty strip at the right.
-20. **Uninstall.** *Settings → Apps → SteamReplay → Uninstall*. The Start menu entry and `%LOCALAPPDATA%\SteamReplay` are gone. Only the app data under `%APPDATA%\de.steamreplay.app` and `%LOCALAPPDATA%\de.steamreplay.app` may stay.
+20. **Playing a kept highlight.** Needs a recording with suggestions from Claude (`/gather-highlights` in Claude Code); skip it without one. Approve a suggestion (`A`, `Enter`) and select its row again. *Play in the video player* (the triangle) opens its clip in your video player. While the player still has it open, *Show in folder* opens Explorer with the clip marked, and after *Copy file* `Ctrl+V` in another folder puts it there. Two kept members of a running gag: *Make video* on the gag's header, then the same three buttons there for the video. Close the player, delete the clip and press *Play* again: a message names the highlight and says that its clip is gone.
+21. **Uninstall.** *Settings → Apps → SteamReplay → Uninstall*. The Start menu entry and `%LOCALAPPDATA%\SteamReplay` are gone. Only the app data under `%APPDATA%\de.steamreplay.app` and `%LOCALAPPDATA%\de.steamreplay.app` may stay.
 
 ## Results
 
-| Tester | GPU / driver | Windows version | Preview backend | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 (100 % / 150 %) | 17 | 18 | 19 | 20 | Notes |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | | | | | | | | | | | | | | | | |
+| Tester | GPU / driver | Windows version | Preview backend | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 (100 % / 150 %) | 17 | 18 | 19 | 20 | 21 | Notes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | | | | | | | | | | | | | | | | | |
