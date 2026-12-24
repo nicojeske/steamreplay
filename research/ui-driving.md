@@ -102,7 +102,7 @@ JS
 ### Limits
 
 - On a German keyboard layout the driver's `y` arrives as `z`, so press Ctrl+Shift+Z for a redo, not Ctrl+Y.
-- Native file dialogs, the window frame and links opened in the browser are outside the webview: not visible, not clickable.
+- Native file dialogs and links opened in the browser are outside the webview: not visible, not clickable. The window's own buttons are in the page and a double-click on the top bar maximises, but moving and resizing the window need the system's pointer, which WebDriver doesn't have.
 - Canvas content (the timeline lanes) is in the screenshots, but not in the DOM. Judge it by eye or read pixels.
 - Screenshots do show video. A black picture is therefore a clue, not a limit of the tool: look at the window, or ask the person watching. Known causes: test footage whose pixels aren't square (`sample_aspect_ratio` not 1:1; WebKitGTK stayed black while `currentTime` and `readyState` looked fine), and a preview still being prepared.
 - The recording is H.264 at 720p. Steam's HEVC and 5K recordings, and their transcoding, are not covered.

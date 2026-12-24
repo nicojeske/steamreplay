@@ -63,6 +63,17 @@ export const panelSize = (page: Page, name: string) =>
 export const activeTabs = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].filter((t) => t.offsetParent).map((t) => t.firstChild.textContent)`);
 
+/** A free spot of the top bar, which moves the window: the app's name. */
+export const windowTitle = `//header//*[normalize-space(.)="SteamReplay"]`;
+
+/** Where a button of the window stands, and how far it is from the window's right edge. */
+export const windowButtonBox = (page: Page, name: "Minimise" | "Maximise" | "Restore" | "Close the window") =>
+  page.js<{ width: number; height: number; top: number; fromRight: number }>(
+    `const r = document.querySelector('header button[aria-label="' + arguments[0] + '"]').getBoundingClientRect();
+     return { width: r.width, height: r.height, top: r.top, fromRight: innerWidth - r.right }`,
+    name,
+  );
+
 /** What the top bar says of the open recording or clip. */
 export const openRecordingText = (page: Page) => page.js<string | null>(`return document.querySelector("header .topbar-open")?.innerText ?? null`);
 
@@ -197,3 +208,6 @@ export const finishedJobTexts = (page: Page) =>
 
 /** The clip editor's transcript, once it shows `saying`. */
 export const transcript = (saying: string) => `//*[@aria-label="Transcript"][contains(.,"${saying}")]`;
+
+/** A word of that transcript. */
+export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(@class,"transcript-word")][normalize-space(.)="${text}"]`;
