@@ -159,7 +159,9 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 10px var(--space-3) 6px;
+  /* Whole pixels: WebKit leaves a white line under a sticky row that ends between two. */
+  height: 32px;
+  padding: 4px var(--space-3) 0;
   border: none;
   background: var(--surface-1);
   color: var(--muted);
@@ -572,6 +574,7 @@
 .shortcuts-folded dl { padding-bottom: var(--space-3); }
 .shortcut-row { break-inside: avoid; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: var(--text-sm); }
 .shortcut-row dd { margin: 0; }
+:is(.shortcut-row, .hint-keys) .kbd { height: 19px; padding: 0 6px; }
 
 /* --- Fireshare upload (M10) -------------------------------------------------------------------- */
 
@@ -657,7 +660,7 @@
 
 .clip-panel-actions { gap: 2px; flex-wrap: nowrap; }
 .clip-panel .tabs-list { align-items: center; }
-.clip-panel .tab { height: 100%; cursor: default; }
+.clip-panel .tab { cursor: default; }
 .review-bar { display: flex; align-items: center; gap: 6px; flex-shrink: 0; min-height: 40px; padding: 4px var(--space-3); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .review-bar-text { font-size: var(--text-sm); white-space: nowrap; }
 /* At the right end, also when the badges push it to a second line. */

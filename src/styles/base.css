@@ -19,7 +19,8 @@ body {
   overflow: hidden;
   font-family: var(--font-sans);
   font-size: var(--text-sm);
-  line-height: 1.4;
+  /* Whole pixels at every text size, so that rows and layers do not end between two of them. */
+  line-height: 18px;
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
