@@ -377,6 +377,16 @@ describe("who the selection belongs to", () => {
     expect(toastTexts()).toEqual(["Selection is outside this suggestion"]);
   });
 
+  it("refuses to approve while in and out are the same time, which Undo takes back", () => {
+    selectHighlight(joke);
+    view().setOut(120);
+    view().setIn(120);
+    openApproveFor(joke);
+    expect(useHighlights.getState().approvingId).toBeNull();
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 120)]);
+  });
+
   it("keeps a trim through Esc", () => {
     selectHighlight(joke);
     view().setIn(110);
