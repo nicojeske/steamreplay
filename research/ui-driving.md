@@ -22,7 +22,8 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 
 ## The setup
 
-- `scripts/ui-driver.ts`: `withApp(steps)` seeds, starts everything, runs the steps, stops everything. `Page` has `click(xpath)`, `key(value)`, `js(body)` and `screenshot(name)`.
+- `scripts/ui-driver.ts`: `withApp(steps)` seeds, starts everything, runs the steps, stops everything. `Page` has `click(xpath)` (the XPaths come from the finders), `key(value)`, `js(body)` and `screenshot(name)`.
+- `scripts/ui-finders.ts`: everything the checks and the trial app look for, named after what a person sees (`highlightRow(title)`, `selectionTimes(page)`, `tab(name)`). It is the only file that knows the app's markup, so **a change that alters markup, a label or a title adapts the finders there**, not the checks. A check has no selector or XPath of its own; a new thing to look for gets a finder. A finder goes by role, label and visible text where the app has them, and by class only where it doesn't.
 - `scripts/fireshare-mock.ts`: a fake Fireshare the app can be connected to (see below).
 - `scripts/ui-check-fireshare.ts`: approving with people, game and upload, a refused upload, and the transcript editor, in about 9 s.
 - `scripts/ui-check-cuts.ts`: cutting twice out of a suggestion, playing across the join, undo, and the approved clip compared with the recording, in about 12 s.
@@ -83,6 +84,7 @@ JS
 ```
 
 - **Library:** eight recordings and a Steam clip in a fake Steam folder. They cover two accounts, a very long name, an unnamed game, a silent recording, lost chunks, a broken manifest and an emptied session. The main recording has markers, ten suggestions and a running gag. Fireshare is the mock, already connected; to walk the connect flow, disconnect in the settings first.
+- **Finders:** every finder of `ui-finders.ts` is there by name in a step (`highlightRows(page)`, `page.click(highlightRow("…"))`); `toasts()` and `text(selector)` are shorthands.
 - **`TMPDIR=/var/tmp`:** a run writes about 600 MB, and `/tmp` is in RAM on many machines. Delete the printed run folder when done.
 - **`TRIAL_FOOTAGE=<video>`** replaces the test picture, looped to 12 minutes. Use it to judge moments, laughs or the look of the player. The made-up tone has no laughs.
 - **`answer(…)` ends with its step**, also when the step throws. Wait inside the step until the app has shown the failure; an approve first exports for some seconds.

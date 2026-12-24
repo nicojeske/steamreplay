@@ -1,0 +1,163 @@
+// Everything the UI checks and the trial app look for in the app, named after what a person sees.
+// It is the only place that knows the app's markup: a change to the markup adapts this file, and
+// the checks stay as they are. A finder goes by role, label and visible text where the app has
+// them, and by class only where it doesn't.
+//
+// Some finders are XPaths, for `page.click` and `shows`; the others read from the page.
+
+import type { Page } from "./ui-driver.ts";
+
+// --- To click or to look for ---
+
+/** A recording in the Library; part of its id is enough. */
+export const recording = (id: string) => `//*[@role="option"][contains(@data-id,"${id}")]`;
+
+/** A tab of the panel at the right. */
+export const tab = (name: string) => `//*[@role="tab"][contains(normalize-space(.),"${name}")]`;
+
+/** A button by its whole text, or by its name if it only has an icon. */
+export const button = (name: string) => `//button[@aria-label="${name}" or normalize-space(.)="${name}"]`;
+
+/** A row of the Highlights tab by its title; with `saying`, only while it shows each of these texts. */
+export const highlightRow = (title: string, ...saying: string[]) =>
+  `//li[contains(@class,"highlight")][.//*[contains(@class,"highlight-title")][contains(.,"${title}")]]` +
+  saying.map((text) => `[contains(.,"${text}")]`).join("");
+
+/** A button in that row. */
+export const rowButton = (title: string, name: string) => `${highlightRow(title)}//button[contains(.,"${name}")]`;
+
+/** The row's badge for where its Clip transcript stands; a click opens the clip editor. */
+export const reviewChip = (title: string) => `${highlightRow(title)}//button[contains(@class,"review-chip")]`;
+
+/** The title field of the approve picker. */
+export const titleField = `//input[@aria-label="Highlight title"]`;
+
+/** A person to tick, in the approve picker or the upload dialog; `ticked` finds them only once ticked. */
+export const personChip = (name: string, ticked = false) =>
+  `//button[@aria-pressed${ticked ? `="true"` : ""}][contains(.,"${name}")]`;
+
+/** The approve picker's choice of the game on Fireshare. */
+export const gameSelect = `//select[@aria-label="Fireshare game"]`;
+
+/** The clip editor's transcript, once it shows `saying`. */
+export const transcript = (saying: string) => `//*[@aria-label="Transcript"][contains(.,"${saying}")]`;
+
+/** A toast that says `saying`. */
+export const toast = (saying: string) => `//*[@role="status" or @role="alert"][contains(.,"${saying}")]`;
+
+export const exportClipButton = `//button[contains(.,"Export clip")]`;
+export const exportAndUploadButton = `//button[contains(.,"Export & upload")]`;
+export const playSelectionButton = button("Play the selection");
+/** The scissors before the first mark of a cut. */
+export const cutStartButton = `//button[contains(@aria-label,"Cut a part out")]`;
+/** The scissors once the cut has its first mark. */
+export const cutEndButton = `//button[contains(@aria-label,"Cut out from the mark")]`;
+
+/** A button of the open dialog. */
+export const dialogButton = (name: string) => `//*[@role="dialog"]//button[contains(.,"${name}")]`;
+/** The open dialog's main button, once it can be pressed. */
+export const dialogSubmit = `//*[@role="dialog"]//button[@type="submit"][not(@disabled)]`;
+
+/** Whether an XPath from above finds anything now. */
+export const shows = (page: Page, xpath: string) =>
+  page.js<boolean>(`return document.evaluate(arguments[0], document, null, XPathResult.BOOLEAN_TYPE, null).booleanValue`, `boolean(${xpath})`);
+
+// --- To read ---
+
+export type HighlightRow = {
+  title: string;
+  status: string;
+  /** The ranges of its segments, as shown; segments are joined by "+". */
+  times: string;
+  selected: boolean;
+};
+
+/** The rows of the Highlights tab. A row has no title while its approve picker is open. */
+export const highlightRows = (page: Page) =>
+  page.js<HighlightRow[]>(`return [...document.querySelectorAll("li.highlight")].map((li) => ({
+    title: li.querySelector(".highlight-title")?.textContent ?? "",
+    status: li.querySelector(".highlight-status")?.textContent ?? "",
+    times: li.querySelector(".highlight-head .mono")?.textContent ?? "",
+    selected: li.getAttribute("aria-current") === "true" }))`);
+
+export const highlightRowByTitle = async (page: Page, title: string) => (await highlightRows(page)).find((r) => r.title.includes(title));
+
+export const selectedHighlightRow = async (page: Page) => (await highlightRows(page)).find((r) => r.selected);
+
+/** The title in the approve picker's field, once the keyboard is in it. */
+export const focusedTitle = (page: Page) =>
+  page.js<string | null>(`const a = document.activeElement; return a?.getAttribute("aria-label") === "Highlight title" ? a.value : null`);
+
+/** The toasts on screen, the newest last. */
+export const toastTexts = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll('[role="status"], [role="alert"]')].map((t) => t.innerText)`);
+
+/** The time under the video, in seconds. */
+export const playheadSeconds = async (page: Page) =>
+  seconds(await page.js<string>(`return document.querySelector(".timecode .mono").textContent`));
+
+/** True once the video stands still: paused, with no seek under way. */
+export const videoStandsStill = (page: Page) =>
+  page.js<boolean>(`const v = document.querySelector("video"); return v.paused && !v.seeking && v.readyState > 1`);
+
+/** True once the recording can be played and its Highlights track is there, so the timeline has its final height. */
+export const recordingIsReady = (page: Page) =>
+  page.js<boolean>(`const play = document.querySelector('button[aria-label="Play"], button[aria-label="Pause"]');
+    return !!document.querySelector(".highlights-lane canvas") && document.querySelector("video")?.readyState >= 3 && play?.disabled === false`);
+
+/** The in and out times next to the play controls, as shown; none without a selection. */
+export const selectionTimes = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll(".selection-readout .mono")].map((e) => e.textContent)`);
+
+/** All of the selection next to the play controls, "No selection" included. */
+export const selectionText = (page: Page) => page.js<string>(`return document.querySelector(".selection-readout").textContent`);
+
+/** All of the Export tab's card for the selection. */
+export const exportCardText = (page: Page) => page.js<string>(`return document.querySelector(".selection-card").textContent`);
+
+/** The range in large type on that card, "in → out". */
+export const exportCardRange = (page: Page) => page.js<string>(`return document.querySelector(".selection-big").textContent`);
+
+/** The rows of finished export jobs. */
+export const finishedJobTexts = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll(".job-done")].map((e) => e.textContent)`);
+
+/** The popover of a clip on the Exports track, while it is open. */
+export const exportDetailsText = (page: Page) =>
+  page.js<string | null>(`return document.querySelector(".mark-details")?.textContent ?? null`);
+
+/** What the upload dialog says it sends. */
+export const uploadRangeText = (page: Page) =>
+  page.js<string | null>(`return document.querySelector('[role="dialog"] .upload-range')?.textContent ?? null`);
+
+export const dialogSubmitText = (page: Page) =>
+  page.js<string>(`return document.querySelector('[role="dialog"] button[type="submit"]').textContent`);
+
+// --- To click or drag on ---
+
+/** The made-up recording's length: the timeline shows all of it, unless zoomed. */
+const SHOWN_S = 60;
+
+/** The point of the timeline's waveform at `t` seconds, near its bottom. */
+export const waveformPoint = (page: Page, t: number) =>
+  page.js<{ x: number; y: number }>(
+    `const r = document.querySelector('[aria-label="Timeline"] .timeline canvas').getBoundingClientRect();
+     return { x: Math.round(r.left + r.width * arguments[0] / arguments[1]), y: Math.round(r.top + r.height - 20) }`,
+    t,
+    SHOWN_S,
+  );
+
+/** The point of the Exports track at `t` seconds. */
+export const exportsTrackPoint = (page: Page, t: number) =>
+  page.js<{ x: number; y: number }>(
+    `const r = document.querySelector(".exports-lane canvas").getBoundingClientRect();
+     return { x: Math.round(r.left + r.width * arguments[0] / arguments[1]), y: Math.round(r.top + r.height / 2) }`,
+    t,
+    SHOWN_S,
+  );
+
+/** True once the Exports track is there. */
+export const hasExportsTrack = (page: Page) => page.js<boolean>(`return !!document.querySelector(".exports-lane canvas")`);
+
+/** "1:02.5" as seconds. */
+export const seconds = (time: string) => time.split(":").reduce((t, part) => t * 60 + Number(part), 0);
