@@ -481,7 +481,7 @@ pub async fn analyze_laughter(
     let saved = l.clone();
     blocking(move || {
         if let Err(e) = laughter::save(&path, &saved.curve) {
-            log::warn!("could not write laughter cache: {e}");
+            log::warn!("could not write laughter cache: {}", e.full());
         }
         Ok(())
     })
@@ -976,7 +976,7 @@ async fn preview_backend(
     let b = preview::transcode::detect(paths, &caps, dir, first_chunk, &preview.cache.tmp_dir(), &cancel).await;
     *preview.detected.lock().expect("detected lock") = Some(b);
     if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
-        log::warn!("could not store the preview backend: {e}");
+        log::warn!("could not store the preview backend: {}", e.full());
     }
     b
 }

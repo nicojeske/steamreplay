@@ -473,7 +473,7 @@ impl LaughState {
             let r = Model::load(path).map(Arc::new);
             match &r {
                 Ok(_) => log::info!("laughter model loaded in {:?}", t.elapsed()),
-                Err(e) => log::warn!("{e}"),
+                Err(e) => log::warn!("{}", e.full()),
             }
             r
         })

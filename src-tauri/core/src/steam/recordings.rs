@@ -288,7 +288,7 @@ fn candidates(root: &Path) -> Vec<Candidate> {
 
 fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> SessionDetail {
     let (chunks, size_bytes) = inventory(&c.dir).unwrap_or_else(|e| {
-        log::warn!("{e}");
+        log::warn!("{}", e.full());
         (ChunkInventory::default(), 0)
     });
     let mpd_path = c.dir.join("session.mpd");
@@ -296,7 +296,7 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
         match read_mpd(&mpd_path) {
             Ok(m) => (Some(m), None),
             Err(e) => {
-                log::warn!("{e}");
+                log::warn!("{}", e.full());
                 (None, Some(e.to_string()))
             }
         }
@@ -315,7 +315,7 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
                 (m, out, Some((c.bg_ts - *tl_ts).as_seconds_f64()), tl.endtime.map(|ms| ms / 1000.0))
             }
             Err(e) => {
-                log::warn!("{e}");
+                log::warn!("{}", e.full());
                 (Vec::new(), 0, None, None)
             }
         },

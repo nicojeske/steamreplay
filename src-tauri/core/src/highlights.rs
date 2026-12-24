@@ -248,7 +248,7 @@ pub fn counts_of(data_dir: &Path, ids: &[String]) -> BTreeMap<String, StatusCoun
         .filter_map(|id| match load(data_dir, id) {
             Ok(file) => (!file.records.is_empty()).then(|| (id.clone(), file.counts())),
             Err(e) => {
-                log::warn!("no counts for {id}: {e}");
+                log::warn!("no counts for {id}: {}", e.full());
                 None
             }
         })

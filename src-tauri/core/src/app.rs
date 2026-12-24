@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, Message};
 
 /// The Tauri bundle identifier (`tauri.conf.json`). Names the data and cache folders.
 pub const IDENTIFIER: &str = "de.steamreplay.app";
@@ -109,8 +109,9 @@ impl Settings {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(AppError::io(path.display(), e)),
         };
-        let map: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(&text).map_err(|e| AppError::Parse(format!("{}: {e}", path.display()).into()))?;
+        let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text).map_err(|e| {
+            AppError::Parse(Message::new("The settings file is damaged", format!("{}: {e}", path.display())))
+        })?;
         let text_of = |key: &str| map.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
         let path_of = |key: &str| text_of(key).map(PathBuf::from);
         Ok(Self {

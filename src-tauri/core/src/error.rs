@@ -136,8 +136,17 @@ mod payload {
 }
 
 impl AppError {
+    /// A file or folder that failed: the sentence is what is wrong in plain words, `context` (its path)
+    /// and the system's text are the details.
     pub fn io(context: impl std::fmt::Display, err: std::io::Error) -> Self {
-        Self::Io(format!("{context}: {err}").into())
+        use std::io::ErrorKind;
+        let sentence = match err.kind() {
+            ErrorKind::StorageFull => "The drive is full",
+            ErrorKind::PermissionDenied => "SteamReplay may not read or write a file it needs",
+            ErrorKind::NotFound => FILE_GONE,
+            _ => "A file could not be read or written",
+        };
+        Self::Io(Message::new(sentence, format!("{context}: {err}")))
     }
 
     /// The error with `prefix: ` in front of its message, keeping its kind. `Cancelled` stays as it is.
@@ -247,6 +256,21 @@ mod tests {
         assert!(matches!(AppError::Cancelled.prefixed("x"), AppError::Cancelled));
         let e = AppError::Ffmpeg(Message::new("ffmpeg failed", "exit status: 1")).prefixed("laughter");
         assert_eq!((e.to_string().as_str(), e.details()), ("laughter: ffmpeg failed", Some("exit status: 1")));
+    }
+
+    #[test]
+    fn a_file_error_says_plainly_what_is_wrong_and_keeps_path_and_cause_as_details() {
+        use std::io::{Error, ErrorKind};
+        let said = |kind: ErrorKind| AppError::io("/home/ben/v.mp4", Error::new(kind, "os error 13"));
+        for (kind, sentence) in [
+            (ErrorKind::StorageFull, "The drive is full"),
+            (ErrorKind::PermissionDenied, "SteamReplay may not read or write a file it needs"),
+            (ErrorKind::NotFound, FILE_GONE),
+            (ErrorKind::Other, "A file could not be read or written"),
+        ] {
+            let e = said(kind);
+            assert_eq!((e.to_string().as_str(), e.details()), (sentence, Some("/home/ben/v.mp4: os error 13")));
+        }
     }
 
     #[test]
