@@ -2,9 +2,9 @@ import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { commands, type ClipReviewState, type UploadedClip } from "../bindings";
 import { unwrap } from "../lib/ipc";
-import { chipOf, entryOfUrl, shouldPoll, videoIdOf, type Chip, type QueueEntry } from "../lib/reviewState";
+import { chipOf, entryOfUrl, queueOf, shouldPoll, videoIdOf, type Chip, type QueueEntry } from "../lib/reviewState";
 import { useExports } from "./exports";
-import { connectedServer, useConnectedServer, useFireshare } from "./fireshare";
+import { connectedServer, fireshareCall, useConnectedServer, useFireshare } from "./fireshare";
 
 /** How long to wait between two reads while a clip is Transcribing. A guess until real scribe times are known. */
 export const POLL_MS = 30_000;
@@ -49,7 +49,7 @@ export async function refreshReviewStates(): Promise<void> {
       uploads = await unwrap(commands.listUploadedClips());
       const ids = [...new Set(uploads.flatMap((u) => videoIdOf(u.url, server) ?? []))];
       if (ids.length > 0) {
-        const reply = await unwrap(commands.fireshareReviewStates(ids));
+        const reply = await fireshareCall(commands.fireshareReviewStates(ids));
         if (reply.supported) states = new Map(reply.clips.map((c) => [c.videoId, c]));
       }
     }
@@ -75,6 +75,14 @@ export function useReviewChip(url: string | null | undefined): Chip | null {
   const server = useConnectedServer();
   const id = url ? videoIdOf(url, server) : null;
   return useReviewStates((s) => (id ? chipOfCached(s.states.get(id)) : null));
+}
+
+/** The clips of the connected Fireshare that wait for a review, and those it could not transcribe. */
+export function useReviewQueue(): ReturnType<typeof queueOf> {
+  const server = useConnectedServer();
+  const states = useReviewStates((s) => s.states);
+  const uploads = useReviewStates((s) => s.uploads);
+  return useMemo(() => queueOf(uploads, states, server), [uploads, states, server]);
 }
 
 /** The upload behind a share link, for opening its clip editor; `null` for a link SteamReplay did not upload. */

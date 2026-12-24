@@ -16,7 +16,7 @@ import { errorMessage, unwrap, type Result } from "../lib/ipc";
 import { runJob, type JobEnd, type JobRunning } from "../lib/jobs";
 import { arrangeHighlights, gagOf, listedRecords, pendingAfter, stepPending } from "../lib/gagList";
 import { outerBounds, trimSegments } from "../lib/suggestions";
-import { isConfigured, useFireshare } from "./fireshare";
+import { fireshareJob, isConfigured, useFireshare } from "./fireshare";
 import { loadHighlightCounts } from "./highlightCounts";
 import { openPanel } from "./panels";
 import { refreshReviewStates } from "./reviewStates";
@@ -757,7 +757,7 @@ function approve(
     toast.replaceSuccess(toastId, `Approved “${saved.title}”`, undo);
   const show = showRunning(jobId);
 
-  void runJob(
+  void fireshareJob(runJob(
     (events) =>
       commands.publishHighlight(
         recording,
@@ -777,7 +777,7 @@ function approve(
       }
       show(e);
     },
-  ).then(async (end) => {
+  )).then(async (end) => {
     const kept = end.kind === "done" || (end.kind === "failed" ? end.phase === "upload" : jobOf(jobId)?.phase === "uploading");
     // A kept record's entry stays until the file is read, so that its clip counts throughout.
     if (kept) await refresh(recording);
@@ -891,7 +891,7 @@ function upload(recording: string, id: string, title: string, gameName: string) 
   if (isInFlight(recording, id)) return;
   const jobId = crypto.randomUUID();
   startInFlight({ recording, id, jobId, title, phase: "uploading", fraction: 0 });
-  void runJob(
+  void fireshareJob(runJob(
     (events) =>
       commands.publishHighlight(
         recording,
@@ -903,7 +903,7 @@ function upload(recording: string, id: string, title: string, gameName: string) 
       ),
     "upload",
     showRunning(jobId),
-  ).then(async (end) => {
+  )).then(async (end) => {
     endJob(jobId);
     await refresh(recording);
     if (end.kind === "failed") uploadFailed(jobId, recording, id, title, gameName, end);
@@ -1096,11 +1096,11 @@ function runGagJob(recording: string, gag: Gag, make: boolean, upload: Highlight
   useHighlights.setState((s) => ({ gagJobs: [...s.gagJobs, { recording, gagId: gag.id, jobId, title: gag.title, phase, fraction: 0 }] }));
   const change = (patch: Partial<GagJob>) =>
     useHighlights.setState((s) => ({ gagJobs: s.gagJobs.map((j) => (j.jobId === jobId ? { ...j, ...patch } : j)) }));
-  void runJob(
+  void fireshareJob(runJob(
     (events) => commands.publishGagVideo(recording, gag.id, make, upload, jobId, events),
     make ? "export" : "upload",
     (e) => change({ phase: e.phase === "export" ? "making" : "uploading", fraction: e.fraction }),
-  ).then(async (end) => {
+  )).then(async (end) => {
     // Removes only the entry this job added.
     useHighlights.setState((s) => ({ gagJobs: s.gagJobs.filter((j) => j.jobId !== jobId) }));
     await refresh(recording);
