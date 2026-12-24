@@ -175,6 +175,29 @@ export const exportsTrackPoint = (page: Page, t: number) =>
 /** True once the Exports track is there. */
 export const hasExportsTrack = (page: Page) => page.js<boolean>(`return !!document.querySelector(".exports-lane canvas")`);
 
+export type Track = { name: string; count: string; height: number };
+
+/** The timeline's tracks from top to bottom; a hidden or empty one is 18 px high. */
+export const tracks = (page: Page) =>
+  page.js<Track[]>(`return [...document.querySelectorAll('[aria-label="Timeline"] .track')].map((t) => ({
+    name: t.getAttribute("aria-label"),
+    count: t.querySelector(".track-count")?.textContent ?? "",
+    height: Math.round(t.getBoundingClientRect().height) }))`);
+
+/** The point at `t` seconds on a track by its name, or on the strip "Whole recording". For a track, all of the recording must be in sight. */
+export const trackPoint = (page: Page, name: string, t: number) =>
+  page.js<{ x: number; y: number }>(
+    `const r = document.querySelector('[role="group"][aria-label="' + arguments[0] + '"] .track-lane').getBoundingClientRect();
+     return { x: Math.round(r.left + r.width * arguments[1] / arguments[2]), y: Math.round(r.top + r.height / 2) }`,
+    name,
+    t,
+    SHOWN_S,
+  );
+
+/** The times on the ruler. */
+export const rulerTimes = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll(".track-tick")].map((e) => e.textContent)`).then((times) => times.map(seconds));
+
 /** The popover of a clip on the Exports track, while it is open. */
 export const exportDetailsText = (page: Page) =>
   page.js<string | null>(`return document.querySelector(".mark-details")?.textContent ?? null`);

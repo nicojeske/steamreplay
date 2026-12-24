@@ -16,6 +16,7 @@ import { Track } from "../tracks/Track";
 import { TrackFrame } from "../tracks/TrackFrame";
 import { STRIP_H, TrackStrip } from "../tracks/TrackStrip";
 import { Wave } from "../tracks/Wave";
+import { kindColour } from "../ui/kinds";
 import { ExportsLane } from "./ExportsLane";
 import { HighlightsLane } from "./HighlightsLane";
 import { HoverCard } from "./HoverCard";
@@ -216,7 +217,7 @@ function WholeRecording({ tiles, duration, width, id }: { tiles: WaveformTiles; 
       <Wave tiles={tiles} view={whole} width={width} height={STRIP_H} coarse />
       {inTimeOrder(records ?? []).map((r) =>
         segmentBoxes(shownSegments(r), toX, 2).map(({ x, w }, i) => (
-          <div key={`${r.id}-${i}`} className="strip-highlight" style={{ left: x, width: w, background: `var(--kind-${r.kind})` }} />
+          <div key={`${r.id}-${i}`} className="strip-highlight" style={{ left: x, width: w, background: kindColour(r.kind) }} />
         )),
       )}
       {selection && segmentBoxes(selection, toX, 2).map(({ x, w }, i) => <div key={i} className="strip-selection" style={{ left: x, width: w }} />)}

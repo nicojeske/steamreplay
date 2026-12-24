@@ -26,6 +26,10 @@
   .toolbar-sep { margin: 0 2px; }
   .selection-length { display: none; }
 }
+/* The wheel and the keys zoom too; every control of the selection stays in reach. */
+@container (max-width: 470px) {
+  .toolbar-zoom, .selection-readout .muted { display: none; }
+}
 .selection-controls { display: flex; align-items: center; flex-shrink: 0; gap: 2px; }
 .selection-readout {
   display: flex;

@@ -53,8 +53,8 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   return (
     <div className="timeline-panel">
       <div className="timeline-toolbar">
-        <IconButton label="Zoom out" shortcut="zoomOut" size="sm" icon={<ZoomOut size={16} />} onClick={() => zoomBy(ZOOM_STEP)} />
-        <IconButton label="Zoom in" shortcut="zoomIn" size="sm" icon={<ZoomIn size={16} />} onClick={() => zoomBy(1 / ZOOM_STEP)} />
+        <IconButton label="Zoom out" shortcut="zoomOut" size="sm" className="toolbar-zoom" icon={<ZoomOut size={16} />} onClick={() => zoomBy(ZOOM_STEP)} />
+        <IconButton label="Zoom in" shortcut="zoomIn" size="sm" className="toolbar-zoom" icon={<ZoomIn size={16} />} onClick={() => zoomBy(1 / ZOOM_STEP)} />
         <IconButton label="Show the whole recording" shortcut="zoomFit" size="sm" icon={<Maximize2 size={15} />} onClick={zoomFit} />
         <IconButton
           label="Zoom to the selection"
