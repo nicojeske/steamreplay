@@ -25,6 +25,7 @@ import { useView } from "../../state/view";
 import { JobRow } from "../exports/JobRow";
 import { Button, IconButton } from "../ui/Button";
 import { Callout, Kbd } from "../ui/misc";
+import { Slider } from "../ui/Slider";
 
 const NAME_DEBOUNCE_MS = 150;
 const HEIGHTS = [1440, 1080, 720];
@@ -250,7 +251,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
         <div className="card-label">Selection</div>
         {segments ? (
           <>
-            <div className="selection-big mono">
+            <div className="selection-big num">
               {formatTimecode(segments[0].startS, 1)} <span className="faint">→</span> {formatTimecode(segments[segments.length - 1].endS, 1)}
             </div>
             <div className="muted num">
@@ -300,7 +301,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
         <div className="section-label">Folder</div>
         <div className="path-row">
           <input
-            className="input mono"
+            className="input"
             value={dir}
             placeholder="Export folder"
             spellCheck={false}
@@ -344,11 +345,11 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
       {codecMissing && <Callout tone="warn">This ffmpeg cannot encode {CODEC_LABELS[opts.codec]}; choose another codec.</Callout>}
 
       <div className="export-actions">
-        <Button variant="primary" size="lg" className="export-button" icon={<Scissors size={16} />} onClick={() => void startExport()} disabled={!canExport}>
+        <Button variant="primary" className="export-button" icon={<Scissors size={14} />} onClick={() => void startExport()} disabled={!canExport}>
           Export clip
           <Kbd>{shortcutKeys("export")}</Kbd>
         </Button>
-        <Button size="lg" className="export-button" icon={<CloudUpload size={16} />} onClick={() => void exportAndUpload()} disabled={!canExport}>
+        <Button className="export-button" icon={<CloudUpload size={14} />} onClick={() => void exportAndUpload()} disabled={!canExport}>
           Export & upload to Fireshare
         </Button>
       </div>
@@ -437,17 +438,10 @@ function AdvancedOptions({
           </select>
         </label>
         {opts.target.kind === "crf" ? (
-          <label className="span-2" title="Lower is better quality and a bigger file">
+          <div className="span-2" title="Lower is better quality and a bigger file">
             <span>Quality {opts.target.q}</span>
-            <input
-              type="range"
-              className="range"
-              min={CRF_MIN}
-              max={CRF_MAX}
-              value={opts.target.q}
-              onChange={(e) => onChange({ target: { kind: "crf", q: Number(e.target.value) } })}
-            />
-          </label>
+            <Slider label="Quality" value={opts.target.q} min={CRF_MIN} max={CRF_MAX} onChange={(q) => onChange({ target: { kind: "crf", q } })} />
+          </div>
         ) : (
           <label>
             <span>Max size (MB)</span>

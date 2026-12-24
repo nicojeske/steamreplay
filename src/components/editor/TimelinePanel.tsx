@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { AudioLines, Crosshair, Maximize2, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from "lucide-react";
+import { AudioLines, CircleAlert, Crosshair, Maximize2, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from "lucide-react";
 import type { SessionDetail } from "../../bindings";
 import { formatDuration } from "../../lib/format";
 import { laneMarks } from "../../lib/exportMarks";
@@ -114,6 +114,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
             </>
           ) : (
             <>
+              {status.kind === "failed" && <CircleAlert size={16} className="danger" aria-hidden />}
               <span className={status.kind === "failed" ? "danger" : "muted"}>
                 {status.kind === "failed" ? `Analysis failed: ${status.message}` : "Analysis cancelled."}
               </span>

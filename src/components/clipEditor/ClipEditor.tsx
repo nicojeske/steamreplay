@@ -292,7 +292,7 @@ function ReviewBar({ ed, videoId, reviewed, unsure }: { ed: ClipReviewEditor; vi
     <div className="review-bar">
       {label && (
         <span title={reviewDetail(ed.review)}>
-          <Badge tone={reviewed ? "clip" : "warn"}>{label}</Badge>
+          <Badge tone={reviewed ? "success" : "warn"}>{label}</Badge>
         </span>
       )}
       {ed.save.correctionId && <Badge tone="accent">Corrected</Badge>}

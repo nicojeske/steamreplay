@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, Clock, RotateCcw, X } from "lucide-react";
+import { CircleAlert, CircleCheck, Clock, RotateCcw, TriangleAlert, X } from "lucide-react";
 import { joinedLength } from "../../lib/cuts";
 import { fileName, formatBytes, formatTimecode } from "../../lib/format";
 import { outerBounds } from "../../lib/suggestions";
@@ -34,7 +34,7 @@ export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
           </span>
         </div>
         <div className="job-meta muted">
-          {showGame && s.kind !== "done" && range && <span className="mono">{range} · </span>}
+          {showGame && s.kind !== "done" && range && <span className="num">{range} · </span>}
           {s.kind === "done" ? (
             <>
               {s.result && (
@@ -44,7 +44,7 @@ export function JobRow({ job, showGame }: { job: Job; showGame?: boolean }) {
                   {s.result.fellBack && (
                     <span className="warn" title="The hardware encoder failed (e.g. the GPU's session limit while Steam records)">
                       {" "}
-                      · software fallback
+                      · <TriangleAlert size={12} className="inline-icon" aria-hidden /> software fallback
                     </span>
                   )}
                 </>

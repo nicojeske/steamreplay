@@ -77,7 +77,7 @@ export const highlightRows = (page: Page) =>
   page.js<HighlightRow[]>(`return [...document.querySelectorAll("li.highlight")].map((li) => ({
     title: li.querySelector(".highlight-title")?.textContent ?? "",
     status: li.querySelector(".highlight-status")?.textContent ?? "",
-    times: li.querySelector(".highlight-head .mono")?.textContent ?? "",
+    times: li.querySelector(".highlight-head .highlight-times")?.textContent ?? "",
     selected: li.getAttribute("aria-current") === "true" }))`);
 
 export const highlightRowByTitle = async (page: Page, title: string) => (await highlightRows(page)).find((r) => r.title.includes(title));
@@ -94,7 +94,7 @@ export const toastTexts = (page: Page) =>
 
 /** The time under the video, in seconds. */
 export const playheadSeconds = async (page: Page) =>
-  seconds(await page.js<string>(`return document.querySelector(".timecode .mono").textContent`));
+  seconds(await page.js<string>(`return document.querySelector(".timecode .num").textContent`));
 
 /** True once the video stands still: paused, with no seek under way. */
 export const videoStandsStill = (page: Page) =>
@@ -107,7 +107,7 @@ export const recordingIsReady = (page: Page) =>
 
 /** The in and out times next to the play controls, as shown; none without a selection. */
 export const selectionTimes = (page: Page) =>
-  page.js<string[]>(`return [...document.querySelectorAll(".selection-readout .mono")].map((e) => e.textContent)`);
+  page.js<string[]>(`return [...document.querySelectorAll(".selection-readout .num:not(.selection-length)")].map((e) => e.textContent)`);
 
 /** All of the selection next to the play controls, "No selection" included. */
 export const selectionText = (page: Page) => page.js<string>(`return document.querySelector(".selection-readout").textContent`);

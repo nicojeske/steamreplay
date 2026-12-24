@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { WaveformTiles } from "../../lib/waveform";
+import { onThemeChange } from "../../state/ui";
 import { useClipLaneView } from "./laneView";
 
 type Props = {
@@ -22,8 +23,10 @@ export function ClipWaveformRow({ tiles, top, height, duration }: Props) {
   const start = useClipLaneView((s) => s.start);
   const end = useClipLaneView((s) => s.end);
   const width = Math.round(useClipLaneView((s) => s.width));
-  const [loads, setLoads] = useState(0);
-  useEffect(() => tiles.subscribe(() => setLoads((n) => n + 1)), [tiles]);
+  /** Goes up when the same stretch has to be drawn again: more of the waveform is loaded, or the theme changed. */
+  const [redraws, setRedraws] = useState(0);
+  useEffect(() => tiles.subscribe(() => setRedraws((n) => n + 1)), [tiles]);
+  useEffect(() => onThemeChange(() => setRedraws((n) => n + 1)), []);
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -53,7 +56,7 @@ export function ClipWaveformRow({ tiles, top, height, duration }: Props) {
     }
     ctx.fillStyle = cs.getPropertyValue("--wave-rms").trim();
     for (const [x, r] of rms) ctx.fillRect(x, mid - r, 1, Math.max(1, 2 * r));
-  }, [tiles, start, end, width, height, loads]);
+  }, [tiles, start, end, width, height, redraws]);
 
   return (
     <canvas

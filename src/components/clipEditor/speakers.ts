@@ -1,13 +1,14 @@
 import type { Person, TranscriptSpeaker } from "../../bindings";
 import { labelNumber, suggestionFor, type Doc, type Suggestion } from "../../lib/correctionModel";
 
-const COLORS = ["var(--accent)", "var(--kind-hype)", "var(--clip)", "var(--success)", "var(--kind-funny)", "var(--kind-other)", "#e879f9", "#38bdf8", "#facc15"];
+/** `--speaker-1` to `--speaker-9` in tokens.css. */
+const COLORS = 9;
 
 /** A label no word has: the target of a move to a new Speaker (a drag below the last row, a turn menu entry). */
 export const NEW_SPEAKER = "+new";
 
 /** One colour per Speaker label, the same wherever it shows. */
-export const speakerColor = (label: string) => COLORS[Math.max(0, labelNumber(label)) % COLORS.length];
+export const speakerColor = (label: string) => `var(--speaker-${(Math.max(0, labelNumber(label)) % COLORS) + 1})`;
 
 /** A Person's name: from the Persons list, else as the Clip Context named it. */
 export function personNames(persons: readonly Person[], speakers: readonly TranscriptSpeaker[]): (id: number) => string {

@@ -154,7 +154,7 @@ export function FireshareSection() {
       {connecting && connecting !== "starting" && (
         <Callout>
           <p>
-            Approve SteamReplay in your browser. Code: <strong className="mono">{connecting.userCode}</strong>
+            Approve SteamReplay in your browser. Code: <strong className="num">{connecting.userCode}</strong>
           </p>
           <div className="row">
             <Button size="sm" onClick={() => void openUrl(connecting.verificationUrl).catch(toast.error)}>

@@ -244,12 +244,12 @@ function Onboarding({ info, onChoose }: { info: DiscoveryInfo | null; onChoose: 
         {info?.checkedRoots.map((c) => (
           <li key={c.path} className={c.exists ? "" : "faint"}>
             {c.exists ? <Check size={14} className="ok" /> : <X size={14} />}
-            <span className="mono break">{c.path}</span>
+            <span className="break">{c.path}</span>
           </li>
         ))}
         {info?.recordingsRootOverride && (
           <li>
-            <span>Override:</span> <span className="mono break">{info.recordingsRootOverride}</span>
+            <span>Override:</span> <span className="break">{info.recordingsRootOverride}</span>
           </li>
         )}
       </ul>

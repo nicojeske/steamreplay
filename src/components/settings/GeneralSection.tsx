@@ -62,7 +62,7 @@ export function GeneralSection({ info, onChanged }: { info: DiscoveryInfo | null
         label="Recordings folder"
         description={
           info?.recordingsRootOverride ? (
-            <span className="mono break">{info.recordingsRootOverride}</span>
+            <span className="break">{info.recordingsRootOverride}</span>
           ) : (
             "Found automatically in Steam's folders. Choose one if Steam records somewhere else."
           )

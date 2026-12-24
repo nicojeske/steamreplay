@@ -38,7 +38,7 @@ const FIELD_W = 180;
 /** The pointer must travel this far (px) before a press becomes a drag. */
 const DRAG_PX = 3;
 /** A block dragged below the last row, onto a new Speaker. */
-const NEW_SPEAKER_COLOR = "var(--faint)";
+const NEW_SPEAKER_COLOR = "var(--speaker-new)";
 
 /**
  * The lane's floating text field: on word `id`, or on a word not in the doc yet over `start`..`end`

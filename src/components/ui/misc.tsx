@@ -5,7 +5,7 @@ export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="kbd">{children}</kbd>;
 }
 
-export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "accent" | "clip" | "warn"; children: ReactNode }) {
+export function Badge({ tone = "neutral", children }: { tone?: "neutral" | "accent" | "clip" | "success" | "warn"; children: ReactNode }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 

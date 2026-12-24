@@ -39,7 +39,7 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, HEIGHT);
-      const color = getComputedStyle(canvas).getPropertyValue("--export-mark").trim() || "#999";
+      const color = getComputedStyle(canvas).getPropertyValue("--export-mark").trim();
       const { viewStartS, viewEndS } = useView.getState();
       const span = viewEndS - viewStartS;
       if (span <= 0) return;

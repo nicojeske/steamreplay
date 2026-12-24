@@ -107,7 +107,7 @@ function RecentExports({ onOpenEditor }: { onOpenEditor: () => void }) {
             <div className="job-main">
               <div className="job-title truncate">{e.path.split(/[\\/]/).pop()}</div>
               <div className="job-meta muted">
-                {e.gameName} · <span className="mono">{formatTimecode(e.inS)}</span> · {joinedLength(e.segments).toFixed(1)} s ·{" "}
+                {e.gameName} · <span className="num">{formatTimecode(e.inS)}</span> · {joinedLength(e.segments).toFixed(1)} s ·{" "}
                 {e.preset && `${presetLabel(e.preset)} · `}
                 {formatBytes(e.sizeBytes)} · {formatRelativeDate(e.finishedAt)}
               </div>
