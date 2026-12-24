@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Tooltip } from "radix-ui";
 import { Check, FolderSearch, MousePointerClick, X } from "lucide-react";
 import { commands, type DiscoveryInfo, type SessionDetail, type SessionSummary } from "./bindings";
@@ -11,6 +11,7 @@ import { useUi } from "./state/ui";
 import { useView } from "./state/view";
 import { useFireshare } from "./state/fireshare";
 import { loadHighlightCounts } from "./state/highlightCounts";
+import { readRecording } from "./state/openRecording";
 import { useReviewStatesLoading } from "./state/reviewStates";
 import { closeClipEditor, useClipEditor } from "./state/clipEditor";
 import { ClipEditor } from "./components/clipEditor/ClipEditor";
@@ -96,19 +97,14 @@ export default function App() {
     useUi.getState().set({ lastSessionId: id });
   };
 
-  // The view is reset before the editor of a new session mounts, so the player can seek at once.
-  const shownId = useRef<string | null>(null);
   useEffect(() => {
     if (!selectedId) return;
     let cancelled = false;
-    unwrap(commands.getSession(selectedId))
-      .then((d) => {
+    readRecording(selectedId)
+      .then(({ detail, show }) => {
         if (cancelled) return;
-        if (shownId.current !== d.summary.id) {
-          shownId.current = d.summary.id;
-          useView.getState().reset(d.summary.durationS);
-        }
-        setDetail(d);
+        show();
+        setDetail(detail);
       })
       .catch((e: unknown) => !cancelled && toast.error(e));
     return () => {

@@ -21,8 +21,9 @@ import { Button, IconButton } from "../ui/Button";
 type GagRow = Extract<ListRow, { kind: "gag" }>;
 
 /**
- * The header of a running gag in the Highlights list: title, reason, kept/total members and its
- * actions. Clicking it marks the gag's members on the timeline lane; the chevron folds its members.
+ * The header of a running gag in the Highlights list: title, reason, kept/total members and,
+ * while it is selected, its actions. Clicking it selects it, which marks the gag's members on the
+ * timeline lane; the chevron folds its members.
  * "Make video" joins the kept members' clips (and makes the video again when it is out of date);
  * once a video exists it can be uploaded to Fireshare, and opened there.
  */
@@ -110,57 +111,59 @@ export function GagHeader({
               : "Video made"}
         </div>
       )}
-      <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
-        <IconButton label="Rename" size="sm" icon={<Pencil size={14} />} onClick={() => setRenaming(true)} />
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!pending}
-          onClick={() => void ignoreRestOfGag(gag)}
-          title={pending ? "Ignore the members that are still pending" : "No member is pending"}
-        >
-          Ignore the rest
-        </Button>
-        <IconButton
-          label="Delete the running gag (its members stay)"
-          size="sm"
-          icon={<Trash2 size={14} />}
-          onClick={() => void deleteGag(gag)}
-        />
-        {upload?.kind === "open" && (
+      {selected && (
+        <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
+          <IconButton label="Rename" size="sm" icon={<Pencil size={14} />} onClick={() => setRenaming(true)} />
           <Button
             size="sm"
             variant="ghost"
-            icon={<ExternalLink size={14} />}
-            onClick={() => void openUrl(upload.url).catch(toast.error)}
-            title="Open the video on Fireshare"
+            disabled={!pending}
+            onClick={() => void ignoreRestOfGag(gag)}
+            title={pending ? "Ignore the members that are still pending" : "No member is pending"}
           >
-            Open
+            Ignore the rest
           </Button>
-        )}
-        {upload?.kind === "upload" && (
+          <IconButton
+            label="Delete the running gag (its members stay)"
+            size="sm"
+            icon={<Trash2 size={14} />}
+            onClick={() => void deleteGag(gag)}
+          />
+          {upload?.kind === "open" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<ExternalLink size={14} />}
+              onClick={() => void openUrl(upload.url).catch(toast.error)}
+              title="Open the video on Fireshare"
+            >
+              Open
+            </Button>
+          )}
+          {upload?.kind === "upload" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Upload size={14} />}
+              disabled={!!job}
+              onClick={() => uploadGagVideo(gag, gameName)}
+              title="Upload the video to Fireshare with the gag's title and the people of its kept members"
+            >
+              Upload
+            </Button>
+          )}
           <Button
             size="sm"
-            variant="ghost"
-            icon={<Upload size={14} />}
-            disabled={!!job}
-            onClick={() => uploadGagVideo(gag, gameName)}
-            title="Upload the video to Fireshare with the gag's title and the people of its kept members"
+            variant="secondary"
+            icon={<Film size={14} />}
+            disabled={!video.canMake || !!job}
+            onClick={() => makeGagVideo(gag)}
+            title={video.makeTitle}
           >
-            Upload
+            Make video
           </Button>
-        )}
-        <Button
-          size="sm"
-          variant="secondary"
-          icon={<Film size={14} />}
-          disabled={!video.canMake || !!job}
-          onClick={() => makeGagVideo(gag)}
-          title={video.makeTitle}
-        >
-          Make video
-        </Button>
-      </div>
+        </div>
+      )}
     </li>
   );
 }
