@@ -99,6 +99,8 @@ export type FailedJob = {
       id: string;
       /** The record's status when it was approved. */
       from: Status;
+      /** The record's title when it was approved; `saved` has the one the dev gave it. */
+      recordTitle: string;
       saved: TitledSegments;
       people: string[];
       upload: HighlightUpload | null;
@@ -186,10 +188,21 @@ function editsOf(r: HighlightRecord): SegmentEdits | undefined {
 
 function setEdits(r: HighlightRecord, segments: readonly Segment[], steps: SegmentEdits["steps"]) {
   const { id } = useHighlights.getState();
-  if (id === null) return;
+  if (id !== null) storeEdits(id, r, segments, steps);
+}
+
+function storeEdits(recording: string, r: HighlightRecord, segments: readonly Segment[], steps: SegmentEdits["steps"]) {
   useHighlights.setState((s) => ({
-    edits: { ...s.edits, [editsKey(id, r.id)]: { status: r.status, segments, steps } },
+    edits: { ...s.edits, [editsKey(recording, r.id)]: { status: r.status, segments, steps } },
   }));
+}
+
+/** The segments of `r`, a record of `recording`, as they are now: on screen while that is the open one, else as the dev left them. */
+function segmentsNow(recording: string, r: HighlightRecord): Segment[] {
+  const { id, edits } = useHighlights.getState();
+  if (id === recording) return [...shownSegments(r)];
+  const left = edits[editsKey(recording, r.id)];
+  return [...(left?.status === r.status ? left.segments : r.segments)];
 }
 
 /** Drops the edits of `recording`'s records that are gone from `records` or were approved or ignored since. */
@@ -758,6 +771,8 @@ function approve(
       run: () => void undoApprove(recording, r, before, saved.title),
     },
   ];
+  // Kept as the suggestion's own, so that a Retry finds the trim also with another record selected.
+  storeEdits(recording, r, saved.segments, useHighlights.getState().edits[editsKey(recording, r.id)]?.steps ?? NO_STEPS);
   startInFlight({ recording, id: r.id, jobId, title: saved.title, phase: "saving", fraction: 0, saved });
   const toastId = toast.success(`Saving “${saved.title}”…`, undo);
   // Still offers Undo, which now restores the record.
@@ -804,7 +819,7 @@ function approve(
     } else if (end.phase === "export") {
       toast.dismiss(toastId);
       jobFailed(
-        { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, saved, people, upload },
+        { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, recordTitle: r.title, saved, people, upload },
         end,
         `Could not save the clip of “${saved.title}”`,
       );
@@ -864,7 +879,8 @@ export async function retryFailed(jobId: string) {
   const r = listing.records.find((x) => x.id === job.id);
   if (!r) nothing(`“${job.title}” is gone`);
   else if (job.kind === "approve") {
-    if (r.status === job.from) approve(job.recording, r, job.saved, job.people, job.upload);
+    const title = r.title === job.recordTitle ? job.saved.title : r.title;
+    if (r.status === job.from) approve(job.recording, r, { segments: segmentsNow(job.recording, r), title }, job.people, job.upload);
     else nothing(`“${job.title}” is ${r.status === "kept" ? "already kept" : r.status === "ignored" ? "ignored now" : "pending again"}`);
   } else if (r.status === "kept") upload(job.recording, r.id, r.title, job.gameName);
   else nothing(`“${job.title}” is no longer kept`);
