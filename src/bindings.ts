@@ -271,8 +271,18 @@ export const commands = {
 	people: string[],
 	fireshareUrl?: string | null,
 } | null, AppError>(__TAURI_INVOKE("undo_highlight_approve", { recording, highlight, before })),
-	/**  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted. */
-	unapproveHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
+	/**
+	 *  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is set aside,
+	 *  for `undo_unapprove_highlight`, until `discard_set_aside_clip`.
+	 */
+	unapproveHighlight: (recording: string, highlight: string) => typedError<Unapproved_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
+	/**
+	 *  Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
+	 *  clip. Refused if the record changed since, also by an approve that is still running.
+	 */
+	undoUnapproveHighlight: (recording: string, unapproved: Unapproved_Deserialize) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("undo_unapprove_highlight", { recording, unapproved })),
+	/**  Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered. */
+	discardSetAsideClip: (file: string) => typedError<null, AppError>(__TAURI_INVOKE("discard_set_aside_clip", { file })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
@@ -1124,6 +1134,14 @@ export type SessionSummary = {
 	dir: string,
 };
 
+/**  The clip of an un-approved highlight, kept until its Undo is no longer offered. No record names it. */
+export type SetAside = {
+	/**  The clip as the record named it. */
+	clip: string,
+	/**  The file's name in the folder of clips set aside. */
+	file: string,
+};
+
 /**  A clip's Speakers as Fireshare names them now, and every Person to pick from (by name). */
 export type SpeakerList = {
 	speakers: TranscriptSpeaker[],
@@ -1237,6 +1255,25 @@ export type TranscriptWord = {
 	logprob: number | null,
 	/**  Scribe was unsure and nobody has touched it since. */
 	unsure: boolean,
+};
+
+/**  A highlight that was un-approved, with what [`undo_unapprove`] needs. */
+export type Unapproved = Unapproved_Serialize | Unapproved_Deserialize;
+
+/**  A highlight that was un-approved, with what [`undo_unapprove`] needs. */
+export type Unapproved_Deserialize = {
+	/**  The record as written: ignored, without a clip. */
+	record: HighlightRecord_Deserialize,
+	/**  `None` when the clip file was gone already: then there is nothing to undo with. */
+	setAside?: SetAside | null,
+};
+
+/**  A highlight that was un-approved, with what [`undo_unapprove`] needs. */
+export type Unapproved_Serialize = {
+	/**  The record as written: ignored, without a clip. */
+	record: HighlightRecord_Serialize,
+	/**  `None` when the clip file was gone already: then there is nothing to undo with. */
+	setAside?: SetAside | null,
 };
 
 export type UploadKind = "highlight" | "export";

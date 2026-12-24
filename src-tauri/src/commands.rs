@@ -823,12 +823,45 @@ async fn clip_deps(
     Ok(clip_export::Deps { paths, caps, backend })
 }
 
-/// Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted.
+/// Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is set aside,
+/// for `undo_unapprove_highlight`, until `discard_set_aside_clip`.
 #[tauri::command]
 #[specta::specta]
-pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
+pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::Unapproved> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
+}
+
+/// Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
+/// clip. Refused if the record changed since, also by an approve that is still running.
+#[tauri::command]
+#[specta::specta]
+pub async fn undo_unapprove_highlight(
+    publishing: State<'_, Publishing>,
+    recording: String,
+    unapproved: highlights::Unapproved,
+) -> AppResult<highlights::HighlightRecord> {
+    let dir = app_dirs::data_dir()?;
+    publishing.undo_unapprove(&dir, &recording, unapproved).await
+}
+
+/// Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered.
+#[tauri::command]
+#[specta::specta]
+pub async fn discard_set_aside_clip(file: String) -> AppResult<()> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || {
+        highlights::discard_set_aside(&dir, &file);
+        Ok(())
+    })
+    .await
+}
+
+/// Deletes the clips of un-approved highlights that a crash or quit left set aside.
+pub fn clear_set_aside_clips() {
+    if let Ok(dir) = app_dirs::data_dir() {
+        highlights::clear_set_aside(&dir);
+    }
 }
 
 #[tauri::command]
