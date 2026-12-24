@@ -19,6 +19,9 @@ type Props = {
 /** What stays usable beside a dialog, so that a click there doesn't close it: the window's title bar and the toasts. */
 const USABLE = ".topbar, .toasts";
 
+/** Radix asks only after the click, when a toast may have taken itself away; the dark layer never does. */
+const leavesOpen = (target: EventTarget | null) => target instanceof Element && (!target.isConnected || target.closest(USABLE) !== null);
+
 /**
  * A modal dialog, centred below the top bar, which still moves and closes the window. Esc and, unless
  * `keepOnOutsideClick`, a click on the dark layer close it.
@@ -32,8 +35,7 @@ export function Modal({ open, onClose, title, description, className, children, 
         <Dialog.Content
           className={`modal ${className ?? ""}`}
           onPointerDownOutside={(e) => {
-            const { target } = e.detail.originalEvent;
-            if (keepOnOutsideClick || (target instanceof Element && target.closest(USABLE))) e.preventDefault();
+            if (keepOnOutsideClick || leavesOpen(e.detail.originalEvent.target)) e.preventDefault();
           }}
           // Focus the dialog itself, not the close button (its tooltip would pop up at once).
           onOpenAutoFocus={(e) => {
