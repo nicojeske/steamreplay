@@ -60,6 +60,21 @@ describe("the ? overlay's groups", () => {
   });
 });
 
+describe("Ctrl+E in the ? overlay", () => {
+  const says = (connected: boolean) =>
+    shortcutSections("recording", "ctrl+e", connected).flatMap((s) => s.shortcuts.map((x) => `${x.keys}: ${x.action}`));
+
+  it("exports and uploads while Fireshare is connected", () => {
+    expect(says(true)).toEqual(["Ctrl+E: Export & upload the selection"]);
+    expect(shortcutSections("recording", "upload the sel", true)).toHaveLength(1);
+  });
+
+  it("only exports while it isn't", () => {
+    expect(says(false)).toEqual(["Ctrl+E: Export the selection"]);
+    expect(shortcutSections("recording", "upload the sel", false)).toEqual([]);
+  });
+});
+
 describe("searching the ? overlay", () => {
   const found = (query: string, screen: ShortcutScreen = "recording") =>
     shortcutSections(screen, query).flatMap((s) => s.shortcuts.map((x) => x.id));

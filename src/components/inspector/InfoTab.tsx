@@ -61,8 +61,8 @@ export function InfoTab({ detail, preview }: { detail: SessionDetail; preview: P
       )}
       {!mpd && <Callout tone="danger">Manifest: {detail.mpdError ?? "missing"}</Callout>}
 
-      <section className="card">
-        <div className="card-label">Recording</div>
+      <section>
+        <h3>Recording</h3>
         <dl className="facts">
           <Fact label="Game">{s.gameName}</Fact>
           <Fact label="Kind">{s.kind === "clip" ? "Saved clip" : "Background recording"}</Fact>
@@ -75,17 +75,20 @@ export function InfoTab({ detail, preview }: { detail: SessionDetail; preview: P
           </Fact>
           <Fact label="Account">{s.accountId}</Fact>
           <Fact label="App ID">{s.appId}</Fact>
+          <Fact label="Folder">
+            <span className="info-path">{s.dir}</span>
+            <span className="row">
+              <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => revealItemInDir(s.dir).catch(toast.error)}>
+                Open folder
+              </Button>
+              <IconButton label="Copy folder path" size="sm" icon={<Copy size={14} />} onClick={() => void copy(s.dir)} />
+            </span>
+          </Fact>
         </dl>
-        <div className="card-actions">
-          <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => revealItemInDir(s.dir).catch(toast.error)}>
-            Open folder
-          </Button>
-          <IconButton label="Copy folder path" size="sm" icon={<Copy size={14} />} onClick={() => void copy(s.dir)} />
-        </div>
       </section>
 
-      <section className="card">
-        <div className="card-label">Streams</div>
+      <section>
+        <h3>Streams</h3>
         <dl className="facts">
           {mpd && (
             <>
@@ -107,8 +110,8 @@ export function InfoTab({ detail, preview }: { detail: SessionDetail; preview: P
         </dl>
       </section>
 
-      <section className="card">
-        <div className="card-label">Timeline</div>
+      <section>
+        <h3>Timeline</h3>
         <dl className="facts">
           <Fact label="Video starts">{formatDuration(detail.offsetS)} after the folder timestamp</Fact>
           <Fact label="File">
@@ -118,8 +121,6 @@ export function InfoTab({ detail, preview }: { detail: SessionDetail; preview: P
           {detail.timelineEndS !== null && <Fact label="Ends at">{formatDuration(detail.timelineEndS)}</Fact>}
         </dl>
       </section>
-
-      <p className="faint folder-path break">{s.dir}</p>
     </div>
   );
 }

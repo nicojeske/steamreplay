@@ -134,18 +134,23 @@ const SCREEN_GROUPS: Record<ShortcutScreen, ShortcutGroup[]> = {
 /** Keys and actions as they are searched: any case, and a typed hyphen for the minus sign. */
 const searchable = (text: string) => text.toLowerCase().replace(/−/g, "-");
 
+/** What Ctrl+E does while Fireshare is connected: it follows the main export button (`exportMain`). */
+const EXPORT_CONNECTED = "Export & upload the selection";
+
 /**
  * The `?` overlay's groups for `screen`: those that apply first and `open`, the rest folded. A search
  * keeps the shortcuts whose key or action holds `query`, and opens every group that has one.
+ * `connected`: Fireshare is.
  */
-export function shortcutSections(screen: ShortcutScreen, query: string) {
+export function shortcutSections(screen: ShortcutScreen, query: string, connected = false) {
   const applies = SCREEN_GROUPS[screen];
   const q = searchable(query.trim());
+  const all = SHORTCUTS.map((s) => (connected && s.id === "export" ? { ...s, action: EXPORT_CONNECTED } : s));
   return [...applies, ...SHORTCUT_GROUPS.filter((g) => !applies.includes(g))]
     .map((group) => ({
       group,
       open: q !== "" || applies.includes(group),
-      shortcuts: SHORTCUTS.filter((s) => s.group === group && (searchable(s.keys).includes(q) || searchable(s.action).includes(q))),
+      shortcuts: all.filter((s) => s.group === group && (searchable(s.keys).includes(q) || searchable(s.action).includes(q))),
     }))
     .filter((s) => s.shortcuts.length > 0);
 }

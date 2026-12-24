@@ -1,44 +1,57 @@
-/* The Export form, and Info. */
+/* The Export form, and Info: rows of a label and its value. */
 
-.export-tab,
-.info-tab { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); }
-.selection-big { font-size: var(--text-md); font-weight: 500; }
-.selection-card .muted { margin-top: 2px; font-size: var(--text-sm); }
-.selection-card p { font-size: var(--text-sm); line-height: 1.7; }
-.selection-card p svg { vertical-align: -2px; }
-.export-section { display: flex; flex-direction: column; gap: 6px; }
-.export-section .segmented { align-self: flex-start; }
-.hint { font-size: var(--text-sm); }
-.preset-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.preset-card {
+/* The rows scroll and the buttons stay, however low the panel is. */
+.export-tab { display: flex; flex-direction: column; height: 100%; container: export-form / inline-size; }
+.export-form {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: none;
-  cursor: pointer;
-  text-align: left;
+  flex: 1;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3);
 }
-.preset-card:hover { background: var(--surface-hover); }
-.preset-card[data-state="checked"] { border-color: var(--accent); background: var(--accent-soft); }
-.preset-name { font-weight: 500; font-size: var(--text-sm); }
-.preset-text { font-size: var(--text-xs); }
-.export-advanced { margin-top: 4px; }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
-.form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-sm); color: var(--muted); }
-.form-grid label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
-.form-grid .span-2 { grid-column: span 2; }
-.form-grid .select,
-.form-grid .input { width: 100%; color: var(--text); }
+.export-form > * { flex-shrink: 0; }
+.export-actions { display: flex; flex-shrink: 0; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border); }
+.export-actions .btn { flex: 1 1 auto; padding: 0 var(--space-2); }
+
+/* Both don't fit with their icons in the narrowest column. */
+@container export-form (max-width: 320px) {
+  .export-actions svg { display: none; }
+}
+
+.export-rows { display: flex; flex-direction: column; gap: var(--space-2); }
+.export-row {
+  display: grid;
+  grid-template-columns: var(--label-col) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--ctl);
+  font-size: var(--text-sm);
+}
+.export-tab,
+.info-tab { --label-col: 74px; }
+.export-row > span:first-child { color: var(--muted); }
+.export-row :is(.input, .select) { width: 100%; }
+.export-selection { align-items: baseline; }
+.export-hint { color: var(--muted); line-height: 20px; }
+.export-hint svg { vertical-align: -2px; }
+.export-check { display: flex; align-items: center; gap: var(--space-2); }
+.export-advanced > .export-rows { margin-top: var(--space-2); }
+.export-notices { display: flex; flex-direction: column; gap: var(--space-2); }
+.export-notices:empty { display: none; }
+.export-selection,
+.export-notices { scroll-margin: var(--space-3); }
+.export-notices .row { margin-top: 6px; }
 .path-row { display: flex; gap: 6px; }
-.path-row .input { flex: 1; font-size: var(--text-sm); }
-.export-button { width: 100%; }
-.export-button .kbd { margin-left: auto; }
+.path-row .input { flex: 1; }
+
+/* The exports of this recording, below the form. */
+.export-section { display: flex; flex-direction: column; gap: 6px; }
 
 /* Info */
-.folder-path { font-size: var(--text-xs); }
-
-.export-actions { display: flex; flex-direction: column; gap: var(--space-2); }
+.info-tab { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); }
+.info-tab section + section { padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.info-tab h3 { margin: 0 0 6px; font-size: var(--text-sm); font-weight: 600; }
+.info-tab .facts { grid-template-columns: var(--label-col) minmax(0, 1fr); gap: 5px var(--space-2); }
+.info-path { display: block; margin-bottom: 6px; }
