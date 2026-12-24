@@ -5,14 +5,14 @@
 import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { commands, type RecentEntry_Serialize as RecentEntry } from "../bindings";
-import { unwrap } from "../lib/ipc";
+import { errorMessage, unwrap } from "../lib/ipc";
 import { isActive, joinJobs, type JobEntry, type JobList } from "../lib/jobList";
 import { useExports } from "./exports";
 import { cancelHighlightJob, clearFailed, retryFailed, useHighlights } from "./highlights";
 import { toast } from "./toasts";
 
-/** The Clip ledger's recent exports, as last read. */
-export const useRecentExports = create<{ recent: readonly RecentEntry[] }>(() => ({ recent: [] }));
+/** The Clip ledger's recent exports, as last read, and why a newer read failed. */
+export const useRecentExports = create<{ recent: readonly RecentEntry[]; error: string | null }>(() => ({ recent: [], error: null }));
 
 /** Files on their way out of the recent exports, so that a read meanwhile doesn't bring them back. */
 const leaving = new Set<string>();
@@ -23,9 +23,9 @@ export async function loadRecentExports() {
   const seq = ++readSeq;
   try {
     const recent = await unwrap(commands.getRecentExports());
-    if (seq === readSeq) useRecentExports.setState({ recent: recent.filter((r) => !leaving.has(r.entry.path)) });
+    if (seq === readSeq) useRecentExports.setState({ recent: recent.filter((r) => !leaving.has(r.entry.path)), error: null });
   } catch (e) {
-    console.warn("recent exports", e);
+    if (seq === readSeq) useRecentExports.setState({ error: errorMessage(e) });
   }
 }
 

@@ -8,7 +8,7 @@ import type { Job, JobStatus } from "./exports";
 import { useExports } from "./exports";
 import type { FailedJob } from "./highlights";
 import { useHighlights } from "./highlights";
-import { cancelJob, clearFinishedJobs, jobList, loadRecentExports, removeJob, retryJob } from "./jobs";
+import { cancelJob, clearFinishedJobs, jobList, loadRecentExports, removeJob, retryJob, useRecentExports } from "./jobs";
 import { useToasts } from "./toasts";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -37,6 +37,15 @@ beforeEach(async () => {
   useHighlights.setState({ inFlight: [], gagJobs: [], failedJobs: [] });
   useToasts.setState({ toasts: [] });
   await loadRecentExports();
+});
+
+it("says why the recent exports can't be read, until they are", async () => {
+  mocks.getRecentExports.mockResolvedValueOnce({ status: "error", error: { kind: "parse", message: "broken ledger" } });
+  await loadRecentExports();
+  expect(useRecentExports.getState().error).toBe("broken ledger");
+  expect(titles()).toHaveLength(3);
+  await loadRecentExports();
+  expect(useRecentExports.getState().error).toBeNull();
 });
 
 describe("Clear finished", () => {

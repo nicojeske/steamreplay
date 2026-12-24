@@ -1,16 +1,17 @@
 import { useMemo } from "react";
-import { AudioLines, CircleAlert, Crosshair, Maximize2, RotateCcw, ScanSearch, ZoomIn, ZoomOut } from "lucide-react";
+import { AudioLines, Crosshair, Maximize2, ScanSearch, ZoomIn, ZoomOut } from "lucide-react";
 import type { SessionDetail } from "../../bindings";
 import { formatDuration } from "../../lib/format";
 import { laneMarks } from "../../lib/exportMarks";
+import { knownGaps } from "../../lib/gaps";
 import { useShortcut } from "../../lib/shortcuts";
 import { useClippedMoments } from "../../state/clippedMoments";
 import { useExports } from "../../state/exports";
 import { useExportedClips } from "../../state/exportedClips";
 import { useUi } from "../../state/ui";
 import { useView, zoomBy, zoomFit, zoomToRange } from "../../state/view";
-import { Button, IconButton } from "../ui/Button";
-import { ProgressBar } from "../ui/misc";
+import { IconButton } from "../ui/Button";
+import { AnalysisStatus } from "./AnalysisStatus";
 import { SelectionControls } from "./SelectionControls";
 import { Timeline } from "./Timeline";
 import type { Analysis } from "./useAnalysis";
@@ -29,7 +30,7 @@ function toggleCurve() {
   set({ loudnessLane: !loudnessLane, hiddenTracks: hiddenTracks.filter((t) => t !== "curve") });
 }
 
-/** The timeline with its toolbar; the analysis progress while the waveform is not ready. */
+/** The timeline with its toolbar. Until the audio is analysed, only the waveform, the moments and the curve are missing. */
 export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; analysis: Analysis }) {
   const { status, tiles, params, spikes, detector, laugh } = analysis;
   const follow = useView((s) => s.follow);
@@ -38,10 +39,12 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   const lane = useUi((s) => s.loudnessLane);
   const id = detail.summary.id;
   const clips = useExportedClips((s) => (s.id === id ? s.clips : null));
+  const exportsError = useExportedClips((s) => (s.id === id ? s.error : null));
   const jobs = useExports((s) => s.jobs);
   const exportMarks = useMemo(() => laneMarks(id, clips ?? [], jobs), [id, clips, jobs]);
   const clipped = useClippedMoments(id, spikes);
   const segS = detail.mpd?.segmentDurationS ?? 3;
+  const chunkGaps = useMemo(() => knownGaps(detail.chunks, segS), [detail.chunks, segS]);
   const ready = status.kind === "ready" && tiles !== null && params !== null;
 
   useShortcut("zoomIn", () => zoomBy(1 / ZOOM_STEP));
@@ -92,45 +95,23 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         <span className="toolbar-text faint hide-narrow">Drag to pan · wheel to zoom · Shift+drag to select</span>
       </div>
 
-      {ready ? (
-        <Timeline
-          id={id}
-          gameName={detail.summary.gameName}
-          tiles={tiles}
-          spikes={spikes}
-          clipped={clipped}
-          laughs={detector === "laughter"}
-          finding={laugh.kind === "idle" || laugh.kind === "running"}
-          exports={exportMarks}
-          markers={detail.markers}
-          gaps={status.meta.gaps}
-          segS={segS}
-          curve={lane ? params : null}
-        />
-      ) : (
-        <div className="timeline-status">
-          {status.kind === "running" ? (
-            <>
-              <AudioLines size={20} className="faint" aria-hidden />
-              <span>Analysing audio…</span>
-              <ProgressBar value={status.fraction} label="Analysis progress" />
-              <Button size="sm" variant="ghost" onClick={analysis.cancel}>
-                Cancel
-              </Button>
-            </>
-          ) : (
-            <>
-              {status.kind === "failed" && <CircleAlert size={16} className="danger" aria-hidden />}
-              <span className={status.kind === "failed" ? "danger" : "muted"}>
-                {status.kind === "failed" ? `Analysis failed: ${status.message}` : "Analysis cancelled."}
-              </span>
-              <Button size="sm" icon={<RotateCcw size={14} />} onClick={analysis.retry}>
-                Analyse again
-              </Button>
-            </>
-          )}
-        </div>
-      )}
+      <Timeline
+        id={id}
+        gameName={detail.summary.gameName}
+        tiles={tiles}
+        analysisStatus={<AnalysisStatus analysis={analysis} />}
+        spikes={spikes}
+        clipped={clipped}
+        laughs={detector === "laughter"}
+        finding={laugh.kind === "idle" || laugh.kind === "running"}
+        exports={exportMarks}
+        exportsError={exportsError}
+        onRetryExports={() => void useExportedClips.getState().load(id)}
+        markers={detail.markers}
+        gaps={status.kind === "ready" ? status.meta.gaps : chunkGaps}
+        segS={segS}
+        curve={lane && ready ? params : null}
+      />
     </div>
   );
 }

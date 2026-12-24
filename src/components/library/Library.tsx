@@ -8,11 +8,15 @@ import { useHighlightCounts } from "../../state/highlightCounts";
 import { useUi, type KindFilter } from "../../state/ui";
 import { Segmented } from "../ui/Segmented";
 import { Badge } from "../ui/misc";
+import { LoadFailed } from "../ui/states";
 import { Thumbnail } from "./Thumbnail";
 
 type Props = {
   /** `null` while the first list loads. */
-  sessions: SessionSummary[] | null;
+  sessions: readonly SessionSummary[] | null;
+  /** Why there is no list. */
+  error: string | null;
+  onRetry: () => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
 };
@@ -41,7 +45,7 @@ const KINDS: { value: KindFilter; label: string }[] = [
 ];
 
 /** The recordings and clips of all accounts, grouped by game, with search and a kind filter. */
-export function Library({ sessions, selectedId, onSelect }: Props) {
+export function Library({ sessions, error, onRetry, selectedId, onSelect }: Props) {
   const [query, setQuery] = useState("");
   const kind = useUi((s) => s.kindFilter);
   const collapsed = useUi((s) => s.collapsedGames);
@@ -114,9 +118,11 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
       )}
 
       <div className="library-list" ref={listRef} role="listbox" aria-label="Recordings" onKeyDown={onKeyDown}>
+        {error !== null && <LoadFailed title="Recordings could not be read" message={error} onRetry={onRetry} className="compact" />}
         {sessions === null &&
+          error === null &&
           Array.from({ length: 6 }, (_, i) => (
-            <div key={i} className="session-card skeleton" aria-hidden>
+            <div key={i} className="session-card skeleton late" aria-hidden>
               <span className="thumb" />
               <span className="skeleton-lines">
                 <span />

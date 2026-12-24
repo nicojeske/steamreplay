@@ -1,22 +1,13 @@
-import type { PreviewInfo, SessionDetail } from "../../bindings";
+import type { ReactNode } from "react";
 import { LIMITS, useUi } from "../../state/ui";
-import type { Analysis } from "../editor/useAnalysis";
-import { ExportPanel } from "../inspector/ExportPanel";
-import { HighlightsPanel } from "../inspector/HighlightsPanel";
 import { Splitter } from "../ui/Splitter";
 
-type Props = {
-  detail: SessionDetail;
-  /** `null` for an empty recording, which only has Info. */
-  analysis: Analysis | null;
-  preview: PreviewInfo | null;
-};
-
 /**
- * Highlights / Moments above Export / Info, with the divider beside them. Closed, it stays mounted:
- * the shortcuts of its panels work and the export form keeps its state.
+ * Highlights / Moments above Export / Info, with the divider beside them; `top` is `null` for an
+ * empty recording, which only has Info. Closed, it stays mounted: the shortcuts of its panels work
+ * and the export form keeps its state.
  */
-export function RightColumn({ detail, analysis, preview }: Props) {
+export function RightColumn({ top, bottom }: { top: ReactNode; bottom: ReactNode }) {
   const open = useUi((s) => s.rightOpen);
   const width = useUi((s) => s.rightWidth);
   const folded = useUi((s) => s.exportFolded);
@@ -36,9 +27,9 @@ export function RightColumn({ detail, analysis, preview }: Props) {
         />
       )}
       <div className="column column-right" style={{ width }} hidden={!open}>
-        {analysis && (
+        {top && (
           <>
-            <HighlightsPanel detail={detail} analysis={analysis} />
+            {top}
             {folded ? (
               <div className="panel-gap" />
             ) : (
@@ -54,7 +45,7 @@ export function RightColumn({ detail, analysis, preview }: Props) {
             )}
           </>
         )}
-        <ExportPanel detail={detail} preview={preview} hasMedia={analysis !== null} />
+        {bottom}
       </div>
     </>
   );
