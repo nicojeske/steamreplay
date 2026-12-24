@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
   runExportJob: vi.fn(),
   cancelJob: vi.fn(),
   defaultExportDir: vi.fn(),
-  defaultExportPath: vi.fn(),
   getLoggedClips: vi.fn(),
 }));
 vi.mock("../bindings", () => ({ commands: mocks }));
@@ -58,7 +57,6 @@ beforeEach(() => {
   mocks.cancelJob.mockReset();
   mocks.defaultExportDir.mockReset().mockResolvedValue({ status: "ok", data: "/videos" });
   logged = [];
-  mocks.defaultExportPath.mockReset().mockResolvedValue({ status: "ok", data: "/videos/Deadlock_2026-12-24.mp4" });
   mocks.getLoggedClips.mockReset().mockImplementation(() => Promise.resolve({ status: "ok", data: logged }));
   mocks.runExportJob.mockImplementation(
     (...args: unknown[]) =>
@@ -74,21 +72,12 @@ beforeEach(() => {
 });
 
 describe("an export without a name", () => {
-  it("goes by the file it gets, running, failed and cancelled alike", async () => {
-    enqueue({ export: { ...spec, name: null, dir: "/clips" } });
-    await flush();
-    expect(mocks.defaultExportPath).toHaveBeenCalledWith("rec", 1, "/clips");
-    expect(jobList().active[0].title).toBe("Deadlock_2026-12-24.mp4");
+  it("goes by its range, running and failed alike", async () => {
+    enqueue({ export: { ...spec, name: null } });
+    expect(jobList().active[0].title).toBe("0:01–0:08 · Deadlock");
     runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "disk full" }, path: null });
     await flush();
-    expect(jobList().finished[0].title).toBe("Deadlock_2026-12-24.mp4");
-  });
-
-  it("goes by the game while the file's name can't be asked", async () => {
-    mocks.defaultExportPath.mockResolvedValue({ status: "error", error: { kind: "io", message: "gone" } });
-    enqueue({ export: { ...spec, name: null } });
-    await flush();
-    expect(jobList().active[0].title).toBe("Deadlock");
+    expect(jobList().finished[0].title).toBe("0:01–0:08 · Deadlock");
   });
 });
 

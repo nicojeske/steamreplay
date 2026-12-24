@@ -3,9 +3,8 @@ import { CircleAlert, CircleCheck, CircleSlash, Clock, RotateCcw, TriangleAlert,
 import type { RecentEntry_Serialize as RecentEntry } from "../../bindings";
 import { joinedLength } from "../../lib/cuts";
 import { presetLabel } from "../../lib/exportPresets";
-import { formatBytes, formatRelativeDate, formatTimecode } from "../../lib/format";
+import { formatBytes, formatRelativeDate } from "../../lib/format";
 import type { JobEntry } from "../../lib/jobList";
-import { outerBounds } from "../../lib/suggestions";
 import { clipOfJob, type Job } from "../../state/exports";
 import { defaultTitle } from "../../state/fireshare";
 import type { FailedJob, GagJob, InFlight } from "../../state/highlights";
@@ -31,7 +30,7 @@ export function JobRow({ entry }: { entry: JobEntry }) {
   const underWay = state === "running" || state === "waiting";
   const message = source.kind === "failed" ? source.job.message : source.kind === "queue" && source.job.status.kind === "failed" ? source.job.status.message : null;
   return (
-    <li className={`job job-${state} ${missing ? "job-missing" : ""}`} title={missing ? "The file is gone or its drive is not connected" : undefined}>
+    <li className={`job job-${state} ${missing ? "job-missing" : ""}`} title={missing ? `${entry.file}\nThe file is gone or its drive is not connected` : undefined}>
       <span className="job-icon" aria-hidden>
         {ICONS[state]}
       </span>
@@ -92,12 +91,12 @@ function FileActions({ entry: { source, file }, link }: { entry: JobEntry; link:
 }
 
 /** The second line: what kind of job it is and where it stands, or what is known of the finished clip. */
-function Meta({ entry: { state, source } }: { entry: JobEntry }) {
+function Meta({ entry: { state, source, range } }: { entry: JobEntry }) {
   switch (source.kind) {
     case "recent":
-      return <ClipMeta clip={source.clip} />;
+      return <ClipMeta clip={source.clip} range={range} />;
     case "queue":
-      return state === "done" ? <DoneMeta job={source.job} clip={source.clip} /> : queueMeta(source.job);
+      return state === "done" ? <DoneMeta job={source.job} clip={source.clip} range={range} /> : queueMeta(source.job, range);
     case "highlight":
       return highlightMeta(source.job);
     case "gag":
@@ -116,10 +115,8 @@ function failedMeta(job: FailedJob): string {
   return `Gag video · ${job.make ? "not made" : "not uploaded"}`;
 }
 
-function queueMeta({ export: spec, upload, label, status }: Job): string {
+function queueMeta({ export: spec, upload, label, status }: Job, range: string | null): string {
   const what = !spec ? "Upload" : `${upload ? "Export and upload" : "Export"} · ${label}`;
-  const bounds = spec && outerBounds(spec);
-  const range = bounds && `${formatTimecode(bounds.startS)} – ${formatTimecode(bounds.endS)}`;
   const where =
     status.kind === "queued"
       ? "waiting"
@@ -135,10 +132,12 @@ function queueMeta({ export: spec, upload, label, status }: Job): string {
   return [what, range, where].filter(Boolean).join(" · ");
 }
 
-function ClipMeta({ clip: { entry: e } }: { clip: RecentEntry }) {
+/** Starts with the range, unless that is the title already. */
+function ClipMeta({ clip: { entry: e }, range }: { clip: RecentEntry; range: string | null }) {
   return (
     <span className="num">
       {[
+        range,
         `${joinedLength(e.segments).toFixed(1)} s`,
         formatBytes(e.sizeBytes),
         e.preset && presetLabel(e.preset),
@@ -152,13 +151,14 @@ function ClipMeta({ clip: { entry: e } }: { clip: RecentEntry }) {
 }
 
 /** Of a job of this session; the export's own details until the Clip ledger is read. */
-function DoneMeta({ job: { status }, clip }: { job: Job; clip: RecentEntry | null }) {
+function DoneMeta({ job: { status }, clip, range }: { job: Job; clip: RecentEntry | null; range: string | null }) {
   if (status.kind !== "done") return null;
   const { result, upload } = status;
+  const known = [range, result && `${joinedLength(result.segments).toFixed(1)} s`, result && formatBytes(result.sizeBytes)].filter(Boolean);
   return (
     <>
-      {clip ? <ClipMeta clip={clip} /> : result && <span className="num">{`${joinedLength(result.segments).toFixed(1)} s · ${formatBytes(result.sizeBytes)}`}</span>}
-      {upload && !clip?.entry.fireshareUrl && `${clip || result ? " · " : ""}${upload.duplicate ? "already on Fireshare" : "on Fireshare"}`}
+      {clip ? <ClipMeta clip={clip} range={range} /> : known.length > 0 && <span className="num">{known.join(" · ")}</span>}
+      {upload && !clip?.entry.fireshareUrl && `${clip || known.length > 0 ? " · " : ""}${upload.duplicate ? "already on Fireshare" : "on Fireshare"}`}
       {result?.fellBack && (
         <span className="warn" title="The hardware encoder failed (e.g. the GPU's session limit while Steam records)">
           {" "}

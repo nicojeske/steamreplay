@@ -1,8 +1,9 @@
 import type { ExportedClip_Serialize as ExportedClip, HighlightRecord, Segment } from "../bindings";
 import type { Job } from "../state/exports";
 import type { InFlight } from "../state/highlights";
+import { clipName } from "./clipName";
 import { stillCutting } from "./exportMarks";
-import { fileName } from "./format";
+import { jobOfFile } from "./jobList";
 import { joined, outerBounds } from "./suggestions";
 
 /** What the clips of a recording are read from. */
@@ -39,7 +40,7 @@ export function recordingClips(id: string, { records, approvals, logged, jobs }:
   const kept = records.filter((r) => r.recording === id && r.status === "kept");
   const clips: RecordingClip[] = [
     ...kept.map((r) => ({ name: r.title, segments: r.segments })),
-    ...logged.map((c) => ({ name: c.name ?? fileName(c.path), segments: c.segments })),
+    ...logged.map((c) => ({ name: clipName({ job: jobOfFile(jobs, c.path), logged: c }), segments: c.segments })),
   ];
   for (const { recording, id: record, saved, undone } of approvals) {
     // An upload of a highlight saves nothing.
@@ -49,12 +50,12 @@ export function recordingClips(id: string, { records, approvals, logged, jobs }:
   for (const job of jobs) {
     const cutting = stillCutting(job, id);
     if (cutting) {
-      clips.push({ name: inProgress(cutting.name ?? "Export"), segments: cutting.segments });
+      clips.push({ name: inProgress(clipName({ job })), segments: cutting.segments });
       continue;
     }
     const file = writtenFile(job);
     if (job.export?.sessionId !== id || !file || logged.some((c) => c.path === file)) continue;
-    clips.push({ name: job.export.name ?? fileName(file), segments: job.export.segments });
+    clips.push({ name: clipName({ job }), segments: job.export.segments });
   }
   return clips;
 }

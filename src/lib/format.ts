@@ -39,6 +39,9 @@ export function formatTimecode(totalSeconds: number, decimals = 0): string {
   return formatDuration(whole) + (t - whole).toFixed(decimals).slice(1);
 }
 
+/** Where a stretch of a recording is, as "3:12–3:40". */
+export const formatRange = (startS: number, endS: number) => `${formatTimecode(startS)}–${formatTimecode(endS)}`;
+
 /** "Today 21:01", "Yesterday 18:30", else a short locale date and time. Input like `formatDateTime`. */
 export function formatRelativeDate(iso: string, now = new Date()): string {
   const d = new Date(iso);

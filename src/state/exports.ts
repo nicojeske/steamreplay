@@ -69,8 +69,6 @@ export type Job = {
   /** The preset's name, or "Upload". */
   label: string;
   status: JobStatus;
-  /** The file name an export without a `name` gets, once it is known. */
-  defaultFile?: string;
   /** When it ended last (ms), once it has. */
   endedAt?: number;
 };
@@ -238,17 +236,6 @@ export const useExports = create<ExportsState>((set, get) => {
       }),
     }));
 
-  /** Asks what file an export without a name will write, so that its row goes by it from the start. */
-  const nameFile = async ({ jobId, export: spec }: Job) => {
-    if (!spec || spec.name !== null) return;
-    try {
-      const defaultFile = fileName(await unwrap(commands.defaultExportPath(spec.sessionId, spec.segments[0].startS, spec.dir)));
-      set((s) => ({ jobs: s.jobs.map((j) => (j.jobId === jobId ? { ...j, defaultFile } : j)) }));
-    } catch (e) {
-      console.warn("could not ask for the export's file name", e);
-    }
-  };
-
   const bumpRecent = () => set((s) => ({ recentSeq: s.recentSeq + 1 }));
 
   /** Runs `job` as one Rust job (export, upload, or export then upload) and shows its events. */
@@ -314,8 +301,6 @@ export const useExports = create<ExportsState>((set, get) => {
         const clip = job.clip ?? clipOfJob(row);
         return { jobs: s.jobs.map((j) => (j === row ? { ...next, clip, label: row.label } : j)) };
       });
-      // Before the job starts, which could write the file the name steps aside for.
-      void nameFile(next);
       pump();
     },
     exportClip: async (job, onQueued) => {
