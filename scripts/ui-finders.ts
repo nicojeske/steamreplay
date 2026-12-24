@@ -63,6 +63,12 @@ export const shortcutText = (page: Page, keys: string) =>
 /** An open dialog or sheet by its title. */
 export const dialog = (title: string) => `//*[@role="dialog"][.//h2[normalize-space(.)="${title}"]]`;
 
+/** The same dialog, once it says `saying`. */
+export const dialogSaying = (title: string, saying: string) => `${dialog(title)}[contains(.,"${saying}")]`;
+
+/** A button of one dialog, by its whole text, while another one is open below or above it. */
+export const buttonIn = (title: string, name: string) => `${dialog(title)}//button[normalize-space(.)="${name}"]`;
+
 export type Box = { width: number; height: number; left: number; top: number; fromRight: number; fromBottom: number };
 
 const boxOf = (page: Page, selector: string) =>
@@ -205,6 +211,9 @@ export const settingsTab = (name: string) => `//*[@role="dialog"]//*[@role="tab"
 
 /** What the open section of the settings says. */
 export const settingsText = (page: Page) => page.js<string>(`return document.querySelector('[role="dialog"] [role="tabpanel"][data-state="active"]').innerText`);
+
+/** The code to approve in the browser, in the settings. */
+export const connectCode = (code: string) => `${dialog("Settings")}//strong[normalize-space(.)="${code}"]`;
 
 // --- No recording open, loading and failed ---
 

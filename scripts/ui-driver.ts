@@ -7,7 +7,7 @@
 // Everything a run writes, screenshots included, is in one temp folder that it prints and leaves behind.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -98,6 +98,20 @@ function stopAll() {
   }
 }
 
+/** The links the app tried to open in the browser, one per line. */
+export const openedLinks = join(runDir, "opened.log");
+
+/** Stands in for the programs that open links, so nothing opens on the user's desktop; returns the `PATH` that has them. */
+export function withFakeOpeners(): string {
+  const dir = join(runDir, "bin");
+  mkdirSync(dir);
+  for (const name of ["xdg-open", "gio", "gnome-open", "kde-open", "kde-open5", "kde-open6", "wslview"]) {
+    writeFileSync(join(dir, name), `#!/bin/sh\necho "$*" >> '${openedLinks}'\n`);
+    chmodSync(join(dir, name), 0o755);
+  }
+  return `${dir}:${process.env.PATH}`;
+}
+
 /** Fills the profile before the app starts; returns env the app gets on top. For a library other than the default one. */
 export type Seed = (fireshare: FireshareMock | undefined) => NodeJS.ProcessEnv;
 
@@ -132,7 +146,7 @@ function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessE
     input: JSON.stringify([suggestion(5, 12, "First seeded moment"), suggestion(18, 26, "Second seeded moment")]),
     env: { ...process.env, ...profile },
   });
-  return {};
+  return { PATH: withFakeOpeners() };
 }
 
 export type StoredRecord = { title: string; status: string; clip?: string; people: string[]; fireshareUrl?: string };
