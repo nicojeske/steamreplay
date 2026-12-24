@@ -75,11 +75,12 @@ type Trim = { trimSeq: number; selectionSeq: number; before: Pick<SegmentEdits, 
 const NOT_OWNED = -1;
 
 /**
- * What the dev made of a suggestion's segments, kept until it is approved or ignored: the segments
- * as they last were, and the trims, cuts, drops and merges that Undo and Redo go through.
+ * What the dev made of a suggestion, kept until it is approved or ignored: the segments as they last
+ * were, the trims, cuts, drops and merges that Undo and Redo go through, and the title typed in the
+ * approve picker (no step; absent: Claude's).
  * `status` is the record's when it was edited: once that changed, the edits are over.
  */
-export type SegmentEdits = { status: Status; segments: readonly Segment[]; steps: Steps<readonly Segment[]> };
+export type SegmentEdits = { status: Status; segments: readonly Segment[]; steps: Steps<readonly Segment[]>; title?: string };
 
 /**
  * A gag video job still under way for running gag `gagId`: its clips being joined (`making`) or
@@ -207,8 +208,23 @@ function setEdits(r: HighlightRecord, segments: readonly Segment[], steps: Segme
 }
 
 function storeEdits(recording: string, r: HighlightRecord, segments: readonly Segment[], steps: SegmentEdits["steps"]) {
+  const key = editsKey(recording, r.id);
   useHighlights.setState((s) => ({
-    edits: { ...s.edits, [editsKey(recording, r.id)]: { status: r.status, segments, steps } },
+    edits: { ...s.edits, [key]: { ...s.edits[key], status: r.status, segments, steps } },
+  }));
+}
+
+/** The title the dev typed for `r`, a record of the open recording; undefined when it is Claude's. */
+export const keptTitle = (r: HighlightRecord): string | undefined => editsOf(r)?.title;
+
+/** Keeps `title` as the one typed for `r`; a blank one, or Claude's, keeps none. */
+export function keepTitle(r: HighlightRecord, title: string) {
+  const { id } = useHighlights.getState();
+  if (id === null) return;
+  const key = editsKey(id, r.id);
+  const typed = title.trim() && title !== r.title ? title : undefined;
+  useHighlights.setState((s) => ({
+    edits: { ...s.edits, [key]: { status: r.status, ...madeOf(r), title: typed } },
   }));
 }
 

@@ -10,6 +10,8 @@ import type { ClipRange } from "../../lib/approvePeople";
 import {
   cancelApprove,
   confirmApprove,
+  keepTitle,
+  keptTitle,
   needsGame,
   savedSegments,
   useHighlights,
@@ -52,7 +54,8 @@ export function ApproveRow({
   });
   const options = usePickerOptions(connected, gameName, clip);
   const { selected, toggle, toggleKey } = usePeopleSelection(options);
-  const [title, setTitle] = useState(r.title);
+  // Kept with the suggestion's edits, so that it is here when the picker opens again.
+  const [title, setTitle] = useState(() => keptTitle(r) ?? r.title);
   const [at, setAt] = useState<Place>("title");
   /** `undefined`: not picked yet, so the guess by name stands. */
   const [game, setGame] = useState<number | null | undefined>(undefined);
@@ -138,7 +141,10 @@ export function ApproveRow({
         autoFocus
         value={title}
         onFocus={() => setAt("title")}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => {
+          setTitle(e.target.value);
+          keepTitle(r, e.target.value);
+        }}
       />
       {connected && (
         <div

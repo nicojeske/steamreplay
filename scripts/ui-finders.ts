@@ -251,6 +251,10 @@ export const reviewChip = (title: string) => `${highlightRow(title)}//button[con
 /** The button beside "All 6 are ignored". */
 export const showIgnoredButton = `//section[@aria-label="Highlights and Moments"]//button[normalize-space(.)="Show"]`;
 
+/** What the Highlights tab is called, with its count. */
+export const highlightsTabName = async (page: Page) =>
+  (await page.js<string>(`return document.querySelector('section[aria-label="Highlights and Moments"] [role="tab"]').innerText`)).replace(/\s+/g, " ");
+
 /** The title field of the approve picker. */
 export const titleField = `//input[@aria-label="Highlight title"]`;
 
