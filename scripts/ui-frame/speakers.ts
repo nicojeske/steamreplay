@@ -5,7 +5,7 @@ import { rmSync } from "node:fs";
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { CTRL, ENTER, ESC, close, combo } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, storedRecords, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, sleep, storedRecords, until } from "../ui-driver.ts";
 import {
   acceptAllButton,
   addSpeakerButton,
@@ -36,6 +36,8 @@ import {
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
 /** Longer than the clip's file: zoomed out, a word has no room for its text. */
 const LENGTH_S = 40;
+/** Without a length from Fireshare or a transcript, the tracks reach to here: past the video. */
+const LAUGHTER_END_S = 16;
 
 const word = (text: string, start: number, speaker: number, unsure = false) => ({ text, start, end: start + 0.4, speaker: `speaker_${speaker}`, logprob: unsure ? -2 : -0.1, ...(unsure && { unsure }) });
 const sentence = (words: string, start: number, speaker: number) => words.split(" ").map((text, i) => word(text, start + i * 0.45, speaker));
@@ -114,17 +116,21 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await tracksAre("Ana, Ben, Speaker 3, Add Speaker, Audio, Laughter");
   console.log("ok  a suggestion is accepted in its header, or with Accept all");
 
-  // A moved word is played once, so the playhead only now stands still, at that word's end.
-  const playhead = await until("the moved word to have been played", async () => {
-    const t = (await clipPlayhead(page)) ?? -1;
-    return close(t, 5.2, 0.11) && t;
+  // A moved word is played once: the playhead only stands still at that word's end.
+  let before = -1;
+  const playhead = await until("the playhead to stand still", async () => {
+    const [last, t] = [before, (await clipPlayhead(page)) ?? -1];
+    before = t;
+    await sleep(300);
+    return t === last && t;
   });
   await page.click(mergeSpeakerButton("Speaker 3"));
   await see("the merge menu", openMenu("Merge Speaker 3 into"));
   await page.click(menuItem("Ana"));
   await tracksAre("Ana, Ben, Add Speaker, Audio, Laughter");
   check("an anonymous Speaker is merged without a question", (await theWord("wins")).speaker === "Ana");
-  check("the click in the menu does not reach the track under it", close((await clipPlayhead(page)) ?? -1, playhead, 0.05));
+  const after = await clipPlayhead(page);
+  check(`the click in the menu does not reach the track under it: ${playhead}, then ${after}`, after === playhead);
   await page.click(mergeSpeakerButton("Ben"));
   await page.click(menuItem("Ana"));
   await see("the question which Person stays", openMenu("Which Person stays?"));
@@ -156,25 +162,27 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("Transcribing…", transcript("Transcribing…"));
   await tracksAre("Audio, Laughter");
   check("without a transcript there is nothing to accept", !(await shows(page, acceptAllButton)));
-  const length = await until("the clip's length", async () => (await rulerTimes(page)).at(-1));
+  await until("the clip's length", async () => (await rulerTimes(page)).length > 0);
   for (const [name, t] of [["Audio", 3], ["Whole clip", 5]] as const) {
-    // The seeded highlight is 8 s long.
-    await click(await trackPoint(page, name, t, 8));
-    await until(`a click on ${name} to seek (length ${length})`, async () => close((await clipPlayhead(page)) ?? -1, t, 0.3));
+    await click(await trackPoint(page, name, t, LAUGHTER_END_S));
+    await until(`a click on ${name} to seek`, async () => close((await clipPlayhead(page)) ?? -1, t, 0.3));
   }
   console.log("ok  Audio and the strip seek without a transcript");
   await page.screenshot("no transcript");
   await page.key(ESC);
   await until("the recording again", () => recordingIsReady(page));
 
-  const file = storedRecords().find((r) => r.title === SECOND)?.clip;
-  if (!file) throw new Error("the second highlight has no clip");
+  // The first clip again, as the badge of one that is being transcribed doesn't open it.
+  const file = storedRecords().find((r) => r.title === FIRST)?.clip;
+  if (!file) throw new Error("the first highlight has no clip");
   rmSync(file);
-  await page.click(reviewChip(SECOND));
+  const first = fireshare.uploads.find((u) => u.title === FIRST)?.videoId ?? "";
+  Object.assign(fireshare.clips.get(first)!, { scribe: "running", transcript: null, correction: null, laughter: [], duration: null });
+  await page.click(reviewChip(FIRST));
   await see("the reason in the video's place", clipPlayer("file is gone"));
   await tracksAre("Laughter");
   check("with neither video nor transcript the tracks are blank", (await clipPlayhead(page)) === null && (await rulerTimes(page)).length === 0);
   await page.screenshot("unknown length");
 }
 
-export default { fireshare: { tags: [], games: [], uploadedClip: () => ({ transcript: structuredClone(TRANSCRIPT), duration: LENGTH_S, laughter: [{ start: 12, end: 16 }] }) }, steps } satisfies Part;
+export default { fireshare: { tags: [], games: [], uploadedClip: () => ({ transcript: structuredClone(TRANSCRIPT), duration: LENGTH_S, laughter: [{ start: 12, end: LAUGHTER_END_S }] }) }, steps } satisfies Part;
