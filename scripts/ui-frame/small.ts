@@ -103,8 +103,8 @@ async function steps(page: Page) {
   await page.key("?");
   await until("the shortcuts sheet", () => shows(page, dialog("Keyboard shortcuts")));
   const video = await videoBox(page);
-  // Clear of where the Library floats.
-  const beside = { x: Math.round(video.left + video.width - 10), y: Math.round(video.top + 10) };
+  // Right of where the Library floats, left of the sheet.
+  const beside = { x: 400, y: Math.round(video.top + 10) };
   await clickAt(beside);
   await combo(page, CTRL, "b");
   await shown("Library");

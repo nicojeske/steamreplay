@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Game, HighlightRecord } from "../bindings";
 import {
   fireshareRowState,
@@ -6,11 +6,15 @@ import {
   mergeSegments,
   needsGame,
   openApproveFor,
+  showHighlights,
   savedSegments,
   selectHighlight,
   selectSegment,
   useHighlights,
 } from "./highlights";
+const mocks = vi.hoisted(() => ({ getHighlights: vi.fn() }));
+vi.mock("../bindings", () => ({ commands: mocks }));
+
 import { toggleRightPanel } from "./panels";
 import { useToasts } from "./toasts";
 import { useUi } from "./ui";
@@ -376,3 +380,38 @@ describe("dropping and merging segments", () => {
   });
 });
 
+describe("coming back to a recording from a clip", () => {
+  const picked = record({ id: "h1" });
+  const inFile = (...records: HighlightRecord[]) =>
+    mocks.getHighlights.mockResolvedValue({ status: "ok", data: { records, gags: [] } });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  beforeEach(async () => {
+    inFile(picked);
+    useHighlights.setState({ id: null, edits: {} });
+    useView.setState({ durationS: 100 });
+    showHighlights("rec");
+    await flush();
+    selectHighlight(picked);
+  });
+
+  it("has the highlight selected that was, as the owner of the selection", async () => {
+    showHighlights("rec");
+    await flush();
+    expect(useHighlights.getState().selectedId).toBe("h1");
+    expect(savedSegments(picked)).toEqual(picked.segments);
+  });
+
+  it("selects nothing when the highlight is gone", async () => {
+    inFile(record({ id: "h2" }));
+    showHighlights("rec");
+    await flush();
+    expect(useHighlights.getState()).toMatchObject({ selectedId: null, draft: null });
+  });
+
+  it("selects nothing of another recording", async () => {
+    showHighlights("other");
+    await flush();
+    expect(useHighlights.getState()).toMatchObject({ selectedId: null, draft: null });
+  });
+});

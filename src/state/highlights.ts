@@ -114,7 +114,7 @@ type Store = {
   /** The recording the state belongs to. */
   id: string | null;
   state: HighlightsState;
-  /** The suggestion the dev last selected. Cleared when a recording is opened. */
+  /** The suggestion the dev last selected. Cleared when another recording is opened. */
   selectedId: string | null;
   /** The selected record's segments under review; null with nothing selected. */
   draft: SegmentDraft | null;
@@ -174,7 +174,10 @@ export const useHighlights = create<Store>((set, get) => ({
     // The recording may have changed while reading.
     if (get().id !== id) return;
     set({ state });
-    if (state.kind === "ready") dropDecidedEdits(id, state.listing.records);
+    if (state.kind !== "ready") return;
+    const { selectedId } = get();
+    if (selectedId !== null && !state.listing.records.some((r) => r.id === selectedId)) set({ selectedId: null, draft: null });
+    dropDecidedEdits(id, state.listing.records);
   },
 }));
 
@@ -284,18 +287,26 @@ export function retryHighlights() {
 }
 
 /**
+ * Recording `id` is shown: opened, or back from a clip of it, where the record selected before still
+ * is (`load` drops the selection of another recording, and of a record that is gone).
+ */
+export function showHighlights(id: string) {
+  // Back from the clip editor, the view still has the selection of before.
+  keepTrim(useView.getState());
+  useView.getState().setCutFrom(null);
+  useHighlights.setState({ selectedGagId: null, approvingId: null });
+  void useHighlights.getState().load(id);
+}
+
+/**
  * Reads the open recording's highlights when it opens and whenever the window is focused again
- * (so a gather run that finished meanwhile shows up), and starts without a selection. Mounted
- * with the editor, so the timeline lane works whatever the right column shows.
+ * (so a gather run that finished meanwhile shows up). Mounted with the editor, so the timeline
+ * lane works whatever the right column shows.
  */
 export function useLoadHighlights(id: string) {
   useEffect(() => {
-    // Back from the clip editor, the view still has the selection of before.
-    keepTrim(useView.getState());
-    useView.getState().setCutFrom(null);
-    useHighlights.setState({ selectedId: null, selectedGagId: null, draft: null, approvingId: null });
+    showHighlights(id);
     const load = () => void useHighlights.getState().load(id);
-    load();
     window.addEventListener("focus", load);
     return () => window.removeEventListener("focus", load);
   }, [id]);
