@@ -7,7 +7,7 @@
 
 import { existsSync } from "node:fs";
 import { type Page, RECORDING_ID, check, storedRecords, until, withApp } from "./ui-driver.ts";
-import { focusedTitle, highlightRow, highlightRowByTitle, highlightRows, recording, tab } from "./ui-finders.ts";
+import { focusedTitle, highlightRow, highlightRowByTitle, highlightRows, pickerText, recording, tab } from "./ui-finders.ts";
 
 /** The M5 sweep: select a suggestion, press A, confirm, see the row become kept. */
 async function sweep(page: Page) {
@@ -34,6 +34,8 @@ async function sweep(page: Page) {
   await page.key("a");
   const focused = await until("the title field to take the focus", () => focusedTitle(page));
   check("A opens the picker with Claude's title", focused === "Second seeded moment");
+  const picker = await pickerText(page);
+  check("without Fireshare it has only the title and the buttons", picker?.replace(/\s+/g, " ").trim() === "Enter: approve Cancel Approve");
   await page.screenshot("picker");
 
   await page.key("\uE007");

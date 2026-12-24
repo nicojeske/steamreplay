@@ -23,12 +23,13 @@
 .highlight-segment[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .highlight-quote { margin: 1px 0 0; padding-left: 8px; border-left: 2px solid var(--border); color: var(--muted); }
 .highlight.status-ignored:not(.selected) { opacity: 0.55; }
-.highlight-approve { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; font-size: var(--text-sm); }
-.highlight-approve .input { width: 100%; font-weight: 600; }
-.highlight-approve-title,
-.highlight-approve-people { display: flex; flex-direction: column; gap: 4px; }
-.highlight-approve-people:focus { outline: none; }
-.highlight-approve-game { display: flex; flex-direction: column; gap: 2px; }
+.highlight-approve { display: flex; flex-direction: column; gap: 7px; padding: 4px 0 2px; font-size: var(--text-sm); }
+.highlight-approve > :is(.input, .select) { width: 100%; }
+.highlight-approve > .highlight-actions { margin-top: 0; }
+.highlight-approve-people { border-radius: var(--radius-sm); }
+.highlight-approve-people:focus { outline: 1px solid var(--focus); outline-offset: 3px; }
+/* Always one line, so that the row keeps its height: what has no room beside "Enter: …" wraps out of sight. */
+.highlight-approve-hint { display: flex; flex: 1; flex-wrap: wrap; column-gap: 4px; min-width: 0; height: 16px; overflow: hidden; font-size: var(--text-xs); line-height: 16px; }
 .highlight.gag-header { padding-left: 8px; }
 .gag-header .highlight-kind { text-transform: none; }
 .gag-title-input { width: 100%; margin-top: 2px; font-weight: 600; }

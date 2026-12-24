@@ -105,7 +105,7 @@ describe("approving a suggestion", () => {
     useToasts.setState({ toasts: [] });
   });
 
-  it("opens the title row for a selection trimmed, extended or shifted from the suggestion", () => {
+  it("opens the picker for a selection trimmed, extended or shifted from the suggestion", () => {
     for (const [a, b] of [[11, 19], [5, 30], [18, 25], [2, 11]]) {
       useHighlights.setState({ approvingId: null });
       useView.getState().setSelection(a, b);
@@ -312,7 +312,7 @@ describe("trimming one segment of a suggestion", () => {
     expect(useHighlights.getState().approvingId).toBeNull();
   });
 
-  it("opens the title row with the clicked segment trimmed", () => {
+  it("opens the picker with the clicked segment trimmed", () => {
     selectSegment(gag, 1);
     useView.getState().dragSelection(152, 165);
     expect(openApproveFor(gag)).toBe(true);

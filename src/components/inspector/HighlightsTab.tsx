@@ -268,8 +268,8 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
           </Button>
         </div>
       )}
-      <div className="highlight-reason muted">{r.reason}</div>
-      {r.quote && <blockquote className="highlight-quote">{r.quote}</blockquote>}
+      {!approving && <div className="highlight-reason muted">{r.reason}</div>}
+      {!approving && r.quote && <blockquote className="highlight-quote">{r.quote}</blockquote>}
       {showActions && (
         <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
           {fireshare?.kind === "notOnFireshare" && (
