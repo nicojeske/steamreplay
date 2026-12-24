@@ -33,7 +33,7 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 - `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
 - `scripts/ui-trial.ts` and `ui-trial-library.ts`: the app kept open on a larger made-up library, for walking through it by hand (see "A trial run").
 - Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.
-- Each run prints a temp folder with its screenshots, logs and profile, about 80 MB. It is kept so the screenshots can be read. A failed step adds `<n>-failed.png` and exits 1.
+- Each run prints its temp folder. A run that passed keeps only its screenshots and logs there; one that failed keeps everything, 80 MB and more, until a run two days later deletes it. A failed step adds `<n>-failed.png` and exits 1.
 
 How to observe: read the PNGs, read the DOM with `page.js`, read the files on disk (`storedRecords()`), and read the clipboard of the run's own display with `clipboard(type)`. That needs `wl-clipboard` and the headless KWin; a check asks `ownClipboard()` first, so that it never copies anything onto the dev's clipboard.
 

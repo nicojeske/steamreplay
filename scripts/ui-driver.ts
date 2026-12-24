@@ -7,7 +7,7 @@
 // Everything a run writes, screenshots included, is in one temp folder that it prints and leaves behind.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,8 +30,11 @@ const SESSION = "bg_1445790_20261015_210120";
 export const RECORDING_ID = `custom/bg/${SESSION}`;
 const LENGTH_S = 60;
 
+const RUN_PREFIX = "steamreplay-ui-";
+/** How long the folder of a run that failed or was kept stays before the next run deletes it. */
+const KEEP_RUNS_MS = 2 * 24 * 60 * 60 * 1000;
 /** Everything this run writes. `TMPDIR` moves it; `/tmp` is often in RAM. */
-export const runDir = mkdtempSync(join(tmpdir(), "steamreplay-ui-"));
+export const runDir = mkdtempSync(join(tmpdir(), RUN_PREFIX));
 /** Where the app and the CLI keep their files in this run, instead of the user's folders. */
 export const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache") };
 export const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
@@ -392,6 +395,35 @@ const appRuns = () =>
     }
   });
 
+/** Whether a process still runs with its files in `dir`, such as a trial app that was left open. */
+const inUse = (dir: string) =>
+  readdirSync("/proc").some((pid) => {
+    try {
+      return /^\d+$/.test(pid) && readFileSync(`/proc/${pid}/environ`, "utf8").includes(`${dir}/`);
+    } catch {
+      return false; // Gone, or another user's.
+    }
+  });
+
+/** Deletes the folders of runs that ended days ago. They pile up to many GB otherwise. */
+function deleteOldRuns() {
+  for (const name of readdirSync(tmpdir()).filter((n) => n.startsWith(RUN_PREFIX))) {
+    const dir = join(tmpdir(), name);
+    try {
+      if (Date.now() - statSync(dir).mtimeMs > KEEP_RUNS_MS && !inUse(dir)) rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Another run deletes it too, or it is another user's.
+    }
+  }
+}
+
+/** Leaves only the screenshots and logs of a run that passed: its recordings, clips and profile are 80 MB and more. */
+async function slimDown() {
+  await until("the app to quit", () => !appRuns(), 5_000);
+  for (const entry of readdirSync(runDir, { withFileTypes: true }))
+    if (entry.isDirectory()) rmSync(join(runDir, entry.name), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
 /**
  * Closes the app and starts it on the library and profile as they were seeded: no exports, no decided
  * highlights, default preferences. Only the waveform's cache stays, not that of the laughter analysis:
@@ -436,12 +468,15 @@ export async function withApp(
   // The helpers have their own process groups, so Ctrl+C or a closed terminal does not reach them by itself.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => void stopped(discard));
   let page: Page | undefined;
+  let passed = false;
+  deleteOldRuns();
   try {
     const first = await startApp(fireshare, seed);
     page = first;
     await steps(first, async (mock) => (page = await startOver(page ?? first, mock)));
     console.log(`passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     if (VISIBLE) await sleep(3 * PACE_MS);
+    passed = !process.exitCode;
   } catch (e) {
     await page?.screenshot("failed").catch(() => {});
     console.error(e instanceof Error ? e.message : e);
@@ -450,5 +485,6 @@ export async function withApp(
     await page?.close().catch(() => {});
     fireshare?.close();
     stopAll();
+    if (passed) await slimDown().catch((e: unknown) => console.error(`${runDir} keeps its files: ${e instanceof Error ? e.message : e}`));
   }
 }
