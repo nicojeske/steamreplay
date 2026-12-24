@@ -241,6 +241,16 @@ export class Page {
     });
   }
 
+  /** Gives the window another size, as its edges do for a person. The app stops it at its smallest one: `stopsAt`. */
+  async resize(width: number, height: number, stopsAt = { width, height }) {
+    await webDriver("POST", `${this.#session}/window/rect`, { width, height });
+    await until(`a window of ${stopsAt.width}×${stopsAt.height}`, () =>
+      this.js<boolean>(`return innerWidth === arguments[0] && innerHeight === arguments[1]`, stopsAt.width, stopsAt.height),
+    );
+    // The page hears of it with its next frame.
+    await this.js(`return new Promise((done) => requestAnimationFrame(() => done(true)))`);
+  }
+
   /** Loads the page again, as a restart of the app does for all that is kept in `localStorage`. */
   async reload() {
     await webDriver("POST", `${this.#session}/refresh`, {});

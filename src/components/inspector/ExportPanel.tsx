@@ -1,7 +1,8 @@
 import type { PreviewInfo, SessionDetail } from "../../bindings";
-import { openPanel } from "../../state/panels";
+import { openPanel, toggleExportFold } from "../../state/panels";
 import { useUi, type BottomTab } from "../../state/ui";
 import { useView } from "../../state/view";
+import { useFit } from "../../state/windowFit";
 import { Panel, type PanelTab } from "../frame/Panel";
 import { ExportTab, MainExportButton } from "./ExportTab";
 import { InfoTab } from "./InfoTab";
@@ -19,8 +20,7 @@ export function ExportPanel({ hasMedia, detail, preview }: Props) {
 /** Folded, the title line keeps the main export button. */
 function ExportAndInfo({ detail, info }: { detail: SessionDetail; info: PanelTab<BottomTab> }) {
   const tab = useUi((s) => s.bottomTab);
-  const folded = useUi((s) => s.exportFolded);
-  const height = useUi((s) => s.exportHeight);
+  const { exportFolded: folded, exportHeight: height } = useFit();
   const hasSelection = useView((s) => s.inS !== null);
   const form = useExportForm(detail);
   return (
@@ -28,7 +28,7 @@ function ExportAndInfo({ detail, info }: { detail: SessionDetail; info: PanelTab
       label="Export and Info"
       height={height}
       actions={folded && <MainExportButton form={form} inTitle />}
-      fold={{ folded, onToggle: () => useUi.getState().set({ exportFolded: !folded }) }}
+      fold={{ folded, onToggle: toggleExportFold }}
       tabs={{
         value: tab,
         onChange: openPanel,

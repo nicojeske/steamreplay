@@ -38,7 +38,7 @@ export function RailButton({ lit, side, icon, badge, ...button }: RailButtonProp
 /** A column of icons at the window's edge. */
 export function Rail({ side, children }: { side: "left" | "right"; children: ReactNode }) {
   return (
-    <nav className="rail" aria-label={`Panels at the ${side}`}>
+    <nav className={`rail rail-${side}`} aria-label={`Panels at the ${side}`}>
       {children}
     </nav>
   );

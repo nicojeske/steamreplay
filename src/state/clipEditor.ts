@@ -80,12 +80,13 @@ export function setClipEdits(edits: ClipEdits | null) {
 
 /**
  * Opens `entry` in the clip editor, once the clip open now may be left. False if it stays. The Jobs
- * panel switches to To review, where the clip is marked; a hidden one stays hidden.
+ * panel switches to To review, where the clip is marked; a hidden one stays hidden, and one that floats
+ * over the rest closes.
  */
 export async function openClipEditor(entry: QueueEntry): Promise<boolean> {
   if (useClipEditor.getState().entry?.videoId !== entry.videoId && !(await leaveClip())) return false;
   useClipEditor.setState({ entry });
-  useUi.getState().set({ jobsTab: "review" });
+  useUi.getState().set({ jobsTab: "review", floating: null });
   return true;
 }
 
