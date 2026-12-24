@@ -318,6 +318,27 @@ fn list_carries_gags_and_lines_print_one_per_gag_after_the_records() {
 }
 
 #[test]
+fn list_shows_a_gag_a_person_started_like_any_other() {
+    let t = TestEnv::with_recordings();
+    let stamp = "2026-10-16T10:00:00+02:00";
+    let file = json!({
+        "version": 2, "records": [placed("h1", 5.0, 65.5, "funny", 5, "Der Hut", stamp)], "runs": []
+    });
+    write_highlights(&t, MAIN_ID, &file.to_string());
+    let later = "2026-10-17T10:00:00+02:00";
+    steamreplay_core::highlights::start_gag(&t.env.data_dir, MAIN_ID, "h1", later).unwrap();
+
+    let listed = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
+    assert_eq!(
+        listed["gags"],
+        json!([{"id": "g1", "title": "Der Hut", "reason": "", "members": ["h1"], "model": "person", "createdAt": later}])
+    );
+
+    let lines = t.run(&["highlights", "list", "--recording", MAIN_ID, "--lines", "--since", later]);
+    assert_eq!(lines.stdout, "gag | Der Hut | 0:05–1:05\n");
+}
+
+#[test]
 fn list_lines_skips_a_gag_created_before_since_none_of_whose_members_are_listed() {
     let t = TestEnv::with_recordings();
     let old = "2026-10-16T10:00:00+02:00";

@@ -188,6 +188,11 @@ export const commands = {
 	 *  status no longer allows it is `conflict`.
 	 */
 	ignoreHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
+	/**
+	 *  Starts a running gag with record `highlight` of `recording` as its only member and its title as
+	 *  the name. A record that is gone is `notFound`; one already in a gag is `conflict`.
+	 */
+	startGag: (recording: string, highlight: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("start_gag", { recording, highlight })),
 	/**  Renames running gag `gag` of `recording`. A gag that is gone is `notFound`; an empty title is `conflict`. */
 	renameGag: (recording: string, gag: string, title: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("rename_gag", { recording, gag, title })),
 	/**  Adds record `highlight` to running gag `gag`. A record already in a gag is `conflict`. */
@@ -736,24 +741,25 @@ export type FolderRule = {
 };
 
 /**
- *  A running gag: at least two records of one recording about one recurring joke. It has no
- *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
- *  reused.
+ *  A running gag: records of one recording about one recurring joke, at least two when a gather run
+ *  finds it and one when a person starts it. It has no status of its own; its members keep theirs.
+ *  `id` (`g<number>`) is unique in its file and never reused.
  */
 export type Gag = Gag_Serialize | Gag_Deserialize;
 
 /**
- *  A running gag: at least two records of one recording about one recurring joke. It has no
- *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
- *  reused.
+ *  A running gag: records of one recording about one recurring joke, at least two when a gather run
+ *  finds it and one when a person starts it. It has no status of its own; its members keep theirs.
+ *  `id` (`g<number>`) is unique in its file and never reused.
  */
 export type Gag_Deserialize = {
 	id: string,
 	title: string,
+	/**  Empty for one that a person started. */
 	reason: string,
 	/**  Ids of records of the same recording; a record is in at most one gag. */
 	members: string[],
-	/**  The model that found it. */
+	/**  The model that found it, or [`BY_PERSON`]. */
 	model: string,
 	createdAt: string,
 	/**  The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]). */
@@ -767,17 +773,18 @@ export type Gag_Deserialize = {
 };
 
 /**
- *  A running gag: at least two records of one recording about one recurring joke. It has no
- *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
- *  reused.
+ *  A running gag: records of one recording about one recurring joke, at least two when a gather run
+ *  finds it and one when a person starts it. It has no status of its own; its members keep theirs.
+ *  `id` (`g<number>`) is unique in its file and never reused.
  */
 export type Gag_Serialize = {
 	id: string,
 	title: string,
+	/**  Empty for one that a person started. */
 	reason: string,
 	/**  Ids of records of the same recording; a record is in at most one gag. */
 	members: string[],
-	/**  The model that found it. */
+	/**  The model that found it, or [`BY_PERSON`]. */
 	model: string,
 	createdAt: string,
 	/**  The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]). */

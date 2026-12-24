@@ -25,6 +25,9 @@ pub const MAX_SEGMENTS: usize = 3;
 /// Most seconds from the first segment's start to the last segment's end of a suggestion as it comes in.
 pub const MAX_SPAN_S: f64 = 180.0;
 
+/// The `model` of a running gag that a person started in the app.
+pub const BY_PERSON: &str = "person";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
@@ -95,18 +98,19 @@ impl HighlightRecord {
     }
 }
 
-/// A running gag: at least two records of one recording about one recurring joke. It has no
-/// status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
-/// reused.
+/// A running gag: records of one recording about one recurring joke, at least two when a gather run
+/// finds it and one when a person starts it. It has no status of its own; its members keep theirs.
+/// `id` (`g<number>`) is unique in its file and never reused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Gag {
     pub id: String,
     pub title: String,
+    /// Empty for one that a person started.
     pub reason: String,
     /// Ids of records of the same recording; a record is in at most one gag.
     pub members: Vec<String>,
-    /// The model that found it.
+    /// The model that found it, or [`BY_PERSON`].
     pub model: String,
     pub created_at: String,
     /// The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]).
@@ -173,6 +177,25 @@ impl HighlightsFile {
             }
         }
         counts
+    }
+
+    /// The highest number a gag of this file ever had. The next one gets the number after it, so
+    /// that no id is reused after a delete.
+    fn last_gag_number(&self) -> u32 {
+        self.gags_made.max(self.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0))
+    }
+
+    /// Record `id` of `recording`, which is to join a gag. One that is not in the file is
+    /// [`AppError::NotFound`]; one already in a gag is [`AppError::Conflict`].
+    fn record_without_gag(&self, recording: &str, id: &str) -> AppResult<&HighlightRecord> {
+        let record =
+            self.records.iter().find(|r| r.id == id).ok_or_else(|| {
+                AppError::NotFound(format!("highlight {id} of {recording} is not on record (any more)"))
+            })?;
+        match self.gags.iter().find(|g| g.members.iter().any(|m| m == id)) {
+            Some(holder) => Err(AppError::Conflict(format!("highlight {id} is already in running gag {}", holder.id))),
+            None => Ok(record),
+        }
     }
 
     /// A recording is gathered once it has a finished run.
@@ -813,7 +836,7 @@ pub fn add_suggestions_and_gags(
     let (run, run_added) = closed.unzip();
 
     let mut made_gags: Vec<Gag> = Vec::new();
-    let mut gags_made = file.gags_made.max(file.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0));
+    let mut gags_made = file.last_gag_number();
     for draft in drafts {
         gags_made += 1;
         made_gags.push(Gag {
@@ -1368,6 +1391,33 @@ pub fn record_gag_upload(data_dir: &Path, recording: &str, id: &str, url: &str) 
     Ok(Gag { fireshare_url: Some(url.to_owned()), ..file.gags[index].clone() })
 }
 
+/// Starts a running gag for a person: with `record` as its only member, named like it, without a
+/// reason and with [`BY_PERSON`] as its model. A record that is not in the file is
+/// [`AppError::NotFound`]; one already in a gag is [`AppError::Conflict`]. Nothing else changes.
+pub fn start_gag(data_dir: &Path, recording: &str, record: &str, created_at: &str) -> AppResult<Gag> {
+    let path = path(data_dir, recording);
+    let data = read(&path)?.ok_or_else(|| AppError::NotFound(format!("{recording} has no highlights")))?;
+    let file = parse(&path, &data)?;
+    let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    let member = file.record_without_gag(recording, record)?;
+    let number = file.last_gag_number() + 1;
+    let gag = Gag {
+        id: format!("g{number}"),
+        title: member.title.clone(),
+        reason: String::new(),
+        members: vec![member.id.clone()],
+        model: BY_PERSON.to_owned(),
+        created_at: created_at.to_owned(),
+        video: None,
+        video_members: Vec::new(),
+        fireshare_url: None,
+    };
+    stored.gags.push(to_raw(&gag)?);
+    stored.extra.insert("gagsMade".to_owned(), to_raw(&number)?);
+    write_atomic(&path, &stored.render())?;
+    Ok(gag)
+}
+
 /// Renames running gag `id`. An empty title is an [`AppError::Conflict`]. See [`edit_gag`].
 pub fn rename_gag(data_dir: &Path, recording: &str, id: &str, title: &str) -> AppResult<Gag> {
     if title.trim().is_empty() {
@@ -1383,12 +1433,7 @@ pub fn rename_gag(data_dir: &Path, recording: &str, id: &str, title: &str) -> Ap
 /// is [`AppError::NotFound`]; one already in a gag (this one too) is [`AppError::Conflict`].
 pub fn add_gag_member(data_dir: &Path, recording: &str, id: &str, record: &str) -> AppResult<Gag> {
     edit_gag(data_dir, recording, id, |gag, file| {
-        if !file.records.iter().any(|r| r.id == record) {
-            return Err(AppError::NotFound(format!("highlight {record} of {recording} is not on record (any more)")));
-        }
-        if let Some(holder) = file.gags.iter().find(|g| g.members.iter().any(|m| m == record)) {
-            return Err(AppError::Conflict(format!("highlight {record} is already in running gag {}", holder.id)));
-        }
+        file.record_without_gag(recording, record)?;
         gag.members.push(record.to_owned());
         Ok(())
     })
@@ -1413,8 +1458,7 @@ pub fn remove_gag_member(data_dir: &Path, recording: &str, id: &str, record: &st
 pub fn delete_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<()> {
     let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
     stored.gags.remove(index);
-    let made = file.gags_made.max(file.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0));
-    stored.extra.insert("gagsMade".to_owned(), to_raw(&made)?);
+    stored.extra.insert("gagsMade".to_owned(), to_raw(&file.last_gag_number())?);
     write_atomic(&path, &stored.render())
 }
 
