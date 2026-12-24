@@ -1,9 +1,9 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { commands } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
 import { isConfigured, useFireshare } from "../../state/fireshare";
+import { openLink } from "../../state/links";
 import { toast } from "../../state/toasts";
 import { CopyError } from "../CopyError";
 import { Button } from "../ui/Button";
@@ -118,7 +118,7 @@ export function FireshareSection() {
             Approve SteamReplay in your browser. Code: <strong className="num">{connecting.userCode}</strong>
           </p>
           <div className="row">
-            <Button size="sm" onClick={() => void openUrl(connecting.verificationUrl).catch(toast.error)}>
+            <Button size="sm" onClick={() => void openLink(connecting.verificationUrl)}>
               Open again
             </Button>
             <Button size="sm" variant="ghost" onClick={cancelConnect}>

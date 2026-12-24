@@ -377,7 +377,8 @@ fn a_failure_on_the_way_never_leaves_a_kept_highlight_without_its_clip() {
 
     std::fs::write(&no_move, "").unwrap();
     let err = highlights::unapprove(dir.path(), ID, id).unwrap_err();
-    assert!(err.to_string().contains("“T” stays kept"), "{err}");
+    assert_eq!(err.to_string(), "Its clip could not be moved, perhaps because another program has it open");
+    assert!(err.full().contains(kept.clip.as_deref().unwrap()), "{}", err.full());
     std::fs::remove_file(&no_move).unwrap();
     assert_eq!((listed(dir.path(), id), clip_text(&kept).as_str()), (kept.clone(), "95..128 T"));
 

@@ -289,7 +289,7 @@ describe("Retry of a failed job", () => {
     await failSaving();
     mocks.getHighlights.mockResolvedValue({ status: "error", error: { kind: "parse", message: "broken" } });
     await retry();
-    expect(toastTexts()).toEqual(["broken"]);
+    expect(toastTexts()).toEqual(["Could not retry “Ace!”: broken."]);
     expect(failed()).toHaveLength(1);
   });
 

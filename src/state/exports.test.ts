@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   defaultExportDir: vi.fn(),
   getLoggedClips: vi.fn(),
   copyFile: vi.fn(),
+  showInFolder: vi.fn(),
 }));
 vi.mock("../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -15,12 +16,11 @@ vi.mock("@tauri-apps/api/core", () => ({
     onmessage: (e: unknown) => void = () => {};
   },
 }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { onNameKey } from "../components/inspector/exportKeys";
-import { clipOfJob, copyFile, requestUpload, useExports, type ExportSpec } from "./exports";
+import { clipOfJob, copyFile, requestUpload, showInFolder, useExports, type ExportSpec } from "./exports";
 import { useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
 import { jobList } from "./jobs";
@@ -86,6 +86,20 @@ describe("Copy file", () => {
     mocks.copyFile.mockReset().mockResolvedValue({ status: "error", error: { kind: "io", message: "The clipboard did not take it", details: "no owner" } });
     await copyFile("/videos/ace.mp4", "Ace!");
     expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: "Could not copy “Ace!”: The clipboard did not take it.", details: "no owner" }]);
+  });
+});
+
+describe("Show in folder", () => {
+  it("asks for the file, and says why when it could not", async () => {
+    const error = { kind: "notFound", message: "The file is gone, or its drive is not connected" };
+    mocks.showInFolder.mockReset().mockResolvedValueOnce({ status: "ok", data: null }).mockResolvedValue({ status: "error", error });
+    await showInFolder("/videos/ace.mp4", "Ace!");
+    expect(mocks.showInFolder).toHaveBeenCalledWith("/videos/ace.mp4");
+    expect(useToasts.getState().toasts).toEqual([]);
+    await showInFolder("/videos/ace.mp4", "Ace!");
+    expect(useToasts.getState().toasts).toMatchObject([
+      { kind: "error", text: "Could not show “Ace!” in its folder: The file is gone, or its drive is not connected." },
+    ]);
   });
 });
 
@@ -372,8 +386,9 @@ describe("exporting the same clip again", () => {
     expect(queued).not.toHaveBeenCalled();
     expect(toastTexts()).toEqual(["Already exported as ace.mp4"]);
     expect(useToasts.getState().toasts[0].actions?.map((a) => a.label)).toEqual(["Show in folder", "Export again"]);
+    mocks.showInFolder.mockResolvedValue({ status: "ok", data: null });
     toastAction("Show in folder").run();
-    expect(revealItemInDir).toHaveBeenCalledWith("/videos/ace.mp4");
+    expect(mocks.showInFolder).toHaveBeenCalledWith("/videos/ace.mp4");
   });
 
   it("exports with Export again, what was asked for when the toast appeared", async () => {

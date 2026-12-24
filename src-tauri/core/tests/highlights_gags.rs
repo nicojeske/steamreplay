@@ -175,6 +175,28 @@ fn a_gag_cannot_come_back_over_its_id_or_onto_members_taken_meanwhile() {
 }
 
 #[test]
+fn a_refused_change_says_the_reason_in_words_for_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = gathered(dir.path());
+    let made = create(dir.path(), &[draft("Claw", &[&ids[0], &ids[1]])]).unwrap();
+    highlights::ignore(dir.path(), ID, &ids[2]).unwrap();
+    let says = |e: AppError| e.full();
+
+    assert_eq!(says(highlights::ignore(dir.path(), ID, &ids[2]).unwrap_err()), "It is ignored now");
+    assert_eq!(says(highlights::restore(dir.path(), ID, &ids[0], None).unwrap_err()), "It is pending now");
+    assert_eq!(says(highlights::ignore(dir.path(), ID, "h99").unwrap_err()), "It is not on record any more");
+    let no_gag = "The running gag is not on record any more";
+    assert_eq!(says(highlights::delete_gag(dir.path(), ID, "g9").unwrap_err()), no_gag);
+    assert_eq!(says(highlights::ignore_rest_of_gag(dir.path(), ID, "g9").unwrap_err()), no_gag);
+
+    highlights::delete_gag(dir.path(), ID, "g1").unwrap();
+    create(dir.path(), &[draft("Neu", &[&ids[1], &ids[3]])]).unwrap();
+    let title = &highlights::list(dir.path(), ID).unwrap().records[1].title;
+    let taken = says(highlights::restore_gag(dir.path(), ID, &made[0]).unwrap_err());
+    assert_eq!(taken, format!("“{title}” is in “Neu” now"));
+}
+
+#[test]
 fn gag_ids_are_never_reused_even_when_the_last_gag_was_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let ids = gathered(dir.path());

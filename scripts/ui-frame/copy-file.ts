@@ -1,5 +1,6 @@
 // Copy file on an export, in Jobs and in the popover on the Exports track: the file itself is on the
-// clipboard, not its path. A file that is gone leaves the clipboard as it was.
+// clipboard, not its path. A file that is gone leaves the clipboard as it was. "Show in folder" is only
+// pressed for a file that is gone: else it opens your desktop's file manager.
 
 import { renameSync } from "node:fs";
 import { join } from "node:path";
@@ -70,6 +71,11 @@ async function steps(page: Page) {
   await page.click(`${toast(gone)}${button("Copy")}`);
   await until("the error's text on the clipboard", () => clipboard("text/plain") === gone);
   check("copying text still works, and takes the file off the clipboard", clipboard("text/uri-list") === null);
+
+  if (!(await exportDetailsText(page))) await openPopover();
+  await page.click(exportDetailsButton("Show in folder"));
+  await see("the error of Show in folder", toast(`Could not show “${NAME}” in its folder: The file is gone, or its drive is not connected.`));
+  console.log("ok  Show in folder says the same when the file is gone");
 
   renameSync(`${file}.away`, file);
   if (!(await exportDetailsText(page))) await openPopover();

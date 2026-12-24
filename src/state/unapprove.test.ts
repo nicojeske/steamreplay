@@ -134,9 +134,9 @@ describe("un-approving a kept highlight", () => {
   });
 
   it("shows why it could not be un-approved, without Undo", async () => {
-    mocks.unapproveHighlight.mockReturnValue(failing("io", "“Ace” stays kept"));
+    mocks.unapproveHighlight.mockReturnValue(failing("io", "Its clip could not be moved"));
     await unapprove(kept);
-    expect(texts()).toEqual(["“Ace” stays kept"]);
+    expect(texts()).toEqual(["Could not un-approve “Ace”: Its clip could not be moved."]);
     expect(toasts()[0].actions).toBeUndefined();
   });
 });
@@ -144,10 +144,10 @@ describe("un-approving a kept highlight", () => {
 describe("an Undo that fails", () => {
   it("says so and deletes the clip when the record has changed", async () => {
     await unapprove(kept);
-    mocks.undoUnapproveHighlight.mockReturnValue(failing("conflict", "“Ace” has changed"));
+    mocks.undoUnapproveHighlight.mockReturnValue(failing("conflict", "It has changed since"));
     press("Undo");
     await flush();
-    expect(texts()).toEqual(["“Ace” has changed"]);
+    expect(texts()).toEqual(["Could not undo un-approving “Ace”: It has changed since."]);
     expect(toasts()[0].actions).toBeUndefined();
     expect(mocks.discardSetAsideClip.mock.calls).toEqual([[FILE]]);
   });
@@ -157,7 +157,7 @@ describe("an Undo that fails", () => {
     mocks.undoUnapproveHighlight.mockReturnValueOnce(failing("io", "The drive is full"));
     press("Undo");
     await flush();
-    expect(texts()).toEqual(["The drive is full"]);
+    expect(texts()).toEqual(["Could not undo un-approving “Ace”: The drive is full."]);
     expect(mocks.discardSetAsideClip).not.toHaveBeenCalled();
 
     press("Undo");
