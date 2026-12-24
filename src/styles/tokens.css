@@ -99,6 +99,8 @@
   --pop: #232323;
   --pop-share: 86%;
   --pop-danger: #ff9693;
+  /* The window's close button under the pointer, the same in both themes. */
+  --window-close: #c42b1c;
   /* The layer behind dialogs. */
   --veil: rgb(0 0 0 / 0.6);
 
