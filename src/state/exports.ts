@@ -8,6 +8,7 @@ import {
   type ExportRequest,
   type ExportResult,
   type EncodeOpts,
+  type HighlightRecord,
   type ExportedClip_Serialize as ExportedClip,
   type Segment,
   type UploadMeta,
@@ -192,14 +193,15 @@ async function exportedBefore({ sessionId, segments, name, dir, opts }: ExportSp
   }
 }
 
-/**
- * The names of the clips `spec`'s selection is clipped by, else `null`. The highlights are those of
- * the open recording; none of another, or ones that couldn't be read.
- */
-function alreadyClipped(jobs: readonly Job[], { sessionId, segments }: ExportSpec, logged: readonly ExportedClip[]) {
-  const { id, state, inFlight } = useHighlights.getState();
-  const records = id === sessionId && state.kind === "ready" ? state.listing.records : [];
-  return clippedBy(segments, recordingClips(sessionId, { records, approvals: inFlight, logged, jobs }));
+/** The highlights of recording `id` while it is the open one and they are read, else `null`. */
+function highlightsOf(id: string): readonly HighlightRecord[] | null {
+  const { id: open, state } = useHighlights.getState();
+  return open === id && state.kind === "ready" ? state.listing.records : null;
+}
+
+/** The names of the clips `spec`'s selection is clipped by, else `null`. */
+function alreadyClipped(jobs: readonly Job[], { sessionId, segments }: ExportSpec, records: readonly HighlightRecord[], logged: readonly ExportedClip[]) {
+  return clippedBy(segments, recordingClips(sessionId, { records, approvals: useHighlights.getState().inFlight, logged, jobs }));
 }
 
 /** A queued or running job of `jobs` that writes the clip `spec` asks for. */
@@ -299,9 +301,13 @@ export const useExports = create<ExportsState>((set, get) => {
     void run(next).finally(pump);
   };
 
-  /** `goOn` at once, or on Export anyway when the selection is clipped. One question at a time. */
-  const unlessClipped = (spec: ExportSpec, logged: readonly ExportedClip[], goOn: () => void) => {
-    const names = alreadyClipped(get().jobs, spec, logged);
+  /**
+   * `goOn` at once, or on Export anyway when the selection is clipped. One question at a time.
+   * `atPress`: the recording's highlights when the export was asked for, in case another one is open now.
+   */
+  const unlessClipped = (spec: ExportSpec, atPress: readonly HighlightRecord[] | null, logged: readonly ExportedClip[], goOn: () => void) => {
+    const records = highlightsOf(spec.sessionId) ?? atPress ?? [];
+    const names = alreadyClipped(get().jobs, spec, records, logged);
     if (!names) return goOn();
     if (!get().clippedQuestion) set({ clippedQuestion: { names, goOn } });
   };
@@ -331,12 +337,14 @@ export const useExports = create<ExportsState>((set, get) => {
         get().enqueue({ ...job, path: null });
         onQueued?.();
       };
+      const atPress = highlightsOf(job.export.sessionId);
       const { existing, logged, defaultDir } = await exportedBefore(job.export);
       // The jobs are read and `job` queued in one go, so of two asked for at once one is queued.
-      if (!existing && !onTheWay(get().jobs, job.export, defaultDir)) return unlessClipped(job.export, logged, queue);
+      if (!existing && !onTheWay(get().jobs, job.export, defaultDir)) return unlessClipped(job.export, atPress, logged, queue);
       toastSameExport(job.export, existing, queue);
     },
     exportAndUpload: async (job, onQueued) => {
+      const atPress = highlightsOf(job.export.sessionId);
       const { existing, logged, defaultDir } = await exportedBefore(job.export);
       const { gameName, defaultTitle } = job;
       const clip = { recording: job.export.sessionId, segments: existing?.segments ?? job.export.segments };
@@ -358,7 +366,7 @@ export const useExports = create<ExportsState>((set, get) => {
       // The file is there already: no new clip is made, so there is nothing to ask.
       if (existing) return open();
       if (onTheWay(get().jobs, job.export, defaultDir)) toastSameExport(job.export, null, open);
-      else unlessClipped(job.export, logged, open);
+      else unlessClipped(job.export, atPress, logged, open);
     },
     cancel: (jobId) => {
       const job = get().jobs.find((j) => j.jobId === jobId);

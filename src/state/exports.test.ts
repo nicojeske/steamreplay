@@ -291,7 +291,7 @@ const clipJob = (over: Partial<ExportSpec> = {}) => ({
 });
 const exportClip = (over?: Partial<ExportSpec>, onQueued?: () => void) => useExports.getState().exportClip(clipJob(over), onQueued);
 const toastAction = (label: string) => useToasts.getState().toasts[0].actions!.find((a) => a.label === label)!;
-/** Export anyway, for a clip that isn't the same one but covers the selection. */
+/** Export anyway, for a selection that is clipped by a clip that isn't the same one. */
 const exportAnyway = () => useExports.getState().answerClipped(true);
 
 describe("exporting the same clip again", () => {
@@ -478,6 +478,24 @@ describe("exporting a clipped selection", () => {
     enqueue({ export: { ...spec, name: "first" } });
     await exportClip();
     expect(question()?.names).toEqual(["first (in progress)"]);
+  });
+
+  it("counts the highlights also when another recording is opened before the ledger answers", async () => {
+    loaded([highlight]);
+    const asked = exportClip();
+    loaded([], "other");
+    await asked;
+    expect(question()?.names).toEqual(["Boss dies"]);
+    expect(runs).toHaveLength(0);
+  });
+
+  it("does so for Export & upload too", async () => {
+    loaded([highlight]);
+    const asked = useExports.getState().exportAndUpload(clipJob());
+    loaded([], "other");
+    await asked;
+    expect(question()?.names).toEqual(["Boss dies"]);
+    expect(request()).toBeNull();
   });
 
   it("leaves out the highlights of another recording that is open", async () => {

@@ -482,6 +482,8 @@
 .moment.loud > :not(.moment-actions) { transition: opacity 0.1s; }
 .moment.clipped > :not(.moment-check, .moment-actions) { opacity: 0.55; }
 .moment.clipped:is(:hover, .selected, :focus-within) > :not(.moment-actions) { opacity: 1; }
+/* The length is faint already: dimmed on top of that it can't be read in the light theme. */
+.moment.clipped:not(:hover, .selected, :focus-within) > .moment-len { color: var(--muted); }
 .score { flex: 1; height: 4px; min-width: 30px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
 .score > span { display: block; height: 100%; border-radius: 2px; background: var(--spike); opacity: 0.75; }
 .moment-actions { display: flex; gap: 0; opacity: 0; transition: opacity 0.1s; }

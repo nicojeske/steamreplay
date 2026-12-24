@@ -150,9 +150,13 @@ describe("what counts as a clip of the recording", () => {
     expect(names(span(100, 110), { records: [pending], approvals: [approval()] })).toBeNull();
   });
 
+  it("is an approval that is uploading already, until the record is kept", () => {
+    expect(names(moment, { approvals: [approval({ phase: "uploading" })] })).toEqual(["Hat! (in progress)"]);
+    expect(names(moment, { records: [kept()], approvals: [approval({ phase: "uploading" })] })).toEqual(["Hat"]);
+  });
+
   it("is no approval that was undone, and no upload of a highlight", () => {
     expect(names(moment, { approvals: [approval({ undone: true })] })).toBeNull();
-    expect(names(moment, { approvals: [approval({ phase: "uploading" })] })).toBeNull();
     expect(names(moment, { approvals: [approval({ phase: "uploading", saved: undefined })] })).toBeNull();
   });
 
@@ -175,6 +179,20 @@ describe("what counts as a clip of the recording", () => {
     ];
     expect(names(moment, { jobs: ended })).toBeNull();
     expect(names(moment, { jobs: ended, logged: [logged([moment])] })).toEqual(["Ace"]);
+  });
+
+  it("is an export that wrote its file, until the logged clip is read", () => {
+    const written = "/videos/jump.mp4";
+    const result = { path: written } as never;
+    const jobs = [
+      job({ kind: "done", path: written, result, upload: null }),
+      job({ kind: "running", phase: "upload", fraction: 0, file: written }),
+      job({ kind: "failed", message: "refused", path: written }),
+    ];
+    for (const j of jobs) {
+      expect(names(moment, { jobs: [j] })).toEqual(["Jump"]);
+      expect(names(moment, { jobs: [j], logged: [logged([moment], { path: written })] })).toEqual(["Ace"]);
+    }
   });
 
   it("is nothing of another recording", () => {

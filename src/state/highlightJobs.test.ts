@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HighlightRecord, JobEvent } from "../bindings";
 import type { JobEnd } from "../lib/jobs";
+import { clippedBy, recordingClips } from "../lib/clipped";
 
 const mocks = vi.hoisted(() => ({
   publishHighlight: vi.fn(),
@@ -301,5 +302,69 @@ describe("approving a suggestion with segments", () => {
     await flush();
     expect(useHighlights.getState()).toMatchObject({ selectedId: "h1", draft: { segments: gag.segments, active: null } });
     expect(useView.getState()).toMatchObject({ inS: 100, outS: 170, skips: [{ fromS: 130, toS: 150 }] });
+  });
+});
+
+describe("an approval counts as a clip until the listing has its record", () => {
+  const after = record({ status: "kept", segments: [{ startS: 12, endS: 18 }], title: "Ace!", clip: "/data/h1.mp4" });
+  const listing = (r: HighlightRecord) => ({ records: [r], gags: [] });
+  /** The names a moment in the approved range is clipped by, as the marks and the export question see it. */
+  const clippedNames = () => {
+    const { state, inFlight: approvals } = useHighlights.getState();
+    const records = state.kind === "ready" ? state.listing.records : [];
+    return clippedBy([{ startS: 12, endS: 18 }], recordingClips("rec", { records, approvals, logged: [], jobs: [] }));
+  };
+  /** Holds back the next readings of the highlights file; the returned function answers them with `r`. */
+  const holdListing = () => {
+    const waiting: ((v: unknown) => void)[] = [];
+    mocks.getHighlights.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+    return async (r: HighlightRecord) => {
+      for (const resolve of waiting.splice(0)) resolve({ status: "ok", data: listing(r) });
+      await flush();
+    };
+  };
+  const done: JobEnd = { kind: "done", record: after, export: null, upload: null };
+
+  it("with an upload, while the kept record is read as the upload starts", async () => {
+    const answer = holdListing();
+    approveWithUpload();
+    jobs[0].send({ kind: "running", phase: "upload", fraction: 0 });
+    expect(clippedNames()).toEqual(["Ace! (in progress)"]);
+    await answer(after);
+    expect(clippedNames()).toEqual(["Ace!"]);
+  });
+
+  it("without an upload, while the kept record is read as the job ends", async () => {
+    const answer = holdListing();
+    confirmApprove(suggestion, "Ace!", null);
+    jobs[0].end(done);
+    await flush();
+    expect(clippedNames()).toEqual(["Ace! (in progress)"]);
+    await answer(after);
+    expect(clippedNames()).toEqual(["Ace!"]);
+    expect(inFlight()).toEqual([]);
+  });
+
+  it("not once it failed or was cancelled, also before the file is read again", async () => {
+    for (const end of [{ kind: "failed", phase: "export", error: { kind: "io", message: "x" }, path: null }, { kind: "cancelled" }] as JobEnd[]) {
+      useHighlights.setState({ inFlight: [] });
+      useHighlights.setState({ state: { kind: "ready", listing: listing(suggestion) as never }, selectedId: suggestion.id, draft: null });
+      useView.getState().setSelection(12, 18);
+      jobs = [];
+      holdListing();
+      confirmApprove(suggestion, "Ace!", null);
+      jobs[0].end(end);
+      await flush();
+      expect(clippedNames()).toBeNull();
+    }
+  });
+
+  it("not once Undo is pressed", () => {
+    holdListing();
+    mocks.undoHighlightApprove.mockReturnValue(new Promise(() => {}));
+    approveWithUpload();
+    jobs[0].send({ kind: "running", phase: "upload", fraction: 0 });
+    action("Approved", "Undo");
+    expect(clippedNames()).toBeNull();
   });
 });

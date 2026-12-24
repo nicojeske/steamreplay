@@ -727,11 +727,13 @@ function approve(
       show(e);
     },
   ).then(async (end) => {
+    const kept = end.kind === "done" || (end.kind === "failed" && end.phase === "upload");
+    // A kept record's entry stays until the file is read, so that its clip counts throughout.
+    if (kept) await refresh(recording);
     const entry = endJob(jobId);
-    await refresh(recording);
+    if (!kept) await refresh(recording);
     // Undo puts things right; a cancelled job was cancelled by it.
     if (entry?.undone || end.kind === "cancelled") return;
-    const kept = end.kind === "done" || end.phase === "upload";
     if (kept && entry?.phase === "saving") approved();
     if (end.kind === "done") {
       if (end.upload) void refreshReviewStates();
