@@ -47,7 +47,9 @@ test("without anything stored, the panels have their default sizes and all show"
     rightWidth: 344,
     exportHeight: 296,
     timelineHeight: 315,
+    jobsHeight: 190,
     libraryOpen: true,
+    jobsOpen: true,
     rightOpen: true,
     exportFolded: false,
   });
@@ -93,7 +95,7 @@ test("it also happens once if nothing is changed before the next start", async (
 });
 
 test("sizes, hidden panels and Export's fold are there after a restart", async () => {
-  const layout = { leftWidth: 300, rightWidth: 400, exportHeight: 200, timelineHeight: 260, libraryOpen: false, rightOpen: false, exportFolded: true, bottomTab: "info" } as const;
+  const layout = { leftWidth: 300, rightWidth: 400, exportHeight: 200, timelineHeight: 260, jobsHeight: 240, libraryOpen: false, jobsOpen: false, rightOpen: false, exportFolded: true, bottomTab: "info" } as const;
   (await start()).getState().set(layout);
   expect((await start()).getState()).toMatchObject(layout);
 });

@@ -1,0 +1,123 @@
+// Every job of the app as one list: the export queue, highlights being saved or uploaded, gag videos
+// and the recent exports. The stores of each run them; the Jobs panel, the rail icon and the updater
+// go through here.
+
+import { useEffect, useMemo } from "react";
+import { create } from "zustand";
+import { commands, type RecentEntry_Serialize as RecentEntry } from "../bindings";
+import { unwrap } from "../lib/ipc";
+import { isActive, joinJobs, type JobEntry, type JobList } from "../lib/jobList";
+import { useExports } from "./exports";
+import { cancelHighlightJob, clearFailed, retryFailed, useHighlights } from "./highlights";
+import { toast } from "./toasts";
+
+/** The Clip ledger's recent exports, as last read. */
+export const useRecentExports = create<{ recent: readonly RecentEntry[] }>(() => ({ recent: [] }));
+
+/** Files on their way out of the recent exports, so that a read meanwhile doesn't bring them back. */
+const leaving = new Set<string>();
+/** Counts reads; an answer that arrives after a newer read started is dropped. */
+let readSeq = 0;
+
+export async function loadRecentExports() {
+  const seq = ++readSeq;
+  try {
+    const recent = await unwrap(commands.getRecentExports());
+    if (seq === readSeq) useRecentExports.setState({ recent: recent.filter((r) => !leaving.has(r.entry.path)) });
+  } catch (e) {
+    console.warn("recent exports", e);
+  }
+}
+
+/**
+ * Reads the recent exports now, whenever an export or upload finishes, and when the window is focused
+ * again, as a file may have been deleted or its drive connected. Mounted with the Jobs panel.
+ */
+export function useLoadRecentExports() {
+  const seq = useExports((s) => s.recentSeq);
+  useEffect(() => void loadRecentExports(), [seq]);
+  useEffect(() => {
+    const load = () => void loadRecentExports();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
+}
+
+/** Takes `files` off the recent exports for good. They stay in the Clip ledger, and on disk. */
+async function hideRecent(files: readonly string[]) {
+  if (files.length === 0) return;
+  for (const file of files) leaving.add(file);
+  useRecentExports.setState((s) => ({ recent: s.recent.filter((r) => !leaving.has(r.entry.path)) }));
+  let error: unknown;
+  for (const file of files) {
+    try {
+      await unwrap(commands.removeRecentExport(file));
+    } catch (e) {
+      error ??= e;
+    }
+  }
+  for (const file of files) leaving.delete(file);
+  if (error) toast.error(error);
+  await loadRecentExports();
+}
+
+/** The list as it is now. */
+export function jobList(): JobList {
+  const { inFlight, gagJobs, failedJobs } = useHighlights.getState();
+  return joinJobs({ queue: useExports.getState().jobs, highlights: inFlight, gags: gagJobs, failed: failedJobs, recent: useRecentExports.getState().recent });
+}
+
+export function useJobList(): JobList {
+  const queue = useExports((s) => s.jobs);
+  const highlights = useHighlights((s) => s.inFlight);
+  const gags = useHighlights((s) => s.gagJobs);
+  const failed = useHighlights((s) => s.failedJobs);
+  const recent = useRecentExports((s) => s.recent);
+  return useMemo(() => joinJobs({ queue, highlights, gags, failed, recent }), [queue, highlights, gags, failed, recent]);
+}
+
+/** Cancels a running or waiting job. */
+export function cancelJob({ key, source }: JobEntry) {
+  if (source.kind === "queue") useExports.getState().cancel(key);
+  else cancelHighlightJob(key);
+}
+
+/** Runs a failed job again, whichever recording is open. */
+export function retryJob({ key, source }: JobEntry) {
+  if (source.kind === "queue") void useExports.getState().retry(key);
+  else void retryFailed(key);
+}
+
+/** Takes one finished row off the list for good; its file, mark on the timeline and upload stay. */
+export async function removeJob({ key, source, file }: JobEntry) {
+  if (source.kind === "queue") useExports.getState().removeFinished(key);
+  else if (source.kind === "failed") clearFailed(key);
+  if (file !== null) await hideRecent([file]);
+}
+
+/** Empties the Finished section for good, as `removeJob` does with each row. */
+export async function clearFinishedJobs() {
+  const files = jobList().finished.flatMap((e) => e.file ?? []);
+  useExports.getState().clearFinished();
+  clearFailed();
+  await hideRecent(files);
+}
+
+/** A job is waiting or running. The updater waits until none is, as its restart would break it off. */
+export function jobsUnderWay(): boolean {
+  const { inFlight, gagJobs } = useHighlights.getState();
+  return inFlight.length > 0 || gagJobs.length > 0 || useExports.getState().jobs.some(isActive);
+}
+
+/** Resolves once no job is waiting or running. */
+export function waitForJobs(): Promise<void> {
+  if (!jobsUnderWay()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const look = () => {
+      if (jobsUnderWay()) return;
+      for (const stop of subscriptions) stop();
+      resolve();
+    };
+    const subscriptions = [useExports.subscribe(look), useHighlights.subscribe(look)];
+  });
+}
