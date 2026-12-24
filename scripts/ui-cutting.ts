@@ -1,10 +1,11 @@
-// What the checks of cutting share (`ui-check-cuts.ts`, `ui-check-export-cuts.ts`): the playhead, key
+// What the checks of cutting share (`ui-check-cuts.ts`, `ui-check-export-cuts.ts`): seeking, key
 // combinations, and comparing a joined clip with the recording it was cut from.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { CROSSFADE_S } from "../src/bindings.ts";
 import { type Page, RECORDING_ID, check, runDir, until } from "./ui-driver.ts";
+import { playheadSeconds, videoStandsStill, waveformPoint } from "./ui-finders.ts";
 
 export type Segment = { startS: number; endS: number };
 export const [CTRL, SHIFT, ESC, ENTER] = ["\uE009", "\uE008", "\uE00C", "\uE007"];
@@ -12,31 +13,17 @@ export const [CTRL, SHIFT, ESC, ENTER] = ["\uE009", "\uE008", "\uE00C", "\uE007"
 export const close = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance;
 const length = (segments: Segment[]) => segments.reduce((sum, s) => sum + s.endS - s.startS, 0);
 
-/** The time the transport shows, in seconds. */
-export const playhead = async (page: Page) => {
-  const text = await page.js<string>(`return document.querySelector(".timecode .mono").textContent`);
-  return text.split(":").reduce((t, part) => t * 60 + Number(part), 0);
-};
-
-/** True once the video stands still: paused, with no seek under way. */
-const still = (page: Page) =>
-  page.js<boolean>(`const v = document.querySelector(".player video"); return v.paused && !v.seeking && v.readyState > 1`);
-
 /** Clicks the timeline (which shows the whole minute) at `t` seconds, pausing first; the time it went to. */
 export async function seek(page: Page, t: number) {
   await page.key("k");
-  const at = await page.js<{ x: number; y: number }>(
-    `const r = document.querySelector(".timeline canvas").getBoundingClientRect();
-     return { x: Math.round(r.left + r.width * arguments[0] / 60), y: Math.round(r.top + r.height - 20) }`,
-    t,
-  );
+  const at = await waveformPoint(page, t);
   await page.perform({
     type: "pointer",
     id: "mouse",
     actions: [{ type: "pointerMove", ...at }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }],
   });
-  await until(`the video paused at ${t} s`, async () => (await still(page)) && close(await playhead(page), t, 0.1));
-  return playhead(page);
+  await until(`the video paused at ${t} s`, async () => (await videoStandsStill(page)) && close(await playheadSeconds(page), t, 0.1));
+  return playheadSeconds(page);
 }
 
 export const combo = (page: Page, ...keys: string[]) =>
