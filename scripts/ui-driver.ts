@@ -162,10 +162,12 @@ export function moreRecordings(count: number): () => void {
 
 export type StoredRecord = { title: string; status: string; clip?: string; people: string[]; fireshareUrl?: string };
 
+/** Where a recording's highlights file is. */
+export const highlightsFile = (recording = RECORDING_ID) => join(dataDir, "highlights", `${recording.replaceAll("/", "__")}.highlights.json`);
+
 /** A recording's highlights file as it is on disk now. */
 export function storedRecords(recording = RECORDING_ID): StoredRecord[] {
-  const file = join(dataDir, "highlights", `${recording.replaceAll("/", "__")}.highlights.json`);
-  return (JSON.parse(readFileSync(file, "utf8")) as { records: StoredRecord[] }).records;
+  return (JSON.parse(readFileSync(highlightsFile(recording), "utf8")) as { records: StoredRecord[] }).records;
 }
 
 /** Env of this run's display, once it is there. */

@@ -124,12 +124,11 @@ fn set_kind(set: &RawAdaptationSet, rep: &RawRepresentation) -> Option<Kind> {
 }
 
 pub fn parse_mpd(xml: &str) -> AppResult<MpdInfo> {
-    let raw: RawMpd = quick_xml::de::from_str(xml).map_err(|e| AppError::Parse(format!("session.mpd: {e}")))?;
+    let raw: RawMpd = quick_xml::de::from_str(xml).map_err(|e| AppError::Parse(format!("session.mpd: {e}").into()))?;
     let period = raw.periods.into_iter().next().ok_or_else(|| AppError::Parse("session.mpd: no Period".into()))?;
     let period_start_s = match period.start.as_deref() {
-        Some(s) => {
-            parse_iso_duration(s).ok_or_else(|| AppError::Parse(format!("session.mpd: bad Period start '{s}'")))?
-        }
+        Some(s) => parse_iso_duration(s)
+            .ok_or_else(|| AppError::Parse(format!("session.mpd: bad Period start '{s}'").into()))?,
         None => 0.0,
     };
 

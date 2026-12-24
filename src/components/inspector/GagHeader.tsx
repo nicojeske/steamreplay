@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { ChevronDown, ExternalLink, Film, Pencil, Trash2, Upload } from "lucide-react";
-import { formatPercent, formatTimecode } from "../../lib/format";
+import { formatPercent, formatRange } from "../../lib/format";
 import type { Gag } from "../../bindings";
 import type { ListRow } from "../../lib/gagList";
 import { gagVideoView } from "../../lib/gagVideo";
@@ -109,7 +109,7 @@ export function GagHeader({
         </span>
         {range && (
           <span className="highlight-times num">
-            {formatTimecode(range.startS)}–{formatTimecode(range.endS)}
+            {formatRange(range.startS, range.endS)}
           </span>
         )}
       </div>

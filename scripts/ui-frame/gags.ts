@@ -1,9 +1,8 @@
 // Naming a running gag, and starting one from a suggestion and from a kept highlight.
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Part } from "../ui-check-frame.ts";
-import { type Page, ENTER, ESC, RECORDING_ID, check, dataDir, storedRecords, until } from "../ui-driver.ts";
+import { type Page, ENTER, ESC, RECORDING_ID, check, storedRecords, until, highlightsFile } from "../ui-driver.ts";
 import {
   button,
   chooseGag,
@@ -34,7 +33,7 @@ const [ADD, NEW] = ["Add to a gag…", "New gag…"];
 type StoredGag = { id: string; title: string; reason: string; members: string[]; model: string };
 
 function storedGags(): StoredGag[] {
-  const file = join(dataDir, "highlights", `${RECORDING_ID.replaceAll("/", "__")}.highlights.json`);
+  const file = highlightsFile();
   return (JSON.parse(readFileSync(file, "utf8")) as { gags?: StoredGag[] }).gags ?? [];
 }
 

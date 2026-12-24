@@ -13,7 +13,7 @@ function segmentsOf({ job, logged }: KnownClip): readonly Segment[] | null {
 }
 
 /** The clip's range in its recording, as "3:12–3:40", or `null` when it isn't known. */
-export function clipRange(clip: KnownClip): string | null {
+export function clipRangeText(clip: KnownClip): string | null {
   const segments = segmentsOf(clip);
   if (!segments?.length) return null;
   const { startS, endS } = outerBounds({ segments });
@@ -31,7 +31,7 @@ export function clipName(clip: KnownClip, { withGame = false } = {}): string {
   const given = job?.upload?.title || logged?.uploadTitle || logged?.name || job?.export?.name;
   if (given) return given;
   const game = job?.gameName || logged?.gameName;
-  const range = clipRange(clip);
+  const range = clipRangeText(clip);
   if (range !== null) return withGame && game ? `${range} · ${game}` : range;
   const file = logged?.path ?? job?.path;
   return file ? fileName(file) : game || "Clip";

@@ -14,9 +14,13 @@ pub fn error_chain(e: &dyn std::error::Error) -> String {
     out
 }
 
+/// The sentence for a file that isn't where it was.
+pub const FILE_GONE: &str = "The file is gone, or its drive is not connected";
+
 /// What an error says: a sentence for the person, and what helps to find its cause, such as an HTTP
 /// status with its body, a request's address, an error chain or ffmpeg's output. The app shows only the
 /// sentence; Copy adds the details, and so do the log ([`AppError::full`]) and the CLI's output.
+/// Serialising an [`AppError`] with details logs both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub text: String,
@@ -62,7 +66,7 @@ pub enum AppError {
     #[error("{0}")]
     Io(Message),
     #[error("{0}")]
-    Parse(String),
+    Parse(Message),
     #[error("{0}")]
     Store(String),
     #[error("{0}")]
@@ -132,8 +136,17 @@ mod payload {
 }
 
 impl AppError {
+    /// A file or folder that failed: the sentence is what is wrong in plain words, `context` (its path)
+    /// and the system's text are the details.
     pub fn io(context: impl std::fmt::Display, err: std::io::Error) -> Self {
-        Self::Io(format!("{context}: {err}").into())
+        use std::io::ErrorKind;
+        let sentence = match err.kind() {
+            ErrorKind::StorageFull => "The drive is full",
+            ErrorKind::PermissionDenied => "SteamReplay may not read or write a file it needs",
+            ErrorKind::NotFound => FILE_GONE,
+            _ => "A file could not be read or written",
+        };
+        Self::Io(Message::new(sentence, format!("{context}: {err}")))
     }
 
     /// The error with `prefix: ` in front of its message, keeping its kind. `Cancelled` stays as it is.
@@ -142,7 +155,7 @@ impl AppError {
         match self {
             Self::NotFound(s) => Self::NotFound(m(s)),
             Self::Io(s) => Self::Io(s.prefixed(prefix)),
-            Self::Parse(s) => Self::Parse(m(s)),
+            Self::Parse(s) => Self::Parse(s.prefixed(prefix)),
             Self::Store(s) => Self::Store(m(s)),
             Self::Ffmpeg(s) => Self::Ffmpeg(s.prefixed(prefix)),
             Self::Refused(s) => Self::Refused(m(s)),
@@ -161,13 +174,13 @@ impl AppError {
     pub fn details(&self) -> Option<&str> {
         match self {
             Self::Io(m)
+            | Self::Parse(m)
             | Self::Ffmpeg(m)
             | Self::Fireshare(m)
             | Self::Unreachable(m)
             | Self::ServerError(m)
             | Self::TokenRejected(m) => m.details.as_deref(),
             Self::NotFound(_)
-            | Self::Parse(_)
             | Self::Store(_)
             | Self::Refused(_)
             | Self::Model(_)
@@ -208,6 +221,11 @@ impl AppError {
 
 impl Serialize for AppError {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Every error an app command answers with and every one the CLI prints passes here, so here
+        // the log gets what the sentence leaves out.
+        if self.details().is_some() {
+            log::warn!("{}", self.full());
+        }
         let payload::AppError { kind, message, details } = self.payload();
         let mut out = serializer.serialize_struct("AppError", 2 + usize::from(details.is_some()))?;
         out.serialize_field("kind", &kind)?;
@@ -238,6 +256,21 @@ mod tests {
         assert!(matches!(AppError::Cancelled.prefixed("x"), AppError::Cancelled));
         let e = AppError::Ffmpeg(Message::new("ffmpeg failed", "exit status: 1")).prefixed("laughter");
         assert_eq!((e.to_string().as_str(), e.details()), ("laughter: ffmpeg failed", Some("exit status: 1")));
+    }
+
+    #[test]
+    fn a_file_error_says_plainly_what_is_wrong_and_keeps_path_and_cause_as_details() {
+        use std::io::{Error, ErrorKind};
+        let said = |kind: ErrorKind| AppError::io("/home/ben/v.mp4", Error::new(kind, "os error 13"));
+        for (kind, sentence) in [
+            (ErrorKind::StorageFull, "The drive is full"),
+            (ErrorKind::PermissionDenied, "SteamReplay may not read or write a file it needs"),
+            (ErrorKind::NotFound, FILE_GONE),
+            (ErrorKind::Other, "A file could not be read or written"),
+        ] {
+            let e = said(kind);
+            assert_eq!((e.to_string().as_str(), e.details()), (sentence, Some("/home/ben/v.mp4: os error 13")));
+        }
     }
 
     #[test]

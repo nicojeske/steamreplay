@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { commands, type AppError, type ConnectInfo, type FireshareConfig, type FireshareOptions, type Game, type TokenCheck, type UploadMeta } from "../bindings";
 import type { ClipRange } from "../lib/approvePeople";
-import { sentence } from "../lib/failure";
-import { errorDetails, errorMessage, Failure, IpcError, unwrap, type Result } from "../lib/ipc";
+import { told } from "../lib/failure";
+import { Failure, IpcError, unwrap, type Result, mayWorkLater } from "../lib/ipc";
 import type { JobEnd } from "../lib/jobs";
 import { useSettingsDialog } from "./settingsDialog";
 import { openLink } from "./links";
@@ -126,7 +126,7 @@ export const useFireshare = create<FireshareState>((set, get) => ({
       const found = await checkFireshare();
       show(found.kind === "connected" ? { ok: true, user: found.user } : { ok: false, message: found.message, reconnect: true });
     } catch (e) {
-      show({ ok: false, message: sentence(errorMessage(e)), details: errorDetails(e) });
+      show({ ok: false, ...told(e) });
     }
   },
   connect: async (url) => {
@@ -154,7 +154,7 @@ export const useFireshare = create<FireshareState>((set, get) => ({
       // The URL was stored by the start.
       await get().loadConfig().catch(() => undefined);
       const cancelled = e instanceof IpcError && e.kind === "cancelled";
-      end = cancelled ? null : { ok: false, message: sentence(errorMessage(e)), details: errorDetails(e), reconnect: stillRejected || otherServer };
+      end = cancelled ? null : { ok: false, ...told(e), reconnect: stillRejected || otherServer };
     }
     if (mine !== connectTry) return false;
     set({ connecting: null });
@@ -239,7 +239,7 @@ export async function startConnect(url: string): Promise<ConnectInfo> {
     return await unwrap(commands.fireshareConnectStart(url));
   } catch (e) {
     await useFireshare.getState().loadConfig().catch(() => undefined);
-    if (e instanceof IpcError && (e.kind === "unreachable" || e.kind === "serverError")) noteEnd()(e.kind);
+    if (mayWorkLater(e)) noteEnd()(e.kind);
     throw e;
   }
 }

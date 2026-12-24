@@ -82,7 +82,8 @@ impl JobEvent {
         match error {
             AppError::Cancelled => Self::Cancelled,
             error => {
-                log::warn!("a job failed in its {phase:?} step: {}", error.full());
+                // Its details are logged as it is handed to the app.
+                log::warn!("a job failed in its {phase:?} step: {error}");
                 Self::Failed { phase, error, path }
             }
         }

@@ -51,12 +51,12 @@ pub fn value_as_f64(v: &Value) -> Option<f64> {
 }
 
 pub fn parse_timeline(json: &str) -> AppResult<Timeline> {
-    serde_json::from_str(json).map_err(|e| AppError::Parse(format!("timeline: {e}")))
+    serde_json::from_str(json).map_err(|e| AppError::Parse(format!("timeline: {e}").into()))
 }
 
 pub fn read_timeline(path: &Path) -> AppResult<Timeline> {
     let json = std::fs::read_to_string(path).map_err(|e| AppError::io(path.display(), e))?;
-    parse_timeline(&json).map_err(|e| AppError::Parse(format!("{}: {e}", path.display())))
+    parse_timeline(&json).map_err(|e| AppError::Parse(format!("{}: {e}", path.display()).into()))
 }
 
 /// `timeline_<appid><YYYYMMDD_HHMMSS>.json` → `(appid, local start time)`.

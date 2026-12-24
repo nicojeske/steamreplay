@@ -14,7 +14,7 @@ import {
 } from "../bindings";
 import { gapsBetween, NO_STEPS, stepBy, type Steps, stepTaken } from "../lib/cuts";
 import { couldNot, failedTo } from "../lib/failure";
-import { errorMessage, Failure, IpcError, unwrap, type Result } from "../lib/ipc";
+import { Failure, IpcError, errorDetails, errorMessage, type Result, unwrap } from "../lib/ipc";
 import { deedOfFailed } from "../lib/jobList";
 import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
 import { arrangeHighlights, gagOf, listedRecords, pendingAfter, stepPending } from "../lib/gagList";
@@ -31,7 +31,7 @@ import { leaveMoment, reveal, useView } from "./view";
 export type HighlightsState =
   | { kind: "loading" }
   | { kind: "ready"; listing: Listing }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; details: string | undefined };
 
 /**
  * A publish job of a record still under way: its clip exporting (`saving`) or uploading to Fireshare
@@ -191,7 +191,7 @@ export const useHighlights = create<Store>((set, get) => ({
         listing: await unwrap(commands.getHighlights(id)),
       };
     } catch (e) {
-      state = { kind: "error", message: errorMessage(e) };
+      state = { kind: "error", message: errorMessage(e), details: errorDetails(e) };
     }
     // The recording may have changed while reading.
     if (get().id !== id) return;
@@ -1235,18 +1235,20 @@ export async function startGag(record: HighlightRecord) {
 }
 
 /** Takes `record` out of `gag`; the record itself stays as it is. */
-export async function takeOutOfGag(gag: Gag, record: HighlightRecord) {
+export async function takeOutOfGag(clicked: Gag, record: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
   await savingName;
+  const gag = gagNow(recording, clicked);
   await decide(recording, commands.removeGagMember(recording, gag.id, record.id), saysNot(`take “${record.title}” out of “${gag.title}”`));
 }
 
 /** Adds `record`, which is in no running gag, to `gag`. */
-export async function addToGag(gag: Gag, record: HighlightRecord) {
+export async function addToGag(clicked: Gag, record: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
   await savingName;
+  const gag = gagNow(recording, clicked);
   await decide(recording, commands.addGagMember(recording, gag.id, record.id), saysNot(`add “${record.title}” to “${gag.title}”`));
 }
 
@@ -1254,10 +1256,11 @@ export async function addToGag(gag: Gag, record: HighlightRecord) {
  * Ignores the members of `gag` that are still pending, and offers Undo, which makes them pending
  * again. If the selected suggestion was one of them, goes on to the next pending one.
  */
-export async function ignoreRestOfGag(gag: Gag) {
+export async function ignoreRestOfGag(clicked: Gag) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
   await savingName;
+  const gag = gagNow(recording, clicked);
   const before = idsAsListed();
   const ignored = await decide(recording, commands.ignoreRestOfGag(recording, gag.id), saysNot(`ignore the rest of “${gag.title}”`));
   if (!ignored) return;

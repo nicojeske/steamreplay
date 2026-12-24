@@ -35,4 +35,5 @@ export function errorMessage(e: unknown): string {
 export const errorDetails = (e: unknown): string | undefined => (e instanceof Failure ? e.details : undefined);
 
 /** No answer came from Fireshare, or it failed itself: the same call may work later, unlike a refused one. */
-export const mayWorkLater = (e: unknown) => e instanceof IpcError && (e.kind === "unreachable" || e.kind === "serverError");
+export const mayWorkLater = (e: unknown): e is IpcError & { kind: "unreachable" | "serverError" } =>
+  e instanceof IpcError && (e.kind === "unreachable" || e.kind === "serverError");

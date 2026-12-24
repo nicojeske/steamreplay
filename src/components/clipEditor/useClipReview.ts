@@ -18,8 +18,7 @@ import {
   type Doc,
   type Session,
 } from "../../lib/correctionModel";
-import { failedTo, sentence } from "../../lib/failure";
-import { errorDetails, errorMessage } from "../../lib/ipc";
+import { failedTo, told, type Told } from "../../lib/failure";
 import { joinStates } from "../../lib/saver";
 import { createNameSaver, type NameSaver } from "../../lib/speakerNames";
 import { setClipEdits } from "../../state/clipEditor";
@@ -32,9 +31,6 @@ const AUTOSAVE_MS = 1500;
 
 export const RESET_NOTICE =
   "The correction was reset (reverted, or replaced by a forced re-run on Fireshare). The editor reloaded the current transcript; your last edit was not saved.";
-
-/** An error as the editor shows it: a sentence, and what Copy adds to it. */
-type Told = { message: string; details: string | undefined };
 
 /** An open word field saves its text when it loses the focus. */
 const finishTyping = () => {
@@ -150,7 +146,7 @@ export function useClipReview(videoId: string) {
         sessionRef.current = null;
         setSession(null);
         setSave({ status: "idle", error: null, correctionId: null });
-        setLoadError({ message: sentence(errorMessage(e)), details: errorDetails(e) });
+        setLoadError(told(e));
         follower.current?.loadFailed();
       },
     );

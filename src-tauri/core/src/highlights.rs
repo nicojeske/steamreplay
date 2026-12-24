@@ -248,7 +248,7 @@ pub fn counts_of(data_dir: &Path, ids: &[String]) -> BTreeMap<String, StatusCoun
         .filter_map(|id| match load(data_dir, id) {
             Ok(file) => (!file.records.is_empty()).then(|| (id.clone(), file.counts())),
             Err(e) => {
-                log::warn!("no counts for {id}: {e}");
+                log::warn!("no counts for {id}: {}", e.full());
                 None
             }
         })
@@ -264,22 +264,31 @@ pub fn path(data_dir: &Path, id: &str) -> PathBuf {
 /// A file that can't be read as such, or is from a newer version, is an error.
 pub fn load(data_dir: &Path, id: &str) -> AppResult<HighlightsFile> {
     let path = path(data_dir, id);
-    match read(&path)? {
+    match read(&path, FILE)? {
         Some(data) => parse(&path, &data),
         None => Ok(HighlightsFile::default()),
     }
 }
 
-pub(crate) fn read(path: &Path) -> AppResult<Option<Vec<u8>>> {
+/// What the highlights file is called in a sentence.
+const FILE: &str = "The highlights file";
+
+/// The bytes of the file at `path`, `None` without one. `what` names it in the error's sentence.
+pub(crate) fn read(path: &Path, what: &str) -> AppResult<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(data) => Ok(Some(data)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(AppError::io(path.display(), e)),
+        Err(e) => Err(AppError::Io(file_error(path, &format!("{what} can't be read"), e))),
     }
 }
 
+/// `sentence` about a file of the app's, with its path and the cause as details.
+pub(crate) fn file_error(path: &Path, sentence: &str, cause: impl std::fmt::Display) -> Message {
+    Message::new(sentence, format!("{}: {cause}", path.display()))
+}
+
 fn parse_error(path: &Path, e: serde_json::Error) -> AppError {
-    AppError::Parse(format!("{}: {e}", path.display()))
+    AppError::Parse(file_error(path, &format!("{FILE} can't be read"), e))
 }
 
 fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
@@ -287,9 +296,10 @@ fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
     if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
         && version > u64::from(VERSION)
     {
-        return Err(AppError::Parse(format!(
-            "{}: file version {version} is newer than this build knows ({VERSION})",
-            path.display()
+        return Err(AppError::Parse(file_error(
+            path,
+            &format!("{FILE} is from a newer version of SteamReplay"),
+            format!("file version {version} is newer than this build knows ({VERSION})"),
         )));
     }
     // Version 1 records have one range, `startS` and `endS`; it becomes their one segment.
@@ -704,16 +714,17 @@ fn gag_number(id: &str) -> Option<u32> {
 }
 
 fn to_raw(value: &impl Serialize) -> AppResult<Box<RawValue>> {
-    let text = serde_json::to_string(value).map_err(|e| AppError::Parse(e.to_string()))?;
-    RawValue::from_string(text).map_err(|e| AppError::Parse(e.to_string()))
+    let text = serde_json::to_string(value).map_err(|e| AppError::Parse(e.to_string().into()))?;
+    RawValue::from_string(text).map_err(|e| AppError::Parse(e.to_string().into()))
 }
 
 /// Writes `text` to `path` through a `.tmp` file next to it and a rename, so a crash leaves
 /// either the old file or the new one.
-pub(crate) fn write_atomic(path: &Path, text: &str) -> AppResult<()> {
+pub(crate) fn write_atomic(path: &Path, what: &str, text: &str) -> AppResult<()> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
+    let failed = |at: &Path, e: std::io::Error| AppError::Io(file_error(at, &format!("{what} can't be written"), e));
+    std::fs::create_dir_all(dir).map_err(|e| failed(dir, e))?;
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
@@ -725,7 +736,7 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> AppResult<()> {
     };
     write().map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        AppError::io(path.display(), e)
+        failed(path, e)
     })
 }
 
@@ -762,7 +773,7 @@ pub fn add_suggestions_and_gags(
         return Err(AppError::Conflict("running gags are only accepted with done".to_owned()));
     }
     let path = path(data_dir, recording);
-    let data = read(&path)?;
+    let data = read(&path, FILE)?;
     let (file, mut stored) = match &data {
         None => (HighlightsFile::default(), Stored::default()),
         Some(data) => {
@@ -862,7 +873,7 @@ pub fn add_suggestions_and_gags(
         if let Some(run) = &run {
             stored.runs.push(to_raw(run)?);
         }
-        write_atomic(&path, &stored.render())?;
+        write_atomic(&path, FILE, &stored.render())?;
     }
     Ok(Suggested { added, dropped, run, run_added, gags: made_gags })
 }
@@ -919,7 +930,7 @@ impl Fields {
             out.push_str(value.get());
         }
         out.push('}');
-        RawValue::from_string(out).map_err(|e| AppError::Parse(e.to_string()))
+        RawValue::from_string(out).map_err(|e| AppError::Parse(e.to_string().into()))
     }
 }
 
@@ -1002,7 +1013,7 @@ pub(crate) fn gag_gone() -> AppError {
 /// A missing file or record is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
 fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundRecord> {
     let path = path(data_dir, recording);
-    let data = read(&path)?.ok_or_else(record_gone)?;
+    let data = read(&path, FILE)?.ok_or_else(record_gone)?;
     let mut file = parse(&path, &data)?;
     let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
     // `file.records` and `stored.records` are the same array, read twice.
@@ -1071,7 +1082,7 @@ fn decide(
         }
     }
     stored.records[index] = fields.render()?;
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     // Only once the record no longer names it, so a failed write never leaves a kept highlight without footage.
     if let (ClipChange::Delete, Some(clip)) = (&change.clip, &record.clip) {
         remove_clip_file(&named_clip(data_dir, clip));
@@ -1316,7 +1327,7 @@ struct FoundGag {
 /// A missing file or gag is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
 fn find_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundGag> {
     let path = path(data_dir, recording);
-    let data = read(&path)?.ok_or_else(gag_gone)?;
+    let data = read(&path, FILE)?.ok_or_else(gag_gone)?;
     let file = parse(&path, &data)?;
     let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
     let index = file.gags.iter().position(|g| g.id == id).ok_or_else(gag_gone)?;
@@ -1343,7 +1354,7 @@ fn edit_gag(
         fields.set("members", &after.members)?;
     }
     stored.gags[index] = fields.render()?;
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     Ok(after)
 }
 
@@ -1368,7 +1379,7 @@ pub fn record_gag_video(
     fields.set("videoMembers", &members)?;
     fields.remove("fireshareUrl");
     stored.gags[index] = fields.render()?;
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     let gag = &file.gags[index];
     Ok(Gag { video: Some(video), video_members: members.to_vec(), fireshare_url: None, ..gag.clone() })
 }
@@ -1380,7 +1391,7 @@ pub fn record_gag_upload(data_dir: &Path, recording: &str, id: &str, url: &str) 
     let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
     fields.set("fireshareUrl", &url)?;
     stored.gags[index] = fields.render()?;
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     Ok(Gag { fireshare_url: Some(url.to_owned()), ..file.gags[index].clone() })
 }
 
@@ -1389,7 +1400,7 @@ pub fn record_gag_upload(data_dir: &Path, recording: &str, id: &str, url: &str) 
 /// [`AppError::NotFound`]; one already in a gag is [`AppError::Conflict`]. Nothing else changes.
 pub fn start_gag(data_dir: &Path, recording: &str, record: &str, created_at: &str) -> AppResult<Gag> {
     let path = path(data_dir, recording);
-    let data = read(&path)?.ok_or_else(record_gone)?;
+    let data = read(&path, FILE)?.ok_or_else(record_gone)?;
     let file = parse(&path, &data)?;
     let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
     let member = file.record_without_gag(record)?;
@@ -1407,7 +1418,7 @@ pub fn start_gag(data_dir: &Path, recording: &str, record: &str, created_at: &st
     };
     stored.gags.push(to_raw(&gag)?);
     stored.extra.insert("gagsMade".to_owned(), to_raw(&number)?);
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     Ok(gag)
 }
 
@@ -1452,7 +1463,7 @@ pub fn delete_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<()> {
     let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
     stored.gags.remove(index);
     stored.extra.insert("gagsMade".to_owned(), to_raw(&file.last_gag_number())?);
-    write_atomic(&path, &stored.render())
+    write_atomic(&path, FILE, &stored.render())
 }
 
 /// Puts `gag`, as it was, back among the file's gags: Undo of [`delete_gag`], in id order. The id
@@ -1460,7 +1471,8 @@ pub fn delete_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<()> {
 /// a member that is not a record; nothing is written then.
 pub fn restore_gag(data_dir: &Path, recording: &str, gag: &Gag) -> AppResult<Gag> {
     let path = path(data_dir, recording);
-    let data = read(&path)?.ok_or_else(|| AppError::NotFound("The recording has no highlights any more".into()))?;
+    let data =
+        read(&path, FILE)?.ok_or_else(|| AppError::NotFound("The recording has no highlights any more".into()))?;
     let file = parse(&path, &data)?;
     let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
     if file.gags.iter().any(|g| g.id == gag.id) {
@@ -1477,7 +1489,7 @@ pub fn restore_gag(data_dir: &Path, recording: &str, gag: &Gag) -> AppResult<Gag
     let number = gag_number(&gag.id);
     let at = file.gags.iter().position(|g| gag_number(&g.id) > number).unwrap_or(file.gags.len());
     stored.gags.insert(at, to_raw(gag)?);
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     Ok(gag.clone())
 }
 
@@ -1496,7 +1508,7 @@ pub fn ignore_rest_of_gag(data_dir: &Path, recording: &str, id: &str) -> AppResu
         changed.push(HighlightRecord { status: Status::Ignored, ..file.records[at].clone() });
     }
     if !changed.is_empty() {
-        write_atomic(&path, &stored.render())?;
+        write_atomic(&path, FILE, &stored.render())?;
     }
     Ok(changed)
 }

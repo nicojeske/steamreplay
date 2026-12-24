@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Check, ExternalLink, Merge, RotateCcw, Sparkles, Upload, X } from "lucide-react";
 import type { Gag, HighlightRecord, Segment, SessionDetail } from "../../bindings";
-import { formatPercent, formatTimecode } from "../../lib/format";
+import { formatPercent, formatRange } from "../../lib/format";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
 import { arrangeHighlights, listedRecords, type ListRow } from "../../lib/gagList";
 import {
@@ -101,7 +101,7 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
 
   if (!state || state.kind === "loading") return <Loading />;
   if (state.kind === "error") {
-    return <LoadFailed title="Highlights could not be read" message={`${state.message}. The file is left as it is.`} onRetry={retryHighlights} className="compact" />;
+    return <LoadFailed title="Highlights could not be read" message={`${state.message}. The file is left as it is.`} details={state.details} onRetry={retryHighlights} className="compact" />;
   }
   const { counts, gathered, records } = state.listing;
   if (records.length === 0) {
@@ -272,7 +272,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
                   variant="ghost"
                   icon={<X size={14} />}
                   onClick={() => dropSegment(r, i)}
-                  title={`Drop segment ${i + 1} (${formatTimecode(s.startS)}–${formatTimecode(s.endS)}); the others stay`}
+                  title={`Drop segment ${i + 1} (${formatRange(s.startS, s.endS)}); the others stay`}
                 >
                   Drop {i + 1}
                 </Button>
@@ -387,7 +387,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
  * button that makes it the in/out selection; the one that owns it is marked.
  */
 function SegmentRanges({ r, segments, active }: { r: HighlightRecord; segments: readonly Segment[]; active: number | null }) {
-  const range = (s: Segment) => `${formatTimecode(s.startS)}–${formatTimecode(s.endS)}`;
+  const range = (s: Segment) => formatRange(s.startS, s.endS);
   if (segments.length === 1) return <span className="highlight-times num">{range(segments[0])}</span>;
   return (
     <span className="highlight-times highlight-segments num">

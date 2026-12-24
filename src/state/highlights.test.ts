@@ -415,3 +415,12 @@ describe("coming back to a recording from a clip", () => {
     expect(useHighlights.getState()).toMatchObject({ selectedId: null, draft: null });
   });
 });
+
+describe("a highlights file that can't be read", () => {
+  it("is told in its sentence, with path and cause kept for Copy", async () => {
+    const error = { kind: "parse", message: "The highlights file can't be read", details: "/data/highlights/rec.json: line 1" };
+    mocks.getHighlights.mockResolvedValue({ status: "error", error });
+    await useHighlights.getState().load("unreadable");
+    expect(useHighlights.getState().state).toEqual({ kind: "error", message: error.message, details: error.details });
+  });
+});
