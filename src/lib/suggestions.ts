@@ -22,7 +22,7 @@ export function inTimeOrder(records: readonly HighlightRecord[]): HighlightRecor
  * The segments an in/out selection makes of `segments`: with `active` a segment's index, that
  * segment becomes the selection; with `active` null (the whole record) the selection's ends become
  * the first segment's start and the last one's end. Segments that then overlap or touch are joined
- * into one. Null when there is no selection or it doesn't overlap what it would change (the
+ * into one. Null when there is no selection, an empty one, or it doesn't overlap what it would change (the
  * segment, or the first and the last segment), as approving needs it to.
  */
 export function trimSegments(
@@ -31,7 +31,7 @@ export function trimSegments(
   inS: number | null,
   outS: number | null,
 ): Segment[] | null {
-  if (inS === null || outS === null) return null;
+  if (inS === null || outS === null || inS === outS) return null;
   const [first, last] = active === null ? [0, segments.length - 1] : [active, active];
   if (inS >= segments[first].endS || outS <= segments[last].startS) return null;
   return joined(

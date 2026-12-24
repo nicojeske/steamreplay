@@ -277,6 +277,8 @@ export type HighlightRow = {
   /** The ranges of its segments, as shown; segments are joined by "+". */
   times: string;
   selected: boolean;
+  /** Marked as no longer having the stored range. */
+  changed: boolean;
 };
 
 /** What the Highlights tab says, all of it. */
@@ -289,7 +291,8 @@ export const highlightRows = (page: Page) =>
     title: li.querySelector(".highlight-title")?.textContent ?? "",
     status: li.querySelector(".highlight-status")?.textContent ?? "",
     times: li.querySelector(".highlight-head .highlight-times")?.textContent ?? "",
-    selected: li.getAttribute("aria-current") === "true" }))`);
+    selected: li.getAttribute("aria-current") === "true",
+    changed: !!li.querySelector(".highlight-changed") }))`);
 
 export const highlightRowByTitle = async (page: Page, title: string) => (await highlightRows(page)).find((r) => r.title.includes(title));
 
