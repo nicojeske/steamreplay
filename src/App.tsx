@@ -7,7 +7,7 @@ import { SHORTCUTS, useShortcut } from "./lib/shortcuts";
 import { openShortcuts, useShortcutsOverlay } from "./state/shortcutsOverlay";
 import { checkForUpdate, type Update } from "./lib/updater";
 import { toast } from "./state/toasts";
-import { LIMITS, useUi } from "./state/ui";
+import { useUi } from "./state/ui";
 import { useView } from "./state/view";
 import { useFireshare } from "./state/fireshare";
 import { loadHighlightCounts } from "./state/highlightCounts";
@@ -17,7 +17,9 @@ import { ClipEditor } from "./components/clipEditor/ClipEditor";
 import { LeaveQuestion } from "./components/clipEditor/LeaveQuestion";
 import { ClippedQuestion } from "./components/exports/ClippedQuestion";
 import { Editor } from "./components/editor/Editor";
-import { Library } from "./components/library/Library";
+import { LeftColumn } from "./components/frame/LeftColumn";
+import { LeftRail } from "./components/frame/LeftRail";
+import { Panel } from "./components/frame/Panel";
 import { SettingsDialog } from "./components/settings/SettingsDialog";
 import { UploadDialog } from "./components/fireshare/UploadDialog";
 import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
@@ -26,7 +28,6 @@ import { TopBar } from "./components/TopBar";
 import { UpdatePrompt } from "./components/UpdatePrompt";
 import { Button } from "./components/ui/Button";
 import { EmptyState, Kbd, Spinner } from "./components/ui/misc";
-import { Splitter } from "./components/ui/Splitter";
 
 /** Shown on the empty stage. */
 const HINTS = ["playPause", "nextSpike", "setIn", "export", "shortcuts"] as const;
@@ -40,10 +41,6 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const shortcutsOpen = useShortcutsOverlay((s) => s.open);
   const [update, setUpdate] = useState<Update | null>(null);
-  const libraryCollapsed = useUi((s) => s.libraryCollapsed);
-  const libraryWidth = useUi((s) => s.libraryWidth);
-  const inspectorWidth = useUi((s) => s.inspectorWidth);
-  const timelineHeight = useUi((s) => s.timelineHeight);
   const clipEntry = useClipEditor((s) => s.entry);
 
   const load = useCallback(
@@ -136,74 +133,44 @@ export default function App() {
 
   useShortcut("shortcuts", () => openShortcuts());
   useShortcut("settings", () => setSettingsOpen(true));
-  useShortcut("library", () => useUi.getState().set({ libraryCollapsed: !useUi.getState().libraryCollapsed }));
 
   const visibleDetail = detail && detail.summary.id === selectedId ? detail : null;
   const noRecordings = sessions !== null && sessions.length === 0;
-  const style = {
-    "--library-w": `${libraryWidth}px`,
-    "--inspector-w": `${inspectorWidth}px`,
-    "--timeline-h": `${timelineHeight}px`,
-  } as React.CSSProperties;
 
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
-      <div className="app" style={style}>
-        <TopBar
-          session={visibleDetail?.summary ?? null}
-          loading={loading || sessions === null}
-          onRefresh={refresh}
-          onSettings={() => setSettingsOpen(true)}
-          onShortcuts={() => openShortcuts()}
-        />
+      <div className="app">
+        <TopBar session={visibleDetail?.summary ?? null} onSettings={() => setSettingsOpen(true)} onShortcuts={() => openShortcuts()} />
 
-        <div className={`workspace ${libraryCollapsed || noRecordings ? "no-library" : ""}`}>
-          {!libraryCollapsed && !noRecordings && (
-            <>
-              <Library sessions={sessions} selectedId={selectedId} onSelect={(id) => void select(id)} />
-              <Splitter
-                axis="x"
-                label="Resize the library"
-                value={libraryWidth}
-                min={LIMITS.libraryWidth[0]}
-                max={LIMITS.libraryWidth[1]}
-                onChange={(v) => useUi.getState().set({ libraryWidth: v })}
-              />
-            </>
+        <div className="workspace">
+          <LeftRail />
+          <LeftColumn
+            sessions={sessions}
+            selectedId={selectedId}
+            loading={loading || sessions === null}
+            onSelect={(id) => void select(id)}
+            onRefresh={refresh}
+          />
+          {/* First, so that a library that turns up empty doesn't take the open clip away. */}
+          {clipEntry ? (
+            <ClipEditor key={clipEntry.videoId} entry={clipEntry} />
+          ) : visibleDetail && !noRecordings ? (
+            <Editor key={visibleDetail.summary.id} detail={visibleDetail} />
+          ) : (
+            <main className="column column-middle">
+              <Panel label="Recording">
+                {noRecordings ? (
+                  <Onboarding info={info} onChoose={() => setSettingsOpen(true)} />
+                ) : selectedId ? (
+                  <div className="center-fill">
+                    <Spinner size={22} />
+                  </div>
+                ) : (
+                  <PickARecording />
+                )}
+              </Panel>
+            </main>
           )}
-          <main className="main">
-            {/* First, so that a library that turns up empty doesn't take the open clip away. */}
-            {clipEntry ? (
-              <ClipEditor key={clipEntry.videoId} entry={clipEntry} />
-            ) : noRecordings ? (
-              <Onboarding info={info} onChoose={() => setSettingsOpen(true)} />
-            ) : visibleDetail ? (
-              <Editor key={visibleDetail.summary.id} detail={visibleDetail} />
-            ) : selectedId ? (
-              <div className="center-fill">
-                <Spinner size={22} />
-              </div>
-            ) : (
-              <EmptyState icon={<MousePointerClick size={30} />} title="Pick a recording" className="stage-empty">
-                <p className="muted">Choose a recording or clip in the library to watch it, find the moments and cut a clip.</p>
-                <dl className="hint-keys">
-                  {HINTS.map((id) => {
-                    const s = SHORTCUTS.find((x) => x.id === id);
-                    return (
-                      s && (
-                        <div key={id}>
-                          <dt>
-                            <Kbd>{s.keys}</Kbd>
-                          </dt>
-                          <dd>{s.action}</dd>
-                        </div>
-                      )
-                    );
-                  })}
-                </dl>
-              </EmptyState>
-            )}
-          </main>
         </div>
 
         <SettingsDialog
@@ -228,6 +195,30 @@ export default function App() {
         <Toasts>{update && <UpdatePrompt update={update} onLater={() => setUpdate(null)} />}</Toasts>
       </div>
     </Tooltip.Provider>
+  );
+}
+
+/** Nothing is open yet: what to do, and the keys that help. */
+function PickARecording() {
+  return (
+    <EmptyState icon={<MousePointerClick size={30} />} title="Pick a recording" className="stage-empty">
+      <p className="muted">Choose a recording or clip in the library to watch it, find the moments and cut a clip.</p>
+      <dl className="hint-keys">
+        {HINTS.map((id) => {
+          const s = SHORTCUTS.find((x) => x.id === id);
+          return (
+            s && (
+              <div key={id}>
+                <dt>
+                  <Kbd>{s.keys}</Kbd>
+                </dt>
+                <dd>{s.action}</dd>
+              </div>
+            )
+          );
+        })}
+      </dl>
+    </EmptyState>
   );
 }
 

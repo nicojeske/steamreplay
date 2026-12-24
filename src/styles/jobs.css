@@ -1,0 +1,45 @@
+/* Export and upload jobs: the Exports popover and the rows of a job. */
+
+.exports-button { gap: 8px; }
+.exports-ring {
+  --p: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+.exports-button.is-busy { color: var(--text); }
+.exports-button.is-busy .exports-ring {
+  background:
+    radial-gradient(closest-side, var(--bg) 78%, transparent 80%),
+    conic-gradient(var(--accent) calc(var(--p) * 1turn), var(--surface-3) 0);
+}
+.exports-popover { width: 440px; }
+
+.recent-exports { padding: var(--space-2) 0 var(--space-2); border-top: 1px solid var(--border); }
+.recent-exports h4 { padding: var(--space-2) var(--space-4) 4px; color: var(--muted); font-size: var(--text-xs); font-weight: 600; }
+.exports-popover > .job-list { padding: var(--space-2) 0; }
+.exports-popover .job { padding: 8px var(--space-3) 8px var(--space-4); border: none; border-radius: 0; background: none; }
+.exports-popover .job:hover { background: var(--surface-hover); }
+
+.job-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.job {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 6px 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.job-icon { display: grid; place-items: center; flex-shrink: 0; height: 20px; color: var(--muted); }
+.job-done .job-icon { color: var(--success); }
+.job-failed .job-icon { color: var(--danger); }
+.job-running .job-icon { color: var(--accent); }
+.job-main { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.job-title { display: flex; min-width: 0; font-size: var(--text-sm); font-weight: 500; line-height: 20px; }
+.job-meta { font-size: var(--text-xs); overflow-wrap: anywhere; }
+.job-error { font-size: var(--text-xs); overflow-wrap: anywhere; }
+.job-missing { opacity: 0.55; }
+.job-missing .job-title { text-decoration: line-through; }

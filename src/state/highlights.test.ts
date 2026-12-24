@@ -11,7 +11,9 @@ import {
   selectSegment,
   useHighlights,
 } from "./highlights";
+import { toggleRightPanel } from "./panels";
 import { useToasts } from "./toasts";
+import { useUi } from "./ui";
 import { useView } from "./view";
 
 const record = (over: Partial<HighlightRecord>): HighlightRecord => ({
@@ -96,6 +98,7 @@ describe("approving a suggestion", () => {
       },
       selectedId: suggestion.id,
       approvingId: null,
+      draft: null,
       inFlight: [],
     });
     useView.setState({ durationS: 100 });
@@ -144,6 +147,32 @@ describe("approving a suggestion", () => {
   it("treats a selection that only touches the suggestion's edge as outside", () => {
     useView.getState().setSelection(20, 25);
     openApproveFor(suggestion);
+    expect(useHighlights.getState().approvingId).toBeNull();
+  });
+
+  it("opens the closed right column, where the picker is", () => {
+    useUi.getState().set({ rightOpen: false, topTab: "highlights" });
+    useView.getState().setSelection(11, 19);
+    openApproveFor(suggestion);
+    expect(useUi.getState()).toMatchObject({ rightOpen: true, topTab: "highlights" });
+  });
+
+  it("leaves the column closed when there is nothing to approve", () => {
+    useUi.getState().set({ rightOpen: false });
+    expect(openApproveFor(undefined)).toBe(false);
+    expect(useUi.getState().rightOpen).toBe(false);
+  });
+
+  // The sweep's keys and C pause for the picker; out of sight it would hold them up.
+  it.each([
+    ["the column closes", () => toggleRightPanel("highlights")],
+    ["Moments takes its place", () => toggleRightPanel("moments")],
+  ])("cancels the picker when %s", (_, hide) => {
+    useUi.getState().set({ rightOpen: true, topTab: "highlights" });
+    useView.getState().setSelection(11, 19);
+    openApproveFor(suggestion);
+    expect(useHighlights.getState().approvingId).toBe(suggestion.id);
+    hide();
     expect(useHighlights.getState().approvingId).toBeNull();
   });
 });

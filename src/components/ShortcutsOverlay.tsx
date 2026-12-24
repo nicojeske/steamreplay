@@ -1,6 +1,6 @@
 import { useRef, useState, type RefObject } from "react";
 import { ChevronRight } from "lucide-react";
-import { shortcutSections, type ShortcutScreen } from "../lib/shortcuts";
+import { shortcutScreen, shortcutSections, type ShortcutScreen } from "../lib/shortcuts";
 import { useClipEditor } from "../state/clipEditor";
 import { useUi } from "../state/ui";
 import { Modal } from "./ui/Modal";
@@ -12,8 +12,8 @@ type Section = ReturnType<typeof shortcutSections>[number];
 /** Every keyboard shortcut, opened with `?`: the current screen's first, with a search. */
 export function ShortcutsOverlay({ open, onClose, recordingOpen }: Props) {
   const inClipEditor = useClipEditor((s) => s.entry !== null);
-  const onHighlights = useUi((s) => s.inspectorTab === "highlights");
-  const screen = inClipEditor ? "clipEditor" : !recordingOpen ? "none" : onHighlights ? "highlights" : "recording";
+  const topTab = useUi((s) => s.topTab);
+  const screen = shortcutScreen({ inClipEditor, recordingOpen, topTab });
   const search = useRef<HTMLInputElement>(null);
   return (
     <Modal open={open} onClose={onClose} title="Keyboard shortcuts" className="shortcuts-modal" initialFocus={search}>

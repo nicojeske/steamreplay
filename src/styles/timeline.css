@@ -1,0 +1,66 @@
+/* The timeline: toolbar, tracks, and the popover of a mark on them. */
+
+.timeline-panel { display: flex; flex-direction: column; }
+.timeline-toolbar {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+.toolbar-sep { width: 1px; height: 18px; margin: 0 6px; background: var(--border); }
+.toolbar-text { margin-left: var(--space-3); font-size: var(--text-xs); white-space: nowrap; }
+/* The hint goes before it would be cut off. */
+@container (max-width: 640px) {
+  .hide-narrow { display: none; }
+}
+.timeline-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-2) var(--space-3) var(--space-3); gap: 4px; }
+/* Holds the timeline and its hover card, which may hang over the lanes below. */
+.timeline-area { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.timeline {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  user-select: none;
+}
+.timeline canvas { position: absolute; top: 0; left: 0; display: block; cursor: crosshair; touch-action: none; }
+.timeline-frame {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  max-width: min(360px, calc(100% - 8px));
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
+.timeline-frame img { display: block; height: 72px; width: auto; max-width: 100%; object-fit: cover; background: var(--video-bg); }
+.timeline-frame img.stale { opacity: 0.55; }
+.timeline-frame-text { display: flex; gap: 8px; padding: 3px 8px; white-space: nowrap; min-width: 0; }
+.timeline-frame-clips { padding: 0 8px 4px; overflow-wrap: anywhere; }
+.loudness-lane { flex-shrink: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-1); }
+.loudness-lane canvas { display: block; }
+.highlights-lane canvas { cursor: pointer; }
+.timeline-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  flex: 1;
+  color: var(--muted);
+}
+.timeline-status .progress { width: 280px; }
+
+.exports-lane { position: relative; cursor: pointer; }
+.mark-popover { width: 280px; padding: var(--space-3) var(--space-4); }
+.mark-details { display: flex; flex-direction: column; gap: var(--space-2); }
+.mark-title { font-weight: 600; }
+.mark-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
