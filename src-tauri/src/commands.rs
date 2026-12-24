@@ -1401,7 +1401,7 @@ async fn with_clip(
     then: impl FnOnce(&Path) -> AppResult<()> + Send + 'static,
 ) -> AppResult<()> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || then(&clip_files::find(&dir, &recording, &of)?)).await
+    logged(blocking(move || then(&clip_files::find(&dir, &recording, &of)?)).await)
 }
 
 /// Plays a kept highlight's clip or a gag's video in the system's video player.
