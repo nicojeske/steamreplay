@@ -72,7 +72,7 @@ await withApp(steps, { fireshare });
 - The state of a transcribing clip is read again only every 30 s, or after another upload.
 - Speaker guesses in the picker come from a cache that `steamreplay-cli` fills. The mock answers that lookup with "nobody"; script `POST /api/voices/identify` for matches.
 - "Open" and Connect hand a link to the system's browser. Every run puts stand-ins for the programs that do this first in the app's `PATH`, so no tab opens on your desktop; the links are in `openedLinks`. So are the files that Play on a kept highlight or a gag hands to the video player.
-- **Never press "Show in folder" for a file that exists.** It goes over D-Bus to the file manager of your own desktop, and no stand-in catches it. `clip-files` presses it only for a file that is gone.
+- **Never press "Show in folder" for a file that exists.** It goes over D-Bus to the file manager of your own desktop, and no stand-in catches it. `clip-files` and `copy-file` press it only for a file that is gone. By hand, start the whole trial with a `dbus-daemon` of its own (a config without service folders, so that nothing gets started) and a small script that owns `org.freedesktop.FileManager1` there.
 
 The repo's opt-in live tests (`live_review`, `live_speakers`, `live_upload`, `live_connect`) pass against it, so its answers fit the real client. It imitates Fireshare from this repo's code and tests, not from the server itself: a green run doesn't prove the real server behaves the same. One known difference: taking a confirmed name off a Speaker does not bring its old suggestion back.
 
@@ -94,7 +94,7 @@ JS
 - **Finders:** every finder of `ui-finders.ts` is there by name in a step (`highlightRows(page)`, `page.click(highlightRow("…"))`); `toasts()` and `text(selector)` are shorthands. `coveredControls(page, "Jobs")` names the buttons a click would miss.
 - **`TMPDIR=/var/tmp`:** a run writes about 600 MB, and `/tmp` is in RAM on many machines. Ctrl+C or SIGTERM deletes the run folder with its screenshots; start with `--keep` to keep it.
 - **`TRIAL_FOOTAGE=<video>`** replaces the test picture, looped to 12 minutes. Use it to judge moments, laughs or the look of the player. The made-up tone has no laughs.
-- **Sound:** the app starts muted, also after `restart()`. With a recording open, `await key("m")` turns the sound on.
+- **Sound:** the app starts muted, also after `restart()`. With a recording open, `await key("m")` turns the sound on. To check what really comes out without a sound on the speakers, run it in a mount namespace that hides the sound devices, with its own `PIPEWIRE_RUNTIME_DIR`: `pipewire`, `wireplumber -p policy` (no hardware), `pipewire-pulse`, a `module-null-sink` as the default, and `PULSE_SERVER` pointing there. `pactl list sink-inputs` shows the mute, and `parec -d <sink>.monitor` records the level.
 - **`answer(…)` ends with its step**, also when the step throws. Wait inside the step until the app has shown the failure; an approve first exports for some seconds.
 - **Links** the app opens are written to `openedLinks` instead of a browser, as in the checks.
 - **Clip editor:** on Linux every build plays clips from a blob, so a run here tests the route that AppImage users get. Windows plays them straight from their URL.

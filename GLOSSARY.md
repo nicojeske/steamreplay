@@ -33,7 +33,7 @@ One or more **Segments** of a recording that a person chose as worth keeping, di
 _Avoid_: Best moment, pick, clip
 
 **Suggestion**:
-One to three **Segments** of a recording that Claude proposes as a **Highlight**, with its kind, title and reason, but no clip. A person can cut it into more. A person approves it, which saves it as a highlight, or ignores it, which keeps it on record so Claude doesn't suggest it again. Un-approving a highlight ignores it again and drops its clip.
+One to three **Segments** of a recording that Claude proposes as a **Highlight**, with its kind, title and reason, but no clip. A person can cut it into more. A person approves it, which saves it as a highlight, or ignores it, which keeps it on record so Claude doesn't suggest it again. Un-approving a highlight ignores it again and drops its clip, unless it is undone right away.
 _Avoid_: Proposed highlight, pick, candidate, rejected highlight
 
 **Segment**:
