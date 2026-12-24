@@ -73,7 +73,7 @@ const TEXT_ON: [text: string, grounds: string[]][] = [
   ["--export-mark", PANELS],
   ["--on-accent", ["--accent-fill", "--accent-fill-hover"]],
   ["--active-fg", ["--active-bg"]],
-  ["--on-fill", [...KINDS.map((k) => `--fill-${k}`), ...Array.from({ length: 9 }, (_, i) => `--speaker-${i + 1}`)]],
+  ["--on-fill", [...KINDS.map((k) => `--fill-${k}`), ...Array.from({ length: 9 }, (_, i) => `--speaker-${i + 1}`), "--speaker-new"]],
   ["--video-text", ["--video-bg"]],
   ["--video-warn", ["--video-bg"]],
 ];

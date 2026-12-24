@@ -91,6 +91,7 @@
   --speaker-7: #b8b0ab;
   --speaker-8: #c98be0;
   --speaker-9: #b9bf6a;
+  --speaker-new: #b1b1b1;
 
   /* Popovers, menus, tooltips and toasts: a see-through ground (used in one place, ui.css). */
   --pop: #232323;
