@@ -3,7 +3,7 @@
 //
 //   (cd src-tauri && cargo build --workspace) && TMPDIR=/var/tmp node scripts/ui-trial.ts --visible
 //   curl -s --data-binary @- http://127.0.0.1:4999/ <<'JS'
-//   await page.click(tab("Highlights")); await shot("highlights"); log(await text(".highlights-tab"));
+//   await page.click(tab("Highlights")); await shot("highlights"); log(await highlightRows(page));
 //   JS
 //
 // A step is the body of an async function; what it `log`s comes back, and a thrown error as "ERROR …".
@@ -12,6 +12,7 @@
 import { createServer } from "node:http";
 import { mockFireshare } from "./fireshare-mock.ts";
 import { Page, root, runDir, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
+import * as finders from "./ui-finders.ts";
 import { MAIN_RECORDING, openedLinks, seedTrialLibrary } from "./ui-trial-library.ts";
 
 const PORT = 4999;
@@ -58,18 +59,15 @@ const helpers = {
     return page.perform({ type: "pointer", id: "mouse", actions: [move(x, y), { type: "pointerDown", button }, ...drag, { type: "pointerUp", button }] });
   },
   text: (selector = "body") => page.js<string | null>(`return document.querySelector(arguments[0])?.innerText ?? null`, selector),
-  toasts: () => page.js<string[]>(`return [...document.querySelectorAll(".toast")].map((t) => t.innerText)`),
+  toasts: () => finders.toastTexts(page),
   shot: (name: string) => page.screenshot(name),
   /** Closes and reopens the app on the same profile. */
   restart: async () => {
     await page.close();
     page = await Page.open();
   },
-  // XPaths for `page.click`.
-  tab: (name: string) => `//*[@role="tab"][contains(normalize-space(.),"${name}")]`,
-  button: (name: string) => `//button[@aria-label="${name}" or normalize-space(.)="${name}"]`,
-  recording: (id: string) => `//*[contains(@data-id,"${id}")]`,
-  suggestion: (title: string) => `//li[contains(@class,"highlight")][.//*[contains(@class,"highlight-title")][contains(.,"${title}")]]`,
+  // What a person sees, by the names in `ui-finders.ts`: `page.click(highlightRow("…"))`.
+  ...finders,
 };
 
 const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...args: unknown[]) => Promise<void>;
