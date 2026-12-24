@@ -46,9 +46,6 @@
 .path-row { display: flex; gap: 6px; }
 .path-row .input { flex: 1; }
 
-/* The exports of this recording, below the form. */
-.export-section { display: flex; flex-direction: column; gap: 6px; }
-
 /* Info */
 .info-tab { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); }
 .info-tab section + section { padding-top: var(--space-3); border-top: 1px solid var(--border); }

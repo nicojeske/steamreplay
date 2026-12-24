@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CaptionsOff, CircleAlert, ExternalLink, RotateCcw, Sparkles, VideoOff, X } from "lucide-react";
 import type { SessionSummary } from "../../bindings";
 import { acceptAll, buildTurns, speakerLabels, suggestionFor } from "../../lib/correctionModel";
 import { tracksHeightFit } from "../../lib/laneGeometry";
 import { recordingName } from "../../lib/library";
 import type { QueueEntry } from "../../lib/reviewState";
+import { LIMITS } from "../../lib/windowFit";
 import { closeClipEditor } from "../../state/clipEditor";
 import { openInFireshare } from "../../state/reviewQueue";
-import { LIMITS, useUi } from "../../state/ui";
+import { useUi } from "../../state/ui";
+import { useFit } from "../../state/windowFit";
 import { Panel } from "../frame/Panel";
 import { Button, IconButton } from "../ui/Button";
 import { Callout, EmptyState, Spinner } from "../ui/misc";
@@ -18,7 +20,7 @@ import { ClipStage } from "./ClipStage";
 import { LaneContextMenu } from "./LaneContextMenu";
 import { LaneViewButtons } from "./LaneViewButtons";
 import { playSpan, seekClip, useClipPlayback } from "./playback";
-import { personNames, speakerName } from "./speakers";
+import { personNames, speakerName, wordCount } from "./speakers";
 import { SpeakerTracks } from "./SpeakerTracks";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
@@ -60,8 +62,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   const clipLaneHeight = useUi((s) => s.clipLaneHeight);
   const set = useUi((s) => s.set);
   const videoDuration = useClipPlayback((s) => s.duration);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const { width: editorWidth, height: editorHeight } = useElementSize(rootRef);
+  const { middle: editorWidth, body: editorHeight, clipTracksMax: laneMax, clipNarrow } = useFit();
 
   useEffect(() => {
     if (!flash) return;
@@ -90,8 +91,8 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   const [transcriptField, setTranscriptField] = useState<string | null>(null);
   const laneMenu = useLaneMenu({ doc, words, labels, nameOf, editable, duration, setFlash, selection, editing });
 
-  // The tracks' own height, apart from the recording timeline's: until the user drags it, every track fits.
-  const laneMax = Math.min(LIMITS.clipLaneHeight[1], Math.round(editorHeight * 0.8));
+  // The tracks' own height, apart from the recording timeline's: until the user drags it, every track
+  // fits, as far as the video keeps its room.
   const laneHeight = Math.min(laneMax, Math.max(LIMITS.clipLaneHeight[0], clipLaneHeight ?? tracksHeightFit({ speakers: doc && labels.length, audio }, editorHeight)));
 
   const textMax = Math.max(MIN_TEXT, editorWidth - MIN_VIDEO);
@@ -118,7 +119,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   });
 
   return (
-    <main className="column column-middle" ref={rootRef}>
+    <main className="column column-middle">
       <ClipBar
         entry={entry}
         ed={ed}
@@ -203,7 +204,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
           {selection.range ? (
             <span className="selection-readout">
               <span className="selection-length num">
-                {selected.size} {selected.size === 1 ? "word" : "words"}
+                {wordCount(selected.size)}
               </span>
               <IconButton label="Clear the selection" shortcut="clipEscape" size="sm" icon={<X size={13} />} onClick={() => onRange(null)} />
             </span>
@@ -246,6 +247,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
           editable={editable}
           onSeek={seekClip}
           onBoundary={editing.onBoundary}
+          narrow={clipNarrow}
           duration={duration}
           laughter={laughter}
           waveform={waveform}
@@ -350,20 +352,4 @@ function Notices({ ed }: { ed: ClipReviewEditor }) {
       {ed.reviewError && <Callout tone="danger">{ed.reviewError}</Callout>}
     </div>
   );
-}
-
-/** The element's size, kept current. */
-function useElementSize(ref: RefObject<HTMLElement | null>): { width: number; height: number } {
-  const [size, setSize] = useState({ width: window.innerWidth, height: window.innerHeight });
-  // Before the first paint, so that nothing jumps.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => setSize({ width: el.clientWidth, height: el.clientHeight });
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    measure();
-    return () => observer.disconnect();
-  }, [ref]);
-  return size;
 }

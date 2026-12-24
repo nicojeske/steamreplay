@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ListSort } from "../lib/gagList";
+import type { Columns } from "../lib/windowFit";
 
 export type Theme = "system" | "dark" | "light";
 /** The tabs of the right column's upper panel and of its lower one. */
@@ -16,7 +17,7 @@ export type TrackId = "highlights" | "moments" | "exports" | "markers" | "curve"
 
 /**
  * Layout and view preferences of this machine. Kept in `localStorage`; the defaults must work without it.
- * What opens, closes and switches panels is in `panels.ts`.
+ * What opens, closes and switches panels is in `panels.ts`; how much of the sizes fits into the window, in `windowFit.ts`.
  */
 type Prefs = {
   theme: Theme;
@@ -27,6 +28,8 @@ type Prefs = {
   /** The column of Library and Jobs, and the right column. */
   leftWidth: number;
   rightWidth: number;
+  /** Both columns and the middle as the user left them when they last dragged one in a window too narrow for all; else `null`. */
+  draggedColumns: Columns | null;
   /** Closed, the right column keeps its tabs: they show again when it opens. */
   rightOpen: boolean;
   bottomTab: BottomTab;
@@ -66,21 +69,18 @@ type Session = {
   topTab: TopTab;
   /** To review only shows while Fireshare is connected. */
   jobsTab: JobsTab;
+  /** The panel of the left column that floats over the rest, while the window has no room for the column. */
+  floating: "library" | "jobs" | null;
+  /** Export was unfolded in a window too low for it, until the window has been larger. */
+  exportUnfolded: boolean;
 };
 
-type UiState = Prefs & Session & {
-  set: (patch: Partial<Prefs & Session>) => void;
+export type UiValues = Prefs & Session;
+
+type UiState = UiValues & {
+  set: (patch: Partial<UiValues>) => void;
   toggleGame: (appId: string) => void;
 };
-
-export const LIMITS = {
-  leftWidth: [220, 480],
-  jobsHeight: [120, 640],
-  rightWidth: [300, 560],
-  exportHeight: [150, 560],
-  timelineHeight: [170, 640],
-  clipLaneHeight: [120, 900],
-} as const;
 
 const KEY = "ui.v2";
 /** Until v0.11. Never written, so that going back to such a version works. */
@@ -93,6 +93,7 @@ const DEFAULTS: Prefs = {
   jobsHeight: 190,
   leftWidth: 264,
   rightWidth: 344,
+  draggedColumns: null,
   rightOpen: true,
   bottomTab: "export",
   exportHeight: 296,
@@ -156,6 +157,8 @@ export const useUi = create<UiState>((set) => ({
   ...load(),
   topTab: "highlights",
   jobsTab: "jobs",
+  floating: null,
+  exportUnfolded: false,
   set: (patch) => set(patch),
   toggleGame: (appId) =>
     set((s) => ({

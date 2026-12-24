@@ -19,12 +19,12 @@
 @container (max-width: 940px) {
   .hide-narrow { display: none; }
 }
-@container (max-width: 640px) {
-  .toolbar-span { display: none; }
+/* A panel narrower than 700 px, without the toolbar's padding. */
+@container (max-width: 683px) {
+  .toolbar-span, .selection-length { display: none; }
 }
 @container (max-width: 540px) {
   .toolbar-sep { margin: 0 2px; }
-  .selection-length { display: none; }
 }
 /* The wheel and the keys zoom too; every control of the selection stays in reach. */
 @container (max-width: 470px) {

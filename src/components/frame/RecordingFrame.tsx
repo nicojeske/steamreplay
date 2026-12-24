@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
-import { LIMITS, useUi } from "../../state/ui";
+import { LIMITS } from "../../lib/windowFit";
+import { useUi } from "../../state/ui";
+import { useFit } from "../../state/windowFit";
 import { Splitter } from "../ui/Splitter";
 import { Panel } from "./Panel";
 import { RightColumn } from "./RightColumn";
@@ -19,7 +21,7 @@ type Props = {
 
 /** The places of an open recording, which are the same while it opens: the player above the timeline, the right column and its rail. */
 export function RecordingFrame({ player, timeline, top, bottom, hasMedia }: Props) {
-  const timelineHeight = useUi((s) => s.timelineHeight);
+  const { timelineHeight, timelineMax } = useFit();
   return (
     <>
       <div className="column column-middle">
@@ -34,7 +36,7 @@ export function RecordingFrame({ player, timeline, top, bottom, hasMedia }: Prop
               label="Resize the timeline"
               value={timelineHeight}
               min={LIMITS.timelineHeight[0]}
-              max={Math.min(LIMITS.timelineHeight[1], Math.round(window.innerHeight * 0.55))}
+              max={timelineMax}
               onChange={(v) => useUi.getState().set({ timelineHeight: v })}
             />
             <Panel label="Timeline" height={timelineHeight}>

@@ -10,6 +10,9 @@ export const NEW_SPEAKER = "+new";
 /** One colour per Speaker label, the same wherever it shows. */
 export const speakerColor = (label: string) => `var(--speaker-${(Math.max(0, labelNumber(label)) % COLORS) + 1})`;
 
+/** "1 word", "3 words". */
+export const wordCount = (n: number) => `${n} ${n === 1 ? "word" : "words"}`;
+
 /** A Person's name: from the Persons list, else as the Clip Context named it. */
 export function personNames(persons: readonly Person[], speakers: readonly TranscriptSpeaker[]): (id: number) => string {
   const names = new Map<number, string>();

@@ -72,6 +72,12 @@ describe("blocks with one row", () => {
     expect(titled(placeBlocks([block(100, 300), block(150, 160)], lane(), 1))).toEqual([true, false]);
   });
 
+  it("leaves a title out where only a letter or two of it would show, unless it fits whole", () => {
+    const beside = (titleW: number) => byIndex(placeBlocks([block(0, 10, titleW), block(70, 80)], lane(), 1))[0].title;
+    expect(beside(100)).toBeNull();
+    expect(beside(50)).toMatchObject({ place: "beside", w: 50 });
+  });
+
   it("never writes two titles beside blocks that end together", () => {
     expect(titled(placeBlocks([block(100, 120), block(110, 120)], lane(), 1)).filter(Boolean)).toHaveLength(1);
   });

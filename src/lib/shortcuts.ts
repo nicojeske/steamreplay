@@ -102,7 +102,7 @@ const DEFS = [
   { id: "zoomFit", keys: "0", action: "Show the whole recording or Clip", group: "Timeline", match: symbol("0") },
   { id: "zoomSelection", keys: "Z", action: "Zoom to the selection", group: "Timeline", match: plain("z") },
   { id: "follow", keys: "F", action: "Follow the playhead on / off", group: "Timeline", match: plain("f") },
-  { id: "library", keys: "Ctrl+B", action: "Show / hide the library", group: "General", match: ctrl("b") },
+  { id: "library", keys: "Ctrl+B", action: "Show / hide the Library", group: "General", match: ctrl("b") },
   { id: "settings", keys: "Ctrl+,", action: "Settings", group: "General", match: ctrl(",") },
   { id: "shortcuts", keys: "?", action: "Keyboard shortcuts", group: "General", match: symbol("?") },
 ] as const satisfies readonly { id: string; keys: string; action: string; group: ShortcutGroup; match: Match }[];
@@ -176,6 +176,11 @@ export const BESIDE_APP = "data-beside-app";
 export function dialogOpen(): boolean {
   const open = document.querySelectorAll('dialog[open], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
   return [...open].some((dialog) => !dialog.hasAttribute(BESIDE_APP));
+}
+
+/** True while something is open that the next Esc closes: a dialog, a popover, a menu or a `Sheet`. */
+export function layerOpen(): boolean {
+  return document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]') !== null;
 }
 
 const ACTIVATE = [" ", "Enter"];

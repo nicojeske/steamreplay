@@ -20,6 +20,7 @@ import { WordBlock } from "./WordBlock";
 import { WordField, type FieldStep } from "./WordField";
 
 const HEAD_W = 250;
+const NARROW_HEAD_W = 200;
 /** A block sits this far in from its row's top and bottom, px. */
 const BLOCK_INSET = 5;
 /** Room kept for the floating field at the lanes' right end, px. */
@@ -50,6 +51,8 @@ type Props = TrackEdits & {
   /** What the Speakers' headers need; `null` without a transcript: there are no Speaker rows then, and no Add Speaker. */
   speakers: SpeakerHeaderProps | null;
   selection: ClipSelection;
+  /** The editor has little width: the headers are narrower, and a suggestion there has no percentage. */
+  narrow: boolean;
   /** The floating text field, at its block; `null`: none. */
   field: LaneField | null;
   onFieldDone: (text: string | null, step: FieldStep) => void;
@@ -79,6 +82,7 @@ export function SpeakerTracks({
   nameOf,
   speakers,
   selection,
+  narrow,
   field,
   onFieldDone,
   editable,
@@ -89,6 +93,7 @@ export function SpeakerTracks({
   ...edits
 }: Props) {
   const { selected, range } = selection;
+  const headWidth = narrow ? NARROW_HEAD_W : HEAD_W;
   const rowsRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const viewStart = useClipLaneView((s) => s.start);
@@ -101,7 +106,7 @@ export function SpeakerTracks({
   const far = turnsShowText(pxPerSecond);
   const rowOf = (label: string) => labels.indexOf(label);
   const rows = speakerRows(labels.length);
-  const gestures = useTrackGestures({ ...edits, words, turns, labels, rows, rowsRef, headWidth: HEAD_W, selection, editable, duration });
+  const gestures = useTrackGestures({ ...edits, words, turns, labels, rows, rowsRef, headWidth, selection, editable, duration });
   const { boundary, retime, moving, drawing, marquee } = gestures;
 
   // New tracks show the whole clip; then the view follows the clip's length and the lanes' width.
@@ -160,7 +165,7 @@ export function SpeakerTracks({
   return (
     <TrackFrame
       {...gestures.handlers}
-      headWidth={HEAD_W}
+      headWidth={headWidth}
       width={width}
       onWidth={setWidth}
       onWheel={onWheel}
@@ -197,7 +202,7 @@ export function SpeakerTracks({
       {speakers && (
         <div className="sl-rows">
           {labels.map((l, i) => (
-            <Track key={l} name={nameOf(l)} height={ROW_H} className="speaker-track" header={<SpeakerHeader {...speakers} label={l} index={i} />}>
+            <Track key={l} name={nameOf(l)} height={ROW_H} className="speaker-track" header={<SpeakerHeader {...speakers} label={l} index={i} narrow={narrow} />}>
               {null}
             </Track>
           ))}

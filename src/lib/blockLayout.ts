@@ -22,9 +22,9 @@ const MAX_TITLE_PX = 190;
 /** Between two frames in a row, and between a block and the title beside it. */
 const FRAME_GAP_PX = 6;
 const BESIDE_GAP_PX = 4;
-/** Less room than this isn't worth a title, in a block and beside one. */
+/** Less room than this isn't worth a title, in a block and beside one; there a whole title may be shorter. */
 const MIN_INSIDE_PX = 46;
-const MIN_BESIDE_PX = 34;
+const MIN_BESIDE_PX = 60;
 /** Without room for the title its icon stands in the block, if that is at least this wide. */
 const MIN_ICON_PX = 16;
 /** Blocks are drawn this far past the lane's edges, so that their own edge there is out of sight. */
@@ -131,7 +131,7 @@ function inOneRow(blocks: readonly Block[], width: number): LaidBlock[] {
     const taken = blocks.some((o) => o !== b && o.x <= end && (o.end > end || (o.end === end && above(o, b))));
     const next = Math.min(width, ...blocks.filter((o) => o.x > end).map((o) => o.x));
     const room = next - end - 2 * BESIDE_GAP_PX;
-    if (taken || room < MIN_BESIDE_PX) return { ...place, title: iconIn(inside) };
+    if (taken || room < Math.min(MIN_BESIDE_PX, titleW)) return { ...place, title: iconIn(inside) };
     return { ...place, title: { x: end + BESIDE_GAP_PX, w: Math.min(room, titleW), place: "beside" } };
   });
 }

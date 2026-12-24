@@ -2,11 +2,13 @@ import type { ReactNode } from "react";
 import { Info, Laugh, Scissors, Sparkles } from "lucide-react";
 import { shownPanels, toggleRightPanel, type RightPanel } from "../../state/panels";
 import { useUi } from "../../state/ui";
+import { useFit } from "../../state/windowFit";
 import { Rail, RailButton } from "./Rail";
 
 /** Each icon opens its panel in the right column; a lit one closes the column. An empty recording only has Info. */
 export function RightRail({ hasMedia }: { hasMedia: boolean }) {
-  const shown = shownPanels(useUi(), hasMedia);
+  const { exportFolded } = useFit();
+  const shown = shownPanels({ ...useUi(), exportFolded }, hasMedia);
   const button = (panel: RightPanel, label: string, icon: ReactNode) => (
     <RailButton
       side="right"
