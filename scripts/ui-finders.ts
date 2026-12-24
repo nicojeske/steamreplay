@@ -460,6 +460,16 @@ export const exportFolderField = `//input[@aria-label="Export folder"]`;
 /** The Title field of the upload dialog. */
 export const uploadTitleField = `//*[@role="dialog"]//label[contains(.,"Title")]//input`;
 
+/** What the upload dialog says its keys do where the keyboard is. */
+export const uploadHint = (page: Page) => page.js<string>(`return document.querySelector(".upload-hint").innerText.split("\\n").join(" · ")`);
+
+/** What has the keyboard in the upload dialog, by its name or text; the people's chips with their number. */
+export const uploadFocus = (page: Page) =>
+  page.js<string | null>(
+    `const a = document.activeElement;
+     return a?.closest('[role="dialog"]') ? (a.getAttribute("aria-label") ?? (a.matches("input") ? "Title" : a.textContent)) : null`,
+  );
+
 /** What the upload dialog says it sends. */
 export const uploadRangeText = (page: Page) =>
   page.js<string | null>(`return document.querySelector('[role="dialog"] .upload-range')?.textContent ?? null`);

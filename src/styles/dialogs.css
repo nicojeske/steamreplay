@@ -59,6 +59,7 @@
 .upload-field :is(.input, .select) { width: 100%; color: var(--text); }
 .upload-field .hint-text { font-size: var(--text-xs); }
 .upload-label { display: flex; align-items: center; gap: 2px; }
+.upload-hint { display: flex; flex: 1; flex-direction: column; justify-content: center; min-width: 0; font-size: var(--text-xs); line-height: 14px; }
 .upload-range { color: var(--text); }
 .upload-people:focus { outline: none; }
 .upload-people:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--focus); outline-offset: 4px; }

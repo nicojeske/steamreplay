@@ -17,7 +17,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("./reviewStates", () => ({ refreshReviewStates: vi.fn() }));
 
-import { cutAtPlayhead, playSelection, redoSegments, selectionSegments, startPass, undoSegments } from "./cutting";
+import { cutAtPlayhead, hintNothingToExport, playSelection, redoSegments, selectionSegments, startPass, undoSegments } from "./cutting";
 import {
   confirmApprove,
   dragNewSelection,
@@ -164,6 +164,24 @@ describe("cutting a suggestion", () => {
     cutAtPlayhead();
     expect(toastTexts()).toEqual(Array(2).fill("Nothing to cut: select a suggestion or a stretch of the recording"));
     expect(view().cutFromS).toBeNull();
+  });
+});
+
+describe("the hint for Ctrl+E", () => {
+  const HINT = "Nothing to export: select a suggestion or a stretch of the recording";
+
+  it("shows without a selection", () => {
+    hintNothingToExport();
+    expect(toastTexts()).toEqual([HINT]);
+  });
+
+  it("doesn't show with a suggestion or a free selection", () => {
+    selectHighlight(joke);
+    hintNothingToExport();
+    view().clearSelection();
+    view().setSelection(10, 20);
+    hintNothingToExport();
+    expect(toastTexts()).toEqual([]);
   });
 });
 
