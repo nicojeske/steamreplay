@@ -218,9 +218,13 @@ export function Timeline({ id, tiles, spikes, clipped, markers, gaps, segS }: Pr
         ctx.fillStyle = c.spike;
         ctx.fillRect(x0, MAIN_TOP, Math.max(1, x1 - x0), MAIN_H);
         ctx.globalAlpha = 1;
-        if (x1 - x0 > 16 || i < 20) {
+        const numbered = x1 - x0 > 16 || i < 20;
+        // A clipped band is faint, so it says why: a narrow one of a later rank with the check alone,
+        // which fits where the number would run into its neighbours'.
+        if (numbered || isClipped) {
           ctx.fillStyle = c.spike;
-          ctx.fillText(`${isClipped ? "✓ " : ""}#${i + 1}`, Math.max(x0, 0) + 3, MAIN_TOP + 3);
+          const label = numbered ? `${isClipped ? "✓ " : ""}#${i + 1}` : "✓";
+          ctx.fillText(label, Math.max(x0, 0) + (numbered ? 3 : 0), MAIN_TOP + 3);
         }
       });
 
