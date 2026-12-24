@@ -172,6 +172,20 @@ export const coveredControls = (page: Page, name: string) =>
     name,
   );
 
+/** Whether all of what `xpath` finds is in sight, and not scrolled out of its panel. */
+export const inSight = (page: Page, xpath: string) =>
+  page.js<boolean>(
+    `const e = document.evaluate(arguments[0], document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+     const r = e?.getBoundingClientRect();
+     if (!r?.height) return false;
+     for (let p = e.parentElement; p; p = p.parentElement) {
+       const box = p.getBoundingClientRect();
+       if (getComputedStyle(p).overflowY !== "visible" && (r.top < box.top - 1 || r.bottom > box.bottom + 1)) return false;
+     }
+     return true`,
+    xpath,
+  );
+
 /** How far the content of the panel `name` can scroll, in pixels: 0 when all of it fits. */
 export const scrollRoom = (page: Page, name: string) =>
   page.js<number>(
