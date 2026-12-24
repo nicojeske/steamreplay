@@ -24,7 +24,7 @@ export function Floating({ name, children }: Props) {
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
       const { target } = e;
-      if (!(target instanceof Element) || layerOpen()) return;
+      if (!(target instanceof Element) || layerOpen({ besideApp: false })) return;
       if (!ref.current?.contains(target) && !target.closest(KEEPS_OPEN)) closeFloating();
     };
     // Before the app's shortcuts, which would clear the selection or close the clip, and also from a field.

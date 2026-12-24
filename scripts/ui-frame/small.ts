@@ -100,6 +100,25 @@ async function steps(page: Page) {
   await hidden("Library");
   console.log("ok  its icon, ×, a click beside it and picking a recording close it");
 
+  await page.key("?");
+  await until("the shortcuts sheet", () => shows(page, dialog("Keyboard shortcuts")));
+  const video = await videoBox(page);
+  // Clear of where the Library floats.
+  const beside = { x: Math.round(video.left + video.width - 10), y: Math.round(video.top + 10) };
+  await clickAt(beside);
+  await combo(page, CTRL, "b");
+  await shown("Library");
+  await clickAt(beside);
+  await hidden("Library");
+  check("the shortcuts sheet stays beside the app", await shows(page, dialog("Keyboard shortcuts")));
+  await combo(page, CTRL, "b");
+  await shown("Library");
+  await page.key(ESC);
+  await until("the sheet to go", async () => !(await shows(page, dialog("Keyboard shortcuts"))));
+  check("Esc closes the sheet first", (await panelSize(page, "Library")) !== null);
+  await page.key(ESC);
+  await hidden("Library");
+
   await select(SECOND);
   check("a new selection leaves Export folded", (await shown(LOWER)).height === FOLDED);
   await page.click(railIcon("Info"));

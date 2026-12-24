@@ -178,9 +178,13 @@ export function dialogOpen(): boolean {
   return [...open].some((dialog) => !dialog.hasAttribute(BESIDE_APP));
 }
 
-/** True while something is open that the next Esc closes: a dialog, a popover, a menu or a `Sheet`. */
-export function layerOpen(): boolean {
-  return document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]') !== null;
+/**
+ * True while something is open that the next Esc closes: a dialog, a popover, a menu or a `Sheet`.
+ * A click is the app's also beside a `Sheet`: `besideApp: false` leaves it out.
+ */
+export function layerOpen({ besideApp = true } = {}): boolean {
+  const open = ['[role="dialog"]', '[role="alertdialog"]', '[role="menu"]'].map((role) => `${role}[data-state="open"]`);
+  return document.querySelector(open.map((one) => (besideApp ? one : `${one}:not([${BESIDE_APP}])`)).join(", ")) !== null;
 }
 
 const ACTIVATE = [" ", "Enter"];
