@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
 import type { SessionSummary, StatusCounts } from "../../bindings";
 import { formatBytes, formatDuration, formatRelativeDate } from "../../lib/format";
-import { isShortAndIdle, pendingKeptText } from "../../lib/library";
+import { isShortAndIdle, matchesSearch, pendingKeptText } from "../../lib/library";
 import { useClipEditor } from "../../state/clipEditor";
 import { useHighlightCounts } from "../../state/highlightCounts";
 import { useUi, type KindFilter } from "../../state/ui";
@@ -57,10 +57,8 @@ export function Library({ sessions, error, onRetry, selectedId, onSelect }: Prop
   const listRef = useRef<HTMLDivElement>(null);
 
   const { groups, shortCount } = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const filtered = (sessions ?? []).filter(
-      (s) => (kind === "all" || s.kind === kind) && (!q || s.gameName.toLowerCase().includes(q) || s.appId === q),
-    );
+    const now = new Date();
+    const filtered = (sessions ?? []).filter((s) => (kind === "all" || s.kind === kind) && matchesSearch(s, query, now));
     const short = new Set(filtered.filter((s) => isShortAndIdle(s, selectedId, counts[s.id])));
     return { groups: groupByGame(hideShort ? filtered.filter((s) => !short.has(s)) : filtered), shortCount: short.size };
   }, [sessions, query, kind, selectedId, counts, hideShort]);
@@ -92,12 +90,12 @@ export function Library({ sessions, error, onRetry, selectedId, onSelect }: Prop
           <Search size={15} aria-hidden />
           <input
             type="search"
-            placeholder="Search games"
+            placeholder="Search games and dates"
             value={query}
             spellCheck={false}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-            aria-label="Search games"
+            aria-label="Search games and dates"
           />
           {query && (
             <button type="button" className="search-clear" aria-label="Clear search" onClick={() => setQuery("")}>
