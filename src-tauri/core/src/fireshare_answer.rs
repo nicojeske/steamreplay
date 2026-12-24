@@ -13,7 +13,7 @@ pub fn is_web_page(body: &str) -> bool {
 pub fn status_details(status: u16, body: &str) -> String {
     match body.trim() {
         "" => format!("HTTP {status}"),
-        text => format!("HTTP {status}: {}", text.chars().take(200).collect::<String>()),
+        text => format!("HTTP {status}: {}", text.chars().take(2000).collect::<String>()),
     }
 }
 
@@ -23,5 +23,6 @@ pub fn status_message(status: u16, body: &str) -> String {
     if status == 413 {
         return TOO_LARGE.into();
     }
-    status_details(status, if is_web_page(body) { "" } else { body })
+    let start: String = body.trim().chars().take(200).collect();
+    status_details(status, if is_web_page(body) { "" } else { &start })
 }

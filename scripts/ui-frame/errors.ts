@@ -65,9 +65,14 @@ async function steps(page: Page, fireshare: FireshareMock) {
     });
     check(`Copy ${where} gives the sentence and the details`, details.every((d) => copied.includes(d)));
   };
-  const theme = async (name: "Dark" | "Light") => {
+  const openSettings = async (section: string) => {
     await combo(page, CTRL, ",");
-    await page.click(settingsTab("General"));
+    await see("the settings", dialog("Settings"));
+    await sleep(300); // They move in, and a click could hit the section next to it.
+    await page.click(settingsTab(section));
+  };
+  const theme = async (name: "Dark" | "Light") => {
+    await openSettings("General");
     await page.click(themeButton(name));
     await page.key(ESC);
     await gone("the settings", dialog("Settings"));
@@ -169,8 +174,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
     for (const letter of address) await page.key(letter);
     await page.click(buttonIn("Settings", "Connect"));
   };
-  await combo(page, CTRL, ",");
-  await page.click(settingsTab("Fireshare"));
+  await openSettings("Fireshare");
   await settings("Connected as");
   await connectTo("https://clips example");
   await settings("Enter the server's address, such as https://clips.example.com.");

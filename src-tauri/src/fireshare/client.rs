@@ -604,9 +604,9 @@ mod tests {
             let e = status_error(StatusCode::BAD_REQUEST, told_nothing);
             assert_eq!(message(e), "Fireshare refused the request (400)", "{told_nothing:?}");
         }
-        let long = status_error(StatusCode::BAD_GATEWAY, &"x".repeat(500));
+        let long = status_error(StatusCode::BAD_GATEWAY, &"x".repeat(5000));
         let details = long.details().unwrap();
-        assert!(details.ends_with(&"x".repeat(200)) && !details.contains(&"x".repeat(201)), "{details}");
+        assert!(details.ends_with(&"x".repeat(2000)) && !details.contains(&"x".repeat(2001)), "{details}");
     }
 
     #[test]
