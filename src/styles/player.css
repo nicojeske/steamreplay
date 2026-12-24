@@ -1,4 +1,4 @@
-/* The video with its play and selection controls. */
+/* The video with its play controls. */
 
 .player { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .video-frame {
@@ -28,12 +28,13 @@
 .video-overlay .btn { pointer-events: auto; }
 
 .transport {
+  container-type: inline-size;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: 3px var(--space-2);
+  flex-shrink: 0;
+  gap: 2px;
+  height: 36px;
+  padding: 0 var(--space-2);
 }
 .transport-group { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .play-button { border-radius: 50%; margin: 0 4px; }
@@ -51,20 +52,7 @@
 .rate-pill:disabled { opacity: 0.42; cursor: default; }
 .volume { display: flex; align-items: center; gap: 2px; margin-left: var(--space-2); }
 .volume-slider { display: flex; align-items: center; width: 80px; padding-right: 4px; }
-@media (max-width: 1100px) {
-  .volume-slider { display: none; }
+/* One line at every width. */
+@container (max-width: 460px) {
+  .transport .volume-slider { display: none; }
 }
-.selection-readout {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: var(--ctl);
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius);
-  background: var(--selection-soft);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.selection-readout.empty { border-style: dashed; border-color: var(--border-strong); background: none; }
-.selection-length { margin-left: 4px; color: var(--selection); font-weight: 600; }

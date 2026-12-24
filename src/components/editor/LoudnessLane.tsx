@@ -4,6 +4,7 @@ import { unwrap } from "../../lib/ipc";
 import type { WaveformTiles } from "../../lib/waveform";
 import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
+import { CURVE_H } from "./LaughLane";
 
 type Props = {
   tiles: WaveformTiles;
@@ -12,7 +13,6 @@ type Props = {
   spikes: Spike[];
 };
 
-const HEIGHT = 40;
 /** The dB range drawn, relative to the baseline. */
 const TOP_DB = 40;
 const BOTTOM_DB = -10;
@@ -71,13 +71,13 @@ export function LoudnessLane({ tiles, thresholdDb, spikes }: Props) {
       if (!canvas || width === 0) return;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(HEIGHT * dpr);
+      canvas.height = Math.round(CURVE_H * dpr);
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, HEIGHT);
+      ctx.clearRect(0, 0, width, CURVE_H);
       const cs = getComputedStyle(canvas);
-      const y = (db: number) => HEIGHT - ((Math.min(Math.max(db, BOTTOM_DB), TOP_DB) - BOTTOM_DB) / (TOP_DB - BOTTOM_DB)) * HEIGHT;
+      const y = (db: number) => CURVE_H - ((Math.min(Math.max(db, BOTTOM_DB), TOP_DB) - BOTTOM_DB) / (TOP_DB - BOTTOM_DB)) * CURVE_H;
       const { viewStartS, viewEndS } = useView.getState();
       const span = viewEndS - viewStartS;
       if (data && span > 0) {
@@ -121,8 +121,8 @@ export function LoudnessLane({ tiles, thresholdDb, spikes }: Props) {
   }, [tiles, data, width, thresholdDb]);
 
   return (
-    <div ref={wrapRef} className="loudness-lane" title={`Loudness above the baseline; the line is the threshold (${thresholdDb.toFixed(1)} dB)`}>
-      <canvas ref={canvasRef} style={{ width: "100%", height: HEIGHT }} />
+    <div ref={wrapRef} className="canvas-lane">
+      <canvas ref={canvasRef} style={{ width: "100%", height: CURVE_H }} />
     </div>
   );
 }

@@ -102,6 +102,20 @@ export function ticksBetween(from: number, to: number, step: number, duration: n
   return out;
 }
 
+/**
+ * The index of the next (`1`) or previous (`-1`) of the items that start at `starts` (in any order),
+ * seen from `t`; -1 when there is none. The one at `current`, which playback just runs on from, doesn't count.
+ */
+export function itemInTime(starts: readonly number[], dir: 1 | -1, t: number, current: number | null = null): number {
+  const eps = 0.01;
+  let best = -1;
+  starts.forEach((s, i) => {
+    if (i === current || (s - t) * dir <= eps) return;
+    if (best < 0 || (starts[best] - s) * dir > 0) best = i;
+  });
+  return best;
+}
+
 /** What a wheel event asks for: scale the span by `zoom` around the pointer, or pan by `pan` px. */
 export type WheelIntent = { zoom: number } | { pan: number };
 

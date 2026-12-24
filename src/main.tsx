@@ -10,6 +10,7 @@ import "./styles/frame.css";
 import "./styles/topbar.css";
 import "./styles/library.css";
 import "./styles/player.css";
+import "./styles/tracks.css";
 import "./styles/timeline.css";
 import "./styles/moments.css";
 import "./styles/highlights.css";

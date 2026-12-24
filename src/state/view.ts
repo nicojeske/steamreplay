@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { NO_STEPS, type Steps } from "../lib/cuts";
-import { clampView as clampLaneView, fitView, followView, revealView, zoomAround, type LaneView } from "../lib/laneGeometry";
+import { clampView as clampLaneView, fitView, followView, itemInTime, revealView, zoomAround, type LaneView } from "../lib/laneGeometry";
 
 /** Smallest visible span when zooming in. */
 export const MIN_SPAN_S = 2;
@@ -273,14 +273,7 @@ export function goToMarker(t: number) {
  */
 export function momentInTime(moments: readonly { startS: number }[], dir: 1 | -1): number {
   const { playheadS, selectedSpike, momentSeek, seekSeq } = useView.getState();
-  const current = momentSeek === seekSeq ? selectedSpike : null;
-  const eps = 0.01;
-  let best = -1;
-  moments.forEach((m, i) => {
-    if (i === current || (m.startS - playheadS) * dir <= eps) return;
-    if (best < 0 || (moments[best].startS - m.startS) * dir > 0) best = i;
-  });
-  return best;
+  return itemInTime(moments.map((m) => m.startS), dir, playheadS, momentSeek === seekSeq ? selectedSpike : null);
 }
 
 /** Shows `[start, end]` with a margin of 15 % on each side. */
@@ -300,10 +293,14 @@ export function followPlayhead() {
 
 /** Zooms by `factor` (< 1 zooms in) around the playhead, or the centre when the playhead is not visible. */
 export function zoomBy(factor: number) {
-  const { playheadS, durationS } = useView.getState();
+  const { playheadS } = useView.getState();
   const v = current();
-  const anchor = playheadS >= v.start && playheadS <= v.end ? playheadS : (v.start + v.end) / 2;
-  show(zoomAround(v, factor, anchor, limits(durationS)));
+  zoomAt(factor, playheadS >= v.start && playheadS <= v.end ? playheadS : (v.start + v.end) / 2);
+}
+
+/** Zooms by `factor` (< 1 zooms in) with `anchor` staying at the same place: the wheel. */
+export function zoomAt(factor: number, anchor: number) {
+  show(zoomAround(current(), factor, anchor, limits(useView.getState().durationS)));
 }
 
 /** Shows the whole session. */
