@@ -35,5 +35,9 @@
 .window-buttons button:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
 .window-buttons .window-close:hover { background: var(--window-close); color: var(--on-accent); }
 
+/* Under a dialog the bar still moves the window, and only the window's own buttons work. */
+:root:has(.modal-overlay) .topbar { pointer-events: auto; }
+:root:has(.modal-overlay) .topbar .btn { opacity: 0.42; pointer-events: none; }
+
 /* Another window has the focus. */
 .topbar.is-unfocused :is(.brand, .topbar-open strong, .window-buttons button:not(:hover)) { color: var(--muted); }

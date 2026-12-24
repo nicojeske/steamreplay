@@ -6,7 +6,7 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  height: 25px;
+  height: var(--statusbar-h);
   padding: 0 8px;
   font-size: var(--text-xs);
 }

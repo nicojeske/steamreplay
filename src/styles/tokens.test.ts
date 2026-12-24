@@ -1,8 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { type Rgb, contrast } from "../lib/colour";
+import { glowPicture, type ShownTheme as Theme, SMALL } from "../lib/glow";
 import css from "./tokens.css?raw";
-
-type Rgb = [number, number, number];
-type Theme = "dark" | "light";
 
 /** The declarations of the one block with this selector. */
 function block(selector: string): Map<string, string> {
@@ -36,16 +35,6 @@ const BLACK: Rgb = [0, 0, 0];
 
 /** `top`, `share` opaque, over `below`. */
 const over = (top: Rgb, share: number, below: Rgb) => top.map((v, i) => v * share + below[i] * (1 - share)) as Rgb;
-
-/** WCAG 2 contrast ratio. */
-function contrast(a: Rgb, b: Rgb): number {
-  const luminance = (c: Rgb) => {
-    const [r, g, bl] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
-    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
-  };
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
 
 test("contrast is the WCAG ratio", () => {
   expect(contrast(WHITE, BLACK)).toBeCloseTo(21);
@@ -107,6 +96,18 @@ describe("the Speakers' colours", () => {
   });
 });
 
+/** The strongest pictures a recording could have. */
+const PICTURES: Record<string, Rgb> = {
+  white: WHITE,
+  black: BLACK,
+  yellow: [255, 255, 0],
+  cyan: [0, 255, 255],
+  red: [255, 0, 0],
+  green: [0, 255, 0],
+  blue: [0, 0, 255],
+  violet: [255, 0, 255],
+};
+
 describe.each<Theme>(["dark", "light"])("%s: text can be read", (theme) => {
   test.each(TEXT_ON)("%s", (text, grounds) => {
     const low = grounds
@@ -129,5 +130,18 @@ describe.each<Theme>(["dark", "light"])("%s: text can be read", (theme) => {
 
   test.each(KINDS)("the title on a pending %s block", (kind) => {
     expect(contrast(colour(theme, "--text"), over(colour(theme, `--kind-${kind}`), 0.22, colour(theme, "--surface-1")))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test.each(Object.entries(PICTURES))("on the ground and on panels over a %s picture", (_, picture) => {
+    const share = parseFloat(value(theme, "--panel-share")) / 100;
+    const small = new Uint8ClampedArray(Array.from({ length: SMALL.width * SMALL.height }, () => [...picture, 255]).flat());
+    const [r, g, b] = glowPicture(small, theme);
+    const ground: Rgb = [r, g, b];
+    const panel = over(colour(theme, "--surface-1"), share, ground);
+    const onPanels = TEXT_ON.filter(([, grounds]) => grounds.includes("--surface-1")).map(([text]) => [text, panel] as const);
+    const low = [["--text", ground] as const, ["--muted", ground] as const, ...onPanels]
+      .map(([text, on]) => ({ text, on, ratio: contrast(colour(theme, text), on) }))
+      .filter(({ ratio }) => ratio < 4.5);
+    expect(low).toEqual([]);
   });
 });

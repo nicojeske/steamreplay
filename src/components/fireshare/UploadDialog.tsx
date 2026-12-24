@@ -116,9 +116,8 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
         />
       </label>
       <div className="upload-field">
-        <span className="row">
+        <span className="upload-label">
           Game
-          <span className="spacer" />
           <IconButton
             label="Reload games and tags"
             size="sm"

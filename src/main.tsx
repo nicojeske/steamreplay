@@ -18,6 +18,7 @@ import "./styles/export.css";
 import "./styles/jobs.css";
 import "./styles/statusbar.css";
 import "./styles/dialogs.css";
+import "./styles/people.css";
 import "./styles/clipEditor.css";
 
 // Before the first render, so a light theme does not flash dark.

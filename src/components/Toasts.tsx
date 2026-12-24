@@ -24,7 +24,7 @@ function ToastItem({ t }: { t: Toast }) {
   const Icon = ICONS[t.kind];
   return (
     <div className={`toast toast-${t.kind}`} role={t.kind === "error" ? "alert" : "status"} onMouseEnter={stop} onMouseLeave={start}>
-      <Icon size={18} className="toast-icon" aria-hidden />
+      <Icon size={16} className="toast-icon" aria-hidden />
       <div className="toast-body">
         <div className="toast-text">{t.text}</div>
         {(t.actions?.length || t.kind === "error") && (
@@ -65,18 +65,18 @@ function watchModals(onChange: () => void) {
 }
 const modalOpen = () => document.querySelector(".modal-overlay") !== null;
 
-/** Between the stack and the window's edge, and the narrowest it can be and still be read. */
+/** Between the stack and the window's right edge, and the narrowest it can be and still be read. */
 const EDGE = 8;
 const MIN_BESIDE_MODAL = 240;
 
 /**
  * Puts the stack over the video's bottom right corner; without a video, the style sheet's place in
- * the window's corner stays. Under a dialog it takes the space right of the dialog, so that it covers
- * no button of it; a dialog that leaves too little moves over and narrows while there are toasts.
+ * the window's corner, above the status bar, stays. So it does under a dialog, in the space right of
+ * the dialog, so that it covers no button of it; a dialog that leaves too little moves over and narrows
+ * while there are toasts.
  */
-function usePlace(filled: boolean): CSSProperties | undefined {
+function usePlace(filled: boolean, underModal: boolean): CSSProperties | undefined {
   const video = useVideoArea((s) => s.el);
-  const underModal = useSyncExternalStore(watchModals, modalOpen);
   const [place, setPlace] = useState<CSSProperties>();
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -91,7 +91,7 @@ function usePlace(filled: boolean): CSSProperties | undefined {
           root.style.setProperty("--toast-room", `${width + 2 * EDGE}px`);
           root.classList.add("toasts-beside-modal");
         }
-        setPlace({ right: EDGE, bottom: EDGE, width, maxHeight: window.innerHeight - 2 * EDGE });
+        setPlace({ width });
       } else if (video) {
         const r = video.getBoundingClientRect();
         const bottom = window.innerHeight - r.bottom + GAP;
@@ -99,7 +99,7 @@ function usePlace(filled: boolean): CSSProperties | undefined {
           right: window.innerWidth - r.right + GAP,
           bottom,
           width: Math.min(380, r.width - 2 * GAP),
-          maxHeight: window.innerHeight - bottom - GAP,
+          maxHeight: `calc(100vh - var(--topbar-h) - ${bottom + GAP}px)`,
         });
       } else setPlace(undefined);
     };
@@ -120,7 +120,8 @@ function usePlace(filled: boolean): CSSProperties | undefined {
 /** The toast stack, below any persistent `children` such as the update prompt. */
 export function Toasts({ children }: { children?: ReactNode }) {
   const toasts = useToasts((s) => s.toasts);
-  const style = usePlace(toasts.length > 0 || !!children);
+  const underModal = useSyncExternalStore(watchModals, modalOpen);
+  const style = usePlace(toasts.length > 0 || !!children, underModal);
   const stack = useRef<HTMLDivElement>(null);
   // The newest is at the bottom and stays in view when the stack is too tall for the window.
   const newest = toasts[toasts.length - 1]?.id;
@@ -128,7 +129,8 @@ export function Toasts({ children }: { children?: ReactNode }) {
     if (stack.current) stack.current.scrollTop = stack.current.scrollHeight;
   }, [newest, style]);
   return (
-    <div className="toasts" aria-live="polite" ref={stack} style={style}>
+    // Under a dialog, a click here leaves the focus in the dialog, where its keys work.
+    <div className="toasts" aria-live="polite" ref={stack} style={style} onMouseDown={underModal ? (e) => e.preventDefault() : undefined}>
       {children}
       {toasts.map((t) => (
         <ToastItem key={t.id} t={t} />
