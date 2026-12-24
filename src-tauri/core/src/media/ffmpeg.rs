@@ -66,13 +66,18 @@ fn without_appimage_entries(library_path: &str, appdir: Option<&str>) -> Option<
     Some(if kept.is_empty() { None } else { Some(kept.join(":")) })
 }
 
-fn std_command(program: &Path) -> std::process::Command {
-    let mut c = std::process::Command::new(program);
+/// Makes a program of the system start with its own libraries when the app runs from an AppImage.
+pub fn drop_appimage_libraries(c: &mut std::process::Command) {
     match host_library_path() {
         Some(Some(p)) => _ = c.env("LD_LIBRARY_PATH", p),
         Some(None) => _ = c.env_remove("LD_LIBRARY_PATH"),
         None => {}
     }
+}
+
+fn std_command(program: &Path) -> std::process::Command {
+    let mut c = std::process::Command::new(program);
+    drop_appimage_libraries(&mut c);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

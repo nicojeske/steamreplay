@@ -25,7 +25,9 @@ use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{self, ExportModeKind, ExportPrefs, ExportRequest};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::{MediaState, clip_export, review_clip, thumbs};
+use crate::open_file;
 use steamreplay_core::app as app_dirs;
+use steamreplay_core::clip_files::{self, ClipOf};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights;
 use steamreplay_core::ledger::{self, ExportedClip, RecentEntry, UploadedClip};
@@ -1367,6 +1369,42 @@ pub async fn remove_recent_export(path: PathBuf) -> AppResult<()> {
 #[specta::specta]
 pub async fn copy_file(app: AppHandle, path: PathBuf) -> AppResult<()> {
     blocking(move || app.state::<FileClipboard>().copy_file(&path)).await
+}
+
+/// Runs `then` on the file of the kept highlight or gag video `of` of `recording`; an error names it if it is gone.
+async fn with_clip(
+    recording: String,
+    of: ClipOf,
+    then: impl FnOnce(&Path) -> AppResult<()> + Send + 'static,
+) -> AppResult<()> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || then(&clip_files::find(&dir, &recording, &of)?)).await
+}
+
+/// Plays a kept highlight's clip or a gag's video in the system's video player.
+#[tauri::command]
+#[specta::specta]
+pub async fn play_clip(recording: String, of: ClipOf) -> AppResult<()> {
+    with_clip(recording, of, open_file::play).await
+}
+
+/// Shows a kept highlight's clip or a gag's video in the system's file manager.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_clip_in_folder(recording: String, of: ClipOf) -> AppResult<()> {
+    with_clip(recording, of, |path| {
+        tauri_plugin_opener::reveal_item_in_dir(path)
+            .map_err(|e| AppError::Io(format!("Could not open the folder: {e}")))
+    })
+    .await
+}
+
+/// Puts the file of a kept highlight's clip or a gag's video on the system's clipboard. If it is gone,
+/// the clipboard stays as it was.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_clip(app: AppHandle, recording: String, of: ClipOf) -> AppResult<()> {
+    with_clip(recording, of, move |path| app.state::<FileClipboard>().copy_file(path)).await
 }
 
 // --- Fireshare (M10) ------------------------------------------------------------------------------
