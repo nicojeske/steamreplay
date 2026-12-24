@@ -28,7 +28,7 @@ use crate::media::{MediaState, clip_export, review_clip, thumbs};
 use crate::open_file;
 use steamreplay_core::app as app_dirs;
 use steamreplay_core::clip_files::{self, ClipOf};
-use steamreplay_core::error::{AppError, AppResult, Message};
+use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights;
 use steamreplay_core::ledger::{self, ExportedClip, RecentEntry, UploadedClip};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
