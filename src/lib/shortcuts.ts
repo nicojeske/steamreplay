@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useClipEditor } from "../state/clipEditor";
-import { useUi } from "../state/ui";
+import { useUi, type TopTab } from "../state/ui";
 
 export type ShortcutGroup = "Playback" | "Navigation" | "Selection" | "Highlights" | "Timeline" | "Clip editor" | "General";
 
@@ -25,8 +25,8 @@ const deleteKeys: Match = (e) => !mods(e) && (e.key === "Delete" || e.key === "B
 /** Ignores Shift: `?` and `+` need it on some layouts. */
 const symbol = (...keys: string[]): Match => (e) => !mods(e) && keys.includes(e.key);
 
-/** Keys that only count while the Highlights tab is open; listed before the same keys of the Moments tab. */
-const onHighlights = (m: Match): Match => (e) => useUi.getState().inspectorTab === "highlights" && m(e);
+/** Keys that only count on Highlights rather than Moments, also while the right column is closed; listed before the same keys of the Moments tab. */
+const onHighlights = (m: Match): Match => (e) => useUi.getState().topTab === "highlights" && m(e);
 
 /** Keys that only count while the clip editor is open; listed before the same keys of the recording editor. */
 const inClipEditor = (m: Match): Match => (e) => useClipEditor.getState().entry !== null && m(e);
@@ -114,8 +114,14 @@ export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string;
 
 const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
 
-/** What is on screen: the clip editor, a recording (on its Highlights tab or another) or neither. */
+/** What is on screen: the clip editor, a recording (on Highlights or on Moments) or neither. */
 export type ShortcutScreen = "clipEditor" | "highlights" | "recording" | "none";
+
+export function shortcutScreen(at: { inClipEditor: boolean; recordingOpen: boolean; topTab: TopTab }): ShortcutScreen {
+  if (at.inClipEditor) return "clipEditor";
+  if (!at.recordingOpen) return "none";
+  return at.topTab === "highlights" ? "highlights" : "recording";
+}
 
 /** The groups that apply on each screen, the screen's own first. */
 const SCREEN_GROUPS: Record<ShortcutScreen, ShortcutGroup[]> = {

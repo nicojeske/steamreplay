@@ -136,7 +136,9 @@
   --text-md: 13.5px;
   /* Only for stars and for numbers on icons. */
   --text-mark: 10px;
-  --topbar-h: 44px;
+  --topbar-h: 36px;
+  /* Between two panels: the width of a divider. */
+  --gap: 6px;
 }
 
 :root[data-theme="light"] {

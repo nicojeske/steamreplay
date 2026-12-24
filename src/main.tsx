@@ -6,7 +6,17 @@ import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/ui.css";
-import "./styles/layout.css";
+import "./styles/frame.css";
+import "./styles/topbar.css";
+import "./styles/library.css";
+import "./styles/player.css";
+import "./styles/timeline.css";
+import "./styles/moments.css";
+import "./styles/highlights.css";
+import "./styles/export.css";
+import "./styles/jobs.css";
+import "./styles/dialogs.css";
+import "./styles/clipEditor.css";
 
 // Before the first render, so a light theme does not flash dark.
 followTheme();

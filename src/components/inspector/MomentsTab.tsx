@@ -139,10 +139,12 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
   useShortcut("nextSpikeTime", () => stepInTime(1), has);
   useShortcut("prevSpikeTime", () => stepInTime(-1), has);
 
+  // Also when the closed right column opens.
+  const columnOpen = useUi((s) => s.rightOpen);
   useEffect(() => {
     if (selected === null) return;
     listRef.current?.querySelector(`[data-rank="${selected}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
+  }, [selected, columnOpen]);
 
   const ready = analysis.status.kind === "ready";
 

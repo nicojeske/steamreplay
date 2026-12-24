@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { type Segment, checkClip, close, combo, CTRL, ENTER, ESC, seek, SHIFT } from "./ui-cutting.ts";
+import { type Segment, checkClip, close, combo, CTRL, ENTER, ESC, joinedS, seek, SHIFT } from "./ui-cutting.ts";
 import { type Page, RECORDING_ID, check, dataDir, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
 import {
   dialogButton,
@@ -49,6 +49,19 @@ function ledger(): Logged[] {
 async function cutAndExport(page: Page) {
   const card = () => exportCardText(page);
   const says = (text: string) => until(`the Export card to say "${text}"`, async () => (await card()).includes(text));
+  /**
+   * Waits until the card shows how long these ranges (start, end, start, end …) are joined, and how many
+   * cuts that takes; the length as shown. The times are where the clicks went to, to a pixel of the timeline.
+   */
+  const saysJoined = (...times: number[]) => {
+    const segments = times.flatMap((t, i) => (i % 2 === 0 ? [{ startS: t, endS: times[i + 1] }] : []));
+    const cuts = segments.length - 1;
+    return until(`the Export card to say ${joinedS(segments).toFixed(1)} s and ${cuts} cuts`, async () => {
+      // The text has no space before the length: "0:28.012.4 s · 2 cuts".
+      const [, shown, shownCuts = "0"] = /(\d+\.\d) s(?: · (\d+) cut)?/.exec(await card()) ?? [];
+      return close(Number(shown), joinedS(segments), 0.1) && Number(shownCuts) === cuts && `${Number(shown).toFixed(1)} s`;
+    });
+  };
   const cut = async (from: number, to: number) => {
     const a = await seek(page, from);
     await page.key("c");
@@ -87,24 +100,24 @@ async function cutAndExport(page: Page) {
   await until("the timeline and the video", () => recordingIsReady(page));
   const from = await seek(page, 10);
   await page.key("i");
-  await seek(page, 30);
+  const firstTo = await seek(page, 30);
   await page.key("o");
-  await says("20.0 s");
+  await saysJoined(from, firstTo);
   const [a, b] = await cut(14, 17);
-  await says("16.7 s · 1 cut");
+  await saysJoined(from, a, b, firstTo);
   const [c, d] = await cut(22, 24);
-  await says("14.4 s · 2 cuts");
+  await saysJoined(from, a, b, c, d, firstTo);
   console.log("ok  C twice, two times: the card shows the joined length and 2 cuts");
   const to = await seek(page, 28);
   await page.key("o");
-  await says("12.4 s · 2 cuts");
+  const length = await saysJoined(from, a, b, c, d, to);
   console.log("ok  moving the out point keeps both cuts");
   await page.screenshot("cut twice");
   await combo(page, CTRL, "z");
   await says("1 cut");
   // Not Ctrl+Y: on a German layout the driver's "y" arrives as "z".
   await combo(page, CTRL, SHIFT, "z");
-  await says("12.4 s · 2 cuts");
+  await says(`${length} · 2 cuts`);
   console.log("ok  Ctrl+Z and Ctrl+Shift+Z take the last cut back and make it again");
 
   await page.click(playSelectionButton);
@@ -127,7 +140,6 @@ async function cutAndExport(page: Page) {
     bounds(exported.segments).length === 6 && bounds(exported.segments).every((t, i) => close(t, [from, a, b, c, d, to][i], 0.02)),
   );
   checkClip(exported.path, exported.segments);
-  const length = "12.4 s";
   await until("the job row to show the joined length", async () => (await finishedJobTexts(page)).some((job) => job.includes(length)));
   await until("the Exports lane", () => hasExportsTrack(page));
   await page.screenshot("exported");
@@ -135,7 +147,7 @@ async function cutAndExport(page: Page) {
   await says("Press");
   await clickLane(19);
   check(`a click on the lane shows the joined length: ${await until("the details", details)}`, ((await details()) ?? "").includes(length));
-  await says("12.4 s · 2 cuts");
+  await says(`${length} · 2 cuts`);
   console.log("ok  and selects the clip's segments");
   await page.screenshot("lane details");
   await page.key(ESC);
@@ -169,7 +181,7 @@ async function cutAndExport(page: Page) {
   await page.click(tab("Export"));
   await says("8.0 s");
   const [e, f] = await cut(20, 22);
-  await says("5.7 s · 1 cut");
+  await saysJoined(18, e, f, 26);
   await page.click(exportClipButton);
   // Most of it is in the highlight's clip, so the app asks first.
   await page.click(dialogButton("Export anyway"));
