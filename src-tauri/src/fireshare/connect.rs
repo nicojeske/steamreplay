@@ -66,7 +66,7 @@ pub fn client_name() -> String {
 }
 
 fn unreachable(base: &str, e: &reqwest::Error) -> AppError {
-    AppError::Fireshare(format!("Cannot reach {base}: {}", error_chain(e)))
+    AppError::Unavailable(format!("Cannot reach {base}: {}", error_chain(e)))
 }
 
 fn no_connect_api() -> AppError {

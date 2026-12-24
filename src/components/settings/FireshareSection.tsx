@@ -2,7 +2,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useRef, useState } from "react";
 import { commands, type ConnectInfo } from "../../bindings";
 import { errorMessage, IpcError, unwrap } from "../../lib/ipc";
-import { isConfigured, useFireshare } from "../../state/fireshare";
+import { checkFireshare, isConfigured, startConnect, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
@@ -28,7 +28,7 @@ export function FireshareSection() {
   const test = async () => {
     setCheck("checking");
     try {
-      const found = await unwrap(commands.fireshareCheck());
+      const found = await checkFireshare();
       setCheck(
         found.kind === "connected" ? { ok: true, user: found.user } : { ok: false, message: found.message, rejected: true },
       );
@@ -66,7 +66,7 @@ export function FireshareSection() {
     setConnecting("starting");
     setCheck(null);
     try {
-      const info = await unwrap(commands.fireshareConnectStart(url));
+      const info = await startConnect(url);
       setConnecting(info);
       await openUrl(info.verificationUrl).catch(toast.error);
       waiting.current = true;

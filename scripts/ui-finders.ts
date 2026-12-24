@@ -48,7 +48,7 @@ export const seconds = (time: string) => time.split(":").reduce((t, part) => t *
 
 // --- Top bar, rails, panels and dividers ---
 
-/** A tab of a panel at the right. */
+/** A tab of a panel. */
 export const tab = (name: string) => `//*[@role="tab"][contains(normalize-space(.),"${name}")]`;
 
 /** An icon at the window's edge, by its panel's name; with `lit`, only while it is lit or not. */
@@ -66,12 +66,22 @@ export const panelSize = (page: Page, name: string) =>
     name,
   );
 
-/** The active tabs of the panels in sight, for example "Highlights" and "Export". */
+/** The active tabs of the panels at the right that are in sight, for example "Highlights" and "Export". */
 export const activeTabs = (page: Page) =>
-  page.js<string[]>(`return [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].filter((t) => t.offsetParent).map((t) => t.firstChild.textContent)`);
+  page.js<string[]>(`return [...document.querySelectorAll('.column-right [role="tab"][aria-selected="true"]')].filter((t) => t.offsetParent).map((t) => t.firstChild.textContent)`);
 
 /** What the top bar says of the open recording or clip. */
 export const openRecordingText = (page: Page) => page.js<string | null>(`return document.querySelector("header .topbar-open")?.innerText ?? null`);
+
+// --- Status bar ---
+
+/** An item of the status bar that says `saying`. */
+export const statusItem = (saying: string) => `//footer[@aria-label="Status"]//button[contains(normalize-space(.),"${saying}")]`;
+
+export const statusText = (page: Page) => page.js<string>(`return document.querySelector('footer[aria-label="Status"]').innerText.replace(/\\s+/g, " ")`);
+
+/** The open section of the settings, while they are open. */
+export const settingsSection = (name: string) => `//*[@role="dialog"]//*[@role="tab"][@aria-selected="true"][normalize-space(.)="${name}"]`;
 
 // --- Library ---
 
@@ -226,8 +236,22 @@ export const jobRow = (title: string, ...saying: string[]) =>
 /** A button in that row, by its name. */
 export const jobButton = (title: string, name: string) => `${jobRow(title)}//button[@aria-label="${name}"]`;
 
-/** All of the Jobs panel. */
+/** All of the Jobs panel's open tab. */
 export const jobsText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Jobs"] .jobs').innerText`);
+
+/** The tabs of the Jobs panel with their counts, the active one in brackets: "Jobs 1", "[To review 2]". */
+export const jobsTabs = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll('section[aria-label="Jobs"] [role="tab"]')].map((t) => {
+    const text = [...t.childNodes].map((n) => n.textContent).join(" ");
+    return t.getAttribute("aria-selected") === "true" ? "[" + text + "]" : text;
+  })`);
+
+/** A clip of To review, by its title, in the group "Awaiting review" or "Transcription failed"; a click opens it. */
+export const reviewEntry = (title: string, group = "Awaiting review") =>
+  `//section[@aria-label="Jobs"]//section[@aria-label="${group}"]//li[contains(.,"${title}")]`;
+
+/** What a clip that can't be reviewed here offers. */
+export const reviewInFireshare = (title: string, group?: string) => `${reviewEntry(title, group)}//button[@aria-label="Open in Fireshare"]`;
 
 /** What the number on the Jobs icon counts, "1 failed" for example; `null` without one. */
 export const jobsBadge = (page: Page) =>

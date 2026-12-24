@@ -20,8 +20,8 @@ const REVIEW_BATCH: usize = 500;
 const CORRECTION_RESET: &str = "correction_reset";
 
 /// What a non-success answer of a clip's Transcript or review route means. Fireshare's own message
-/// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset refusal and
-/// a failure of the server itself (5xx) are their own kinds.
+/// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset refusal is
+/// its own kind, and so are the ones of [`status_error`].
 fn clip_error(status: StatusCode, body: &str) -> AppError {
     let reply = serde_json::from_str::<ServerMessage>(body).ok();
     let text = reply.as_ref().and_then(|m| m.error.clone().or_else(|| m.message.clone()));
@@ -36,16 +36,7 @@ fn clip_error(status: StatusCode, body: &str) -> AppError {
         (404 | 405, None) => {
             AppError::Fireshare("This Fireshare has no transcript review. Update it to review transcripts here.".into())
         }
-        (500..=599, _) => unavailable(status_error(status, body)),
         _ => status_error(status, body),
-    }
-}
-
-/// `e`, which came from the network or from a failing server, as the kind that says so.
-fn unavailable(e: AppError) -> AppError {
-    match e {
-        AppError::Fireshare(message) => AppError::Unavailable(message),
-        e => e,
     }
 }
 
@@ -288,9 +279,9 @@ impl Client {
 
     /// Sends a clip-route request; the answer's body if it succeeded, else the matching error.
     async fn clip_send(&self, req: RequestBuilder) -> AppResult<String> {
-        let resp = self.send(req, &CancellationToken::new()).await.map_err(unavailable)?;
+        let resp = self.send(req, &CancellationToken::new()).await?;
         let status = resp.status();
-        let body = resp.text().await.map_err(|e| unavailable(self.unreachable(&e)))?;
+        let body = resp.text().await.map_err(|e| self.unreachable(&e))?;
         if !status.is_success() {
             return Err(clip_error(status, &body));
         }

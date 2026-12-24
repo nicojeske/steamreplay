@@ -21,7 +21,7 @@ import { unwrap } from "../lib/ipc";
 import { fileOfJob, isActive } from "../lib/jobList";
 import { jobError, runJob } from "../lib/jobs";
 import { sameExport, sameRequest } from "../lib/sameExport";
-import { isConfigured, useFireshare } from "./fireshare";
+import { fireshareJob, isConfigured, useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
 import { toast } from "./toasts";
 
@@ -241,13 +241,14 @@ export const useExports = create<ExportsState>((set, get) => {
   /** Runs `job` as one Rust job (export, upload, or export then upload) and shows its events. */
   const run = async (job: Job) => {
     const exportSpec = job.export;
-    const end = await runJob((events) => commands.runExportJob(toRequest(job), job.jobId, events), exportSpec ? "export" : "upload", (e) => {
+    const running = runJob((events) => commands.runExportJob(toRequest(job), job.jobId, events), exportSpec ? "export" : "upload", (e) => {
       const now = get().jobs.find((j) => j.jobId === job.jobId)?.status;
       // The export is done and in the Clip ledger: the recent list and the timeline read it again.
       if (e.phase === "upload" && now?.kind === "running" && now.phase === "export") bumpRecent();
       const file = e.exported ?? (now?.kind === "running" ? now.file : undefined);
       update(job.jobId, { kind: "running", phase: e.phase, fraction: e.fraction, file });
     });
+    const end = await fireshareJob(running);
     // A Clip was written, or a link attached; a job that did neither (cancelled, a failed export) changes nothing.
     if (end.kind === "done" || (end.kind === "failed" && end.path !== null)) bumpRecent();
     const now = get().jobs.find((j) => j.jobId === job.jobId);

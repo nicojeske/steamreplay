@@ -67,10 +67,12 @@ pub fn chunk_plan(size: u64, chunk: u64) -> AppResult<Vec<(u64, u64)>> {
 const TOKEN_REJECTED: &str =
     "Fireshare rejected the API token. It may have been deleted, or its account was disabled or lost its permissions.";
 
-/// What a non-success answer means for the user.
+/// What a non-success answer means for the user. A rejected token and a failure of the server itself
+/// (5xx) are their own kinds.
 pub fn status_error(status: StatusCode, body: &str) -> AppError {
     let msg = match status.as_u16() {
-        401 => TOKEN_REJECTED.into(),
+        401 => return AppError::TokenRejected(TOKEN_REJECTED.into()),
+        code @ 500..=599 => return AppError::Unavailable(status_message(code, body)),
         403..=405 => "This server has no API token routes. Is it Fireshare 1.8 or newer?".into(),
         415 => "Fireshare says the file has no video stream.".into(),
         400 if !body.trim().is_empty() && !is_web_page(body) => serde_json::from_str::<ServerMessage>(body)
@@ -208,7 +210,7 @@ impl Client {
     }
 
     pub(super) fn unreachable(&self, e: &reqwest::Error) -> AppError {
-        AppError::Fireshare(format!("Cannot reach {}: {}", self.base, error_chain(e)))
+        AppError::Unavailable(format!("Cannot reach {}: {}", self.base, error_chain(e)))
     }
 
     pub(super) async fn send(&self, req: RequestBuilder, cancel: &CancellationToken) -> AppResult<Response> {
@@ -747,7 +749,16 @@ mod tests {
         assert_eq!(client.check_token().await.unwrap(), TokenCheck::Connected { user: "nico".into() });
         let rejected = client.check_token().await.unwrap();
         assert!(matches!(&rejected, TokenCheck::Rejected { message } if message.contains("rejected the API token")));
-        assert_eq!(message(client.check_token().await.unwrap_err()), "HTTP 502");
+        let failing = client.check_token().await.unwrap_err();
+        assert!(matches!(&failing, AppError::Unavailable(m) if m == "HTTP 502"), "{failing:?}");
+    }
+
+    #[tokio::test]
+    async fn a_rejected_token_and_a_refusal_are_their_own_error_kinds() {
+        let (base, _) = mock(vec![(401, "Invalid API token."), (400, r#"{"error":"No."}"#)]).await;
+        let client = test_client(&base);
+        assert!(matches!(client.options().await.unwrap_err(), AppError::TokenRejected(_)));
+        assert!(matches!(client.options().await.unwrap_err(), AppError::Fireshare(_)));
     }
 
     #[tokio::test]
@@ -782,7 +793,7 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         drop(listener);
         let e = test_client(&base).check_token().await.unwrap_err();
-        assert!(message(e).starts_with(&format!("Cannot reach {base}: ")));
+        assert!(matches!(&e, AppError::Unavailable(m) if m.starts_with(&format!("Cannot reach {base}: "))), "{e:?}");
     }
 
     #[tokio::test]

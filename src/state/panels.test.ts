@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { shortcutFor, shortcutScreen, shortcutSections } from "../lib/shortcuts";
-import { openPanel, shownPanels, toggleLibrary, toggleRightPanel } from "./panels";
+import { openJobs, openPanel, shownPanels, toggleLibrary, toggleRightPanel } from "./panels";
 import { useUi } from "./ui";
 
 const shown = (hasMedia = true) => shownPanels(useUi.getState(), hasMedia);
@@ -57,6 +57,15 @@ it("the Library hides and shows", () => {
   expect(useUi.getState().libraryOpen).toBe(false);
   toggleLibrary();
   expect(useUi.getState().libraryOpen).toBe(true);
+});
+
+it("asking for the jobs shows them, also from a hidden panel or To review", () => {
+  useUi.getState().set({ jobsOpen: false, jobsTab: "review" });
+  openJobs();
+  expect(useUi.getState()).toMatchObject({ jobsOpen: true, jobsTab: "jobs" });
+  // Asked for again, it stays.
+  openJobs();
+  expect(useUi.getState().jobsOpen).toBe(true);
 });
 
 describe("Highlights / Moments alone decides", () => {

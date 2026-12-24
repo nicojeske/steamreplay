@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { VideoOff } from "lucide-react";
 import type { PreviewInfo, SessionDetail } from "../../bindings";
+import { useReportAnalysis } from "../../state/analysis";
 import { useLoadExportedClips } from "../../state/exportedClips";
 import { useLoadHighlights } from "../../state/highlights";
 import { LIMITS, useUi } from "../../state/ui";
@@ -20,6 +21,7 @@ import { useAnalysis } from "./useAnalysis";
 export function Editor({ detail }: { detail: SessionDetail }) {
   const hasMedia = detail.summary.durationS > 0;
   const analysis = useAnalysis(detail);
+  useReportAnalysis(hasMedia ? analysis : null);
   useLoadHighlights(detail.summary.id);
   useLoadExportedClips(detail.summary.id);
   const [preview, setPreview] = useState<PreviewInfo | null>(null);

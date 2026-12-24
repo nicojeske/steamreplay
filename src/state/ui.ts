@@ -5,6 +5,8 @@ export type Theme = "system" | "dark" | "light";
 /** The tabs of the right column's upper panel and of its lower one. */
 export type TopTab = "highlights" | "moments";
 export type BottomTab = "export" | "info";
+/** The tabs of the Jobs panel. */
+export type JobsTab = "jobs" | "review";
 export type KindFilter = "all" | "background" | "clip";
 export type MomentsFilter = "all" | "loud" | "markers";
 export type MomentsSort = "rank" | "time";
@@ -56,6 +58,8 @@ type Session = {
    * whatever the lower panel shows, and also while the right column is closed.
    */
   topTab: TopTab;
+  /** To review only shows while Fireshare is connected. */
+  jobsTab: JobsTab;
 };
 
 type UiState = Prefs & Session & {
@@ -143,6 +147,7 @@ function save(s: Prefs) {
 export const useUi = create<UiState>((set) => ({
   ...load(),
   topTab: "highlights",
+  jobsTab: "jobs",
   set: (patch) => set(patch),
   toggleGame: (appId) =>
     set((s) => ({
