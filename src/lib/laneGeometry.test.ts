@@ -4,6 +4,7 @@ import {
   fitView,
   followView,
   gestureFor,
+  itemInTime,
   laneHeightFit,
   laneLayout,
   limitsFor,
@@ -395,5 +396,22 @@ describe("segmentBoxes", () => {
   });
   it("draws a short segment at the least width", () => {
     expect(segmentBoxes([{ startS: 10, endS: 11 }], toX, 4)).toEqual([{ x: 20, w: 4 }]);
+  });
+});
+
+describe("itemInTime", () => {
+  const starts = [50, 10, 30];
+  it("finds the nearest start on either side, in any order", () => {
+    expect(itemInTime(starts, 1, 20)).toBe(2);
+    expect(itemInTime(starts, -1, 20)).toBe(1);
+  });
+  it("finds none past the ends", () => {
+    expect(itemInTime(starts, 1, 50)).toBe(-1);
+    expect(itemInTime(starts, -1, 10)).toBe(-1);
+    expect(itemInTime([], 1, 0)).toBe(-1);
+  });
+  it("leaves out the one playback runs on from, so that going back leaves it", () => {
+    expect(itemInTime(starts, -1, 31.5)).toBe(2);
+    expect(itemInTime(starts, -1, 31.5, 2)).toBe(1);
   });
 });

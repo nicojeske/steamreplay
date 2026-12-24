@@ -7,15 +7,11 @@ import { useShortcut } from "../../lib/shortcuts";
 import { useClippedMoments } from "../../state/clippedMoments";
 import { useExports } from "../../state/exports";
 import { useExportedClips } from "../../state/exportedClips";
-import { useHighlights } from "../../state/highlights";
 import { useUi } from "../../state/ui";
 import { useView, zoomBy, zoomFit, zoomToRange } from "../../state/view";
 import { Button, IconButton } from "../ui/Button";
 import { ProgressBar } from "../ui/misc";
-import { ExportsLane } from "./ExportsLane";
-import { HighlightsLane } from "./HighlightsLane";
-import { LaughLane } from "./LaughLane";
-import { LoudnessLane } from "./LoudnessLane";
+import { SelectionControls } from "./SelectionControls";
 import { Timeline } from "./Timeline";
 import type { Analysis } from "./useAnalysis";
 
@@ -27,15 +23,20 @@ function zoomSelection() {
   zoomToRange(inS, outS);
 }
 
+/** Switches the track of Laughter or Loudness; on, it shows even if its eye had hidden it. */
+function toggleCurve() {
+  const { loudnessLane, hiddenTracks, set } = useUi.getState();
+  set({ loudnessLane: !loudnessLane, hiddenTracks: hiddenTracks.filter((t) => t !== "curve") });
+}
+
 /** The timeline with its toolbar; the analysis progress while the waveform is not ready. */
 export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; analysis: Analysis }) {
-  const { status, tiles, params, spikes, detector } = analysis;
+  const { status, tiles, params, spikes, detector, laugh } = analysis;
   const follow = useView((s) => s.follow);
   const hasSelection = useView((s) => s.inS !== null);
   const span = useView((s) => s.viewEndS - s.viewStartS);
   const lane = useUi((s) => s.loudnessLane);
   const id = detail.summary.id;
-  const hasMarks = useHighlights((s) => s.id === id && s.state.kind === "ready" && s.state.listing.records.some((r) => r.status !== "ignored"));
   const clips = useExportedClips((s) => (s.id === id ? s.clips : null));
   const jobs = useExports((s) => s.jobs);
   const exportMarks = useMemo(() => laneMarks(id, clips ?? [], jobs), [id, clips, jobs]);
@@ -75,32 +76,37 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         <IconButton
           label={
             detector === "laughter"
-              ? "Laughter lane: laughter probability, with the threshold line"
-              : "Loudness lane: loudness above the baseline, with the threshold line"
+              ? "Laughter track: laughter probability, with the threshold line"
+              : "Loudness track: loudness above the baseline, with the threshold line"
           }
           size="sm"
           icon={<AudioLines size={16} />}
           active={lane}
           disabled={!ready}
-          onClick={() => useUi.getState().set({ loudnessLane: !lane })}
+          onClick={toggleCurve}
         />
-        <span className="toolbar-text faint num">{span > 0 && `${formatDuration(span)} visible`}</span>
+        <span className="toolbar-sep" />
+        <SelectionControls />
+        <span className="toolbar-text toolbar-span faint num">{span > 0 && `${formatDuration(span)} visible`}</span>
         <span className="spacer" />
         <span className="toolbar-text faint hide-narrow">Drag to pan · wheel to zoom · Shift+drag to select</span>
       </div>
 
       {ready ? (
-        <div className="timeline-body">
-          <Timeline id={detail.summary.id} tiles={tiles} spikes={spikes} clipped={clipped} markers={detail.markers} gaps={status.meta.gaps} segS={segS} />
-          {hasMarks && <HighlightsLane sessionId={id} />}
-          {exportMarks.length > 0 && <ExportsLane marks={exportMarks} sessionId={id} gameName={detail.summary.gameName} />}
-          {lane &&
-            (detector === "laughter" ? (
-              <LaughLane sessionId={detail.summary.id} threshold={params.laughThreshold} />
-            ) : (
-              <LoudnessLane tiles={tiles} thresholdDb={params.thresholdDb} spikes={spikes} />
-            ))}
-        </div>
+        <Timeline
+          id={id}
+          gameName={detail.summary.gameName}
+          tiles={tiles}
+          spikes={spikes}
+          clipped={clipped}
+          laughs={detector === "laughter"}
+          finding={laugh.kind === "idle" || laugh.kind === "running"}
+          exports={exportMarks}
+          markers={detail.markers}
+          gaps={status.meta.gaps}
+          segS={segS}
+          curve={lane ? params : null}
+        />
       ) : (
         <div className="timeline-status">
           {status.kind === "running" ? (

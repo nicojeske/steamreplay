@@ -92,8 +92,8 @@ test("it also happens once if nothing is changed before the next start", async (
   expect((await start()).getState().theme).toBe("light");
 });
 
-test("sizes, hidden panels and Export's fold are there after a restart", async () => {
-  const layout = { leftWidth: 300, rightWidth: 400, exportHeight: 200, timelineHeight: 260, libraryOpen: false, rightOpen: false, exportFolded: true, bottomTab: "info" } as const;
+test("sizes, hidden panels and tracks, and Export's fold are there after a restart", async () => {
+  const layout = { leftWidth: 300, rightWidth: 400, exportHeight: 200, timelineHeight: 260, libraryOpen: false, rightOpen: false, exportFolded: true, bottomTab: "info", hiddenTracks: ["exports"] } as const;
   (await start()).getState().set(layout);
   expect((await start()).getState()).toMatchObject(layout);
 });

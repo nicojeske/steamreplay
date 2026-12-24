@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { commands } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
-import { formatLaughThreshold } from "../../lib/spikeTuning";
 import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
 
@@ -10,7 +9,8 @@ type Props = {
   threshold: number;
 };
 
-const HEIGHT = 40;
+/** The curve's height, px. */
+export const CURVE_H = 40;
 /** Log scale: probabilities this small sit on the floor. The useful thresholds are 0.04–25 %. */
 const FLOOR = 1e-4;
 
@@ -48,13 +48,13 @@ export function LaughLane({ sessionId, threshold }: Props) {
       if (!canvas || width === 0) return;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(HEIGHT * dpr);
+      canvas.height = Math.round(CURVE_H * dpr);
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, HEIGHT);
+      ctx.clearRect(0, 0, width, CURVE_H);
       const cs = getComputedStyle(canvas);
-      const y = (p: number) => HEIGHT - (Math.log(Math.min(Math.max(p, FLOOR), 1) / FLOOR) / Math.log(1 / FLOOR)) * (HEIGHT - 2);
+      const y = (p: number) => CURVE_H - (Math.log(Math.min(Math.max(p, FLOOR), 1) / FLOOR) / Math.log(1 / FLOOR)) * (CURVE_H - 2);
       const { viewStartS, viewEndS } = useView.getState();
       const span = viewEndS - viewStartS;
       if (values && span > 0) {
@@ -67,7 +67,7 @@ export function LaughLane({ sessionId, threshold }: Props) {
             const b = Math.min(values.length, Math.ceil(viewStartS + (x + 1) * sPerPx));
             let max = -1;
             for (let i = a; i < b; i++) max = Math.max(max, values[i] ?? 0);
-            if (max >= 0) ctx.fillRect(x, y(max), 1, HEIGHT - y(max));
+            if (max >= 0) ctx.fillRect(x, y(max), 1, CURVE_H - y(max));
           }
         } else {
           // Zoomed in: one bar per second.
@@ -77,7 +77,7 @@ export function LaughLane({ sessionId, threshold }: Props) {
           for (let i = first; i < last; i++) {
             const x0 = toX(i);
             const v = values[i] ?? 0;
-            ctx.fillRect(x0, y(v), Math.max(1, toX(i + 1) - x0), HEIGHT - y(v));
+            ctx.fillRect(x0, y(v), Math.max(1, toX(i + 1) - x0), CURVE_H - y(v));
           }
         }
       }
@@ -103,8 +103,8 @@ export function LaughLane({ sessionId, threshold }: Props) {
   }, [sessionId, curve, width, threshold]);
 
   return (
-    <div ref={wrapRef} className="loudness-lane" title={`Laughter probability (log scale); the line is the threshold (${formatLaughThreshold(threshold)})`}>
-      <canvas ref={canvasRef} style={{ width: "100%", height: HEIGHT }} />
+    <div ref={wrapRef} className="canvas-lane">
+      <canvas ref={canvasRef} style={{ width: "100%", height: CURVE_H }} />
     </div>
   );
 }

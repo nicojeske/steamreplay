@@ -7,7 +7,7 @@ import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
 import { MarkDetails } from "./MarkDetails";
 
-const HEIGHT = 22;
+const HEIGHT = 23;
 /** A mark's box: this far from the lane's top and bottom, and its outline inset by half the line width. */
 const MARK_INSET_Y = 3;
 const OUTLINE_INSET = 0.75;
@@ -111,14 +111,15 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
     });
   }, [open]);
 
-  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const onClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const { viewStartS, viewEndS } = useView.getState();
     const span = viewEndS - viewStartS;
     if (width === 0 || span <= 0) return;
     const pxS = span / width;
-    const x = e.clientX - e.currentTarget.getBoundingClientRect().left - 1;
+    const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
     const mark = pickMark(marks, viewStartS + x * pxS, pxS);
     if (!mark) return;
+    e.preventDefault();
     if (mark.kind === "finished") useView.getState().setSelection(mark.startS, mark.endS, gapsBetween(mark.segments));
     const x0 = ((mark.startS - viewStartS) / span) * width;
     setOpen({ key: markKey(mark), x: x0, w: Math.max(((mark.endS - mark.startS) / span) * width, MIN_MARK_PX) });
@@ -131,9 +132,8 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
     <Popover.Root open={!!current} onOpenChange={(o) => !o && setOpen(null)}>
       <div
         ref={wrapRef}
-        className="loudness-lane exports-lane"
-        title="Clips you exported from this recording. Click one to select it."
-        onPointerUp={onPointerUp}
+        className="canvas-lane exports-lane"
+        onClick={onClick}
       >
         <canvas ref={canvasRef} style={{ width: "100%", height: HEIGHT }} />
         {open && (
