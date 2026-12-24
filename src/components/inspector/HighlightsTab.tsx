@@ -34,6 +34,7 @@ import { toast } from "../../state/toasts";
 import { useUi, type HighlightsSort } from "../../state/ui";
 import { useView } from "../../state/view";
 import { ReviewChip } from "../fireshare/ReviewChip";
+import { ClipActions } from "../PathActions";
 import { Button } from "../ui/Button";
 import { KIND_ICON, kindColour } from "../ui/kinds";
 import { Segmented } from "../ui/Segmented";
@@ -199,6 +200,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
   const idle = !inFlight && !approving;
   const pending = r.status === "suggested";
   const showActions = selected && idle && (!pending || link !== null);
+  const clipActions = r.status === "kept" && <ClipActions of={{ kind: "highlight", id: r.id }} />;
   const gagAction = member ? (
     <Button size="sm" variant="ghost" onClick={() => void takeOutOfGag(member, r)} title="Take it out of the running gag; it stays as it is">
       Take out
@@ -302,6 +304,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
               Still on Fireshare
             </span>
           )}
+          {clipActions}
           {link && (
             <Button
               size="sm"
@@ -340,6 +343,12 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
               Approve
             </Button>
           )}
+        </div>
+      )}
+      {selected && inFlight && clipActions && (
+        // Its clip is there while it uploads.
+        <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
+          {clipActions}
         </div>
       )}
       {idle && pending && selected && (

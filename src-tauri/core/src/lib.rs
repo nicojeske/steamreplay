@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod asr;
+pub mod clip_files;
 pub mod context;
 pub mod error;
 pub mod fireshare_answer;

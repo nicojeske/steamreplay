@@ -71,7 +71,8 @@ await withApp(steps, { fireshare });
 - Upload errors: the app retries 5xx and dropped connections for 13 s before it shows them. Use a 4xx to see an error at once.
 - The state of a transcribing clip is read again only every 30 s, or after another upload.
 - Speaker guesses in the picker come from a cache that `steamreplay-cli` fills. The mock answers that lookup with "nobody"; script `POST /api/voices/identify` for matches.
-- "Open" and Connect hand a link to the system's browser. Every run puts stand-ins for the programs that do this first in the app's `PATH`, so no tab opens on your desktop; the links are in `openedLinks`.
+- "Open" and Connect hand a link to the system's browser. Every run puts stand-ins for the programs that do this first in the app's `PATH`, so no tab opens on your desktop; the links are in `openedLinks`. So are the files that Play on a kept highlight or a gag hands to the video player.
+- **Never press "Show in folder" for a file that exists.** It goes over D-Bus to the file manager of your own desktop, and no stand-in catches it. `clip-files` presses it only for a file that is gone.
 
 The repo's opt-in live tests (`live_review`, `live_speakers`, `live_upload`, `live_connect`) pass against it, so its answers fit the real client. It imitates Fireshare from this repo's code and tests, not from the server itself: a green run doesn't prove the real server behaves the same. One known difference: taking a confirmed name off a Speaker does not bring its old suggestion back.
 

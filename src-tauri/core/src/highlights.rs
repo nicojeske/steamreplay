@@ -1145,7 +1145,7 @@ pub struct SetAside {
 }
 
 /// The clip file a record names; a relative path is taken from the highlights folder.
-fn named_clip(data_dir: &Path, clip: &str) -> PathBuf {
+pub(crate) fn named_clip(data_dir: &Path, clip: &str) -> PathBuf {
     data_dir.join("highlights").join(clip)
 }
 

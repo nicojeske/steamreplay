@@ -251,11 +251,27 @@ export const highlightRow = (title: string, ...saying: string[]) =>
 /** A button in that row. */
 export const rowButton = (title: string, name: string) => `${highlightRow(title)}//button[contains(.,"${name}")]`;
 
+/** The same by the whole name, for a button that is only an icon as well. */
+export const rowIconButton = (title: string, name: string) => `${highlightRow(title)}${button(name)}`;
+
+/** The header of a running gag by its title; with `saying`, only while it shows each of these texts. */
+export const gagHeader = (title: string, ...saying: string[]) => `${highlightRow(title, ...saying)}[contains(@class,"gag-header")]`;
+
+export const gagButton = (title: string, name: string) => `${gagHeader(title)}${button(name)}`;
+
+/** Which rows and gag headers of the Highlights list have buttons for their file, with the names of these, as "Title: Play in …, …". */
+export const fileButtons = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll("li.highlight")].filter((li) => li.querySelector(".path-actions")).map((li) =>
+    li.querySelector(".highlight-title").textContent + ": " + [...li.querySelectorAll(".path-actions button")].map((b) => b.getAttribute("aria-label")).join(", "))`);
+
 /** The row's badge for where its Clip transcript stands; a click opens the clip editor. */
 export const reviewChip = (title: string) => `${highlightRow(title)}//button[contains(@class,"review-chip")]`;
 
 /** The button beside "All 6 are ignored". */
 export const showIgnoredButton = `//section[@aria-label="Highlights and Moments"]//button[normalize-space(.)="Show"]`;
+
+/** The box "Show ignored" above the list. */
+export const showIgnoredBox = `//section[@aria-label="Highlights and Moments"]//label[contains(.,"Show ignored")]//input`;
 
 /** What the Highlights tab is called, with its count. */
 export const highlightsTabName = async (page: Page) =>
