@@ -124,7 +124,7 @@ type Store = {
   collapsedGags: ReadonlySet<string>;
   /** Goes up with every selection of a suggestion, also of the selected one, so the list can scroll to it. */
   selectionCount: number;
-  /** The record whose title row is open for approving. */
+  /** The record whose picker is open for approving. */
   approvingId: string | null;
   /** Approvals whose clip is still exporting or uploading. They outlive the open recording. */
   inFlight: readonly InFlight[];
@@ -629,7 +629,7 @@ async function undoApprove(
 export const OUTSIDE_SUGGESTION = "Selection is outside this suggestion";
 
 /**
- * Opens the title row for approving `r` (a suggestion or an ignored record); the current in/out
+ * Opens the picker for approving `r` (a suggestion or an ignored record); the current in/out
  * selection sets the segment it is (see `savedSegments`). Without a selection, the selected record
  * is selected again first. False when `r` is missing or kept, its clip is already still saving or
  * uploading, or there is no selection and `r` isn't the selected one. A selection
@@ -670,7 +670,7 @@ export type FireshareChoice = {
   gameName: string;
   /** The picked tag names; `null` when the tags did not load: no people, and the remembered ones stay. */
   people: string[] | null;
-  /** The Fireshare game picked in the game step (`null`: no game); left out when the step was not shown. */
+  /** The picked Fireshare game (`null`: no game); left out when it was not asked. */
   game?: number | null;
 };
 
