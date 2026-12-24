@@ -193,14 +193,20 @@ const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"
 /** A card or list row, which is clicked like a button but leaves Space and ←/→ to the player. */
 const isRow = (target: EventTarget | null) => target instanceof HTMLElement && target.hasAttribute("data-row");
 
+/** The element that got the focus by the mouse, while it keeps it. WebKit's `:focus-visible` can't tell: any key pressed later sets it. */
+let clicked: EventTarget | null = null;
+let pointing = false;
+
 /**
  * Keys a focused widget handles itself: a focused slider owns the arrows, a button focused with
  * the keyboard owns Space. A tab that was just clicked does not, so Space still plays.
+ * Enter is a button's or link's only if it was reached with the keyboard.
  * A card or list row (`data-row`) owns Enter alone, however it got the focus.
  */
 function widgetOwns(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (isRow(target)) return key === "Enter";
+  if (key === "Enter" && target === clicked) return false;
   const role = target.getAttribute("role");
   if (role === "slider" || role === "separator") return ARROWS.includes(key);
   if (!target.matches(":focus-visible")) return false;
@@ -240,6 +246,10 @@ function onKeyUp(e: KeyboardEvent) {
 }
 
 if (typeof window !== "undefined") {
+  // Before any handler of the page moves the focus.
+  window.addEventListener("pointerdown", () => (pointing = true), true);
+  window.addEventListener("keydown", () => (pointing = false), true);
+  window.addEventListener("focusin", (e) => (clicked = pointing ? e.target : null), true);
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
 }

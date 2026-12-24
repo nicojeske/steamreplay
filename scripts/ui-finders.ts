@@ -517,6 +517,9 @@ export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][c
 /** A word of that transcript. */
 export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(@class,"transcript-word")][normalize-space(.)="${text}"]`;
 
+/** The time at the start of a transcript line: selects the line and seeks to it. */
+export const transcriptTime = (time: string) => `//*[@aria-label="Transcript"]//button[contains(@class,"transcript-turn-seek")][normalize-space(.)="${time}"]`;
+
 /** The clip editor's tracks from top to bottom, those of the Speakers by name. */
 export const clipTracks = (page: Page) =>
   page.js<{ name: string; height: number }[]>(`return [...document.querySelectorAll('section[aria-label="Speaker tracks"] .track')].map((t) => ({
@@ -545,6 +548,9 @@ export const clipWords = (page: Page) =>
 
 /** Whether the field that corrects a word on its track is open and has the keyboard. */
 export const wordField = (page: Page) => page.js<boolean>(`return document.activeElement?.getAttribute("aria-label") === "Edit word on its track"`);
+
+/** What stands in that field while it has the keyboard, else `null`. */
+export const wordFieldText = async (page: Page) => ((await wordField(page)) ? page.js<string>(`return document.activeElement.value`) : null);
 
 /** The texts of whole turns, which show while the words have no room for theirs. */
 export const clipTurnTexts = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll(".sl-turn-text")].map((t) => t.textContent)`);
