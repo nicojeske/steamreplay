@@ -234,7 +234,6 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
       // Only this folder's notice: another one may have come up while it was made.
       setFolderProblem((p) => (p?.dir === folder ? null : p));
     } catch (e) {
-      // A plain message from Rust: no `io:` in front of it.
       toast.error(e instanceof Error ? e.message : e);
     }
   };

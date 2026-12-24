@@ -139,8 +139,8 @@ describe("the export queue runs each job as one job and shows its events", () =>
     enqueue({ upload: meta });
     runs[0].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
     await flush();
-    expect(status()).toEqual({ kind: "failed", message: "fireshare: refused", path: result.path });
-    expect(toastTexts()).toEqual(["fireshare: refused"]);
+    expect(status()).toEqual({ kind: "failed", message: "refused", path: result.path });
+    expect(toastTexts()).toEqual(["refused"]);
   });
 
   it("cancels a running job through its job id and shows it cancelled", async () => {

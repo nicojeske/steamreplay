@@ -27,7 +27,7 @@ type Options<T> = {
 };
 
 /** Fireshare's message for a refusal (missing edit rights, malformed save), else what went wrong. */
-const failureMessage = (e: unknown) => (e instanceof IpcError ? e.message : errorMessage(e)) || "Fireshare did not store it.";
+const failureMessage = (e: unknown) => errorMessage(e) || "Fireshare did not store it.";
 
 export function createSaver<T>({ send, merge, delay, onChange = () => {}, onReset = () => {} }: Options<T>) {
   /** What is not yet stored and not in flight. */

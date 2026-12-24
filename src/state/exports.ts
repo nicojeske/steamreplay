@@ -17,7 +17,7 @@ import {
 import type { ClipRange } from "../lib/approvePeople";
 import { clippedBy, recordingClips } from "../lib/clipped";
 import { fileName } from "../lib/format";
-import { errorMessage, unwrap } from "../lib/ipc";
+import { unwrap } from "../lib/ipc";
 import { jobError, runJob } from "../lib/jobs";
 import { sameExport, sameRequest } from "../lib/sameExport";
 import { isConfigured, useFireshare } from "./fireshare";
@@ -264,11 +264,8 @@ export const useExports = create<ExportsState>((set, get) => {
     if (end.kind === "cancelled") {
       update(job.jobId, { kind: "cancelled" });
     } else if (end.kind === "failed") {
-      // A failed export comes with a plain message from Rust: no `kind:` in front of it.
-      const exportFailed = end.phase === "export";
-      const error = exportFailed ? end.error.message : jobError(end);
-      const message = exportFailed ? end.error.message : errorMessage(error);
-      update(job.jobId, { kind: "failed", message, path: end.path });
+      const error = jobError(end);
+      update(job.jobId, { kind: "failed", message: error.message, path: end.path });
       const failed = get().jobs.find((j) => j.jobId === job.jobId);
       toast.error(error, failed && canRetry(failed) ? [{ label: "Retry", run: () => void get().retry(job.jobId) }] : undefined);
     } else {

@@ -196,7 +196,7 @@ describe("approving a suggestion runs one publish job", () => {
     jobs[0].send({ kind: "running", phase: "upload", fraction: 0 });
     jobs[0].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: null });
     await flush();
-    expect(toastTexts()).toEqual(["Approved “Ace!”", "Could not upload “Ace!” to Fireshare: fireshare: refused"]);
+    expect(toastTexts()).toEqual(["Approved “Ace!”", "Could not upload “Ace!” to Fireshare: refused"]);
     action("Could not upload", "Retry");
     expect(mocks.publishHighlight.mock.calls[1].slice(0, 4)).toEqual(["rec", "h1", null, { steamGame: "Deadlock", game: null }]);
     expect(inFlight()).toMatchObject([{ id: "h1", phase: "uploading" }]);

@@ -13,7 +13,7 @@ import {
 } from "../bindings";
 import { gapsBetween, NO_STEPS, stepBy, type Steps, stepTaken } from "../lib/cuts";
 import { errorMessage, unwrap, type Result } from "../lib/ipc";
-import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
+import { runJob, type JobEnd, type JobRunning } from "../lib/jobs";
 import { arrangeHighlights, gagOf, listedRecords, pendingAfter, stepPending } from "../lib/gagList";
 import { outerBounds, trimSegments } from "../lib/suggestions";
 import { isConfigured, useFireshare } from "./fireshare";
@@ -741,7 +741,6 @@ function approve(
       toast.dismiss(toastId);
       toast.error(
         new Error(
-          // A plain message from Rust: no `kind:` in front of it.
           `Could not save the clip of “${saved.title}”: ${end.error.message}`,
         ),
         [
@@ -782,7 +781,7 @@ function uploadFailed(
 ) {
   toast.error(
     new Error(
-      `Could not upload “${title}” to Fireshare: ${errorMessage(jobError(end))}`,
+      `Could not upload “${title}” to Fireshare: ${end.error.message}`,
     ),
     [{ label: "Retry", run: () => upload(recording, id, title, gameName) }],
   );
@@ -1014,9 +1013,7 @@ function runGagJob(recording: string, gag: Gag, make: boolean, upload: Highlight
     if (end.kind === "cancelled") return;
     if (end.kind === "failed") {
       const what = end.phase === "export" ? "make the video of" : "upload the video of";
-      // A failed join comes with a plain message from Rust: no `kind:` in front of it.
-      const why = end.phase === "export" ? end.error.message : errorMessage(jobError(end));
-      toast.error(new Error(`Could not ${what} “${gag.title}”: ${why}`), [
+      toast.error(new Error(`Could not ${what} “${gag.title}”: ${end.error.message}`), [
         { label: "Retry", run: () => runGagJob(recording, gag, make, upload) },
       ]);
       return;
