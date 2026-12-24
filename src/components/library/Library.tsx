@@ -80,7 +80,7 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
   };
 
   return (
-    <aside className="library" aria-label="Library">
+    <div className="library">
       <div className="library-controls">
         <div className="search">
           <Search size={15} aria-hidden />
@@ -124,7 +124,7 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
               </span>
             </div>
           ))}
-        {sessions !== null && groups.length === 0 && !(hideShort && shortCount > 0) && <p className="library-empty muted">No recordings match.</p>}
+        {sessions !== null && groups.length === 0 && !(hideShort && shortCount > 0) && <p className="library-empty muted">{sessions.length === 0 ? "No recordings" : "No recordings match."}</p>}
         {groups.map((g) => {
           const open = isOpen(g);
           return (
@@ -144,7 +144,7 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
           );
         })}
       </div>
-    </aside>
+    </div>
   );
 }
 

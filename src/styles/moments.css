@@ -1,0 +1,65 @@
+/* Moments: the detection settings and the list. */
+
+.moments-tab { display: flex; flex-direction: column; min-height: 100%; }
+.detection { border-bottom: 1px solid var(--border); }
+.detection-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 var(--space-4);
+  border: none;
+  background: none;
+  color: var(--text);
+  font-weight: 500;
+  cursor: pointer;
+}
+.detection-trigger:hover { background: var(--surface-2); }
+.detection-trigger .faint { font-size: var(--text-sm); font-weight: 400; }
+.detection-content { padding: 0 var(--space-4) var(--space-3); }
+.slider-row { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.slider-label { width: 108px; flex-shrink: 0; color: var(--muted); font-size: var(--text-sm); }
+.slider-row.main .slider-label { width: auto; color: var(--text); font-size: var(--text-md); }
+.slider-value { min-width: 54px; text-align: right; font-size: var(--text-sm); }
+.detection-status { margin: 2px 0 8px; font-size: var(--text-sm); }
+.advanced-grid { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.detection-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: var(--text-sm); }
+
+.laugh-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); font-size: var(--text-sm); }
+.laugh-banner > span { flex: 1; min-width: 0; }
+.laugh-banner .progress { flex-basis: 100%; }
+
+.moments-controls { display: flex; align-items: center; gap: 8px; padding: var(--space-3) var(--space-4) var(--space-2); }
+.moments { margin: 0; padding: 0 var(--space-2) var(--space-3); list-style: none; }
+.moment {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.moment-icon { flex-shrink: 0; }
+.moment.loud .moment-icon { color: var(--spike); }
+.moment.marker .moment-icon { color: var(--marker); }
+.moment.marker-error .moment-icon { color: var(--warn); }
+.moment-rank { width: 30px; color: var(--muted); font-weight: 600; }
+.moment-time { width: 64px; }
+.moment-len { width: 42px; text-align: right; }
+.moment-title { flex: 1; }
+.moment-check { display: flex; align-items: center; flex-shrink: 0; width: 14px; height: 100%; color: var(--text); }
+/* A clipped moment steps back until it is pointed at or selected. */
+.moment.loud > :not(.moment-actions) { transition: opacity 0.1s; }
+.moment.clipped > :not(.moment-check, .moment-actions) { opacity: 0.55; }
+.moment.clipped:is(:hover, .selected, :focus-within) > :not(.moment-actions) { opacity: 1; }
+/* The length is faint already: dimmed on top of that it can't be read in the light theme. */
+.moment.clipped:not(:hover, .selected, :focus-within) > .moment-len { color: var(--muted); }
+.score { flex: 1; height: 4px; min-width: 30px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.score > span { display: block; height: 100%; border-radius: 2px; background: var(--spike); opacity: 0.75; }
+.moment-actions { display: flex; gap: 0; opacity: 0; transition: opacity 0.1s; }
+.moment:hover .moment-actions,
+.moment.selected .moment-actions,
+.moment:focus-within .moment-actions { opacity: 1; }
+.moments-footer { margin-top: auto; padding: var(--space-2) var(--space-4) var(--space-3); font-size: var(--text-sm); }

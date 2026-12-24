@@ -1,0 +1,44 @@
+/* The Export form, and Info. */
+
+.export-tab,
+.info-tab { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4); }
+.selection-big { font-size: var(--text-md); font-weight: 500; }
+.selection-card .muted { margin-top: 2px; font-size: var(--text-sm); }
+.selection-card p { font-size: var(--text-sm); line-height: 1.7; }
+.selection-card p svg { vertical-align: -2px; }
+.export-section { display: flex; flex-direction: column; gap: 6px; }
+.export-section .segmented { align-self: flex-start; }
+.hint { font-size: var(--text-sm); }
+.preset-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.preset-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+.preset-card:hover { background: var(--surface-hover); }
+.preset-card[data-state="checked"] { border-color: var(--accent); background: var(--accent-soft); }
+.preset-name { font-weight: 500; font-size: var(--text-sm); }
+.preset-text { font-size: var(--text-xs); }
+.export-advanced { margin-top: 4px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-sm); color: var(--muted); }
+.form-grid label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+.form-grid .span-2 { grid-column: span 2; }
+.form-grid .select,
+.form-grid .input { width: 100%; color: var(--text); }
+.path-row { display: flex; gap: 6px; }
+.path-row .input { flex: 1; font-size: var(--text-sm); }
+.export-button { width: 100%; }
+.export-button .kbd { margin-left: auto; }
+
+/* Info */
+.folder-path { font-size: var(--text-xs); }
+
+.export-actions { display: flex; flex-direction: column; gap: var(--space-2); }

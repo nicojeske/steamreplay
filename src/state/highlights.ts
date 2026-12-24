@@ -18,6 +18,7 @@ import { arrangeHighlights, gagOf, listedRecords, pendingAfter, stepPending } fr
 import { outerBounds, trimSegments } from "../lib/suggestions";
 import { isConfigured, useFireshare } from "./fireshare";
 import { loadHighlightCounts } from "./highlightCounts";
+import { openPanel } from "./panels";
 import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
 import { useUi } from "./ui";
@@ -223,7 +224,7 @@ export const isInFlight = (recording: string, id: string) =>
 /**
  * Reads the open recording's highlights when it opens and whenever the window is focused again
  * (so a gather run that finished meanwhile shows up), and starts without a selection. Mounted
- * with the editor, so the timeline lane works on any inspector tab.
+ * with the editor, so the timeline lane works whatever the right column shows.
  */
 export function useLoadHighlights(id: string) {
   useEffect(() => {
@@ -597,6 +598,8 @@ export function openApproveFor(r: HighlightRecord | undefined): boolean {
     toast.info(OUTSIDE_SUGGESTION);
     return true;
   }
+  // The picker is in its row.
+  openPanel("highlights");
   useHighlights.setState({ approvingId: r.id });
   return true;
 }
@@ -604,6 +607,11 @@ export function openApproveFor(r: HighlightRecord | undefined): boolean {
 export function cancelApprove() {
   useHighlights.setState({ approvingId: null });
 }
+
+// The sweep's keys and C pause while the picker is open, so it doesn't stay open out of sight.
+useUi.subscribe((ui) => {
+  if (useHighlights.getState().approvingId !== null && !(ui.rightOpen && ui.topTab === "highlights")) cancelApprove();
+});
 
 /** What the approve picker settled for Fireshare. */
 export type FireshareChoice = {

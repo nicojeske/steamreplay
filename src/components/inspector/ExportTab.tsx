@@ -17,12 +17,12 @@ import { fileName, formatDuration, formatTimecode } from "../../lib/format";
 import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, maxLengthS, presetLabel, videoKbps } from "../../lib/exportPresets";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
 import { useSelectionSegments } from "../../state/cutting";
-import { clipOfJob, useExports, type NewExport } from "../../state/exports";
+import { useExports, type NewExport } from "../../state/exports";
 import { defaultTitle } from "../../state/fireshare";
+import { openPanel } from "../../state/panels";
 import { toast } from "../../state/toasts";
-import { useUi } from "../../state/ui";
 import { useView } from "../../state/view";
-import { JobRow } from "../exports/JobRow";
+import { RecordingJobs } from "../exports/RecordingJobs";
 import { Button, IconButton } from "../ui/Button";
 import { Callout, Kbd } from "../ui/misc";
 import { Slider } from "../ui/Slider";
@@ -67,7 +67,6 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   /** Why the last export didn't start: the typed folder, as it was checked. */
   const [folderProblem, setFolderProblem] = useState<{ dir: string; state: Exclude<ExportFolder, "ready"> } | null>(null);
   const folderCallout = useRef<HTMLDivElement>(null);
-  const jobs = useExports((s) => s.jobs);
   const exportClip = useExports((s) => s.exportClip);
   const uploadExport = useExports((s) => s.exportAndUpload);
 
@@ -193,7 +192,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
       const state = await unwrap(commands.checkExportDir(folder));
       setFolderProblem(state === "ready" ? null : { dir: folder, state });
       if (state === "ready") return true;
-      useUi.getState().set({ inspectorTab: "export" });
+      openPanel("export");
     } catch (e) {
       toast.error(e);
     }
@@ -218,7 +217,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
   useShortcut("export", () => {
     if (canExport) void startExport();
     // Show why it cannot export.
-    else useUi.getState().set({ inspectorTab: "export" });
+    else openPanel("export");
   });
 
   /** The problem of the folder in the field now; typing another one hides it. */
@@ -241,9 +240,6 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
 
   // Its buttons are the way on, and it opens below the fold.
   useEffect(() => folderCallout.current?.scrollIntoView({ block: "nearest" }), [folderProblem]);
-
-  // Also the upload of a clip of this recording that was already exported.
-  const sessionJobs = jobs.filter((j) => clipOfJob(j)?.recording === id);
 
   return (
     <div className="export-tab">
@@ -354,16 +350,7 @@ export function ExportTab({ detail }: { detail: SessionDetail }) {
         </Button>
       </div>
 
-      {sessionJobs.length > 0 && (
-        <section className="export-section">
-          <div className="section-label">This recording</div>
-          <ul className="job-list">
-            {[...sessionJobs].reverse().map((j) => (
-              <JobRow key={j.jobId} job={j} />
-            ))}
-          </ul>
-        </section>
-      )}
+      <RecordingJobs id={id} />
     </div>
   );
 }

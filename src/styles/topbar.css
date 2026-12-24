@@ -1,0 +1,29 @@
+/* The top bar: the app's name, the open recording and what counts for the whole app. It stands on the
+ * ground between the panels, so its text is never faint. */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: var(--topbar-h);
+  padding: 0 6px 0 11px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.brand img { border-radius: 5px; }
+.topbar-open {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.topbar-open strong { color: var(--text); font-weight: 600; }

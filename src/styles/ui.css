@@ -490,3 +490,11 @@ input[type="checkbox"]:disabled { opacity: 0.42; cursor: default; }
 /* A zero-size anchor the lane's right-click menu opens at. */
 .lane-menu-anchor { position: fixed; width: 0; height: 0; pointer-events: none; }
 .menu-keys { margin-left: auto; padding-left: 16px; }
+
+/* --- rows of lists ----------------------------------------------------------------------------- */
+
+/* The one look of a selected row, in every list. */
+:is(.session-card, .moment, .highlight, .settings-nav-item):hover { background: var(--surface-hover); }
+:is(.session-card, .moment, .highlight).selected,
+.settings-nav-item[data-state="active"] { background: var(--row-on); color: var(--text); }
+:is(.session-card, .moment, .highlight):focus-visible { outline-offset: -2px; }

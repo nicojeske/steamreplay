@@ -50,7 +50,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   useShortcut("follow", () => useView.getState().setFollow(!useView.getState().follow));
 
   return (
-    <section className="timeline-panel" aria-label="Timeline">
+    <div className="timeline-panel">
       <div className="timeline-toolbar">
         <IconButton label="Zoom out" shortcut="zoomOut" size="sm" icon={<ZoomOut size={16} />} onClick={() => zoomBy(ZOOM_STEP)} />
         <IconButton label="Zoom in" shortcut="zoomIn" size="sm" icon={<ZoomIn size={16} />} onClick={() => zoomBy(1 / ZOOM_STEP)} />
@@ -125,6 +125,6 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
           )}
         </div>
       )}
-    </section>
+    </div>
   );
 }

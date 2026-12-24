@@ -1,0 +1,37 @@
+/* Highlights: the list, running gags and the approve picker. */
+
+.highlights-note { padding: var(--space-3) var(--space-4); }
+.highlights-counts { margin: 0; padding: var(--space-3) var(--space-4) 0; font-size: var(--text-sm); color: var(--muted); }
+.highlights-filter { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.highlights { margin: 0; padding: 0 var(--space-2) var(--space-3); list-style: none; }
+.highlight { padding: 8px 10px; border-radius: var(--radius); cursor: pointer; }
+.highlight-head { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; }
+.highlight-kind { text-transform: capitalize; font-weight: 500; }
+.highlight-rank { color: var(--muted); font-size: var(--text-mark); }
+.highlight-title { margin-top: 2px; font-weight: 600; }
+.highlight-reason { margin-top: 2px; }
+.highlight-segments { min-width: 0; text-align: right; }
+.highlight-segment { padding: 0 2px; white-space: nowrap; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
+.highlight-segment:hover { background: var(--surface-3); }
+.highlight-segment[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.highlight-quote { margin: 4px 0 0; padding-left: 8px; border-left: 2px solid var(--border); color: var(--muted); }
+.highlight.status-ignored { opacity: 0.55; }
+.highlight-approve { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; font-size: var(--text-sm); }
+.highlight-approve .input { width: 100%; font-weight: 600; }
+.highlight-approve-title,
+.highlight-approve-people { display: flex; flex-direction: column; gap: 4px; }
+.highlight-approve-people:focus { outline: none; }
+.highlight-approve-game { display: flex; flex-direction: column; gap: 2px; }
+.tag-chip .tag-num { margin-right: 6px; opacity: 0.7; }
+.gag-header { margin-top: 4px; }
+.gag-header .highlight-kind { text-transform: none; }
+.gag-title-input { width: 100%; margin-top: 2px; font-weight: 600; }
+.highlight.gag-member { margin-left: 14px; }
+.gag-picker { height: var(--ctl-sm); max-width: 170px; }
+.highlight-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.highlight-fireshare { margin-right: auto; font-size: var(--text-xs); }
+/* One line also in the narrowest right column, with room left for the gag picker's label. */
+.highlight-decide { flex-wrap: nowrap; gap: 2px; }
+.highlight-decide .btn { flex: none; gap: 4px; padding: 0 3px; }
+.highlight-decide .kbd { padding: 0 3px; }
+.highlight-decide .gag-picker { min-width: 0; padding: 0 20px 0 6px; background-position: right 4px center; }

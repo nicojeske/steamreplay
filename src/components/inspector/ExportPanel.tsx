@@ -1,0 +1,34 @@
+import type { PreviewInfo, SessionDetail } from "../../bindings";
+import { openPanel } from "../../state/panels";
+import { useUi, type BottomTab } from "../../state/ui";
+import { useView } from "../../state/view";
+import { Panel, type PanelTab } from "../frame/Panel";
+import { ExportTab } from "./ExportTab";
+import { InfoTab } from "./InfoTab";
+
+type Props = { detail: SessionDetail; preview: PreviewInfo | null; hasMedia: boolean };
+
+/** The lower panel of the right column. An empty recording has Info alone, over the whole column. */
+export function ExportPanel({ detail, preview, hasMedia }: Props) {
+  const tab = useUi((s) => s.bottomTab);
+  const folded = useUi((s) => s.exportFolded);
+  const height = useUi((s) => s.exportHeight);
+  const hasSelection = useView((s) => s.inS !== null);
+  const info: PanelTab<BottomTab> = { value: "info", label: "Info", keep: true, content: <InfoTab detail={detail} preview={preview} /> };
+  if (!hasMedia) return <Panel label="Info" tabs={{ value: "info", onChange: () => {}, items: [info] }} />;
+  return (
+    <Panel
+      label="Export and Info"
+      height={height}
+      fold={{ folded, onToggle: () => useUi.getState().set({ exportFolded: !folded }) }}
+      tabs={{
+        value: tab,
+        onChange: openPanel,
+        items: [
+          { value: "export", label: "Export", dot: hasSelection ? "selection set" : undefined, keep: true, content: <ExportTab detail={detail} /> },
+          info,
+        ],
+      }}
+    />
+  );
+}

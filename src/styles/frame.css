@@ -1,0 +1,140 @@
+/* The window's frame: the rails, the columns between them, their panels and the dividers. What stands
+ * in a panel has a file of its own. The stored sizes come in as inline styles (`ui` store). */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.workspace { display: flex; flex: 1; min-height: 0; padding-bottom: var(--gap); }
+
+/* --- rails ------------------------------------------------------------------------------------- */
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 4px;
+  width: 42px;
+}
+.rail .btn { width: 30px; height: 30px; }
+.rail .btn.is-active { border-color: var(--active-line); }
+.rail hr { width: 20px; margin: 4px 0; border: 0; border-top: 1px solid var(--border-strong); }
+/* Seen on the ground, where the panels' hover colour doesn't show. */
+:is(.rail, .topbar) .btn-ghost:hover:not(:disabled, .is-active) { background: color-mix(in srgb, var(--text) 9%, transparent); }
+
+/* --- columns ----------------------------------------------------------------------------------- */
+
+/* The columns at the sides give way before the middle gets too narrow for the player. */
+.column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.column[hidden] { display: none; }
+.column-left { flex: 0 1 auto; min-width: 220px; }
+.column-right { flex: 0 1 auto; min-width: 300px; }
+.column-middle { flex: 1 0 360px; }
+/* No rail and no column beside it: the panels keep their distance from the window's edge. */
+.workspace > :last-child:not(.rail) { margin-right: var(--gap); }
+
+/* --- panels ------------------------------------------------------------------------------------ */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+/* With a height of its own; it gets smaller before its neighbour vanishes. */
+.panel.is-sized { flex: 0 1 auto; }
+.panel.is-folded { flex: none; }
+.column-right > .panel:first-child:not(:last-child) { min-height: 160px; }
+.column-middle > .player-panel { min-height: 180px; }
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  height: var(--head);
+  padding: 0 var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+.is-folded > .panel-head { border-bottom: 0; }
+.panel-title { padding-left: var(--space-2); font-size: var(--text-sm); font-weight: 600; }
+.panel-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.panel-head > .btn { height: calc(var(--head) - 6px); }
+
+.panel-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.panel-body > :only-child { flex: 1; min-height: 0; }
+.panel-body[hidden] { display: none; }
+/* A tab's contents scroll as a whole. */
+.tab-panel { flex: 1; min-height: 0; overflow-y: auto; outline: none; }
+.tab-panel[data-state="inactive"] { display: none; }
+
+/* The active one is boxed. */
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: calc(var(--head) - 8px);
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tab:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.tab:disabled { opacity: 0.42; cursor: default; }
+.tab[data-state="active"] { border-color: var(--border-strong); background: var(--surface-2); color: var(--text); }
+.tab-count { color: var(--muted); font-size: var(--text-xs); font-weight: 500; }
+.tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--selection); }
+
+/* --- dividers ---------------------------------------------------------------------------------- */
+
+/* The gap between two panels; a grip shows under the pointer. */
+.splitter { position: relative; z-index: 2; flex-shrink: 0; outline: none; touch-action: none; }
+.splitter-x { width: var(--gap); cursor: col-resize; }
+.splitter-y { height: var(--gap); cursor: row-resize; }
+/* A wider invisible hit area. */
+.splitter::after { content: ""; position: absolute; }
+.splitter-x::after { inset: 0 -3px; }
+.splitter-y::after { inset: -3px 0; }
+.splitter::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 1px;
+  background: var(--muted);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.splitter-x::before { width: 2px; height: 34px; }
+.splitter-y::before { width: 34px; height: 2px; }
+.splitter:is(:hover, :focus-visible, :active)::before { opacity: 1; }
+.splitter:is(:focus-visible, :active)::before { background: var(--accent); }
+/* Between two panels of which one is folded: nothing to resize. */
+.panel-gap { flex-shrink: 0; height: var(--gap); }
+
+/* --- nothing open ------------------------------------------------------------------------------ */
+
+.center-fill { display: grid; place-items: center; color: var(--muted); }
+.stage-empty .hint-keys {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: 8px 14px;
+  margin: var(--space-3) 0 0;
+  text-align: left;
+  font-size: var(--text-sm);
+}
+.hint-keys > div { display: contents; }
+.hint-keys dt { text-align: right; }
+.hint-keys dd { margin: 0; color: var(--muted); }
+.onboarding { max-width: 620px; }
+.onboarding .checks { align-self: stretch; }

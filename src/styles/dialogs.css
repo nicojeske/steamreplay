@@ -1,0 +1,93 @@
+/* What stands in dialogs: settings, shortcuts, the upload to Fireshare, questions. */
+
+/* --- settings --------------------------------------------------------------------------------- */
+
+.settings-modal { width: min(880px, calc(100vw - 32px)); height: min(640px, calc(100vh - 48px)); }
+.settings-body { display: flex; flex: 1; min-height: 0; }
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 200px;
+  flex-shrink: 0;
+  padding: var(--space-3) var(--space-2);
+  border-right: 1px solid var(--border);
+}
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+}
+.settings-nav-item:hover { color: var(--text); }
+.settings-nav-item[data-state="active"] svg { color: var(--accent); }
+.settings-section { flex: 1; min-width: 0; overflow-y: auto; padding: var(--space-4) var(--space-6) var(--space-5); outline: none; }
+.settings-section-title { margin-bottom: var(--space-2); font-size: var(--text-md); font-weight: 600; }
+.storage-facts { margin: var(--space-2) 0 var(--space-2); }
+
+/* --- shortcuts -------------------------------------------------------------------------------- */
+
+.shortcuts-modal { width: min(820px, calc(100vw - 32px)); height: min(640px, calc(100vh - 64px)); }
+.shortcuts-search { display: flex; padding: var(--space-3) var(--space-5) 0; }
+.shortcuts-search .input { flex: 1; }
+.shortcuts-list { min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-5) var(--space-5); }
+.shortcuts-grid,
+.shortcuts-folded dl { columns: 2; column-gap: var(--space-6); }
+.shortcuts-grid section { break-inside: avoid; padding-bottom: var(--space-4); }
+.shortcuts-list h3 { color: var(--muted); font-size: var(--text-xs); font-weight: 600; }
+.shortcuts-grid h3 { margin-bottom: 6px; }
+.shortcuts-list dl { margin: 0; }
+.shortcuts-folded { border-top: 1px solid var(--border); }
+.shortcuts-folded summary { display: flex; align-items: center; gap: 6px; padding: var(--space-2) 0; color: var(--faint); cursor: pointer; list-style: none; }
+.shortcuts-folded summary::-webkit-details-marker { display: none; }
+.shortcuts-folded[open] summary svg { transform: rotate(90deg); }
+.shortcuts-folded dl { padding-bottom: var(--space-3); }
+.shortcut-row { break-inside: avoid; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: var(--text-sm); }
+.shortcut-row dd { margin: 0; }
+:is(.shortcut-row, .hint-keys) .kbd { height: 19px; padding: 0 6px; }
+
+/* --- Fireshare upload (M10) -------------------------------------------------------------------- */
+
+.upload-modal { width: min(520px, calc(100vw - 32px)); }
+.upload-form,
+.upload-modal .modal-body { display: flex; flex-direction: column; gap: var(--space-4); overflow-y: auto; padding: var(--space-4) var(--space-5) var(--space-5); }
+.upload-field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: var(--text-sm); }
+.upload-field .input,
+.upload-field .select { width: 100%; color: var(--text); font-size: var(--text-sm); }
+.upload-field .hint-text { font-size: var(--text-xs); }
+.upload-range { color: var(--text); }
+.upload-form:focus { outline: none; }
+.upload-people:focus { outline: none; }
+.upload-people:focus-visible { border-radius: var(--radius-sm); outline: 2px solid var(--focus); outline-offset: 4px; }
+.tag-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-chip {
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--tag) 55%, transparent);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.tag-chip:hover { background: color-mix(in srgb, var(--tag) 14%, transparent); }
+.tag-chip.is-on { border-color: var(--tag); background: color-mix(in srgb, var(--tag) 30%, transparent); }
+.tag-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.modal-footer { display: flex; justify-content: flex-end; gap: var(--space-2); }
+
+.wide-input { flex: 1; width: 100%; min-width: 220px; color: var(--text); }
+.settings-actions { padding: var(--space-3) 0; }
+.settings-advanced { margin-top: var(--space-3); }
+.settings-advanced > summary { cursor: pointer; color: var(--muted); font-size: var(--text-sm); padding: var(--space-2) 0; }
+.callout .row { margin-top: var(--space-2); }
+
+.confirm-modal { width: min(460px, calc(100vw - 32px)); }
+.confirm-modal p { margin: 0; padding: var(--space-4) var(--space-5) 0; }
+.modal-actions { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-4) var(--space-5); }

@@ -7,7 +7,7 @@
 // Everything a run writes, screenshots included, is in one temp folder that it prints and leaves behind.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -222,6 +222,28 @@ export class Page {
     });
   }
 
+  /** Drags the middle of the element by `dx`, `dy` pixels. */
+  async drag(xpath: string, dx: number, dy: number) {
+    const element = await until(xpath, () => this.#find(xpath));
+    await this.perform({
+      type: "pointer",
+      id: "mouse",
+      actions: [
+        { type: "pointerMove", x: 0, y: 0, origin: { [ELEMENT_KEY]: element } },
+        { type: "pointerDown", button: 0 },
+        { type: "pointerMove", x: Math.round(dx / 2), y: Math.round(dy / 2), origin: "pointer", duration: 100 },
+        { type: "pointerMove", x: dx - Math.round(dx / 2), y: dy - Math.round(dy / 2), origin: "pointer", duration: 100 },
+        { type: "pointerUp", button: 0 },
+      ],
+    });
+  }
+
+  /** Loads the page again, as a restart of the app does for all that is kept in `localStorage`. */
+  async reload() {
+    await webDriver("POST", `${this.#session}/refresh`, {});
+    if (VISIBLE) await this.js(DRAW_INPUT, PACE_MS);
+  }
+
   /** Runs one WebDriver input source, for what `key` and `click` don't cover: drags, key combinations. */
   async perform(source: object) {
     await webDriver("POST", `${this.#session}/actions`, { actions: [source] });
@@ -265,6 +287,7 @@ async function startApp(fireshare: FireshareMock | undefined, seed: Seed): Promi
   }
   console.log(`run folder: ${runDir}`);
   const seeded = seed(fireshare);
+  cpSync(dataDir, seededData, { recursive: true });
   const env = await display();
   start("vite", join(root, "node_modules/.bin/vite"), []);
   const cargoBin = join(homedir(), ".cargo/bin/tauri-driver");
@@ -274,19 +297,51 @@ async function startApp(fireshare: FireshareMock | undefined, seed: Seed): Promi
   return Page.open();
 }
 
+/** The app's data folder as it was before the first start. */
+const seededData = join(runDir, "seeded-data");
+
+/** Whether this run's app, or a process of its webview, still runs. */
+const appRuns = () =>
+  readdirSync("/proc").some((pid) => {
+    if (!/^\d+$/.test(pid)) return false;
+    try {
+      const exe = readlinkSync(`/proc/${pid}/exe`);
+      return (exe === bin("steamreplay") || /\/WebKit(Web|Network)Process$/.test(exe)) && readFileSync(`/proc/${pid}/environ`, "utf8").includes(profile.XDG_DATA_HOME);
+    } catch {
+      return false; // Gone, or another user's.
+    }
+  });
+
+/**
+ * Closes the app and starts it on the library and profile as they were seeded: no exports, no decided
+ * highlights, default preferences. Only the caches stay. Connected to `fireshare` if given.
+ */
+async function startOver(page: Page, fireshare: FireshareMock | undefined): Promise<Page> {
+  await page.close();
+  await until("the app to quit", () => !appRuns());
+  for (const dir of [dataDir, join(runDir, "exports")]) rmSync(dir, { recursive: true, force: true });
+  cpSync(seededData, dataDir, { recursive: true });
+  const file = join(dataDir, "settings.json");
+  const settings = JSON.parse(readFileSync(file, "utf8")) as object;
+  writeFileSync(file, JSON.stringify({ ...settings, fireshareUrl: fireshare?.url, fireshareToken: fireshare?.token }));
+  return Page.open();
+}
+
 /**
  * Seeds and starts the app, runs `steps` on it and stops everything. A failure is a screenshot and
  * exit code 1. With `fireshare` the app starts connected to that mock, else it is not connected.
- * `seed` replaces the default library of one recording.
+ * `seed` replaces the default library of one recording. For a check with several parts, `again` starts
+ * the app over for the next one (see `startOver`).
  */
-export async function withApp(steps: (page: Page) => Promise<void>, { fireshare, seed = seedOneRecording }: { fireshare?: FireshareMock; seed?: Seed } = {}) {
+export async function withApp(steps: (page: Page, again: (fireshare?: FireshareMock) => Promise<Page>) => Promise<void>, { fireshare, seed = seedOneRecording }: { fireshare?: FireshareMock; seed?: Seed } = {}) {
   const started = Date.now();
   // The helpers have their own process groups, so Ctrl+C or a closed terminal does not reach them by itself.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => (stopAll(), process.exit(130)));
   let page: Page | undefined;
   try {
-    page = await startApp(fireshare, seed);
-    await steps(page);
+    const first = await startApp(fireshare, seed);
+    page = first;
+    await steps(first, async (mock) => (page = await startOver(page ?? first, mock)));
     console.log(`passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     if (VISIBLE) await sleep(3 * PACE_MS);
   } catch (e) {

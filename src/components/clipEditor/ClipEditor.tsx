@@ -10,6 +10,7 @@ import { openShortcuts } from "../../state/shortcutsOverlay";
 import { openInFireshare } from "../../state/reviewQueue";
 import { useReviewStates } from "../../state/reviewStates";
 import { LIMITS, useUi } from "../../state/ui";
+import { Panel } from "../frame/Panel";
 import { Button, IconButton } from "../ui/Button";
 import { Badge, Callout, EmptyState, Spinner } from "../ui/misc";
 import { Modal } from "../ui/Modal";
@@ -50,7 +51,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   const src = source.kind === "ready" ? source.src : null;
   const [flash, setFlash] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
-  const inspectorWidth = useUi((s) => s.inspectorWidth);
+  const sideWidth = useUi((s) => s.rightWidth);
   const clipLaneHeight = useUi((s) => s.clipLaneHeight);
   const set = useUi((s) => s.set);
   const videoDuration = useClipPlayback((s) => s.duration);
@@ -110,8 +111,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
   });
 
   return (
-    <div className="editor clip-editor" ref={rootRef} style={{ "--timeline-h": `${laneHeight}px` } as CSSProperties}>
-      <div className="stage">
+    <main className="clip-editor" ref={rootRef} style={{ "--side-w": `${sideWidth}px`, "--lane-h": `${laneHeight}px` } as CSSProperties}>
+      <Panel label="Player" className="player-panel">
         {source.kind === "ready" ? (
           <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
         ) : source.kind === "failed" ? (
@@ -127,23 +128,23 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
             {source.proxy && <span>This player cannot show the clip as recorded. Making a copy it can show…</span>}
           </div>
         )}
-      </div>
+      </Panel>
       <Splitter
         axis="x"
         invert
         label="Resize the side panel"
-        value={inspectorWidth}
-        min={LIMITS.inspectorWidth[0]}
-        max={LIMITS.inspectorWidth[1]}
-        onChange={(v) => set({ inspectorWidth: v })}
+        value={sideWidth}
+        min={LIMITS.rightWidth[0]}
+        max={LIMITS.rightWidth[1]}
+        onChange={(v) => set({ rightWidth: v })}
       />
-      <aside className="inspector clip-panel" aria-label="Transcript">
-        <div className="tabs-list">
-          <span className="tab" data-state="active">
-            Transcript {doc && <span className="tab-count">{words.length}</span>}
-          </span>
-          <span className="spacer" />
+      <Panel
+        label="Transcript"
+        title="Transcript"
+        className="clip-panel"
+        actions={
           <div className="row clip-panel-actions">
+            {doc && <span className="tab-count num">{words.length} words</span>}
             <IconButton label="Undo" shortcut="undoEdit" size="sm" icon={<Undo2 size={15} />} disabled={!ed.canUndo} onClick={ed.undo} />
             <IconButton label="Redo" shortcut="redoEdit" size="sm" icon={<Redo2 size={15} />} disabled={!ed.canRedo} onClick={ed.redo} />
             <Button
@@ -158,7 +159,8 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
             </Button>
             <IconButton label="Close the editor" shortcut="clipEscape" size="sm" icon={<X size={16} />} onClick={close} />
           </div>
-        </div>
+        }
+      >
         <ReviewBar ed={ed} videoId={entry.videoId} reviewed={reviewed} unsure={words.filter((w) => w.unsure).length} />
         <Notices ed={ed} />
         <div className="clip-panel-body">
@@ -217,7 +219,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
             </>
           )}
         </div>
-      </aside>
+      </Panel>
       <Splitter
         axis="y"
         invert
@@ -227,7 +229,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
         max={laneMax}
         onChange={(v) => set({ clipLaneHeight: v })}
       />
-      <section className="timeline-panel" aria-label="Speakers lane">
+      <Panel label="Speakers lane" className="clip-lane">
         <div className="timeline-toolbar">
           <LaneViewButtons />
           <span className="toolbar-text muted">Speakers lane</span>
@@ -262,7 +264,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
             />
           )}
         </div>
-      </section>
+      </Panel>
       <LaneContextMenu menu={laneMenu.menu} onClose={laneMenu.close} onPick={laneMenu.onPick} />
       <Modal open={confirmRevert} onClose={() => setConfirmRevert(false)} title="Revert to Scribe?" className="confirm-modal">
         <p>This deletes the correction, every edit and Speaker name in it, and reopens the clip for review. Scribe's transcript is loaded again.</p>
@@ -280,7 +282,7 @@ export function ClipEditor({ entry }: { entry: QueueEntry }) {
           </Button>
         </div>
       </Modal>
-    </div>
+    </main>
   );
 }
 

@@ -67,16 +67,17 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   );
   const collapsed = useHighlights((s) => s.collapsedGags);
 
-  // The selected row stays in sight: on every selection, and when a decision or the sort moves it.
+  // The selected row stays in sight: on every selection, when a decision or the sort moves it, and when the closed column opens.
   const listRef = useRef<HTMLUListElement>(null);
   const selectedId = useHighlights((s) => s.selectedId);
   const selectionCount = useHighlights((s) => s.selectionCount);
+  const columnOpen = useUi((s) => s.rightOpen);
   const layout = listedRecords(rows)
     .map((r) => `${r.id} ${r.status}`)
     .join();
   useEffect(() => {
     listRef.current?.querySelector("li.highlight.selected:not(.gag-header)")?.scrollIntoView({ block: "nearest" });
-  }, [selectedId, selectionCount, layout]);
+  }, [selectedId, selectionCount, layout, columnOpen]);
 
   if (!state || state.kind === "loading") return <p className="muted highlights-note">Loading…</p>;
   if (state.kind === "error") {

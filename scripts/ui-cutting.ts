@@ -11,7 +11,8 @@ export type Segment = { startS: number; endS: number };
 export const [CTRL, SHIFT, ESC, ENTER] = ["\uE009", "\uE008", "\uE00C", "\uE007"];
 
 export const close = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance;
-const length = (segments: Segment[]) => segments.reduce((sum, s) => sum + s.endS - s.startS, 0);
+/** How long `segments` are when they are joined with crossfades. */
+export const joinedS = (segments: Segment[]) => segments.reduce((sum, s) => sum + s.endS - s.startS, 0) - (segments.length - 1) * CROSSFADE_S;
 
 /** Clicks the timeline (which shows the whole minute) at `t` seconds, pausing first; the time it went to. */
 export async function seek(page: Page, t: number) {
@@ -53,17 +54,19 @@ function likeness(clip: string, clipS: number, recordingS: number): number {
 /** Checks that `clip` is `segments` of the recording joined with crossfades: its length, and the picture in the middle of each. */
 export function checkClip(clip: string, segments: Segment[]) {
   const seconds = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", clip], { encoding: "utf8" }));
-  const wanted = length(segments) - (segments.length - 1) * CROSSFADE_S;
+  const wanted = joinedS(segments);
   check(`the clip is ${seconds.toFixed(2)} s long, wanted ${wanted.toFixed(2)} s`, close(seconds, wanted, 0.1));
   let start = 0;
-  for (const s of segments) {
+  for (const [i, s] of segments.entries()) {
     // The middle of the segment, away from the crossfades.
     const into = (s.endS - s.startS) / 2;
-    // Of the frames around it and those further off, one next to it is the most alike.
+    // Of the frames around it and those further off, one next to it is the most alike. A join
+    // rounds to whole frames, so behind one it can be the second next.
+    const near = i === 0 ? 1 : 2;
     const offsets = [-30, -15, -6, -2, -1, 0, 1, 2, 6, 15, 30];
     const alike = offsets.map((frames) => likeness(clip, start + into, s.startS + into + frames / 30));
     const best = offsets[alike.indexOf(Math.max(...alike))];
-    check(`the clip shows ${(s.startS + into).toFixed(2)} s of the recording (${best} frames off, ${Math.max(...alike)} dB)`, Math.abs(best) <= 1);
+    check(`the clip shows ${(s.startS + into).toFixed(2)} s of the recording (${best} frames off, ${Math.max(...alike)} dB)`, Math.abs(best) <= near);
     start += s.endS - s.startS - CROSSFADE_S;
   }
 }
