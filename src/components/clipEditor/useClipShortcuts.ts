@@ -33,8 +33,8 @@ type Args = {
   deleteSelection: (ids: string[]) => void;
 };
 
-/** Enter on a button, link or menu entry is theirs, even when a word is selected. */
-const interactive = (target: EventTarget | null) => target instanceof Element && target.closest("button, a[href], select, [role=menuitem], [role=option], [role=tab]") !== null;
+/** Enter on a menu entry is always the entry's, even when a word is selected. */
+const inMenu = (target: EventTarget | null) => target instanceof Element && target.closest("[role=menuitem], [role=option]") !== null;
 
 /** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, nudges, edit, delete, undo, redo, review, Esc. */
 export function useClipShortcuts(args: Args) {
@@ -84,11 +84,12 @@ export function useClipShortcuts(args: Args) {
   };
   useShortcut("nudgeWords", nudgeKey);
   useShortcut("nudgeWordEnd", nudgeKey);
-  // Left to buttons and links unless exactly one word is selected.
+  // Unless exactly one word is selected, Enter does its usual thing. A button or link reached with the
+  // keyboard keeps it even then (`shortcuts.ts` sees to that); one that was merely clicked doesn't.
   useShortcut(
     "editSelectedWord",
     (e) => {
-      if (selected.size !== 1 || interactive(e.target)) return false;
+      if (selected.size !== 1 || inMenu(e.target)) return false;
       editWord([...selected][0]);
     },
     editable,

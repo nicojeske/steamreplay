@@ -85,7 +85,7 @@ async fn extract_jpeg(paths: &FfmpegPaths, session_dir: &Path, n: u32, scale: &s
         .args(["-q:v", "5", "-f", "image2", "-c:v", "mjpeg", "pipe:1"]);
     let jpeg = ffmpeg::run(cmd, Some(data), None, &CancellationToken::new()).await?;
     if jpeg.is_empty() {
-        return Err(AppError::Ffmpeg(format!("no frame in chunk {n} of {}", session_dir.display())));
+        return Err(AppError::Ffmpeg(format!("no frame in chunk {n} of {}", session_dir.display()).into()));
     }
     Ok(jpeg)
 }
@@ -105,7 +105,7 @@ pub fn cached(dir: &Path, id: &str) -> Option<PathBuf> {
 /// Creates the thumbnail of `detail` in `dir` and returns its path.
 pub async fn create(paths: &FfmpegPaths, dir: &Path, detail: &SessionDetail) -> AppResult<PathBuf> {
     let id = &detail.summary.id;
-    let _permit = EXTRACT.acquire().await.map_err(|e| AppError::Io(e.to_string()))?;
+    let _permit = EXTRACT.acquire().await.map_err(|e| AppError::Io(e.to_string().into()))?;
     // Another request may have made it while this one waited.
     if let Some(p) = cached(dir, id) {
         return Ok(p);
@@ -142,7 +142,7 @@ pub async fn frame(
     if out.is_file() {
         return Ok(out);
     }
-    let _permit = FRAME.acquire().await.map_err(|e| AppError::Io(e.to_string()))?;
+    let _permit = FRAME.acquire().await.map_err(|e| AppError::Io(e.to_string().into()))?;
     if out.is_file() {
         return Ok(out);
     }

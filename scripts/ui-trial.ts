@@ -14,9 +14,9 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { Page, root, runDir, sleep, storedRecords, until, withApp, keyCode } from "./ui-driver.ts";
+import { Page, openedLinks, root, runDir, sleep, storedRecords, until, withApp, keyCode } from "./ui-driver.ts";
 import * as finders from "./ui-finders.ts";
-import { MAIN_RECORDING, openedLinks, seedTrialLibrary } from "./ui-trial-library.ts";
+import { MAIN_RECORDING, seedTrialLibrary } from "./ui-trial-library.ts";
 
 const PORT = 4999;
 const PEOPLE = ["Ana", "Ben", "Cem", "Dora", "Emil", "Finn", "Gül", "Hans-Peter", "Ida", "Jonas", "Kim"];

@@ -5,6 +5,7 @@ import { Copy, FolderOpen } from "lucide-react";
 import type { PreviewInfo, SessionDetail, StreamInfo } from "../../bindings";
 import { BACKEND_NAMES } from "../../lib/backends";
 import { formatBytes, formatDateTime, formatDuration, formatResolution } from "../../lib/format";
+import { failedBySystem } from "../../lib/failure";
 import { toast } from "../../state/toasts";
 import { Button, IconButton } from "../ui/Button";
 import { Callout } from "../ui/misc";
@@ -48,7 +49,7 @@ export function InfoTab({ detail, preview }: { detail: SessionDetail; preview: P
   const copy = (text: string) =>
     writeText(text).then(
       () => toast.info("Copied"),
-      (e: unknown) => toast.error(e),
+      (e: unknown) => toast.error(failedBySystem("copy it", e)),
     );
 
   return (
@@ -78,7 +79,7 @@ export function InfoTab({ detail, preview }: { detail: SessionDetail; preview: P
           <Fact label="Folder">
             <span className="info-path">{s.dir}</span>
             <span className="row">
-              <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => revealItemInDir(s.dir).catch(toast.error)}>
+              <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => revealItemInDir(s.dir).catch((e) => toast.error(failedBySystem("open the folder of the recording; Steam may have deleted it", e)))}>
                 Open folder
               </Button>
               <IconButton label="Copy folder path" size="sm" icon={<Copy size={14} />} onClick={() => void copy(s.dir)} />

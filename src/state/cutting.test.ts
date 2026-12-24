@@ -17,14 +17,16 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("./reviewStates", () => ({ refreshReviewStates: vi.fn() }));
 
-import { cutAtPlayhead, playSelection, redoSegments, selectionSegments, startPass, undoSegments } from "./cutting";
+import { cutAtPlayhead, hintNothingToExport, playSelection, redoSegments, selectionSegments, startPass, undoSegments } from "./cutting";
 import {
   confirmApprove,
   dragNewSelection,
   dropSegment,
   ignoreSelected,
+  isChanged,
   mergeSegments,
   openApproveFor,
+  restoreSegments,
   savedSegments,
   selectHighlight,
   selectSegment,
@@ -68,6 +70,12 @@ function cut(a: number, b: number) {
   cutAtPlayhead();
   view().setPlayhead(b);
   cutAtPlayhead();
+}
+
+/** Drags the end of the selection that isn't at `anchor` over `to`. */
+function drag(anchor: number, ...to: number[]) {
+  view().grabEnd();
+  for (const t of to) view().dragSelection(anchor, t);
 }
 
 beforeEach(() => {
@@ -159,6 +167,24 @@ describe("cutting a suggestion", () => {
   });
 });
 
+describe("the hint for Ctrl+E", () => {
+  const HINT = "Nothing to export: select a suggestion or a stretch of the recording";
+
+  it("shows without a selection", () => {
+    hintNothingToExport();
+    expect(toastTexts()).toEqual([HINT]);
+  });
+
+  it("doesn't show with a suggestion or a free selection", () => {
+    selectHighlight(joke);
+    hintNothingToExport();
+    view().clearSelection();
+    view().setSelection(10, 20);
+    hintNothingToExport();
+    expect(toastTexts()).toEqual([]);
+  });
+});
+
 describe("cutting a free selection", () => {
   beforeEach(() => view().setSelection(100, 200));
 
@@ -230,9 +256,11 @@ describe("cutting a free selection", () => {
       expect(redoSegments()).toBe(false);
     });
 
-    it("do nothing for in/out changes alone, and nothing once a whole new selection is made", () => {
+    it("do nothing for in/out changes alone, dragged ones too, and nothing once a whole new selection is made", () => {
       view().setIn(110);
+      drag(110, 190);
       expect(undoSegments()).toBe(false);
+      expect(selectionSegments()).toEqual([seg(110, 190)]);
       cut(120, 130);
       view().setSelection(300, 400);
       expect(undoSegments()).toBe(false);
@@ -365,6 +393,16 @@ describe("who the selection belongs to", () => {
     openApproveFor(joke);
     expect(useHighlights.getState().approvingId).toBeNull();
     expect(toastTexts()).toEqual(["Selection is outside this suggestion"]);
+  });
+
+  it("refuses to approve while in and out are the same time, which Undo takes back", () => {
+    selectHighlight(joke);
+    view().setOut(120);
+    view().setIn(120);
+    openApproveFor(joke);
+    expect(useHighlights.getState().approvingId).toBeNull();
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 120)]);
   });
 
   it("keeps a trim through Esc", () => {
@@ -550,39 +588,163 @@ describe("playing a free selection with cuts", () => {
 });
 
 describe("undo and redo", () => {
-  it("go back and forth over a cut, a drop and a merge, trims included", () => {
+  it("go through trims, a cut, a drop and a merge in the order they were made", () => {
     selectHighlight(gag);
     view().setIn(205);
     cut(215, 220);
-    const afterCut = [seg(205, 215), seg(220, 230), seg(250, 270), seg(300, 310)];
     dropSegment(gag, 3);
     view().setOut(265);
-    const trimmed = [seg(205, 215), seg(220, 230), seg(250, 265)];
     mergeSegments(gag);
-    expect(savedSegments(gag)).toEqual([seg(205, 265)]);
-
-    undoSegments();
-    expect(savedSegments(gag)).toEqual(trimmed);
-    undoSegments();
-    expect(savedSegments(gag)).toEqual(afterCut);
-    undoSegments();
-    expect(savedSegments(gag)).toEqual([seg(205, 230), seg(250, 270), seg(300, 310)]);
+    const states = [
+      gag.segments,
+      [seg(205, 230), seg(250, 270), seg(300, 310)],
+      [seg(205, 215), seg(220, 230), seg(250, 270), seg(300, 310)],
+      [seg(205, 215), seg(220, 230), seg(250, 270)],
+      [seg(205, 215), seg(220, 230), seg(250, 265)],
+      [seg(205, 265)],
+    ];
+    expect(savedSegments(gag)).toEqual(states[5]);
+    for (const state of states.slice(0, -1).reverse()) {
+      undoSegments();
+      expect(savedSegments(gag)).toEqual(state);
+    }
     expect(undoSegments()).toBe(false);
-
-    redoSegments();
-    expect(savedSegments(gag)).toEqual(afterCut);
-    redoSegments();
-    expect(savedSegments(gag)).toEqual(trimmed);
-    redoSegments();
-    expect(savedSegments(gag)).toEqual([seg(205, 265)]);
+    for (const state of states.slice(1)) {
+      redoSegments();
+      expect(savedSegments(gag)).toEqual(state);
+    }
     expect(redoSegments()).toBe(false);
   });
 
-  it("do nothing for in/out changes alone", () => {
+  it("take back each in or out point on its own", () => {
     selectHighlight(joke);
     view().setIn(110);
+    view().setOut(150);
+    undoSegments();
+    expect(view()).toMatchObject({ inS: 110, outS: 160 });
+    undoSegments();
+    expect(view()).toMatchObject({ inS: 100, outS: 160 });
     expect(undoSegments()).toBe(false);
-    expect(view().inS).toBe(110);
+    redoSegments();
+    redoSegments();
+    expect(savedSegments(joke)).toEqual([seg(110, 150)]);
+    expect(redoSegments()).toBe(false);
+  });
+
+  it("take back a drag of an end as one step, however far it went", () => {
+    selectHighlight(joke);
+    drag(160, 110, 130, 90);
+    drag(90, 150, 140);
+    expect(savedSegments(joke)).toEqual([seg(90, 140)]);
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(90, 160)]);
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 160)]);
+    expect(undoSegments()).toBe(false);
+    redoSegments();
+    expect(savedSegments(joke)).toEqual([seg(90, 160)]);
+  });
+
+  it("have no step for an end that is where it was, nor for one dragged there and back", () => {
+    selectHighlight(joke);
+    view().setIn(110);
+    undoSegments();
+    view().setOut(160);
+    drag(160, 120, 100);
+    expect(undoSegments()).toBe(false);
+    redoSegments();
+    expect(savedSegments(joke)).toEqual([seg(110, 160)]);
+  });
+
+  it("take back a Shift+drag over a suggestion of one segment as one step", () => {
+    selectHighlight(joke);
+    view().setSelection(90, 90);
+    for (const t of [95, 120, 150]) dragNewSelection(90, t);
+    expect(savedSegments(joke)).toEqual([seg(90, 150)]);
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 160)]);
+    expect(undoSegments()).toBe(false);
+  });
+
+  it("take back the trim of one segment, which stays the selection, and leave the others alone", () => {
+    selectSegment(gag, 0);
+    view().setIn(205);
+    selectSegment(gag, 1);
+    view().setIn(255);
+    drag(255, 265);
+    expect(savedSegments(gag)).toEqual([seg(205, 230), seg(255, 265), seg(300, 310)]);
+    undoSegments();
+    undoSegments();
+    expect(savedSegments(gag)).toEqual([seg(205, 230), seg(250, 270), seg(300, 310)]);
+    expect(view()).toMatchObject({ inS: 250, outS: 270 });
+    redoSegments();
+    expect(savedSegments(gag)).toEqual([seg(205, 230), seg(255, 270), seg(300, 310)]);
+  });
+
+  it("have the whole suggestion selected when a trim that joined two segments is taken back", () => {
+    selectSegment(gag, 1);
+    drag(250, 305);
+    expect(savedSegments(gag)).toEqual([seg(200, 230), seg(250, 310)]);
+    undoSegments();
+    expect(savedSegments(gag)).toEqual(gag.segments);
+    expect(view()).toMatchObject({ inS: 200, outS: 310 });
+  });
+
+  it("bring the last valid range back first when an end was dragged out of the suggestion", () => {
+    selectHighlight(joke);
+    view().setIn(110);
+    drag(160, 140, 165, 200);
+    expect(savedSegments(joke)).toBeNull();
+    expect(shownSegments(joke)).toEqual([seg(110, 160)]);
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(110, 160)]);
+    expect(view()).toMatchObject({ inS: 110, outS: 160 });
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 160)]);
+  });
+
+  it("bring it back after an in point past the suggestion's end or an out point before its start", () => {
+    selectHighlight(joke);
+    view().setOut(150);
+    view().setIn(170);
+    view().setOut(300);
+    expect(savedSegments(joke)).toBeNull();
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 150)]);
+    view().setOut(90);
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 150)]);
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 160)]);
+  });
+
+  it("take back a cut made outside the suggestion before they bring its range back", () => {
+    selectHighlight(joke);
+    view().setIn(170);
+    cut(180, 190);
+    undoSegments();
+    expect(selectionSegments()).toEqual([seg(170, 1000)]);
+    undoSegments();
+    expect(selectionSegments()).toEqual([seg(100, 160)]);
+  });
+
+  it("change nothing while the approve picker is open", () => {
+    selectHighlight(joke);
+    view().setIn(110);
+    openApproveFor(joke);
+    expect(undoSegments()).toBe(false);
+    expect(savedSegments(joke)).toEqual([seg(110, 160)]);
+  });
+
+  it("have no steps for the ends of a kept highlight", () => {
+    const kept = { ...joke, status: "kept" as const };
+    useHighlights.setState({ state: { kind: "ready", listing: { records: [kept], gags: [] } as never } });
+    selectHighlight(kept);
+    view().setIn(110);
+    drag(110, 150);
+    expect(undoSegments()).toBe(false);
+    expect(view()).toMatchObject({ inS: 110, outS: 150 });
+    expect(useHighlights.getState().edits).toEqual({});
   });
 
   it("forget what was undone once something else is cut", () => {
@@ -592,6 +754,56 @@ describe("undo and redo", () => {
     cut(140, 150);
     expect(redoSegments()).toBe(false);
     expect(savedSegments(joke)).toEqual([seg(100, 140), seg(150, 160)]);
+  });
+});
+
+describe("a changed suggestion", () => {
+  it("is one whose segments differ from the stored ones, until they are the same again", () => {
+    selectHighlight(joke);
+    expect(isChanged(joke)).toBe(false);
+    view().setIn(110);
+    expect(isChanged(joke)).toBe(true);
+    undoSegments();
+    expect(isChanged(joke)).toBe(false);
+    redoSegments();
+    expect(isChanged(joke)).toBe(true);
+    drag(160, 100);
+    expect(isChanged(joke)).toBe(false);
+    cut(120, 130);
+    expect(isChanged(joke)).toBe(true);
+  });
+
+  it("stays marked while another one is selected", () => {
+    selectHighlight(joke);
+    view().setIn(110);
+    selectHighlight(gag);
+    expect([isChanged(joke), isChanged(gag)]).toEqual([true, false]);
+  });
+
+  it("is not one that only ends after the recording does", () => {
+    view().reset(155);
+    selectHighlight(joke);
+    expect(view().outS).toBe(155);
+    expect(isChanged(joke)).toBe(false);
+    view().setIn(110);
+    view().setDuration(154);
+    undoSegments();
+    expect(isChanged(joke)).toBe(false);
+  });
+
+  it("gets its stored segments back in one step, which can be undone", () => {
+    selectHighlight(gag);
+    view().setIn(205);
+    dropSegment(gag, 1);
+    mergeSegments(gag);
+    restoreSegments(gag);
+    expect(savedSegments(gag)).toEqual(gag.segments);
+    expect(view()).toMatchObject({ inS: 200, outS: 310 });
+    expect(isChanged(gag)).toBe(false);
+    undoSegments();
+    expect(savedSegments(gag)).toEqual([seg(205, 310)]);
+    redoSegments();
+    expect(savedSegments(gag)).toEqual(gag.segments);
   });
 });
 
@@ -606,6 +818,8 @@ describe("kept edits", () => {
     stepHighlight(-1);
     expect(savedSegments(joke)).toEqual([seg(100, 120), seg(130, 150)]);
     expect(view()).toMatchObject({ inS: 100, outS: 150, skips: [{ fromS: 120, toS: 130 }] });
+    undoSegments();
+    expect(savedSegments(joke)).toEqual([seg(100, 120), seg(130, 160)]);
     undoSegments();
     expect(savedSegments(joke)).toEqual([seg(100, 160)]);
   });

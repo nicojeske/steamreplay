@@ -7,7 +7,7 @@
 // Everything a run writes, screenshots included, is in one temp folder that it prints and leaves behind.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -30,8 +30,11 @@ const SESSION = "bg_1445790_20261015_210120";
 export const RECORDING_ID = `custom/bg/${SESSION}`;
 const LENGTH_S = 60;
 
+const RUN_PREFIX = "steamreplay-ui-";
+/** How long the folder of a run that failed or was kept stays before the next run deletes it. */
+const KEEP_RUNS_MS = 2 * 24 * 60 * 60 * 1000;
 /** Everything this run writes. `TMPDIR` moves it; `/tmp` is often in RAM. */
-export const runDir = mkdtempSync(join(tmpdir(), "steamreplay-ui-"));
+export const runDir = mkdtempSync(join(tmpdir(), RUN_PREFIX));
 /** Where the app and the CLI keep their files in this run, instead of the user's folders. */
 export const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache") };
 export const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
@@ -98,6 +101,20 @@ function stopAll() {
   }
 }
 
+/** The links the app tried to open in the browser, one per line. */
+export const openedLinks = join(runDir, "opened.log");
+
+/** Stands in for the programs that open links, so nothing opens on the user's desktop; returns the `PATH` that has them. */
+export function withFakeOpeners(): string {
+  const dir = join(runDir, "bin");
+  mkdirSync(dir);
+  for (const name of ["xdg-open", "gio", "gnome-open", "kde-open", "kde-open5", "kde-open6", "wslview"]) {
+    writeFileSync(join(dir, name), `#!/bin/sh\necho "$*" >> '${openedLinks}'\n`);
+    chmodSync(join(dir, name), 0o755);
+  }
+  return `${dir}:${process.env.PATH}`;
+}
+
 /** Fills the profile before the app starts; returns env the app gets on top. For a library other than the default one. */
 export type Seed = (fireshare: FireshareMock | undefined) => NodeJS.ProcessEnv;
 
@@ -132,21 +149,50 @@ function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessE
     input: JSON.stringify([suggestion(5, 12, "First seeded moment"), suggestion(18, 26, "Second seeded moment")]),
     env: { ...process.env, ...profile },
   });
-  return {};
+  return { PATH: withFakeOpeners() };
+}
+
+/** Copies of the seeded recording from `count` earlier days, for a longer Library; the app sees them after a refresh. Returns what removes them. */
+export function moreRecordings(count: number): () => void {
+  const videos = join(runDir, "gamerecordings", "video");
+  const copies = Array.from({ length: count }, (_, i) => join(videos, SESSION.replace("20261015", `202610${String(i + 1).padStart(2, "0")}`)));
+  for (const copy of copies) cpSync(join(videos, SESSION), copy, { recursive: true });
+  return () => copies.forEach((copy) => rmSync(copy, { recursive: true, force: true }));
 }
 
 export type StoredRecord = { title: string; status: string; clip?: string; people: string[]; fireshareUrl?: string };
 
+/** Where a recording's highlights file is. */
+export const highlightsFile = (recording = RECORDING_ID) => join(dataDir, "highlights", `${recording.replaceAll("/", "__")}.highlights.json`);
+
 /** A recording's highlights file as it is on disk now. */
 export function storedRecords(recording = RECORDING_ID): StoredRecord[] {
-  const file = join(dataDir, "highlights", `${recording.replaceAll("/", "__")}.highlights.json`);
-  return (JSON.parse(readFileSync(file, "utf8")) as { records: StoredRecord[] }).records;
+  return (JSON.parse(readFileSync(highlightsFile(recording), "utf8")) as { records: StoredRecord[] }).records;
 }
+
+/** Env of this run's display, once it is there. */
+let displayEnv: NodeJS.ProcessEnv = {};
+
+/**
+ * Reads what is on the clipboard of this run's display as `type`; `null` if it holds nothing of that type.
+ * Only where `ownClipboard`.
+ */
+export function clipboard(type: "text/uri-list" | "text/plain"): string | null {
+  try {
+    return execFileSync("wl-paste", ["--no-newline", "--type", type], { env: displayEnv, encoding: "utf8", timeout: 5_000, stdio: "pipe" });
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a check may copy something and read it with `clipboard`: not on the dev's own display, and only with wl-clipboard. */
+export const ownClipboard = () => !VISIBLE && displayEnv.WAYLAND_DISPLAY !== undefined && has("wl-paste");
+
+const has = (cmd: string) => (process.env.PATH ?? "").split(":").some((d) => existsSync(join(d, cmd)));
 
 /** Env of a display nobody sees, or of the current one with `--visible`. */
 async function display(): Promise<NodeJS.ProcessEnv> {
   if (VISIBLE) return process.env;
-  const has = (cmd: string) => (process.env.PATH ?? "").split(":").some((d) => existsSync(join(d, cmd)));
   const { width, height } = DISPLAY_SIZE;
   const runtime = process.env.XDG_RUNTIME_DIR;
   if (runtime && has("kwin_wayland")) {
@@ -327,7 +373,7 @@ async function startApp(fireshare: FireshareMock | undefined, seed: Seed): Promi
   console.log(`run folder: ${runDir}`);
   const seeded = seed(fireshare);
   cpSync(dataDir, seededData, { recursive: true });
-  const env = await display();
+  const env = (displayEnv = await display());
   start("vite", join(root, "node_modules/.bin/vite"), []);
   const cargoBin = join(homedir(), ".cargo/bin/tauri-driver");
   start("driver", existsSync(cargoBin) ? cargoBin : "tauri-driver", ["--port", `${DRIVER_PORT}`, "--native-port", `${NATIVE_PORT}`], { ...env, ...profile, ...seeded });
@@ -351,14 +397,44 @@ const appRuns = () =>
     }
   });
 
+/** Whether a process still runs with its files in `dir`, such as a trial app that was left open. */
+const inUse = (dir: string) =>
+  readdirSync("/proc").some((pid) => {
+    try {
+      return /^\d+$/.test(pid) && readFileSync(`/proc/${pid}/environ`, "utf8").includes(`${dir}/`);
+    } catch {
+      return false; // Gone, or another user's.
+    }
+  });
+
+/** Deletes the folders of runs that ended days ago. They pile up to many GB otherwise. */
+function deleteOldRuns() {
+  for (const name of readdirSync(tmpdir()).filter((n) => n.startsWith(RUN_PREFIX))) {
+    const dir = join(tmpdir(), name);
+    try {
+      if (Date.now() - statSync(dir).mtimeMs > KEEP_RUNS_MS && !inUse(dir)) rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Another run deletes it too, or it is another user's.
+    }
+  }
+}
+
+/** Leaves only the screenshots and logs of a run that passed: its recordings, clips and profile are 80 MB and more. */
+async function slimDown() {
+  await until("the app to quit", () => !appRuns(), 5_000);
+  for (const entry of readdirSync(runDir, { withFileTypes: true }))
+    if (entry.isDirectory()) rmSync(join(runDir, entry.name), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
 /**
  * Closes the app and starts it on the library and profile as they were seeded: no exports, no decided
- * highlights, default preferences. Only the caches stay. Connected to `fireshare` if given.
+ * highlights, default preferences. Only the waveform's cache stays, not that of the laughter analysis:
+ * whether that got done would depend on how long the parts before ran. Connected to `fireshare` if given.
  */
 async function startOver(page: Page, fireshare: FireshareMock | undefined): Promise<Page> {
   await page.close();
   await until("the app to quit", () => !appRuns());
-  for (const dir of [dataDir, join(runDir, "exports")]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [dataDir, join(runDir, "exports"), join(profile.XDG_CACHE_HOME, "de.steamreplay.app/steamreplay/laughter")]) rmSync(dir, { recursive: true, force: true });
   cpSync(seededData, dataDir, { recursive: true });
   const file = join(dataDir, "settings.json");
   const settings = JSON.parse(readFileSync(file, "utf8")) as object;
@@ -394,12 +470,15 @@ export async function withApp(
   // The helpers have their own process groups, so Ctrl+C or a closed terminal does not reach them by itself.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => void stopped(discard));
   let page: Page | undefined;
+  let passed = false;
+  deleteOldRuns();
   try {
     const first = await startApp(fireshare, seed);
     page = first;
     await steps(first, async (mock) => (page = await startOver(page ?? first, mock)));
     console.log(`passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     if (VISIBLE) await sleep(3 * PACE_MS);
+    passed = !process.exitCode;
   } catch (e) {
     await page?.screenshot("failed").catch(() => {});
     console.error(e instanceof Error ? e.message : e);
@@ -408,5 +487,6 @@ export async function withApp(
     await page?.close().catch(() => {});
     fireshare?.close();
     stopAll();
+    if (passed) await slimDown().catch((e: unknown) => console.error(`${runDir} keeps its files: ${e instanceof Error ? e.message : e}`));
   }
 }

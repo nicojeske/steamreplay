@@ -44,5 +44,5 @@ pub async fn probe_start(
     String::from_utf8_lossy(&out)
         .lines()
         .find_map(|l| l.trim().trim_end_matches(',').parse::<f64>().ok())
-        .ok_or_else(|| AppError::Ffmpeg(format!("no start time for {chunk}")))
+        .ok_or_else(|| AppError::Ffmpeg(format!("no start time for {chunk}").into()))
 }

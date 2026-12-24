@@ -21,8 +21,13 @@ import {
   confirmApprove,
   ignoreRestOfGag,
   ignoreSelected,
+  isChanged,
+  keepTitle,
+  keptTitle,
+  restoreSegments,
   selectHighlight,
   stepHighlight,
+  stepSegments,
   toggleGag,
   useHighlights,
 } from "./highlights";
@@ -242,5 +247,108 @@ describe("Undo", () => {
     await flush();
     await undo();
     expect(selected()).toBe("x");
+  });
+});
+
+describe("a title typed in the approve picker", () => {
+  const undo = async () => {
+    useToasts.getState().toasts[0].actions?.[0].run();
+    await flush();
+  };
+  const type = (id: string, title: string) => keepTitle(byId(id), title);
+  const kept = (id: string) => keptTitle(byId(id));
+
+  it("is kept while other suggestions are selected", () => {
+    select("x");
+    type("x", "Mine ");
+    select("y");
+    select("x");
+    expect(kept("x")).toBe("Mine ");
+    expect(kept("y")).toBeUndefined();
+  });
+
+  it("is dropped when emptied", () => {
+    select("x");
+    type("x", "Mine");
+    type("x", "  ");
+    expect(kept("x")).toBeUndefined();
+  });
+
+  it("doesn't mark the suggestion as changed", () => {
+    select("x");
+    type("x", "Mine");
+    expect(isChanged(byId("x"))).toBe(false);
+  });
+
+  it("stays through a trim, Undo and Original range, which don't undo it", () => {
+    select("x");
+    type("x", "Mine");
+    expect(stepSegments(byId("x"), -1)).toBe(false);
+    useView.getState().setIn(505);
+    expect(kept("x")).toBe("Mine");
+    restoreSegments(byId("x"));
+    expect(kept("x")).toBe("Mine");
+    stepSegments(byId("x"), -1);
+    stepSegments(byId("x"), -1);
+    expect(kept("x")).toBe("Mine");
+    expect(isChanged(byId("x"))).toBe(false);
+  });
+
+  it("is gone after an ignore, also undone", async () => {
+    select("x");
+    type("x", "Mine");
+    ignoreSelected();
+    await flush();
+    expect(kept("x")).toBeUndefined();
+    await undo();
+    expect(kept("x")).toBeUndefined();
+  });
+
+  it("is gone after an approve is undone", async () => {
+    select("x");
+    type("x", "Mine");
+    confirmApprove(byId("x"), "Mine", null);
+    await flush();
+    await undo();
+    expect(kept("x")).toBeUndefined();
+  });
+
+  it("stays when the clip could not be saved", async () => {
+    mocks.publishHighlight.mockResolvedValue({ status: "error", error: "disk full" });
+    select("x");
+    type("x", "Mine");
+    confirmApprove(byId("x"), "Mine", null);
+    await flush();
+    expect(useHighlights.getState().inFlight).toEqual([]);
+    expect(kept("x")).toBe("Mine");
+  });
+
+  it("is gone once the record is kept", async () => {
+    select("x");
+    type("x", "Mine");
+    setStatus("x", "kept");
+    await useHighlights.getState().load("rec");
+    setStatus("x", "suggested");
+    expect(kept("x")).toBeUndefined();
+  });
+});
+
+describe("a decision that is refused", () => {
+  const refused = () => Promise.resolve({ status: "error", error: { kind: "conflict", message: "It is kept now" } });
+  const errors = () => useToasts.getState().toasts.filter((t) => t.kind === "error").map((t) => t.text);
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("says what could not be done with which suggestion, also for its Undo", async () => {
+    mocks.ignoreHighlight.mockImplementationOnce(refused);
+    mocks.restoreHighlight.mockImplementation(refused);
+    select("a");
+    ignoreSelected();
+    await flush();
+    ignoreSelected();
+    await flush();
+    useToasts.getState().toasts[1].actions![0].run();
+    await flush();
+    const { title } = byId("a");
+    expect(errors()).toEqual([`Could not ignore “${title}”: It is kept now.`, `Could not bring “${title}” back: It is kept now.`]);
   });
 });

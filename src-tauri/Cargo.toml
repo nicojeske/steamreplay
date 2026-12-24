@@ -34,6 +34,8 @@ tauri-plugin-store = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-log = "2"
+# Copies files, which the clipboard plugin can't. It is the plugin's own library, with its features.
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
@@ -54,6 +56,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The opener plugin's own library, for starting its launchers without the AppImage's libraries.
+open = "5"
 
 [dev-dependencies]
 tempfile = "3"

@@ -188,6 +188,11 @@ export const commands = {
 	 *  status no longer allows it is `conflict`.
 	 */
 	ignoreHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
+	/**
+	 *  Starts a running gag with record `highlight` of `recording` as its only member and its title as
+	 *  the name. A record that is gone is `notFound`; one already in a gag is `conflict`.
+	 */
+	startGag: (recording: string, highlight: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("start_gag", { recording, highlight })),
 	/**  Renames running gag `gag` of `recording`. A gag that is gone is `notFound`; an empty title is `conflict`. */
 	renameGag: (recording: string, gag: string, title: string) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("rename_gag", { recording, gag, title })),
 	/**  Adds record `highlight` to running gag `gag`. A record already in a gag is `conflict`. */
@@ -271,8 +276,18 @@ export const commands = {
 	people: string[],
 	fireshareUrl?: string | null,
 } | null, AppError>(__TAURI_INVOKE("undo_highlight_approve", { recording, highlight, before })),
-	/**  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted. */
-	unapproveHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
+	/**
+	 *  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is set aside,
+	 *  for `undo_unapprove_highlight`, until `discard_set_aside_clip`.
+	 */
+	unapproveHighlight: (recording: string, highlight: string) => typedError<Unapproved_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
+	/**
+	 *  Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
+	 *  clip. Refused if the record changed since, also by an approve that is still running.
+	 */
+	undoUnapproveHighlight: (recording: string, unapproved: Unapproved_Deserialize) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("undo_unapprove_highlight", { recording, unapproved })),
+	/**  Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered. */
+	discardSetAsideClip: (file: string) => typedError<null, AppError>(__TAURI_INVOKE("discard_set_aside_clip", { file })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
@@ -285,6 +300,19 @@ export const commands = {
 	getRecentExports: () => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports")),
 	/**  Hides an exported clip from Recent exports; it stays in its recording's export log. */
 	removeRecentExport: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("remove_recent_export", { path })),
+	/**  Puts a clip's file on the system's clipboard. If the file is gone, the clipboard stays as it was. */
+	copyFile: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("copy_file", { path })),
+	/**  Plays a kept highlight's clip or a gag's video in the system's video player. */
+	playClip: (recording: string, of: ClipOf) => typedError<null, AppError>(__TAURI_INVOKE("play_clip", { recording, of })),
+	/**  Shows a kept highlight's clip or a gag's video in the system's file manager. */
+	showClipInFolder: (recording: string, of: ClipOf) => typedError<null, AppError>(__TAURI_INVOKE("show_clip_in_folder", { recording, of })),
+	/**  Shows an exported clip in the system's file manager. An error says only the reason. */
+	showInFolder: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("show_in_folder", { path })),
+	/**
+	 *  Puts the file of a kept highlight's clip or a gag's video on the system's clipboard. If it is gone,
+	 *  the clipboard stays as it was.
+	 */
+	copyClip: (recording: string, of: ClipOf) => typedError<null, AppError>(__TAURI_INVOKE("copy_clip", { recording, of })),
 	getCacheSizes: () => typedError<CacheSizes, AppError>(__TAURI_INVOKE("get_cache_sizes")),
 	/**
 	 *  Deletes the waveform, thumbnail, preview and export caches and forgets the loaded analyses. Files of
@@ -373,12 +401,16 @@ export const CROSSFADE_S = 0.3 as const;
 export const ORIGINAL_OPTS = {"codec":"hevc","crop16x9":false,"fps":null,"maxHeight":null,"target":{"kind":"crf","q":22}} as const;
 
 /* Types */
+/**  `details` is left out when there are none. */
 export type AppError = {
 	kind: AppErrorKind,
+	/**  The sentence for the person. */
 	message: string,
+	/**  Technical details, for Copy. */
+	details?: string | null,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unavailable" | "tokenRejected" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unreachable" | "serverError" | "tokenRejected" | "cancelled";
 
 /**
  *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
@@ -436,6 +468,9 @@ export type ClipContext = {
 	steps: ClipStep[],
 	review: ClipReview,
 };
+
+/**  What a clip belongs to, by its id in the recording's highlights file. */
+export type ClipOf = { kind: "highlight"; id: string } | { kind: "gag"; id: string };
 
 /**  A clip's Review state and the Correction's last save. `state: None`: the clip has none. */
 export type ClipReview = {
@@ -712,24 +747,25 @@ export type FolderRule = {
 };
 
 /**
- *  A running gag: at least two records of one recording about one recurring joke. It has no
- *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
- *  reused.
+ *  A running gag: records of one recording about one recurring joke, at least two when a gather run
+ *  finds it and one when a person starts it. It has no status of its own; its members keep theirs.
+ *  `id` (`g<number>`) is unique in its file and never reused.
  */
 export type Gag = Gag_Serialize | Gag_Deserialize;
 
 /**
- *  A running gag: at least two records of one recording about one recurring joke. It has no
- *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
- *  reused.
+ *  A running gag: records of one recording about one recurring joke, at least two when a gather run
+ *  finds it and one when a person starts it. It has no status of its own; its members keep theirs.
+ *  `id` (`g<number>`) is unique in its file and never reused.
  */
 export type Gag_Deserialize = {
 	id: string,
 	title: string,
+	/**  Empty for one that a person started. */
 	reason: string,
 	/**  Ids of records of the same recording; a record is in at most one gag. */
 	members: string[],
-	/**  The model that found it. */
+	/**  The model that found it, or [`BY_PERSON`]. */
 	model: string,
 	createdAt: string,
 	/**  The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]). */
@@ -743,17 +779,18 @@ export type Gag_Deserialize = {
 };
 
 /**
- *  A running gag: at least two records of one recording about one recurring joke. It has no
- *  status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
- *  reused.
+ *  A running gag: records of one recording about one recurring joke, at least two when a gather run
+ *  finds it and one when a person starts it. It has no status of its own; its members keep theirs.
+ *  `id` (`g<number>`) is unique in its file and never reused.
  */
 export type Gag_Serialize = {
 	id: string,
 	title: string,
+	/**  Empty for one that a person started. */
 	reason: string,
 	/**  Ids of records of the same recording; a record is in at most one gag. */
 	members: string[],
-	/**  The model that found it. */
+	/**  The model that found it, or [`BY_PERSON`]. */
 	model: string,
 	createdAt: string,
 	/**  The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]). */
@@ -1124,6 +1161,14 @@ export type SessionSummary = {
 	dir: string,
 };
 
+/**  The clip of an un-approved highlight, kept until its Undo is no longer offered. No record names it. */
+export type SetAside = {
+	/**  The clip as the record named it. */
+	clip: string,
+	/**  The file's name in the folder of clips set aside. */
+	file: string,
+};
+
 /**  A clip's Speakers as Fireshare names them now, and every Person to pick from (by name). */
 export type SpeakerList = {
 	speakers: TranscriptSpeaker[],
@@ -1237,6 +1282,25 @@ export type TranscriptWord = {
 	logprob: number | null,
 	/**  Scribe was unsure and nobody has touched it since. */
 	unsure: boolean,
+};
+
+/**  A highlight that was un-approved, with what [`undo_unapprove`] needs. */
+export type Unapproved = Unapproved_Serialize | Unapproved_Deserialize;
+
+/**  A highlight that was un-approved, with what [`undo_unapprove`] needs. */
+export type Unapproved_Deserialize = {
+	/**  The record as written: ignored, without a clip. */
+	record: HighlightRecord_Deserialize,
+	/**  `None` when the clip file was gone already: then there is nothing to undo with. */
+	setAside?: SetAside | null,
+};
+
+/**  A highlight that was un-approved, with what [`undo_unapprove`] needs. */
+export type Unapproved_Serialize = {
+	/**  The record as written: ignored, without a clip. */
+	record: HighlightRecord_Serialize,
+	/**  `None` when the clip file was gone already: then there is nothing to undo with. */
+	setAside?: SetAside | null,
 };
 
 export type UploadKind = "highlight" | "export";

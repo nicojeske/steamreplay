@@ -66,7 +66,8 @@ fn info_fails_with_a_parse_error_on_a_broken_settings_file() {
     std::fs::write(t.settings_file(), "{ not json").unwrap();
     let e = t.run(&["info"]).err(1);
     assert_eq!(e["kind"], "parse");
-    assert!(e["message"].as_str().unwrap().contains("settings.json"), "{e}");
+    assert_eq!(e["message"], "The settings file is damaged");
+    assert!(e["details"].as_str().unwrap().contains("settings.json"), "{e}");
 }
 
 #[test]

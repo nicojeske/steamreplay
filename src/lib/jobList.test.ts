@@ -7,6 +7,8 @@ import { joinJobs, type JobSources } from "./jobList";
 const segments = [{ startS: 1, endS: 8 }];
 const at = (time: string) => new Date(`2026-12-24T${time}`).getTime();
 
+const RANGE = "0:01–0:08";
+
 /** An export of the queue called `name`. */
 const queued = (name: string, status: JobStatus, over: Partial<Job> = {}): Job => ({
   jobId: name,
@@ -26,8 +28,9 @@ const highlight = (over: Partial<InFlight> = {}): InFlight => ({ recording: "rec
 const gag = (over: Partial<GagJob> = {}): GagJob => ({ recording: "rec", gagId: "g1", jobId: "gag", title: "The goblin's hat", phase: "making", fraction: 0.7, ...over });
 const failure = (over: Partial<FailedJob> = {}): FailedJob =>
   ({ kind: "upload", recording: "rec", id: "h2", gameName: "Goblin Tunnels", jobId: "failure", title: "Bridge holds", message: "refused", endedAt: at("12:00"), ...over }) as FailedJob;
+/** A recent export, named as its file. */
 const recent = (path: string, finishedAt = "2026-12-23T10:00:00", exists = true): RecentEntry =>
-  ({ recording: "rec", entry: { path, finishedAt, segments, gameName: "Goblin Tunnels" }, exists }) as RecentEntry;
+  ({ recording: "rec", entry: { path, name: path.replace(/^.*\/|\.mp4$/g, ""), finishedAt, segments, gameName: "Goblin Tunnels" }, exists }) as RecentEntry;
 
 const join = (over: Partial<JobSources>) => joinJobs({ queue: [], highlights: [], gags: [], failed: [], recent: [], ...over });
 const titles = (list: readonly { title: string }[]) => list.map((e) => e.title);
@@ -59,12 +62,20 @@ describe("the joined list of jobs", () => {
       failed: [failure()],
       recent: [recent("/v/yesterday.mp4"), recent("/v/older.mp4", "2026-12-20T10:00:00")],
     });
-    expect(titles(list.finished)).toEqual(["b", "c", "Bridge holds", "a.mp4", "yesterday.mp4", "older.mp4"]);
+    expect(titles(list.finished)).toEqual(["b", "c", "Bridge holds", "a", "yesterday", "older"]);
     expect(list.finished.map((e) => e.state)).toEqual(["failed", "cancelled", "failed", "done", "done", "done"]);
     expect(list).toMatchObject({ active: [], running: 0, waiting: 0, failed: 2 });
   });
 
-  it("calls an export without a name by its game, and one that only uploads by its file", () => {
+  it("says what a failed highlight or gag video could not do, without its name", () => {
+    const said = (over: Partial<FailedJob>) => join({ failed: [failure(over)] }).finished[0].failure?.message;
+    expect(said({ kind: "upload" })).toBe("Could not upload: refused.");
+    expect(said({ kind: "approve" })).toBe("Could not save the clip: refused.");
+    expect(said({ kind: "gag", make: true })).toBe("Could not make the video: refused.");
+    expect(said({ kind: "gag", make: false })).toBe("Could not upload the video: refused.");
+  });
+
+  it("calls an export without a name by its range and game, and an upload of an unknown clip by its file", () => {
     const unnamed = queued("", { kind: "queued" });
     const list = join({
       queue: [
@@ -72,7 +83,19 @@ describe("the joined list of jobs", () => {
         queued("upload", { kind: "queued" }, { export: null, path: "/v/old.mp4" }),
       ],
     });
-    expect(titles(list.active)).toEqual(["Goblin Tunnels", "old.mp4"]);
+    expect(titles(list.active)).toEqual([`${RANGE} · Goblin Tunnels`, "old.mp4"]);
+  });
+
+  it("has the range of a clip beside its title, not when the title is the range", () => {
+    const upload = { title: "Party time", gameId: null, tagIds: [], folder: null };
+    const entry = { ...recent("/v/old.mp4").entry, name: null };
+    const list = join({
+      queue: [queued("ace", running, { upload }), queued("", { kind: "queued" })],
+      highlights: [highlight()],
+      recent: [recent("/v/a.mp4"), { ...recent("/v/old.mp4"), entry }],
+    });
+    expect(list.active.map((e) => [e.title, e.range])).toEqual([["Party time", RANGE], ["Boss dies", null], [`${RANGE} · Goblin Tunnels`, null]]);
+    expect(list.finished.map((e) => [e.title, e.range])).toEqual([["a", RANGE], [`${RANGE} · Goblin Tunnels`, null]]);
   });
 });
 
@@ -81,7 +104,7 @@ describe("a clip is listed once", () => {
 
   it("a finished export stands for its recent one, and knows whether the file is there", () => {
     const list = join({ queue: [queued("ace", done("/v/ace.mp4"), { endedAt: at("11:00") })], recent: [recent("/v/ace.mp4", undefined, false), both[1]] });
-    expect(titles(list.finished)).toEqual(["ace.mp4", "old.mp4"]);
+    expect(titles(list.finished)).toEqual(["ace", "old"]);
     expect(list.finished.map((e) => e.missing)).toEqual([true, false]);
   });
 
@@ -96,8 +119,8 @@ describe("a clip is listed once", () => {
       expect([...titles(list.active), ...titles(list.finished)]).toHaveLength(2);
     }
     const waiting = join({ queue: [queued("u", { kind: "queued" }, { export: null, path: "/v/old.mp4" })], recent: both });
-    expect(titles(waiting.active)).toEqual(["old.mp4"]);
-    expect(titles(waiting.finished)).toEqual(["ace.mp4"]);
+    expect(titles(waiting.active)).toEqual(["old"]);
+    expect(titles(waiting.finished)).toEqual(["ace"]);
   });
 
   it("as its latest job when several had the same file", () => {

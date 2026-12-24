@@ -2,11 +2,11 @@
 //! Correction (save, revert), the Review state and the Speakers with their Persons. All routes
 //! are `/api/clips/…` with the API token.
 
-use reqwest::{RequestBuilder, StatusCode};
+use reqwest::RequestBuilder;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
-use super::client::{Client, ServerMessage, status_error};
+use super::client::{Answer, Client, ServerMessage};
 use super::{
     ClipContext, ClipReview, ClipReviewState, ClipStep, ClipTranscript, CorrectionMeta, CorrectionSave, Laughter,
     Person, ReviewState, SpeakerList, SpeakerStatus, StepStatus, TranscriptSpeaker, TranscriptWord,
@@ -21,22 +21,22 @@ const CORRECTION_RESET: &str = "correction_reset";
 
 /// What a non-success answer of a clip's Transcript or review route means. Fireshare's own message
 /// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset refusal is
-/// its own kind, and so are the ones of [`status_error`].
-fn clip_error(status: StatusCode, body: &str) -> AppError {
-    let reply = serde_json::from_str::<ServerMessage>(body).ok();
+/// its own kind, and so are the ones of [`Answer::error`].
+fn clip_error(answer: &Answer) -> AppError {
+    let reply = serde_json::from_str::<ServerMessage>(&answer.body).ok();
     let text = reply.as_ref().and_then(|m| m.error.clone().or_else(|| m.message.clone()));
-    if status == StatusCode::CONFLICT && reply.as_ref().and_then(|m| m.code.as_deref()) == Some(CORRECTION_RESET) {
+    let status = answer.status.as_u16();
+    if status == 409 && reply.as_ref().and_then(|m| m.code.as_deref()) == Some(CORRECTION_RESET) {
         return AppError::CorrectionReset(text.unwrap_or_else(|| "The correction was reset.".into()));
     }
-    match (status.as_u16(), text) {
-        (401 | 413, _) => status_error(status, body),
-        (400..=499, Some(text)) => AppError::Fireshare(text),
+    let refused = |text: &str| AppError::Fireshare(answer.says(text));
+    match (status, text) {
+        (401 | 413, _) => answer.error(),
+        (400..=499, Some(text)) => refused(&text),
         // A refusal with no message of Fireshare's: the account, not the server version, is the problem.
-        (403, None) => AppError::Fireshare("This Fireshare account may not edit this clip.".into()),
-        (404 | 405, None) => {
-            AppError::Fireshare("This Fireshare has no transcript review. Update it to review transcripts here.".into())
-        }
-        _ => status_error(status, body),
+        (403, None) => refused("This Fireshare account may not edit this clip."),
+        (404 | 405, None) => refused("This Fireshare has no transcript review. Update it to review transcripts here."),
+        _ => answer.error(),
     }
 }
 
@@ -272,26 +272,19 @@ impl Client {
     /// A request to the clip route `/api/clips/<video id><rest>`. Only a hex video id names a clip.
     fn clip_request(&self, method: reqwest::Method, video_id: &str, rest: &str) -> AppResult<RequestBuilder> {
         if video_id.is_empty() || !video_id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(AppError::Fireshare(format!("`{video_id}` is no Fireshare video id")));
+            return Err(AppError::Fireshare(format!("`{video_id}` is no Fireshare video id").into()));
         }
         Ok(self.http.request(method, format!("{}/api/clips/{video_id}{rest}", self.base)).bearer_auth(&self.token))
     }
 
-    /// Sends a clip-route request; the answer's body if it succeeded, else the matching error.
-    async fn clip_send(&self, req: RequestBuilder) -> AppResult<String> {
-        let resp = self.send(req, &CancellationToken::new()).await?;
-        let status = resp.status();
-        let body = resp.text().await.map_err(|e| self.unreachable(&e))?;
-        if !status.is_success() {
-            return Err(clip_error(status, &body));
-        }
-        Ok(body)
+    /// Sends a clip-route request; the answer if it succeeded, else the matching error.
+    async fn clip_send(&self, req: RequestBuilder) -> AppResult<Answer> {
+        let answer = Answer::read(self.send(req, &CancellationToken::new()).await?).await?;
+        if answer.status.is_success() { Ok(answer) } else { Err(clip_error(&answer)) }
     }
 
     async fn clip_json<T: serde::de::DeserializeOwned>(&self, req: RequestBuilder) -> AppResult<T> {
-        let body = self.clip_send(req).await?;
-        serde_json::from_str(&body)
-            .map_err(|e| AppError::Fireshare(format!("Fireshare sent an answer SteamReplay can't read: {e}")))
+        self.clip_send(req).await?.json()
     }
 
     /// What the clip editor needs of a clip's Clip Context.
@@ -338,7 +331,7 @@ impl Client {
         person_id: Option<u32>,
     ) -> AppResult<TranscriptSpeaker> {
         if label.is_empty() || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            return Err(AppError::Fireshare(format!("`{label}` is no Speaker label")));
+            return Err(AppError::Fireshare(format!("`{label}` is no Speaker label").into()));
         }
         let req = self
             .clip_request(reqwest::Method::PUT, video_id, &format!("/speakers/{label}"))?
@@ -669,17 +662,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failing_or_unreachable_server_is_its_own_error_kind() {
+    async fn a_failing_and_an_unreachable_server_are_their_own_error_kinds() {
         // Status 0: the connection is closed without an answer.
         let (base, _) = mock(vec![(502, "Bad gateway"), (503, r#"{"error": "Busy."}"#), (0, "")]).await;
         let client = test_client(&base);
         for e in [
             client.save_correction("ab12", &save_body(None)).await.unwrap_err(),
             client.set_speaker_person("ab12", "speaker_0", Some(3)).await.unwrap_err(),
-            client.save_correction("ab12", &save_body(None)).await.unwrap_err(),
         ] {
-            assert!(matches!(&e, AppError::Unavailable(_)), "{e:?}");
+            assert!(matches!(&e, AppError::ServerError(_)), "{e:?}");
         }
+        let e = client.save_correction("ab12", &save_body(None)).await.unwrap_err();
+        assert!(matches!(&e, AppError::Unreachable(_)), "{e:?}");
     }
 
     #[tokio::test]

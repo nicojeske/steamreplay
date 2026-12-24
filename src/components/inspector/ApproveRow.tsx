@@ -10,10 +10,13 @@ import type { ClipRange } from "../../lib/approvePeople";
 import {
   cancelApprove,
   confirmApprove,
+  keepTitle,
+  keptTitle,
   needsGame,
   savedSegments,
   useHighlights,
 } from "../../state/highlights";
+import { sentence } from "../../lib/failure";
 import { guessGame, isConfigured, useFireshare } from "../../state/fireshare";
 import { Button } from "../ui/Button";
 import { PeopleChips } from "../fireshare/PeopleChips";
@@ -52,7 +55,8 @@ export function ApproveRow({
   });
   const options = usePickerOptions(connected, gameName, clip);
   const { selected, toggle, toggleKey } = usePeopleSelection(options);
-  const [title, setTitle] = useState(r.title);
+  // Kept with the suggestion's edits, so that it is here when the picker opens again.
+  const [title, setTitle] = useState(() => keptTitle(r) ?? r.title);
   const [at, setAt] = useState<Place>("title");
   /** `undefined`: not picked yet, so the guess by name stands. */
   const [game, setGame] = useState<number | null | undefined>(undefined);
@@ -138,7 +142,10 @@ export function ApproveRow({
         autoFocus
         value={title}
         onFocus={() => setAt("title")}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => {
+          setTitle(e.target.value);
+          keepTitle(r, e.target.value);
+        }}
       />
       {connected && (
         <div
@@ -200,8 +207,8 @@ function People({
   if (options.status === "error") {
     return (
       <p className="muted break-words">
-        Could not load people from Fireshare ({options.message}). Approving
-        works without them; upload it again from the row later.
+        Could not load the people: {sentence(options.message)} Approving works
+        without them; upload it again from the row later.
       </p>
     );
   }

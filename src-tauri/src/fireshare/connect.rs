@@ -9,8 +9,8 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use super::client::{http_client, normalize_url, status_error};
-use steamreplay_core::error::{AppError, AppResult, error_chain};
+use super::client::{Answer, UNREADABLE, http_client, normalize_url, unreachable};
+use steamreplay_core::error::{AppError, AppResult, Message, error_chain};
 
 /// Polls never come faster than this, whatever the server asks for.
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
@@ -65,10 +65,6 @@ pub fn client_name() -> String {
     }
 }
 
-fn unreachable(base: &str, e: &reqwest::Error) -> AppError {
-    AppError::Unavailable(format!("Cannot reach {base}: {}", error_chain(e)))
-}
-
 fn no_connect_api() -> AppError {
     AppError::Fireshare(
         "This Fireshare can't connect apps yet. Update the server, or paste an API token under Advanced.".into(),
@@ -88,17 +84,16 @@ pub async fn start(url: &str, client_name: &str) -> AppResult<Pending> {
         .json(&json!({ "client_name": client_name }))
         .send()
         .await
-        .map_err(|e| unreachable(&base, &e))?;
-    let status = resp.status();
-    let body = resp.text().await.map_err(|e| unreachable(&base, &e))?;
-    match status.as_u16() {
+        .map_err(|e| unreachable(&e))?;
+    let answer = Answer::read(resp).await?;
+    match answer.status.as_u16() {
         200..=299 => {}
         404 | 405 => return Err(no_connect_api()),
         429 => return Err(AppError::Fireshare("Too many connection attempts. Try again in a few minutes.".into())),
-        _ => return Err(status_error(status, &body)),
+        _ => return Err(answer.error()),
     }
     // An HTML page here is a server without the route behind a catch-all.
-    let reply: StartReply = serde_json::from_str(&body).map_err(|_| no_connect_api())?;
+    let reply: StartReply = serde_json::from_str(&answer.body).map_err(|_| no_connect_api())?;
     Ok(Pending {
         verification_url: format!("{base}/{}", reply.verification_path.trim_start_matches('/')),
         base,
@@ -131,25 +126,28 @@ pub async fn wait(pending: &Pending, cancel: &CancellationToken) -> AppResult<Co
             }
             Ok(resp) if resp.status().is_server_error() => log::warn!("Fireshare connect poll: HTTP {}", resp.status()),
             Ok(resp) => {
-                let status = resp.status();
-                let body = resp.text().await.map_err(|e| unreachable(&pending.base, &e))?;
-                if matches!(status.as_u16(), 404 | 405) {
+                let answer = Answer::read(resp).await?;
+                if matches!(answer.status.as_u16(), 404 | 405) {
                     return Err(no_connect_api());
                 }
-                if !status.is_success() {
-                    return Err(status_error(status, &body));
+                if !answer.status.is_success() {
+                    return Err(answer.error());
                 }
-                let reply: PollReply = serde_json::from_str(&body).map_err(|_| status_error(status, &body))?;
+                // Without the body, which may hold the new token.
+                let unreadable = || AppError::Fireshare(Message::new(UNREADABLE, answer.url.as_str()));
+                let reply: PollReply = serde_json::from_str(&answer.body).map_err(|_| unreadable())?;
                 match reply.status.as_str() {
                     "approved" => {
                         let (Some(username), Some(token)) = (reply.username, reply.token) else {
-                            return Err(status_error(status, &body));
+                            return Err(unreadable());
                         };
                         return Ok(Connected { username, secret: token.secret });
                     }
                     "denied" => {
                         let why = reply.error.map(|e| format!(" {e}")).unwrap_or_default();
-                        return Err(AppError::Fireshare(format!("The connection was denied in Fireshare.{why}")));
+                        return Err(AppError::Fireshare(
+                            format!("The connection was denied in Fireshare.{why}").into(),
+                        ));
                     }
                     "expired" => return Err(expired()),
                     _ => {}
@@ -173,7 +171,7 @@ mod tests {
 
     fn message(e: AppError) -> String {
         match e {
-            AppError::Fireshare(m) => m,
+            AppError::Fireshare(m) => m.text,
             other => panic!("not a Fireshare error: {other:?}"),
         }
     }

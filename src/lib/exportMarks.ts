@@ -1,13 +1,15 @@
 import type { ExportPreset, ExportedClip_Serialize as ExportedClip, Segment } from "../bindings";
 import type { ExportSpec, Job } from "../state/exports";
-import { fileName, formatPercent } from "./format";
+import { clipName } from "./clipName";
+import { formatPercent } from "./format";
+import { jobOfFile } from "./jobList";
 import { outerBounds } from "./suggestions";
 
-/** Where a mark is, in seconds from the recording's start: the segments the clip joins and their outer range. */
-type MarkRange = { startS: number; endS: number; segments: readonly Segment[] };
+/** What a mark is called (`clipName`), and where it is, in seconds from the recording's start: the segments the clip joins and their outer range. */
+type MarkBase = { name: string; startS: number; endS: number; segments: readonly Segment[] };
 
 /** A clip that is exported and logged. */
-export type FinishedMark = MarkRange & {
+export type FinishedMark = MarkBase & {
   kind: "finished";
   /** The clip has a Fireshare link. */
   shared: boolean;
@@ -15,13 +17,11 @@ export type FinishedMark = MarkRange & {
 };
 
 /** An export of the recording that is queued or running, at the requested range. */
-export type PendingMark = MarkRange & {
+export type PendingMark = MarkBase & {
   kind: "pending";
   jobId: string;
   /** 0 to 1. */
   fraction: number;
-  /** `null`: the default name. */
-  name: string | null;
   preset: ExportPreset;
 };
 
@@ -45,6 +45,7 @@ export type LaneMark = FinishedMark | PendingMark;
 export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: readonly Job[] = []): LaneMark[] {
   const finished: LaneMark[] = clips.map((clip) => ({
     kind: "finished",
+    name: clipName({ job: jobOfFile(jobs, clip.path), logged: clip }),
     startS: clip.inS,
     endS: clip.outS,
     segments: clip.segments,
@@ -62,15 +63,12 @@ export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: read
       ...outerBounds(asked),
       segments: asked.segments,
       fraction: j.status.kind === "running" ? j.status.fraction : 0,
-      name: asked.name,
+      name: clipName({ job: j }),
       preset: asked.preset,
     });
   }
   return [...finished, ...pending];
 }
-
-/** What a mark is called on its track and in its popover: a clip without a name goes by its file. */
-export const markName = (m: LaneMark) => (m.kind === "pending" ? (m.name ?? "Export") : (m.clip.name ?? fileName(m.clip.path)));
 
 /** Identifies a mark across reloads of the list; a pending mark by its job id. */
 export const markKey = (m: LaneMark) => (m.kind === "pending" ? `pending:${m.jobId}` : `finished:${m.clip.path}`);

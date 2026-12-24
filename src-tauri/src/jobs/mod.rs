@@ -81,7 +81,11 @@ impl JobEvent {
     pub fn stopped(phase: JobPhase, error: AppError, path: Option<PathBuf>) -> Self {
         match error {
             AppError::Cancelled => Self::Cancelled,
-            error => Self::Failed { phase, error, path },
+            error => {
+                // Its details are logged as it is handed to the app.
+                log::warn!("a job failed in its {phase:?} step: {error}");
+                Self::Failed { phase, error, path }
+            }
         }
     }
 }

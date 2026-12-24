@@ -1,25 +1,25 @@
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { Copy, FolderOpen } from "lucide-react";
-import { toast } from "../state/toasts";
+import { Copy, FolderOpen, Play } from "lucide-react";
+import type { ClipOf } from "../bindings";
+import { copyClip, playClip, showClipInFolder } from "../state/clipFiles";
+import { copyFile, showInFolder } from "../state/exports";
 import { IconButton } from "./ui/Button";
 
-/** "Show in folder" and "Copy path" for a file. */
-export function PathActions({ path }: { path: string }) {
+/** "Show in folder" and "Copy file" for the exported clip called `name`. */
+export function PathActions({ path, name }: { path: string; name: string }) {
+  return <FileButtons onShow={() => void showInFolder(path, name)} onCopy={() => void copyFile(path, name)} />;
+}
+
+/** "Play", "Show in folder" and "Copy file" for the clip of the kept highlight or the video of the gag called `title`. */
+export function ClipActions({ of, title }: { of: ClipOf; title: string }) {
+  return <FileButtons onPlay={() => void playClip(of, title)} onShow={() => void showClipInFolder(of, title)} onCopy={() => void copyClip(of, title)} />;
+}
+
+function FileButtons({ onPlay, onShow, onCopy }: { onPlay?: () => void; onShow: () => void; onCopy: () => void }) {
   return (
     <span className="path-actions">
-      <IconButton label="Show in folder" size="sm" icon={<FolderOpen size={15} />} onClick={() => revealItemInDir(path).catch(toast.error)} />
-      <IconButton
-        label="Copy path"
-        size="sm"
-        icon={<Copy size={15} />}
-        onClick={() =>
-          writeText(path).then(
-            () => toast.info("Path copied"),
-            (e: unknown) => toast.error(e),
-          )
-        }
-      />
+      {onPlay && <IconButton label="Play in the video player" size="sm" icon={<Play size={15} />} onClick={onPlay} />}
+      <IconButton label="Show in folder" size="sm" icon={<FolderOpen size={15} />} onClick={onShow} />
+      <IconButton label="Copy file" size="sm" icon={<Copy size={15} />} onClick={onCopy} />
     </span>
   );
 }

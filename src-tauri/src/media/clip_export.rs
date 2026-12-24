@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use super::encoders::{self, Capabilities};
 use super::export::{self, EncodeOpts, Encoding, ExportResult, Exported, JoinInput, PreciseRange, Snap};
 use super::preview::Backend;
-use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult, Message};
 use steamreplay_core::highlights::{ClipRequest, Segment};
 use steamreplay_core::media::ffmpeg::{FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::SessionDetail;
@@ -86,25 +86,22 @@ pub fn folder_message(dir: &Path, state: ExportFolder) -> Option<String> {
 }
 
 /// What a failed export into `dir` tells the user, in place of the system's and ffmpeg's text,
-/// which goes to the log. Messages that are already plain ([`AppError::Refused`] among them) stay.
+/// which becomes the details. Messages that are already plain ([`AppError::Refused`] among them) stay.
 pub fn plain_error(e: AppError, dir: &Path) -> AppError {
-    let (raw, io) = match &e {
-        AppError::Io(m) => (m, true),
-        AppError::Ffmpeg(m) => (m, false),
+    let io = match &e {
+        AppError::Io(_) => true,
+        AppError::Ffmpeg(_) => false,
         _ => return e,
     };
-    log::warn!("export failed: {raw}");
     let at = dir.display();
     let message = folder_message(dir, check_folder(dir)).unwrap_or_else(|| {
         if io {
             format!("The export couldn't read or write a file. Check that {at} can be written to and the drive has free space.")
         } else {
-            format!(
-                "ffmpeg couldn't write the clip. Check that {at} can be written to and the drive has free space. \
-                 The log has the details."
-            )
+            format!("ffmpeg couldn't write the clip. Check that {at} can be written to and the drive has free space.")
         }
     });
+    let message = Message::new(message, e.full());
     if io { AppError::Io(message) } else { AppError::Ffmpeg(message) }
 }
 
@@ -179,7 +176,7 @@ fn output(detail: &SessionDetail, req: &Request) -> AppResult<(PathBuf, String, 
         Target::File { path, title } => Ok((path.to_owned(), title.to_owned(), None)),
         Target::Folder { dir, name } => {
             let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
-            std::fs::create_dir_all(dir).map_err(|e| AppError::Io(format!("{}: {e}", dir.display())))?;
+            std::fs::create_dir_all(dir).map_err(|e| AppError::Io(format!("{}: {e}", dir.display()).into()))?;
             let file = match &name {
                 Some(n) => export::clip_file_name(n),
                 None => {
@@ -1153,8 +1150,12 @@ pub(crate) mod tests {
         let told = say(raw(), there);
         assert!(told.contains(&there.display().to_string()) && told.contains("free space"), "{told}");
         assert!(!told.contains("os error"), "{told}");
-        let told = say(AppError::Ffmpeg("ffmpeg: Error opening output /x/a.part.mp4".into()), there);
-        assert!(told.starts_with("ffmpeg couldn't write the clip.") && !told.contains("part.mp4"), "{told}");
+        let failed = Message::new("libx264 failed (exit status: 1)", "Error opening output /x/a.part.mp4");
+        let told = plain_error(AppError::Ffmpeg(failed), there);
+        assert!(told.to_string().starts_with("ffmpeg couldn't write the clip."), "{told}");
+        assert!(!told.to_string().contains("part.mp4"), "{told}");
+        let details = told.details().unwrap();
+        assert!(details.contains("exit status: 1") && details.contains("a.part.mp4"), "{details}");
         assert!(say(raw(), &there.join("gone")).contains("is not there"));
         assert!(say(raw(), &file).contains("is a file, not a folder"));
         // What is already plain stays as it is.

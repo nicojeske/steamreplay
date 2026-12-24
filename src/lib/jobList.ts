@@ -4,7 +4,8 @@
 import type { RecentEntry_Serialize as RecentEntry } from "../bindings";
 import type { Job } from "../state/exports";
 import type { FailedJob, GagJob, InFlight } from "../state/highlights";
-import { fileName } from "./format";
+import { clipName, clipRangeText, type KnownClip } from "./clipName";
+import { couldNot, type Deed } from "./failure";
 
 export type JobSources = {
   /** The export queue in its order, with this session's ended jobs. */
@@ -32,12 +33,16 @@ export type JobEntry = {
   key: string;
   state: "running" | "waiting" | "done" | "failed" | "cancelled";
   title: string;
+  /** The range in its recording of a clip that has a title or name, or `null`: a clip without one is titled by its range. */
+  range: string | null;
   /** How far a running job is through its step (0..1), else 0. */
   fraction: number;
   /** The clip an export wrote or an upload sends, or `null`. */
   file: string | null;
   /** The file is gone, or its drive isn't connected. */
   missing: boolean;
+  /** Why it failed, as a sentence without the title, and what Copy adds to it; `null` unless it did. */
+  failure: { message: string; details: string | undefined } | null;
   source: JobSource;
 };
 
@@ -69,6 +74,30 @@ export function fileOfJob({ status, path }: Job): string | null {
   }
 }
 
+/** What a job of the queue that failed could not do: a file is there once its export worked. */
+export const deedOfJob = (job: Job): Deed => (fileOfJob(job) === null ? "export" : "upload");
+
+/** What a highlight or gag video job that failed could not do. */
+export function deedOfFailed(job: Pick<FailedJob, "kind"> & { make?: boolean }): Deed {
+  if (job.kind === "gag") return job.make ? "make the video" : "upload the video";
+  return job.kind === "approve" ? "save the clip" : "upload";
+}
+
+const failureOf = (deed: Deed, { message, details }: { message: string; details?: string }) => ({ message: couldNot(deed, null, message), details });
+
+/** The job that says most about `file`: one under way, else the one that ended last. */
+export function jobOfFile(jobs: readonly Job[], file: string): Job | null {
+  const its = jobs.filter((j) => fileOfJob(j) === file);
+  return its.find(isActive) ?? its.reduce<Job | null>((last, j) => (last && (last.endedAt ?? 0) > (j.endedAt ?? 0) ? last : j), null);
+}
+
+/** What a row calls its clip, among those of other recordings. */
+function titled(clip: KnownClip): Pick<JobEntry, "title" | "range"> {
+  const title = clipName(clip, { withGame: true });
+  const range = clipRangeText(clip);
+  return { title, range: range !== null && title.startsWith(range) ? null : range };
+}
+
 const QUEUE_STATE = { queued: "waiting", running: "running", done: "done", failed: "failed", cancelled: "cancelled" } as const;
 
 function queueEntry(job: Job, recent: ReadonlyMap<string, RecentEntry>): JobEntry {
@@ -77,10 +106,11 @@ function queueEntry(job: Job, recent: ReadonlyMap<string, RecentEntry>): JobEntr
   return {
     key: job.jobId,
     state: QUEUE_STATE[job.status.kind],
-    title: file !== null ? fileName(file) : (job.export?.name ?? job.defaultFile ?? job.gameName),
+    ...titled({ job, logged: clip?.entry }),
     fraction: job.status.kind === "running" ? job.status.fraction : 0,
     file,
     missing: clip !== null && !clip.exists,
+    failure: job.status.kind === "failed" ? failureOf(deedOfJob(job), job.status) : null,
     source: { kind: "queue", job, clip },
   };
 }
@@ -88,7 +118,7 @@ function queueEntry(job: Job, recent: ReadonlyMap<string, RecentEntry>): JobEntr
 /** Joins them, each clip once: by a job under way, else by the job that ended last, else by its recent export. */
 export function joinJobs({ queue, highlights, gags, failed, recent }: JobSources): JobList {
   const recentByFile = new Map(recent.map((clip) => [clip.entry.path, clip]));
-  const noFile = { file: null, missing: false };
+  const noFile = { range: null, file: null, missing: false, failure: null };
 
   const queued = queue.filter(isActive).map((job) => queueEntry(job, recentByFile));
   const running: JobEntry[] = [
@@ -103,10 +133,10 @@ export function joinJobs({ queue, highlights, gags, failed, recent }: JobSources
   // The newest first; of those that ended at the same time, the first here.
   const ended: { at: number; entry: JobEntry }[] = [
     ...queue.filter((j) => !isActive(j)).reverse().map((job) => ({ at: job.endedAt ?? 0, entry: queueEntry(job, recentByFile) })),
-    ...failed.map((job) => ({ at: job.endedAt, entry: { key: job.jobId, state: "failed" as const, title: job.title, fraction: 0, ...noFile, source: { kind: "failed" as const, job } } })),
+    ...failed.map((job) => ({ at: job.endedAt, entry: { key: job.jobId, state: "failed" as const, title: job.title, fraction: 0, ...noFile, failure: failureOf(deedOfFailed(job), job), source: { kind: "failed" as const, job } } })),
     ...recent.filter((clip) => !inQueue.has(clip.entry.path)).map((clip) => {
       const file = clip.entry.path;
-      const entry: JobEntry = { key: file, state: "done", title: fileName(file), fraction: 0, file, missing: !clip.exists, source: { kind: "recent", clip } };
+      const entry: JobEntry = { key: file, state: "done", ...titled({ logged: clip.entry }), fraction: 0, file, missing: !clip.exists, failure: null, source: { kind: "recent", clip } };
       return { at: new Date(clip.entry.finishedAt).getTime() || 0, entry };
     }),
   ];

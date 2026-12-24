@@ -87,8 +87,8 @@ describe("createAutosaver", () => {
     expect(calls).toHaveLength(2);
   });
 
-  describe("after a failed save", () => {
-    const down = () => new IpcError({ kind: "unavailable", message: "Cannot reach the server." });
+  describe.each(["unreachable", "serverError"] as const)("after a save that failed as %s", (kind) => {
+    const down = () => new IpcError({ kind, message: "Cannot reach the server.", details: "HTTP 502: bad gateway" });
     const refused = () => new IpcError({ kind: "fireshare", message: "You can only edit your own uploads." });
     const minute = 60_000;
 
@@ -99,7 +99,7 @@ describe("createAutosaver", () => {
       await vi.advanceTimersByTimeAsync(10);
       calls[0].reject(down());
       await vi.advanceTimersByTimeAsync(0);
-      expect(saver.state()).toMatchObject({ status: "error", error: "Cannot reach the server." });
+      expect(saver.state()).toMatchObject({ status: "error", error: "Cannot reach the server.", details: "HTTP 502: bad gateway" });
       expect(saver.dirty()).toBe(true);
       await vi.advanceTimersByTimeAsync(minute);
       expect(calls.map((c) => c.body)).toEqual([

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type PreviewMode } from "../../bindings";
-import { errorMessage, IpcError, unwrap } from "../../lib/ipc";
+import { sentence } from "../../lib/failure";
+import { errorDetails, errorMessage, Failure, IpcError, unwrap } from "../../lib/ipc";
 import { REPLAY_IS_CUSTOM_SCHEME, reviewClipUrl } from "../../lib/replay";
 import type { Unplayable } from "./ClipStage";
 import { useClipPlayback } from "./playback";
@@ -22,14 +23,14 @@ export type ClipSource =
   | { kind: "opening"; proxy: boolean }
   /** `startAt` and `play` carry the playback over when another route takes over. */
   | { kind: "ready"; src: string; route: Route; startAt: number; play: boolean }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string; details?: string };
 
 const GONE = "The clip's file is gone, or its drive is not connected.";
 
 /** The file's `replay://` URL as a blob URL. The caller revokes it. */
 async function blobUrl(url: string): Promise<string> {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Failure("Its file could not be read", `${res.status} ${await res.text()}`);
   return URL.createObjectURL(await res.blob());
 }
 
@@ -73,7 +74,7 @@ export function useClipSource(clipPath: string | null) {
         if (stale()) return;
         if (e instanceof IpcError && e.kind === "notFound") return setSource({ kind: "failed", message: GONE });
         const what = route.proxy ? "Could not make a copy this player can show" : "Could not open the clip";
-        setSource({ kind: "failed", message: `${what}: ${errorMessage(e)}` });
+        setSource({ kind: "failed", message: sentence(`${what}: ${errorMessage(e)}`), details: errorDetails(e) });
       }
     },
     [setSource],
@@ -117,7 +118,7 @@ export function useClipSource(clipPath: string | null) {
         return void open(clipPath, { proxy: true, blob: learnt.blob }, t, playing);
       }
       // The proxy is as good as it gets: a slow one is still better than none.
-      if (kind !== "slow") setSource({ kind: "failed", message: `This player cannot show the clip (${reason}).` });
+      if (kind !== "slow") setSource({ kind: "failed", message: "This player cannot show the clip.", details: reason });
     },
     [clipPath, open, setSource],
   );

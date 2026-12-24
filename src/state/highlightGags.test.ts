@@ -3,6 +3,7 @@ import type { Gag, HighlightRecord } from "../bindings";
 
 const mocks = vi.hoisted(() => ({
   getHighlights: vi.fn(),
+  startGag: vi.fn(),
   renameGag: vi.fn(),
   addGagMember: vi.fn(),
   removeGagMember: vi.fn(),
@@ -17,10 +18,12 @@ vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 import {
   addToGag,
   deleteGag,
+  endGagNaming,
   ignoreRestOfGag,
-  renameGag,
+  nameGag,
   selectGag,
   selectHighlight,
+  startGag,
   takeOutOfGag,
   useHighlights,
 } from "./highlights";
@@ -73,6 +76,7 @@ beforeEach(() => {
     state: { kind: "ready", listing: listing() },
     selectedId: null,
     selectedGagId: null,
+    namingGagId: null,
     approvingId: null,
     inFlight: [],
   });
@@ -89,19 +93,133 @@ describe("selecting", () => {
   });
 });
 
-describe("editing a running gag", () => {
-  it("renames it with the trimmed title and shows the new list", async () => {
-    mocks.renameGag.mockReturnValue(ok({ ...g1, title: "Nico vs. Claw" }));
-    await renameGag(g1, "  Nico vs. Claw ");
+describe("naming a running gag", () => {
+  beforeEach(() => {
+    mocks.renameGag.mockImplementation((_r: string, _g: string, title: string) => ok({ ...g1, title }));
+    nameGag(g1);
+  });
+
+  it("saves the trimmed name and shows the new list", async () => {
+    expect(useHighlights.getState().namingGagId).toBe("g1");
+    await endGagNaming(g1, "  Nico vs. Claw ");
     expect(mocks.renameGag).toHaveBeenCalledWith("rec", "g1", "Nico vs. Claw");
     expect(mocks.getHighlights).toHaveBeenCalledWith("rec");
+    expect(useHighlights.getState().namingGagId).toBeNull();
   });
 
-  it("does not rename it to a blank title", async () => {
-    await renameGag(g1, "   ");
+  it("writes once when the field closes after Enter, and nothing after Esc", async () => {
+    await Promise.all([endGagNaming(g1, "Hat"), endGagNaming(g1, "Hat")]);
+    expect(mocks.renameGag).toHaveBeenCalledTimes(1);
+
+    nameGag(g1);
+    await Promise.all([endGagNaming(g1, null), endGagNaming(g1, "Dropped")]);
+    expect(mocks.renameGag).toHaveBeenCalledTimes(1);
+  });
+
+  it("changes nothing with a blank name or the same one", async () => {
+    await endGagNaming(g1, "   ");
+    nameGag(g1);
+    await endGagNaming(g1, "Claw");
     expect(mocks.renameGag).not.toHaveBeenCalled();
+    expect(useHighlights.getState().namingGagId).toBeNull();
   });
 
+  it("opens the field again only once the name typed before is saved", async () => {
+    const saved = endGagNaming(g1, "Hat");
+    nameGag(g1);
+    expect(useHighlights.getState().namingGagId).toBeNull();
+    await saved;
+    await flush();
+    expect(useHighlights.getState().namingGagId).toBe("g1");
+  });
+
+  it("deletes only once the name is written, and Undo brings the new name back", async () => {
+    let written = () => {};
+    const renamed = { ...g1, title: "Hat" };
+    mocks.renameGag.mockReturnValue(new Promise((done) => (written = () => done({ status: "ok", data: renamed }))));
+    mocks.deleteGag.mockReturnValue(ok(null));
+    mocks.restoreGag.mockReturnValue(ok(renamed));
+    // One click on Delete leaves the field first.
+    void endGagNaming(g1, "Hat");
+    const deleted = deleteGag(g1);
+    await flush();
+    expect(mocks.deleteGag).not.toHaveBeenCalled();
+
+    mocks.getHighlights.mockImplementation(() => ok(listing({ gags: [renamed] })));
+    written();
+    await deleted;
+    press("Deleted running gag “Hat”", "Undo");
+    await flush();
+    expect(mocks.restoreGag).toHaveBeenCalledWith("rec", renamed);
+  });
+});
+
+describe("a name typed and left by clicking a button of the gag", () => {
+  const renamed = { ...g1, title: "Hat" };
+  /** Renames the gag, clicks `act` while the name is being written, and then writes it. */
+  const whileNaming = async (act: (gag: Gag) => Promise<void>) => {
+    let written = () => {};
+    mocks.renameGag.mockReturnValue(new Promise((done) => (written = () => done({ status: "ok", data: renamed }))));
+    void endGagNaming(g1, "Hat");
+    const acted = act(g1);
+    mocks.getHighlights.mockImplementation(() => ok(listing({ gags: [renamed] })));
+    written();
+    await acted;
+  };
+  const refused = () => Promise.resolve({ status: "error" as const, error: { kind: "conflict" as const, message: "No" } });
+
+  beforeEach(() => useHighlights.setState({ namingGagId: "g1" }));
+
+  it("is what a failure to take a member out or to add one calls it", async () => {
+    mocks.removeGagMember.mockReturnValue(refused());
+    mocks.addGagMember.mockReturnValue(refused());
+    await whileNaming((gag) => takeOutOfGag(gag, records[0]));
+    useHighlights.setState({ namingGagId: "g1", state: { kind: "ready", listing: listing() } });
+    await whileNaming((gag) => addToGag(gag, records[3]));
+    expect(toastTexts()).toEqual(["Could not take “h1” out of “Hat”: No.", "Could not add “h4” to “Hat”: No."]);
+  });
+
+  it("is what ignoring the rest calls it", async () => {
+    mocks.ignoreRestOfGag.mockReturnValueOnce(refused()).mockReturnValueOnce(ok([])).mockReturnValueOnce(ok([records[0]]));
+    for (let i = 0; i < 3; i++) {
+      useHighlights.setState({ namingGagId: "g1", state: { kind: "ready", listing: listing() } });
+      await whileNaming(ignoreRestOfGag);
+    }
+    expect(toastTexts()).toEqual(["Could not ignore the rest of “Hat”: No.", "Nothing pending left in “Hat”", "Ignored 1 of “Hat”"]);
+  });
+});
+
+describe("starting a running gag", () => {
+  const g2 = { ...gag("g2", ["h4"]), title: "h4", reason: "", model: "person" };
+
+  it("selects the new gag and opens its name field", async () => {
+    mocks.startGag.mockImplementation(() => {
+      mocks.getHighlights.mockImplementation(() => ok(listing({ gags: [g1, g2] })));
+      return ok(g2);
+    });
+    await startGag(records[3]);
+    expect(mocks.startGag).toHaveBeenCalledWith("rec", "h4");
+    expect(useHighlights.getState()).toMatchObject({ selectedGagId: "g2", namingGagId: "g2" });
+  });
+
+  it("only says so when the record can't start one", async () => {
+    mocks.startGag.mockReturnValue(Promise.resolve({ status: "error", error: { kind: "conflict", message: "It is already in “The hat”" } }));
+    await startGag(records[0]);
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: "Could not start a running gag with “h1”: It is already in “The hat”." }]);
+    expect(useHighlights.getState()).toMatchObject({ selectedGagId: null, namingGagId: null });
+  });
+
+  it("selects nothing in another recording opened meanwhile", async () => {
+    mocks.startGag.mockImplementation(() => {
+      useHighlights.setState({ id: "other" });
+      return ok(g2);
+    });
+    await startGag(records[3]);
+    expect(useHighlights.getState()).toMatchObject({ selectedGagId: null, namingGagId: null });
+  });
+});
+
+describe("editing a running gag", () => {
   it("takes a member out and adds a record to a gag", async () => {
     mocks.removeGagMember.mockReturnValue(ok(g1));
     mocks.addGagMember.mockReturnValue(ok(g1));
@@ -112,9 +230,9 @@ describe("editing a running gag", () => {
   });
 
   it("shows an error and still reads the list again when a change fails", async () => {
-    mocks.addGagMember.mockReturnValue(Promise.resolve({ status: "error", error: { kind: "conflict", message: "already in a gag" } }));
+    mocks.addGagMember.mockReturnValue(Promise.resolve({ status: "error", error: { kind: "conflict", message: "It is already in “The hat”" } }));
     await addToGag(g1, records[3]);
-    expect(useToasts.getState().toasts[0].kind).toBe("error");
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: "Could not add “h4” to “Claw”: It is already in “The hat”." }]);
     expect(mocks.getHighlights).toHaveBeenCalled();
   });
 
@@ -151,6 +269,28 @@ describe("editing a running gag", () => {
     press("Deleted running gag", "Undo");
     await flush();
     expect(mocks.restoreGag).toHaveBeenCalledWith("rec", g1);
+  });
+
+  it("says what could not be done with which gag, also for the Undos", async () => {
+    const refused = (message: string) => Promise.resolve({ status: "error", error: { kind: "conflict", message } });
+    mocks.deleteGag.mockReturnValueOnce(refused("The running gag is not on record any more")).mockReturnValue(ok(null));
+    mocks.ignoreRestOfGag.mockReturnValueOnce(refused("The running gag is not on record any more")).mockReturnValue(ok([records[0]]));
+    mocks.restoreGag.mockReturnValue(refused("“h1” is in “Neu” now"));
+    mocks.restoreHighlight.mockReturnValue(refused("It is kept now"));
+    await deleteGag(g1);
+    await ignoreRestOfGag(g1);
+    await deleteGag(g1);
+    press("Deleted running gag", "Undo");
+    await flush();
+    await ignoreRestOfGag(g1);
+    press("Ignored 1", "Undo");
+    await flush();
+    expect(useToasts.getState().toasts.filter((t) => t.kind === "error").map((t) => t.text)).toEqual([
+      "Could not delete the running gag “Claw”: The running gag is not on record any more.",
+      "Could not ignore the rest of “Claw”: The running gag is not on record any more.",
+      "Could not bring the running gag “Claw” back: “h1” is in “Neu” now.",
+      "Could not bring “h1” back: It is kept now.",
+    ]);
   });
 
   it("acts on the recording it was started on when another one opened meanwhile", async () => {

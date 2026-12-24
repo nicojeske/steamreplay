@@ -21,13 +21,15 @@ export type ClipEdits = {
 type Store = {
   /** The clip open in the clip editor, which takes the main area while it is set. */
   entry: QueueEntry | null;
+  /** Counts what `openClipEditor` opened, the clip already open included; the editor takes the focus each time. */
+  openings: number;
   /** `null` until the open clip's transcript is loaded. */
   edits: ClipEdits | null;
   /** The question "Keep editing or Discard?" is shown; `answerLeave` answers it. */
   asking: boolean;
 };
 
-export const useClipEditor = create<Store>(() => ({ entry: null, edits: null, asking: false }));
+export const useClipEditor = create<Store>(() => ({ entry: null, openings: 0, edits: null, asking: false }));
 
 /** How long leaving waits for the last save before it asks (ms). */
 const SLOW_SAVE_MS = 2_000;
@@ -79,13 +81,13 @@ export function setClipEdits(edits: ClipEdits | null) {
 }
 
 /**
- * Opens `entry` in the clip editor, once the clip open now may be left. False if it stays. The Jobs
- * panel switches to To review, where the clip is marked; a hidden one stays hidden, and one that floats
- * over the rest closes.
+ * Opens `entry` in the clip editor, once the clip open now may be left. False if it stays. The editor
+ * takes the focus, also if `entry` is open already. The Jobs panel switches to To review, where the clip
+ * is marked; a hidden one stays hidden, and one that floats over the rest closes.
  */
 export async function openClipEditor(entry: QueueEntry): Promise<boolean> {
   if (useClipEditor.getState().entry?.videoId !== entry.videoId && !(await leaveClip())) return false;
-  useClipEditor.setState({ entry });
+  useClipEditor.setState((s) => ({ entry, openings: s.openings + 1 }));
   useUi.getState().set({ jobsTab: "review", floating: null });
   return true;
 }

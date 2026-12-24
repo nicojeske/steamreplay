@@ -1,19 +1,15 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronRight } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { commands, type ConnectInfo } from "../../bindings";
-import { errorMessage, IpcError, unwrap } from "../../lib/ipc";
-import { checkFireshare, isConfigured, startConnect, useFireshare } from "../../state/fireshare";
+import { useEffect, useState } from "react";
+import { commands } from "../../bindings";
+import { unwrap } from "../../lib/ipc";
+import { isConfigured, useFireshare } from "../../state/fireshare";
+import { openLink } from "../../state/links";
 import { toast } from "../../state/toasts";
+import { CopyError } from "../CopyError";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
+import { Modal } from "../ui/Modal";
 import { Callout } from "../ui/misc";
-
-/** `rejected`: the server rejected the stored token, so connecting again is the way out. */
-type Check = { ok: true; user: string } | { ok: false; message: string; rejected?: boolean } | "checking" | null;
-
-/** One wait at a time; a new Connect cancels the previous one in Rust. */
-const CONNECT_JOB = "fireshare-connect";
 
 /** The Fireshare server, connected through the browser (M12) or with a pasted API token. */
 export function FireshareSection() {
@@ -21,22 +17,12 @@ export function FireshareSection() {
   const setConfig = useFireshare((s) => s.setConfig);
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
-  const [check, setCheck] = useState<Check>(null);
   const [saving, setSaving] = useState(false);
-  const [connecting, setConnecting] = useState<ConnectInfo | "starting" | null>(null);
-  const waiting = useRef(false);
-
-  const test = async () => {
-    setCheck("checking");
-    try {
-      const found = await checkFireshare();
-      setCheck(
-        found.kind === "connected" ? { ok: true, user: found.user } : { ok: false, message: found.message, rejected: true },
-      );
-    } catch (e) {
-      setCheck({ ok: false, message: errorMessage(e) });
-    }
-  };
+  const [askDisconnect, setAskDisconnect] = useState(false);
+  const check = useFireshare((s) => s.check);
+  const connecting = useFireshare((s) => s.connecting);
+  const test = useFireshare((s) => s.testConnection);
+  const cancelConnect = useFireshare((s) => s.cancelConnect);
 
   useEffect(() => {
     useFireshare
@@ -44,54 +30,29 @@ export function FireshareSection() {
       .loadConfig()
       .then((c) => {
         setUrl(c.url ?? "");
-        if (isConfigured(c)) void test();
+        // Not over a wait for the browser, nor over how it ended while another section was open.
+        const { connecting, check, testConnection } = useFireshare.getState();
+        if (isConfigured(c) && connecting === null && check === null) void testConnection();
       }, toast.error);
-    // Closing the settings ends a wait for the browser.
-    return () => {
-      if (waiting.current) void commands.cancelJob(CONNECT_JOB);
-    };
   }, []);
 
   const connected = isConfigured(config);
   const urlChanged = url.trim() !== (config?.url ?? "");
   const dirty = urlChanged || token.trim() !== "";
-  const rejected = !!check && check !== "checking" && !check.ok && !!check.rejected;
+  const reconnect = !!check && check !== "checking" && !check.ok && !!check.reconnect;
   /** Connect is offered: no server yet, another address, or the token was rejected. */
-  const offerConnect = !connected || urlChanged || rejected;
+  const offerConnect = !connected || urlChanged || reconnect;
   const canConnect = offerConnect && !!url.trim() && connecting === null;
 
   const connect = async () => {
-    const before = check;
-    /** A failed or cancelled try leaves the stored token as rejected as it was. */
-    const stillRejected = rejected && !urlChanged;
-    setConnecting("starting");
-    setCheck(null);
-    try {
-      const info = await startConnect(url);
-      setConnecting(info);
-      await openUrl(info.verificationUrl).catch(toast.error);
-      waiting.current = true;
-      const user = await unwrap(commands.fireshareConnectWait(CONNECT_JOB));
-      const c = await useFireshare.getState().loadConfig();
-      setConfig(c);
-      setUrl(c.url ?? "");
-      setCheck({ ok: true, user });
-    } catch (e) {
-      if (!(e instanceof IpcError && e.kind === "cancelled")) {
-        setCheck({ ok: false, message: errorMessage(e), rejected: stillRejected });
-      } else if (stillRejected) setCheck(before);
-      // The URL was stored by the start.
-      await useFireshare.getState().loadConfig().catch(() => undefined);
-    } finally {
-      waiting.current = false;
-      setConnecting(null);
-    }
+    // The server's address as it is stored.
+    if (await useFireshare.getState().connect(url)) setUrl(useFireshare.getState().config?.url ?? "");
   };
 
   const disconnect = async () => {
+    setAskDisconnect(false);
     try {
       setConfig(await unwrap(commands.fireshareDisconnect()));
-      setCheck(null);
     } catch (e) {
       toast.error(e);
     }
@@ -106,7 +67,6 @@ export function FireshareSection() {
       setUrl(c.url ?? "");
       setToken("");
       if (isConfigured(c)) await test();
-      else setCheck(null);
     } catch (e) {
       toast.error(e);
     } finally {
@@ -145,7 +105,7 @@ export function FireshareSection() {
             <Button onClick={() => void test()} disabled={check === "checking" || connecting !== null}>
               Test connection
             </Button>
-            <Button variant="ghost" onClick={() => void disconnect()} disabled={connecting !== null}>
+            <Button variant="ghost" onClick={() => setAskDisconnect(true)} disabled={connecting !== null}>
               Disconnect
             </Button>
           </>
@@ -158,10 +118,10 @@ export function FireshareSection() {
             Approve SteamReplay in your browser. Code: <strong className="num">{connecting.userCode}</strong>
           </p>
           <div className="row">
-            <Button size="sm" onClick={() => void openUrl(connecting.verificationUrl).catch(toast.error)}>
+            <Button size="sm" onClick={() => void openLink(connecting.verificationUrl)}>
               Open again
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => void commands.cancelJob(CONNECT_JOB)}>
+            <Button size="sm" variant="ghost" onClick={cancelConnect}>
               Cancel
             </Button>
           </div>
@@ -169,7 +129,15 @@ export function FireshareSection() {
       )}
       {check === "checking" && <p className="muted">Connecting…</p>}
       {check && check !== "checking" && (
-        <Callout tone={check.ok ? "info" : "danger"}>{check.ok ? `Connected as ${check.user}.` : check.message}</Callout>
+        <Callout tone={check.ok ? "info" : "danger"}>
+          {check.ok ? (
+            `Connected as ${check.user}.`
+          ) : (
+            <>
+              {check.message} <CopyError message={check.message} details={check.details} />
+            </>
+          )}
+        </Callout>
       )}
       <details className="settings-advanced folded">
         <summary>
@@ -200,6 +168,19 @@ export function FireshareSection() {
           </Button>
         </div>
       </details>
+      {/* The second click of a double-click on Disconnect lands outside: it must not answer. */}
+      <Modal open={askDisconnect} onClose={() => setAskDisconnect(false)} title="Disconnect from Fireshare?" className="confirm-modal" keepOnOutsideClick>
+        <p className="break">
+          This deletes SteamReplay's token on <strong>{config?.url}</strong>. It can't be undone: to upload again, you have to connect again.
+        </p>
+        <p>Clips on Fireshare stay there.</p>
+        <div className="modal-actions">
+          <Button onClick={() => setAskDisconnect(false)}>Cancel</Button>
+          <Button variant="danger" onClick={() => void disconnect()}>
+            Disconnect
+          </Button>
+        </div>
+      </Modal>
     </>
   );
 }

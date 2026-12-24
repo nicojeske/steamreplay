@@ -3,16 +3,13 @@
 // go through here.
 
 import { useEffect, useMemo } from "react";
-import { create } from "zustand";
-import { commands, type RecentEntry_Serialize as RecentEntry } from "../bindings";
+import { commands } from "../bindings";
 import { errorMessage, unwrap } from "../lib/ipc";
 import { isActive, joinJobs, type JobEntry, type JobList } from "../lib/jobList";
 import { useExports } from "./exports";
 import { cancelHighlightJob, clearFailed, retryFailed, useHighlights } from "./highlights";
+import { useRecentExports } from "./recentExports";
 import { toast, useToasts } from "./toasts";
-
-/** The Clip ledger's recent exports, as last read, and why a newer read failed. */
-export const useRecentExports = create<{ recent: readonly RecentEntry[]; error: string | null }>(() => ({ recent: [], error: null }));
 
 /** Files on their way out of the recent exports, so that a read meanwhile doesn't bring them back. */
 const leaving = new Set<string>();

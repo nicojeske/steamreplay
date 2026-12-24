@@ -86,11 +86,12 @@ const DEFS = [
   { id: "setOut", keys: "O", action: "Set the out point at the playhead", group: "Selection", match: plain("o") },
   { id: "selectSpike", keys: "S", action: "Select the current moment", group: "Selection", match: plain("s") },
   { id: "cut", keys: "C", action: "Cut a part out of the selection (the suggestion's or your own): mark one end at the playhead, then the other", group: "Selection", match: plain("c") },
-  { id: "undoCut", keys: "Ctrl+Z", action: "Undo the last cut, drop or merge", group: "Selection", match: ctrl("z") },
+  { id: "undoCut", keys: "Ctrl+Z", action: "Undo the last cut, drop or merge, or a suggestion's last trim or Original range", group: "Selection", match: ctrl("z") },
   { id: "redoCut", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo it", group: "Selection", match: redoKeys },
   { id: "clearSelection", keys: "Esc", action: "Cancel a half-made cut; with none, clear the selection", group: "Selection", match: plain("escape") },
   { id: "loop", keys: "Ctrl+L", action: "Loop playback inside the selection", group: "Selection", match: ctrl("l") },
   { id: "export", keys: "Ctrl+E", action: "Export the selection", group: "Selection", match: ctrl("e") },
+  { id: "exportFromName", keys: "Enter", action: "In the clip's Name: the same as the main export button", group: "Selection", match: widgetKeys },
   { id: "approveHighlight", keys: "A", action: "Approve the selected suggestion with the selection as its range (Highlights tab)", group: "Highlights", match: onHighlights(plain("a")) },
   { id: "ignoreHighlight", keys: "X", action: "Ignore the selected suggestion (Highlights tab)", group: "Highlights", match: onHighlights(plain("x")) },
   { id: "pickerNext", keys: "Enter", action: "In the approve picker: from the title to the people, then to the game if it is asked, then approve", group: "Highlights", match: widgetKeys },
@@ -193,14 +194,20 @@ const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"
 /** A card or list row, which is clicked like a button but leaves Space and ←/→ to the player. */
 const isRow = (target: EventTarget | null) => target instanceof HTMLElement && target.hasAttribute("data-row");
 
+/** The element that got the focus by the mouse, while it keeps it. WebKit's `:focus-visible` can't tell: any key pressed later sets it. */
+let clicked: EventTarget | null = null;
+let pointing = false;
+
 /**
  * Keys a focused widget handles itself: a focused slider owns the arrows, a button focused with
  * the keyboard owns Space. A tab that was just clicked does not, so Space still plays.
+ * Enter is a button's or link's only if it was reached with the keyboard.
  * A card or list row (`data-row`) owns Enter alone, however it got the focus.
  */
 function widgetOwns(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (isRow(target)) return key === "Enter";
+  if (key === "Enter" && target === clicked) return false;
   const role = target.getAttribute("role");
   if (role === "slider" || role === "separator") return ARROWS.includes(key);
   if (!target.matches(":focus-visible")) return false;
@@ -240,6 +247,10 @@ function onKeyUp(e: KeyboardEvent) {
 }
 
 if (typeof window !== "undefined") {
+  // Before any handler of the page moves the focus.
+  window.addEventListener("pointerdown", () => (pointing = true), true);
+  window.addEventListener("keydown", () => (pointing = false), true);
+  window.addEventListener("focusin", (e) => (clicked = pointing ? e.target : null), true);
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
 }

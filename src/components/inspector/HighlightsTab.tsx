@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { Check, ExternalLink, Merge, Sparkles, Upload, X } from "lucide-react";
+import { Check, ExternalLink, Merge, RotateCcw, Sparkles, Upload, X } from "lucide-react";
 import type { Gag, HighlightRecord, Segment, SessionDetail } from "../../bindings";
-import { formatPercent, formatTimecode } from "../../lib/format";
+import { formatPercent, formatRange } from "../../lib/format";
 import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
 import { arrangeHighlights, listedRecords, type ListRow } from "../../lib/gagList";
 import {
@@ -13,25 +12,30 @@ import {
   uploadKept,
   selectedRecord,
   openApproveFor,
+  restoreSegments,
   retryHighlights,
   inFlightOf,
+  isChanged,
   addToGag,
   selectHighlight,
   selectSegment,
+  startGag,
   stepHighlight,
   takeOutOfGag,
   toggleGag,
   unapprove,
   useActiveSegment,
   useHighlights,
+  useIsChanged,
   useIsSelected,
   useShownSegments,
 } from "../../state/highlights";
 import { isConfigured, useFireshare } from "../../state/fireshare";
-import { toast } from "../../state/toasts";
+import { openLink } from "../../state/links";
 import { useUi, type HighlightsSort } from "../../state/ui";
 import { useView } from "../../state/view";
 import { ReviewChip } from "../fireshare/ReviewChip";
+import { ClipActions } from "../PathActions";
 import { Button } from "../ui/Button";
 import { KIND_ICON, kindColour } from "../ui/kinds";
 import { Segmented } from "../ui/Segmented";
@@ -39,6 +43,9 @@ import { EmptyState } from "../ui/misc";
 import { Loading, LoadFailed } from "../ui/states";
 import { ApproveRow } from "./ApproveRow";
 import { GagHeader } from "./GagHeader";
+
+/** The gag picker's choice that starts one; no gag has it as its id. */
+const NEW_GAG = "new gag";
 
 const SORTS: { value: HighlightsSort; label: string }[] = [
   { value: "time", label: "Time" },
@@ -70,8 +77,8 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   );
   const collapsed = useHighlights((s) => s.collapsedGags);
 
-  // The selected row stays in sight: on every selection, when a decision or the sort moves it, and when the closed column opens.
-  // So does a gag header, which gets its buttons when it is selected.
+  // The selected row stays in sight: on every selection, when a decision or the sort moves it, when an edit adds "Original range" to it,
+  // and when the closed column opens. So does a gag header, which gets its buttons when it is selected and more with its video.
   const listRef = useRef<HTMLUListElement>(null);
   const selectedId = useHighlights((s) => s.selectedId);
   const selectedGagId = useHighlights((s) => s.selectedGagId);
@@ -80,16 +87,21 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   const layout = listedRecords(rows)
     .map((r) => `${r.id} ${r.status}`)
     .join();
+  const selectedChanged = useHighlights(() => {
+    const r = selectedRecord();
+    return r !== undefined && isChanged(r);
+  });
+  const selectedGagVideo = listing?.gags.find((g) => g.id === selectedGagId)?.video;
   useEffect(() => {
     listRef.current?.querySelector("li.highlight.selected:not(.gag-header)")?.scrollIntoView({ block: "nearest" });
-  }, [selectedId, selectionCount, layout, columnOpen]);
+  }, [selectedId, selectionCount, layout, columnOpen, selectedChanged]);
   useEffect(() => {
     if (selectedGagId !== null) listRef.current?.querySelector("li.gag-header.selected")?.scrollIntoView({ block: "nearest" });
-  }, [selectedGagId]);
+  }, [selectedGagId, selectedGagVideo]);
 
   if (!state || state.kind === "loading") return <Loading />;
   if (state.kind === "error") {
-    return <LoadFailed title="Highlights could not be read" message={`${state.message}. The file is left as it is.`} onRetry={retryHighlights} className="compact" />;
+    return <LoadFailed title="Highlights could not be read" message={`${state.message}. The file is left as it is.`} details={state.details} onRetry={retryHighlights} className="compact" />;
   }
   const { counts, gathered, records } = state.listing;
   if (records.length === 0) {
@@ -173,7 +185,7 @@ function GagRows({
 
 /**
  * A suggestion of the list. A member of a running gag (`member`) can be taken out of it; any other
- * record can be added to one of `gags`. Its buttons, and whether it is on Fireshare, show only while
+ * record can be added to one of `gags` or start a new one. Its buttons, and whether it is on Fireshare, show only while
  * it is selected.
  */
 function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; gameName: string; member?: Gag; gags?: readonly Gag[] }) {
@@ -190,35 +202,37 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
       : r.status;
   const segments = useShownSegments(r);
   const active = useActiveSegment(r);
+  const changed = useIsChanged(r);
   const fireshare = fireshareRowState(r, connected);
   const link = fireshare && fireshare.kind !== "notOnFireshare" ? fireshare.url : null;
   const picking = useHighlights((s) => s.approvingId !== null);
   const idle = !inFlight && !approving;
   const pending = r.status === "suggested";
   const showActions = selected && idle && (!pending || link !== null);
+  const clipActions = r.status === "kept" && <ClipActions of={{ kind: "highlight", id: r.id }} title={r.title} />;
   const gagAction = member ? (
     <Button size="sm" variant="ghost" onClick={() => void takeOutOfGag(member, r)} title="Take it out of the running gag; it stays as it is">
       Take out
     </Button>
   ) : (
-    gags.length > 0 && (
-      <select
-        className="select gag-picker"
-        aria-label="Add to a running gag"
-        value=""
-        onChange={(e) => {
-          const gag = gags.find((g) => g.id === e.target.value);
-          if (gag) void addToGag(gag, r);
-        }}
-      >
-        <option value="">Add to a gag…</option>
-        {gags.map((g) => (
-          <option key={g.id} value={g.id}>
-            {g.title}
-          </option>
-        ))}
-      </select>
-    )
+    <select
+      className="select gag-picker"
+      aria-label="Add to a running gag"
+      value=""
+      onChange={(e) => {
+        const gag = gags.find((g) => g.id === e.target.value);
+        if (gag) void addToGag(gag, r);
+        else if (e.target.value === NEW_GAG) void startGag(r);
+      }}
+    >
+      <option value="">Add to a gag…</option>
+      {gags.map((g) => (
+        <option key={g.id} value={g.id}>
+          {g.title}
+        </option>
+      ))}
+      <option value={NEW_GAG}>New gag…</option>
+    </select>
   );
   return (
     <li
@@ -238,33 +252,53 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
           {r.status === "kept" && !inFlight && <Check className="highlight-check" size={12} aria-hidden />}
           {status}
         </span>
+        {changed && (
+          <span className="highlight-changed" title="Its range is no longer the one Claude suggested">
+            changed
+          </span>
+        )}
         <ReviewChip url={r.fireshareUrl} />
         <SegmentRanges r={r} segments={segments} active={active} />
       </div>
       {approving ? <ApproveRow r={r} gameName={gameName} /> : <div className="highlight-title">{r.title}</div>}
-      {selected && !approving && !inFlight && r.status !== "kept" && segments.length > 1 && (
+      {selected && idle && r.status !== "kept" && (segments.length > 1 || changed) && (
         <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
-          {segments.map((s, i) => (
+          {segments.length > 1 && (
+            <>
+              {segments.map((s, i) => (
+                <Button
+                  key={i}
+                  size="sm"
+                  variant="ghost"
+                  icon={<X size={14} />}
+                  onClick={() => dropSegment(r, i)}
+                  title={`Drop segment ${i + 1} (${formatRange(s.startS, s.endS)}); the others stay`}
+                >
+                  Drop {i + 1}
+                </Button>
+              ))}
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Merge size={14} />}
+                onClick={() => mergeSegments(r)}
+                title="Merge the segments into one continuous range, gaps included"
+              >
+                Merge
+              </Button>
+            </>
+          )}
+          {changed && (
             <Button
-              key={i}
               size="sm"
               variant="ghost"
-              icon={<X size={14} />}
-              onClick={() => dropSegment(r, i)}
-              title={`Drop segment ${i + 1} (${formatTimecode(s.startS)}–${formatTimecode(s.endS)}); the others stay`}
+              icon={<RotateCcw size={14} />}
+              onClick={() => restoreSegments(r)}
+              title={`Back to the range Claude suggested; ${shortcutKeys("undoCut")} takes it back`}
             >
-              Drop {i + 1}
+              Original range
             </Button>
-          ))}
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<Merge size={14} />}
-            onClick={() => mergeSegments(r)}
-            title="Merge the segments into one continuous range, gaps included"
-          >
-            Merge
-          </Button>
+          )}
         </div>
       )}
       {!approving && <div className="highlight-reason muted">{r.reason}</div>}
@@ -279,12 +313,13 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
               Still on Fireshare
             </span>
           )}
+          {clipActions}
           {link && (
             <Button
               size="sm"
               variant="ghost"
               icon={<ExternalLink size={14} />}
-              onClick={() => void openUrl(link).catch(toast.error)}
+              onClick={() => void openLink(link)}
               title="Open it in Fireshare"
             >
               Open
@@ -319,6 +354,12 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
           )}
         </div>
       )}
+      {selected && inFlight && clipActions && (
+        // Its clip is there while it uploads.
+        <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
+          {clipActions}
+        </div>
+      )}
       {idle && pending && selected && (
         // The same as the keys do.
         <div className="highlight-actions highlight-decide" onClick={(e) => e.stopPropagation()}>
@@ -346,7 +387,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
  * button that makes it the in/out selection; the one that owns it is marked.
  */
 function SegmentRanges({ r, segments, active }: { r: HighlightRecord; segments: readonly Segment[]; active: number | null }) {
-  const range = (s: Segment) => `${formatTimecode(s.startS)}–${formatTimecode(s.endS)}`;
+  const range = (s: Segment) => formatRange(s.startS, s.endS);
   if (segments.length === 1) return <span className="highlight-times num">{range(segments[0])}</span>;
   return (
     <span className="highlight-times highlight-segments num">

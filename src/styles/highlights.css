@@ -15,6 +15,7 @@
 .highlight-check { color: var(--success); stroke-width: 2.5; }
 /* On the selected fill only icons are coloured: as text, some of the colours can't be read there. */
 .highlight.selected :is(.highlight-kind, .highlight-status) { color: var(--text); }
+.highlight-changed { color: var(--text); font-weight: 500; }
 .highlight-rank { color: var(--muted); font-size: var(--text-mark); }
 .highlight-title { font-weight: 600; }
 /* At the right end, also on a line of its own. */
@@ -34,7 +35,8 @@
 .highlight-approve-hint { display: flex; flex: 1; flex-wrap: wrap; column-gap: 4px; min-width: 0; height: 16px; overflow: hidden; font-size: var(--text-xs); line-height: 16px; }
 .highlight.gag-header { padding-left: 8px; }
 .gag-header .highlight-kind { text-transform: none; }
-.gag-title-input { width: 100%; margin-top: 2px; font-weight: 600; }
+/* Takes no more room than the title's line, so that what a click leaves it for doesn't move away under the pointer. */
+.gag-title-input { display: block; width: 100%; height: 22px; margin: -2px 0; font-weight: 600; }
 /* A line joins the members under their header. */
 .highlight.gag-member { margin-left: 16px; }
 .gag-member::before { content: ""; position: absolute; top: -1px; bottom: 0; left: -7px; border-left: 1px solid var(--border-strong); }
@@ -42,8 +44,8 @@
 .highlight-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .highlight-actions .btn:not(.btn-icon) { gap: 4px; padding: 0 6px; }
 .highlight-fireshare { margin-right: auto; font-size: var(--text-xs); }
-/* One line also in the narrowest right column, with room left for the gag picker's label. */
+/* One line also in the narrowest right column while it scrolls, with room left for the gag picker's label. */
 .highlight-decide { flex-wrap: nowrap; gap: 2px; }
 .highlight-decide .btn:not(.btn-icon) { flex: none; gap: 4px; padding: 0 3px; }
 .highlight-decide .kbd { padding: 0 3px; }
-.highlight-decide .gag-picker { min-width: 0; padding: 0 20px 0 6px; background-position: right 4px center; }
+.highlight-decide .gag-picker { min-width: 0; padding: 0 16px 0 4px; background-position: right 2px center; }

@@ -6,8 +6,9 @@ const mocks = vi.hoisted(() => ({
   runExportJob: vi.fn(),
   cancelJob: vi.fn(),
   defaultExportDir: vi.fn(),
-  defaultExportPath: vi.fn(),
   getLoggedClips: vi.fn(),
+  copyFile: vi.fn(),
+  showInFolder: vi.fn(),
 }));
 vi.mock("../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -15,14 +16,15 @@ vi.mock("@tauri-apps/api/core", () => ({
     onmessage: (e: unknown) => void = () => {};
   },
 }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir: vi.fn(() => Promise.resolve()) }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { clipOfJob, requestUpload, useExports, type ExportSpec } from "./exports";
+import { onNameKey } from "../components/inspector/exportKeys";
+import { clipOfJob, copyFile, requestUpload, showInFolder, useExports, type ExportSpec } from "./exports";
 import { useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
 import { jobList } from "./jobs";
+import { useRecentExports } from "./recentExports";
 import { useToasts } from "./toasts";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -58,7 +60,6 @@ beforeEach(() => {
   mocks.cancelJob.mockReset();
   mocks.defaultExportDir.mockReset().mockResolvedValue({ status: "ok", data: "/videos" });
   logged = [];
-  mocks.defaultExportPath.mockReset().mockResolvedValue({ status: "ok", data: "/videos/Deadlock_2026-12-24.mp4" });
   mocks.getLoggedClips.mockReset().mockImplementation(() => Promise.resolve({ status: "ok", data: logged }));
   mocks.runExportJob.mockImplementation(
     (...args: unknown[]) =>
@@ -73,22 +74,84 @@ beforeEach(() => {
   useHighlights.setState({ id: null, state: { kind: "loading" }, inFlight: [] });
 });
 
-describe("an export without a name", () => {
-  it("goes by the file it gets, running, failed and cancelled alike", async () => {
-    enqueue({ export: { ...spec, name: null, dir: "/clips" } });
-    await flush();
-    expect(mocks.defaultExportPath).toHaveBeenCalledWith("rec", 1, "/clips");
-    expect(jobList().active[0].title).toBe("Deadlock_2026-12-24.mp4");
-    runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "disk full" }, path: null });
-    await flush();
-    expect(jobList().finished[0].title).toBe("Deadlock_2026-12-24.mp4");
+describe("Copy file", () => {
+  it("copies the file itself and says so", async () => {
+    mocks.copyFile.mockReset().mockResolvedValue({ status: "ok", data: null });
+    await copyFile("/videos/Grüße aus Köln.mp4", "Grüße aus Köln");
+    expect(mocks.copyFile).toHaveBeenCalledWith("/videos/Grüße aus Köln.mp4");
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "info", text: "Clip copied" }]);
   });
 
-  it("goes by the game while the file's name can't be asked", async () => {
-    mocks.defaultExportPath.mockResolvedValue({ status: "error", error: { kind: "io", message: "gone" } });
-    enqueue({ export: { ...spec, name: null } });
+  it("says why when it could not", async () => {
+    mocks.copyFile.mockReset().mockResolvedValue({ status: "error", error: { kind: "io", message: "The clipboard did not take it", details: "no owner" } });
+    await copyFile("/videos/ace.mp4", "Ace!");
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: "Could not copy “Ace!”: The clipboard did not take it.", details: "no owner" }]);
+  });
+});
+
+describe("Show in folder", () => {
+  it("asks for the file, and says why when it could not", async () => {
+    const error = { kind: "notFound", message: "The file is gone, or its drive is not connected" };
+    mocks.showInFolder.mockReset().mockResolvedValueOnce({ status: "ok", data: null }).mockResolvedValue({ status: "error", error });
+    await showInFolder("/videos/ace.mp4", "Ace!");
+    expect(mocks.showInFolder).toHaveBeenCalledWith("/videos/ace.mp4");
+    expect(useToasts.getState().toasts).toEqual([]);
+    await showInFolder("/videos/ace.mp4", "Ace!");
+    expect(useToasts.getState().toasts).toMatchObject([
+      { kind: "error", text: "Could not show “Ace!” in its folder: The file is gone, or its drive is not connected." },
+    ]);
+  });
+});
+
+describe("a job that failed", () => {
+  const upload = { title: "Party time" } as UploadMeta;
+  const row = () => jobList().finished[0];
+  const toasts = () => useToasts.getState().toasts;
+
+  it("says which clip could not be uploaded, and its row the same without the name", async () => {
+    enqueue({ export: { ...spec, name: "Party time" }, upload });
+    const error = { kind: "serverError", message: "Fireshare had an error (500)", details: "HTTP 500: Traceback" } as const;
+    runs[0].end({ kind: "failed", phase: "upload", error, path: "/videos/party.mp4" });
     await flush();
-    expect(jobList().active[0].title).toBe("Deadlock");
+    expect(toasts()).toMatchObject([
+      { kind: "error", text: "Could not upload “Party time”: Fireshare had an error (500).", details: "HTTP 500: Traceback" },
+    ]);
+    expect(row()).toMatchObject({ title: "Party time", failure: { message: "Could not upload: Fireshare had an error (500).", details: "HTTP 500: Traceback" } });
+  });
+
+  it("adds the game to the range of a clip without a name", async () => {
+    enqueue({ export: { ...spec, name: null } });
+    runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "The disk is full." }, path: null });
+    await flush();
+    expect(toastTexts()).toEqual(["Could not export “0:01–0:08 · Deadlock”: The disk is full."]);
+  });
+
+  it("says which clip could not be exported", async () => {
+    enqueue({ export: { ...spec, name: "Party time" }, upload });
+    runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "The disk is full." }, path: null });
+    await flush();
+    expect(toastTexts()).toEqual(["Could not export “Party time”: The disk is full."]);
+    expect(row().failure).toEqual({ message: "Could not export: The disk is full.", details: undefined });
+  });
+
+  it("goes by the name in the Clip ledger when an earlier clip is uploaded without a title", async () => {
+    const entry = { path: "/videos/ace.mp4", name: "Ace!", gameName: "Deadlock" } as RecentEntry["entry"];
+    useRecentExports.setState({ recent: [{ recording: "rec", entry, exists: true }] });
+    enqueue({ export: null, path: "/videos/ace.mp4" });
+    runs[0].end({ kind: "failed", phase: "upload", error: { kind: "unreachable", message: "Fireshare can't be reached" }, path: "/videos/ace.mp4" });
+    await flush();
+    expect(toastTexts()).toEqual(["Could not upload “Ace!”: Fireshare can't be reached."]);
+    useRecentExports.setState({ recent: [] });
+  });
+});
+
+describe("an export without a name", () => {
+  it("goes by its range, running and failed alike", async () => {
+    enqueue({ export: { ...spec, name: null } });
+    expect(jobList().active[0].title).toBe("0:01–0:08 · Deadlock");
+    runs[0].end({ kind: "failed", phase: "export", error: { kind: "io", message: "disk full" }, path: null });
+    await flush();
+    expect(jobList().finished[0].title).toBe("0:01–0:08 · Deadlock");
   });
 });
 
@@ -163,7 +226,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
     runs[0].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
     await flush();
     expect(status()).toEqual({ kind: "failed", message: "refused", path: result.path });
-    expect(toastTexts()).toEqual(["refused"]);
+    expect(toastTexts()).toEqual(["Could not upload “Ace”: refused."]);
   });
 
   it("cancels a running job through its job id and shows it cancelled", async () => {
@@ -234,7 +297,7 @@ describe("a failed export", () => {
     enqueue();
     await fail();
     expect(status()).toEqual({ kind: "failed", message: "The export folder /videos is not there.", path: null });
-    expect(toastTexts()).toEqual(["The export folder /videos is not there."]);
+    expect(toastTexts()).toEqual(["Could not export “ace”: The export folder /videos is not there."]);
     expect(useToasts.getState().toasts[0].actions?.map((a) => a.label)).toEqual(["Retry"]);
   });
 
@@ -323,8 +386,9 @@ describe("exporting the same clip again", () => {
     expect(queued).not.toHaveBeenCalled();
     expect(toastTexts()).toEqual(["Already exported as ace.mp4"]);
     expect(useToasts.getState().toasts[0].actions?.map((a) => a.label)).toEqual(["Show in folder", "Export again"]);
+    mocks.showInFolder.mockResolvedValue({ status: "ok", data: null });
     toastAction("Show in folder").run();
-    expect(revealItemInDir).toHaveBeenCalledWith("/videos/ace.mp4");
+    expect(mocks.showInFolder).toHaveBeenCalledWith("/videos/ace.mp4");
   });
 
   it("exports with Export again, what was asked for when the toast appeared", async () => {
@@ -427,6 +491,50 @@ describe("Export & upload", () => {
     expect(queued).toHaveBeenCalledTimes(1);
     expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/ace.mp4", recording: "rec", upload: meta });
   });
+
+  describe("without a connection", () => {
+    const connected = { url: "https://clips.example.com", hasToken: true };
+    /** Clipped by another clip, and on the way already: two reasons to ask. */
+    const askedTwice = async () => {
+      logged = [onDisk({ path: "/videos/boss.mp4", name: "Boss", segments: [{ startS: 2, endS: 7 }] })];
+      enqueue();
+      await flush();
+      useFireshare.setState({ config: null });
+    };
+
+    it("opens the dialog, which says so, before any question or the check of the folder", async () => {
+      await askedTwice();
+      const ready = vi.fn();
+      await useExports.getState().exportAndUpload(clipJob(), undefined, ready);
+      expect(request()).not.toBeNull();
+      expect(useExports.getState().clippedQuestion).toBeNull();
+      expect(toastTexts()).toEqual([]);
+      expect(ready).not.toHaveBeenCalled();
+    });
+
+    it("asks the questions after all when the connection comes while the dialog is open", async () => {
+      await askedTwice();
+      await exportAndUpload();
+      useFireshare.setState({ config: connected });
+      await flush();
+      expect(request()).toBeNull();
+      expect(toastTexts()).toEqual(["ace is already being exported"]);
+    });
+
+    it("drops the export when the dialog was closed before", async () => {
+      useFireshare.setState({ config: null });
+      await exportAndUpload();
+      useFireshare.getState().closeUpload();
+      useFireshare.setState({ config: connected });
+      await flush();
+      expect(request()).toBeNull();
+    });
+  });
+
+  it("goes no further when the folder isn't ready", async () => {
+    await useExports.getState().exportAndUpload(clipJob(), undefined, () => Promise.resolve(false));
+    expect(request()).toBeNull();
+  });
 });
 
 describe("the main export, on the main button and Ctrl+E", () => {
@@ -452,6 +560,31 @@ describe("the main export, on the main button and Ctrl+E", () => {
     expect(queued).toHaveBeenCalledTimes(1);
     expect(request()).toBeNull();
     expect(runs[0].args[0]).toMatchObject({ export: { id: "rec" }, upload: null });
+  });
+
+  describe("by Enter in the Name field", () => {
+    const press = async (over: object = {}) => {
+      onNameKey({ key: "Enter", repeat: false, nativeEvent: { isComposing: false }, ...over }, () => void exportMain());
+      await flush();
+    };
+
+    it("opens the upload dialog with Fireshare", async () => {
+      await press();
+      expect(request()).toMatchObject({ submitLabel: "Export & upload" });
+      expect(runs).toHaveLength(0);
+    });
+
+    it("exports without it", async () => {
+      useFireshare.setState({ config: null });
+      await press();
+      expect(request()).toBeNull();
+      expect(runs).toHaveLength(1);
+    });
+
+    it.each([{ repeat: true }, { key: "a" }, { nativeEvent: { isComposing: true } }])("does nothing for a held Enter, another key or one that ends a composition (%o)", async (over) => {
+      await press(over);
+      expect(request()).toBeNull();
+    });
   });
 });
 

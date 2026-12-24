@@ -264,12 +264,12 @@ async fn save_and_build(
 ) -> AppResult<Analysis> {
     tokio::task::spawn_blocking(move || {
         if let Err(e) = pyramid::save(&path, &level0) {
-            log::warn!("could not write waveform cache: {e}");
+            log::warn!("could not write waveform cache: {}", e.full());
         }
         Analysis::new(Pyramid::build(level0), gaps, first, last)
     })
     .await
-    .map_err(|e| AppError::Io(format!("background task failed: {e}")))
+    .map_err(|e| AppError::Io(format!("background task failed: {e}").into()))
 }
 
 /// Where the waveform of the Clip file at `clip` is cached: named after the file's path, size and

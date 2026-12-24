@@ -323,7 +323,7 @@ pub async fn analyze_sounds(
         job.cancel();
     }
     drop(tx);
-    let scored = compute.await.map_err(|e| AppError::Io(format!("laughter task: {e}")))?;
+    let scored = compute.await.map_err(|e| AppError::Io(format!("laughter task: {e}").into()))?;
     if cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
@@ -473,7 +473,7 @@ impl LaughState {
             let r = Model::load(path).map(Arc::new);
             match &r {
                 Ok(_) => log::info!("laughter model loaded in {:?}", t.elapsed()),
-                Err(e) => log::warn!("{e}"),
+                Err(e) => log::warn!("{}", e.full()),
             }
             r
         })

@@ -290,7 +290,7 @@ mod tests {
         let JobEvent::Failed { phase: JobPhase::Export, error: AppError::Ffmpeg(message), .. } = &end else {
             panic!("{end:?}")
         };
-        assert!(message.starts_with("ffmpeg couldn't write the clip."), "{message}");
+        assert!(message.text.starts_with("ffmpeg couldn't write the clip."), "{message}");
         assert_eq!(the_gag(data.path()).video, None);
     }
 

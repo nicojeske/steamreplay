@@ -252,8 +252,8 @@ pub fn people_in(cache_root: &Path, session_id: &str, chunks: &ChunkInventory, r
 /// stale files of the same recording. [`fetch`] calls it; tests place caches with it.
 pub fn save(path: &Path, transcript: &Transcript, guesses: &Guesses) -> AppResult<()> {
     let file = CacheFile { source: Source::of(transcript), lines: guesses.lines.clone() };
-    let data =
-        serde_json::to_vec(&file).map_err(|e| AppError::Parse(format!("could not write Speaker guesses: {e}")))?;
+    let data = serde_json::to_vec(&file)
+        .map_err(|e| AppError::Parse(format!("could not write Speaker guesses: {e}").into()))?;
     pyramid::write_cache(path, &data)
 }
 

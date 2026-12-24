@@ -189,7 +189,7 @@ describe("approving a suggestion runs one publish job", () => {
   it("keeps a failed upload too, and Retry uploads alone", async () => {
     approveWithUpload(2);
     await failUpload();
-    expect(toastTexts()).toEqual(["Approved “Ace!”", "Could not upload “Ace!” to Fireshare: refused"]);
+    expect(toastTexts()).toEqual(["Approved “Ace!”", "Could not upload “Ace!”: refused."]);
     expect(failed()).toMatchObject([{ kind: "upload", id: "h1", title: "Ace!", message: "refused" }]);
     // The file has it as kept by now, under a title given since.
     mocks.getHighlights.mockImplementation(() => ok({ records: [{ ...kept, title: "Ace, again" }], gags: [] }));
@@ -289,7 +289,7 @@ describe("Retry of a failed job", () => {
     await failSaving();
     mocks.getHighlights.mockResolvedValue({ status: "error", error: { kind: "parse", message: "broken" } });
     await retry();
-    expect(toastTexts()).toEqual(["broken"]);
+    expect(toastTexts()).toEqual(["Could not retry “Ace!”: broken."]);
     expect(failed()).toHaveLength(1);
   });
 

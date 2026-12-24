@@ -35,7 +35,7 @@ export function NoRecording({ onChooseFolder }: { onChooseFolder: () => void }) 
       </CheckedFolders>
     );
   } else if (selectedId !== null && recording?.kind === "failed") {
-    content = <LoadFailed title="This recording could not be opened" message={recording.message} onRetry={() => void openRecording(selectedId)} />;
+    content = <LoadFailed title="This recording could not be opened" message={recording.message} details={recording.details} onRetry={() => void openRecording(selectedId)} />;
   } else {
     content = <PickARecording />;
   }

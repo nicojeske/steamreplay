@@ -17,7 +17,7 @@ export function HighlightsPanel({ detail, analysis }: { detail: SessionDetail; a
         value: tab,
         onChange: (topTab) => useUi.getState().set({ topTab }),
         items: [
-          { value: "highlights", label: "Highlights", count: pending || undefined, content: <HighlightsTab detail={detail} /> },
+          { value: "highlights", label: "Highlights", count: pending ? `${pending} pending` : undefined, content: <HighlightsTab detail={detail} /> },
           {
             value: "moments",
             label: "Moments",

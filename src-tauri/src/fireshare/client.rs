@@ -8,14 +8,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use reqwest::{RequestBuilder, Response, StatusCode};
+use reqwest::{RequestBuilder, Response, StatusCode, Url};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
 use super::{FireshareOptions, FolderRule, Game, Tag, TokenCheck, UploadMeta, UploadResult, hash};
-use steamreplay_core::error::{AppError, AppResult, error_chain};
-use steamreplay_core::fireshare_answer::{is_web_page, status_message};
+use steamreplay_core::error::{AppError, AppResult, FILE_GONE, Message, error_chain};
+use steamreplay_core::fireshare_answer::{TOO_LARGE, is_web_page, status_details};
 use steamreplay_core::media::ffmpeg::ProgressFn;
 
 /// Chunk size of an upload. Small enough for a reverse proxy's default body limit.
@@ -34,7 +34,7 @@ pub struct Client {
 }
 
 /// `clips.example.com/` → `https://clips.example.com`. An address without a scheme gets
-/// `https://`; one typed with `http://` stays as it is.
+/// `https://`; one typed with `http://` stays as it is. One that no request could go to is refused.
 pub fn normalize_url(raw: &str) -> AppResult<String> {
     let typed = raw.trim().trim_end_matches('/');
     let lower = typed.to_ascii_lowercase();
@@ -45,7 +45,7 @@ pub fn normalize_url(raw: &str) -> AppResult<String> {
     };
     let lower = url.to_ascii_lowercase();
     match lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) {
-        Some(host) if !host.is_empty() => Ok(url),
+        Some(host) if !host.is_empty() && Url::parse(&url).is_ok() => Ok(url),
         _ => Err(AppError::Fireshare("Enter the server's address, such as https://clips.example.com".into())),
     }
 }
@@ -67,22 +67,79 @@ pub fn chunk_plan(size: u64, chunk: u64) -> AppResult<Vec<(u64, u64)>> {
 const TOKEN_REJECTED: &str =
     "Fireshare rejected the API token. It may have been deleted, or its account was disabled or lost its permissions.";
 
-/// What a non-success answer means for the user. A rejected token and a failure of the server itself
-/// (5xx) are their own kinds.
-pub fn status_error(status: StatusCode, body: &str) -> AppError {
-    let msg = match status.as_u16() {
-        401 => return AppError::TokenRejected(TOKEN_REJECTED.into()),
-        code @ 500..=599 => return AppError::Unavailable(status_message(code, body)),
-        403..=405 => "This server has no API token routes. Is it Fireshare 1.8 or newer?".into(),
-        415 => "Fireshare says the file has no video stream.".into(),
-        400 if !body.trim().is_empty() && !is_web_page(body) => serde_json::from_str::<ServerMessage>(body)
-            .ok()
-            .and_then(|m| m.message.or(m.error))
-            .unwrap_or_else(|| body.trim().to_owned()),
-        code => status_message(code, body),
-    };
-    AppError::Fireshare(msg)
+/// The error of a request that got no answer.
+pub(super) fn unreachable(e: &reqwest::Error) -> AppError {
+    AppError::Unreachable(Message::new("Fireshare can't be reached", error_chain(e)))
 }
+
+/// The error of a clip's file that can't be read for its upload.
+pub(super) fn file_error(path: &Path, e: &std::io::Error) -> AppError {
+    let text = match e.kind() {
+        std::io::ErrorKind::NotFound => FILE_GONE,
+        _ => "The file can't be read",
+    };
+    AppError::Io(Message::new(text, format!("{}: {e}", path.display())))
+}
+
+/// A whole answer of Fireshare.
+pub(super) struct Answer {
+    pub(super) status: StatusCode,
+    /// The address that answered.
+    pub(super) url: String,
+    pub(super) body: String,
+}
+
+impl Answer {
+    pub(super) async fn read(resp: Response) -> AppResult<Self> {
+        let (status, url) = (resp.status(), resp.url().to_string());
+        Ok(Self { status, url, body: resp.text().await.map_err(|e| unreachable(&e))? })
+    }
+
+    /// `text` as the sentence, with this answer as the details.
+    pub(super) fn says(&self, text: impl Into<String>) -> Message {
+        Message::new(text, format!("{}\n{}", self.url, status_details(self.status.as_u16(), &self.body)))
+    }
+
+    /// What a non-success answer means for the user. A rejected token and a failure of the server itself
+    /// (5xx) are their own kinds.
+    pub(super) fn error(&self) -> AppError {
+        let text = match self.status.as_u16() {
+            401 => return AppError::TokenRejected(self.says(TOKEN_REJECTED)),
+            code @ 500..=599 => return AppError::ServerError(self.says(format!("Fireshare had an error ({code})"))),
+            403..=405 => "This server has no API token routes. Is it Fireshare 1.8 or newer?".into(),
+            413 => TOO_LARGE.into(),
+            415 => "Fireshare says the file has no video stream.".into(),
+            code => {
+                let told = if code == 400 { self.told() } else { None };
+                told.unwrap_or_else(|| format!("Fireshare refused the request ({code})"))
+            }
+        };
+        AppError::Fireshare(self.says(text))
+    }
+
+    /// What the server wrote for people: its message, or a body of plain text.
+    fn told(&self) -> Option<String> {
+        let body = self.body.trim();
+        match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(_) => serde_json::from_str::<ServerMessage>(body).ok().and_then(|m| m.message.or(m.error)),
+            Err(_) => (!body.is_empty() && !is_web_page(body)).then(|| body.to_owned()),
+        }
+    }
+
+    /// The body of a 2xx answer as JSON, else the matching error.
+    pub(super) fn json<T: serde::de::DeserializeOwned>(&self) -> AppResult<T> {
+        if !self.status.is_success() {
+            return Err(self.error());
+        }
+        serde_json::from_str(&self.body).map_err(|e| {
+            let Message { text, details } = self.says(UNREADABLE);
+            AppError::Fireshare(Message::new(text, format!("{}\n{e}", details.unwrap_or_default())))
+        })
+    }
+}
+
+/// What a success means whose body isn't what the route answers.
+pub(super) const UNREADABLE: &str = "Fireshare sent an answer SteamReplay can't read";
 
 #[derive(Deserialize)]
 pub(super) struct ServerMessage {
@@ -182,7 +239,7 @@ pub(super) fn http_client() -> AppResult<reqwest::Client> {
         .timeout(Duration::from_secs(300))
         .user_agent(concat!("SteamReplay/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|e| AppError::Fireshare(format!("could not set up HTTP: {}", error_chain(&e))))
+        .map_err(|e| AppError::Fireshare(Message::new("Could not set up the connection", error_chain(&e))))
 }
 
 impl Client {
@@ -209,25 +266,16 @@ impl Client {
         self.http.get(format!("{}{path}", self.base)).bearer_auth(&self.token)
     }
 
-    pub(super) fn unreachable(&self, e: &reqwest::Error) -> AppError {
-        AppError::Unavailable(format!("Cannot reach {}: {}", self.base, error_chain(e)))
-    }
-
     pub(super) async fn send(&self, req: RequestBuilder, cancel: &CancellationToken) -> AppResult<Response> {
         tokio::select! {
             _ = cancel.cancelled() => Err(AppError::Cancelled),
-            r = req.send() => r.map_err(|e| self.unreachable(&e)),
+            r = req.send() => r.map_err(|e| unreachable(&e)),
         }
     }
 
     /// The body of a 2xx answer as JSON, else the matching error.
     pub(super) async fn json<T: serde::de::DeserializeOwned>(&self, resp: Response) -> AppResult<T> {
-        let status = resp.status();
-        let body = resp.text().await.map_err(|e| self.unreachable(&e))?;
-        if !status.is_success() {
-            return Err(status_error(status, &body));
-        }
-        serde_json::from_str(&body).map_err(|_| status_error(status, &body))
+        Answer::read(resp).await?.json()
     }
 
     /// The token's user name, or that the server rejected the token. Every other failure is an error.
@@ -247,7 +295,7 @@ impl Client {
         if status.is_success() || matches!(status.as_u16(), 404 | 405) {
             return Ok(());
         }
-        Err(status_error(status, &resp.text().await.unwrap_or_default()))
+        Err(Answer::read(resp).await?.error())
     }
 
     /// Games, tags and folder rules an upload may use.
@@ -287,7 +335,7 @@ impl Client {
             let p = path.to_owned();
             tokio::task::spawn_blocking(move || hash::video_id(&p))
                 .await
-                .map_err(|e| AppError::Io(format!("background task failed: {e}")))??
+                .map_err(|e| AppError::Io(format!("background task failed: {e}").into()))??
         };
         let result = |url: Option<String>, duplicate| UploadResult {
             url: url.unwrap_or_else(|| share_url(&self.base, &format!("/w/{video_id}"))),
@@ -317,18 +365,18 @@ impl Client {
         on_progress: &ProgressFn,
         cancel: &CancellationToken,
     ) -> AppResult<(Option<String>, bool)> {
-        let size = tokio::fs::metadata(path).await.map_err(|e| AppError::io(path.display(), e))?.len();
+        let size = tokio::fs::metadata(path).await.map_err(|e| file_error(path, &e))?.len();
         let plan = chunk_plan(size, self.chunk_bytes)?;
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "clip.mp4".into());
-        let mut file = tokio::fs::File::open(path).await.map_err(|e| AppError::io(path.display(), e))?;
+        let mut file = tokio::fs::File::open(path).await.map_err(|e| file_error(path, &e))?;
         let mut restarted = false;
         'set: loop {
             let check_sum = new_check_sum(video_id);
             for (i, &(offset, len)) in plan.iter().enumerate() {
                 let part = i as u32 + 1;
                 let mut buf = vec![0; len as usize];
-                file.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| AppError::io(path.display(), e))?;
-                file.read_exact(&mut buf).await.map_err(|e| AppError::io(path.display(), e))?;
+                file.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| file_error(path, &e))?;
+                file.read_exact(&mut buf).await.map_err(|e| file_error(path, &e))?;
                 let chunk = Chunk {
                     data: Bytes::from(buf),
                     part,
@@ -347,9 +395,10 @@ impl Client {
                             return Ok((None, false));
                         }
                         if restarted {
-                            return Err(AppError::Fireshare(format!(
-                                "the server lost the uploaded parts twice (it holds {received} of {part})"
-                            )));
+                            return Err(AppError::Fireshare(
+                                format!("the server lost the uploaded parts twice (it holds {received} of {part})")
+                                    .into(),
+                            ));
                         }
                         log::warn!("fireshare holds {received} of {part} parts; restarting the upload");
                         restarted = true;
@@ -385,27 +434,22 @@ impl Client {
                 Err(AppError::Cancelled) => return Err(AppError::Cancelled),
                 Err(e) => Err(e),
                 Ok(resp) => {
-                    let status = resp.status();
                     let retry_after = resp
                         .headers()
                         .get(reqwest::header::RETRY_AFTER)
                         .and_then(|v| v.to_str().ok()?.trim().parse::<u64>().ok())
                         .map(|s| Duration::from_secs(s).min(MAX_RETRY_AFTER));
-                    let body = resp.text().await.map_err(|e| self.unreachable(&e))?;
-                    match status.as_u16() {
+                    let answer = Answer::read(resp).await?;
+                    match answer.status.as_u16() {
                         201 => return Ok(ChunkReply::Done),
-                        202 => {
-                            let reply: PartialReply =
-                                serde_json::from_str(&body).map_err(|_| status_error(status, &body))?;
-                            return Ok(ChunkReply::Partial(reply.received));
-                        }
+                        202 => return Ok(ChunkReply::Partial(answer.json::<PartialReply>()?.received)),
                         409 => {
-                            let reply = serde_json::from_str::<DuplicateReply>(&body).ok();
+                            let reply = serde_json::from_str::<DuplicateReply>(&answer.body).ok();
                             return Ok(ChunkReply::Duplicate(reply.and_then(|r| r.url)));
                         }
                         429 => Ok(retry_after.unwrap_or(MAX_RETRY_AFTER)),
-                        500..=599 => Err(status_error(status, &body)),
-                        _ => return Err(status_error(status, &body)),
+                        500..=599 => Err(answer.error()),
+                        _ => return Err(answer.error()),
                     }
                 }
             };
@@ -417,7 +461,7 @@ impl Client {
             };
             let delay = wait.as_ref().map_or(delay, |&d| d);
             if let Err(e) = &wait {
-                log::warn!("fireshare chunk {} of {} failed, retrying: {e}", chunk.part, chunk.total);
+                log::warn!("fireshare chunk {} of {} failed, retrying: {}", chunk.part, chunk.total, e.full());
             }
             attempt += 1;
             tokio::select! {
@@ -455,7 +499,7 @@ impl Chunk<'_> {
         let blob = Part::stream_with_length(body, self.data.len() as u64)
             .file_name("blob")
             .mime_str("application/octet-stream")
-            .map_err(|e| AppError::Fireshare(e.to_string()))?;
+            .map_err(|e| AppError::Fireshare(e.to_string().into()))?;
         let mut form = Form::new()
             .text("chunkPart", self.part.to_string())
             .text("totalChunks", self.total.to_string())
@@ -500,8 +544,20 @@ mod tests {
         ] {
             assert_eq!(normalize_url(typed).unwrap(), stored, "{typed:?}");
         }
-        for refused in ["", "   ", "/", "https://", "http://", "https:clips.example.com", "ftp://clips.example.com"] {
-            assert!(normalize_url(refused).is_err(), "{refused:?}");
+        for refused in [
+            "",
+            "   ",
+            "/",
+            "https://",
+            "http://",
+            "https:clips.example.com",
+            "ftp://clips.example.com",
+            "clips.example.com:99999",
+            "clips.example.com:port",
+            "my clips.example.com",
+        ] {
+            let e = normalize_url(refused).unwrap_err();
+            assert!(e.to_string().starts_with("Enter the server's address"), "{refused:?}: {e}");
         }
     }
 
@@ -519,6 +575,11 @@ mod tests {
         assert_eq!(chunk_plan(C + 1, C).unwrap(), vec![(0, C), (C, 1)]);
         assert_eq!(chunk_plan(10, 4).unwrap(), vec![(0, 4), (4, 4), (8, 2)]);
         assert!(chunk_plan(0, C).is_err());
+    }
+
+    /// The error of an answer with this status and body.
+    fn status_error(status: StatusCode, body: &str) -> AppError {
+        Answer { status, url: "https://clips.example.com/api/x".into(), body: body.into() }.error()
     }
 
     #[test]
@@ -539,13 +600,32 @@ mod tests {
             message(status_error(StatusCode::BAD_REQUEST, "Unsupported file type.\n")),
             "Unsupported file type."
         );
-        let long = "x".repeat(500);
-        let m = message(status_error(StatusCode::BAD_GATEWAY, &long));
-        assert!(m.starts_with("HTTP 502: ") && m.len() == "HTTP 502: ".len() + 200);
-        assert_eq!(
-            message(status_error(StatusCode::INTERNAL_SERVER_ERROR, r#"{"error":"boom"}"#)),
-            r#"HTTP 500: {"error":"boom"}"#
-        );
+        for told_nothing in ["", r#"{"detail":["x"]}"#, "[1]"] {
+            let e = status_error(StatusCode::BAD_REQUEST, told_nothing);
+            assert_eq!(message(e), "Fireshare refused the request (400)", "{told_nothing:?}");
+        }
+        let long = status_error(StatusCode::BAD_GATEWAY, &"x".repeat(5000));
+        let details = long.details().unwrap();
+        assert!(details.ends_with(&"x".repeat(2000)) && !details.contains(&"x".repeat(2001)), "{details}");
+    }
+
+    #[test]
+    fn the_address_the_status_and_the_body_are_details() {
+        for (status, body, kind, sentence) in [
+            (500, r#"{"error":"boom"}"#, "serverError", "Fireshare had an error (500)"),
+            (401, "Invalid API token.", "tokenRejected", TOKEN_REJECTED),
+            (413, "nginx", "fireshare", "The file is too large for the server (413)"),
+            (400, r#"{"error":"No game 9"}"#, "fireshare", "No game 9"),
+        ] {
+            let e = status_error(StatusCode::from_u16(status).unwrap(), body);
+            assert_eq!(
+                serde_json::to_value(&e).unwrap(),
+                serde_json::json!({
+                    "kind": kind, "message": sentence,
+                    "details": format!("https://clips.example.com/api/x\nHTTP {status}: {body}")
+                })
+            );
+        }
     }
 
     /// What nginx answers when a file is over its `client_max_body_size`.
@@ -569,12 +649,12 @@ mod tests {
         for (status, body) in [
             (StatusCode::BAD_GATEWAY, page),
             (StatusCode::BAD_REQUEST, page),
-            (StatusCode::OK, page),
+            (StatusCode::IM_A_TEAPOT, page),
             (StatusCode::INTERNAL_SERVER_ERROR, PROXY_PAGE),
         ] {
-            assert_eq!(message(status_error(status, body)), format!("HTTP {}", status.as_u16()), "{status}");
+            let m = message(status_error(status, body));
+            assert!(m.starts_with("Fireshare ") && m.ends_with(&format!("({})", status.as_u16())), "{m}");
         }
-        assert_eq!(message(status_error(StatusCode::BAD_GATEWAY, "  ")), "HTTP 502");
     }
 
     fn clip() -> (tempfile::TempDir, PathBuf) {
@@ -750,7 +830,10 @@ mod tests {
         let rejected = client.check_token().await.unwrap();
         assert!(matches!(&rejected, TokenCheck::Rejected { message } if message.contains("rejected the API token")));
         let failing = client.check_token().await.unwrap_err();
-        assert!(matches!(&failing, AppError::Unavailable(m) if m == "HTTP 502"), "{failing:?}");
+        assert!(
+            matches!(&failing, AppError::ServerError(m) if m.text == "Fireshare had an error (502)"),
+            "{failing:?}"
+        );
     }
 
     #[tokio::test]
@@ -793,7 +876,29 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         drop(listener);
         let e = test_client(&base).check_token().await.unwrap_err();
-        assert!(matches!(&e, AppError::Unavailable(m) if m.starts_with(&format!("Cannot reach {base}: "))), "{e:?}");
+        assert!(matches!(&e, AppError::Unreachable(m) if m.text == "Fireshare can't be reached"), "{e:?}");
+        let details = e.details().unwrap();
+        assert!(details.contains(&base) && details.contains("onnect"), "{details}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_it_cannot_read_is_said_in_words() {
+        let (base, _) = mock(vec![(200, "<html>a login page</html>")]).await;
+        let e = test_client(&base).options().await.unwrap_err();
+        assert_eq!(e.to_string(), UNREADABLE);
+        assert!(e.details().unwrap().contains("HTTP 200: <html>a login page"), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn an_upload_whose_file_is_gone_says_so() {
+        let (_dir, path) = clip();
+        std::fs::remove_file(&path).unwrap();
+        let progress: ProgressFn = Arc::new(|_| {});
+        let (base, _) = mock(vec![]).await;
+        let meta = UploadMeta::default();
+        let e = test_client(&base).upload(&path, &meta, &progress, &CancellationToken::new()).await.unwrap_err();
+        assert_eq!(e.to_string(), "The file is gone, or its drive is not connected");
+        assert!(e.details().unwrap().contains("Deadlock_2026.mp4"));
     }
 
     #[tokio::test]

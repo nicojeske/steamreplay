@@ -1,6 +1,9 @@
 /* The clip editor (Transcript review): the clip bar, the video beside the transcript, and the
  * Speakers' tracks, between the left column and the window's edge. */
 
+/* It takes the focus when a clip opens, so that the keys reach it; nothing to show for that. */
+.clip-editor:focus { outline: none; }
+
 .clip-upper { display: flex; flex: 1 1 0; min-height: 180px; }
 .clip-stage-opening { align-content: center; gap: 10px; padding: 24px; text-align: center; }
 .clip-words { padding-right: var(--space-2); }

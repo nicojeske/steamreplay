@@ -1,9 +1,8 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { CloudUpload, ExternalLink, Link } from "lucide-react";
 import type { ClipRange } from "../../lib/approvePeople";
-import { copyLink, requestUpload } from "../../state/exports";
+import { requestUpload } from "../../state/exports";
 import { isConfigured, useFireshare } from "../../state/fireshare";
-import { toast } from "../../state/toasts";
+import { copyLink, openLink } from "../../state/links";
 import { IconButton } from "../ui/Button";
 
 type Props = {
@@ -22,7 +21,7 @@ export function FireshareActions({ path, url, gameName, defaultTitle, clip }: Pr
     return (
       <span className="path-actions">
         <IconButton label="Copy Fireshare link" size="sm" icon={<Link size={15} />} onClick={() => void copyLink(url)} />
-        <IconButton label="Open in Fireshare" size="sm" icon={<ExternalLink size={15} />} onClick={() => void openUrl(url).catch(toast.error)} />
+        <IconButton label="Open in Fireshare" size="sm" icon={<ExternalLink size={15} />} onClick={() => void openLink(url)} />
       </span>
     );
   }

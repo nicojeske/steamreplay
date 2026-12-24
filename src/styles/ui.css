@@ -55,6 +55,9 @@
   cursor: pointer;
 }
 .link-button:hover { color: var(--text); }
+/* At the end of a sentence it has to be told from the words. */
+.callout .link-button, .job-error .link-button { font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.callout .link-button + .link-button { margin-left: 6px; }
 
 .chevron { transition: transform 0.15s; flex-shrink: 0; }
 [data-state="closed"] > .chevron,
@@ -454,7 +457,8 @@ input[type="checkbox"]:disabled { opacity: 0.42; cursor: default; }
   border-radius: var(--radius-lg);
   animation: toast-in 0.18s ease-out;
 }
-@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* From above: from below, it would reach past the end of the stack and flash its scrollbar. */
+@keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 .toast-icon { flex-shrink: 0; margin-top: 1px; }
 .toast-error .toast-icon { color: var(--danger); }
 .toast-success .toast-icon { color: var(--success); }

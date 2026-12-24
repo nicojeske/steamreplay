@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_store::StoreExt;
 use tokio_util::sync::CancellationToken;
 
+use crate::clipboard::FileClipboard;
 use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
     ReviewStates, SpeakerList, TokenCheck, TranscriptSpeaker, UploadMeta,
@@ -24,7 +25,9 @@ use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{self, ExportModeKind, ExportPrefs, ExportRequest};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::{MediaState, clip_export, review_clip, thumbs};
+use crate::open_file;
 use steamreplay_core::app as app_dirs;
+use steamreplay_core::clip_files::{self, ClipOf};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights;
 use steamreplay_core::ledger::{self, ExportedClip, RecentEntry, UploadedClip};
@@ -66,7 +69,9 @@ fn discover(app: &AppHandle) -> AppResult<DiscoveryInfo> {
 
 /// Runs filesystem work off the async runtime.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}")))?
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| AppError::Io(format!("background task failed: {e}").into()))?
 }
 
 #[tauri::command]
@@ -235,7 +240,7 @@ pub async fn analyze_audio(
                 Err(e @ AppError::Cancelled) => return Err(e),
                 Err(e) => {
                     // Steam may have pruned chunks while we read them: retry once with a fresh inventory.
-                    log::warn!("audio analysis failed, retrying with a fresh inventory: {e}");
+                    log::warn!("audio analysis failed, retrying with a fresh inventory: {}", e.full());
                     let (app, id) = (app.clone(), id.clone());
                     let detail = blocking(move || session(&app, &id)).await?;
                     media::analyze(&paths, &cache_dir, &detail, on_progress, &job.token).await?
@@ -467,7 +472,8 @@ pub async fn analyze_laughter(
         on_progress,
         &job.token,
     )
-    .await?;
+    .await;
+    let curve = curve?;
     let duration_s = media::duration_s(&detail);
     log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
     let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
@@ -475,7 +481,7 @@ pub async fn analyze_laughter(
     let saved = l.clone();
     blocking(move || {
         if let Err(e) = laughter::save(&path, &saved.curve) {
-            log::warn!("could not write laughter cache: {e}");
+            log::warn!("could not write laughter cache: {}", e.full());
         }
         Ok(())
     })
@@ -586,6 +592,16 @@ pub async fn get_exported_clips(id: String) -> AppResult<Vec<ExportedClip>> {
 pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
+}
+
+/// Starts a running gag with record `highlight` of `recording` as its only member and its title as
+/// the name. A record that is gone is `notFound`; one already in a gag is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_gag(recording: String, highlight: String) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    let now = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    blocking(move || highlights::start_gag(&dir, &recording, &highlight, &now)).await
 }
 
 /// Renames running gag `gag` of `recording`. A gag that is gone is `notFound`; an empty title is `conflict`.
@@ -823,12 +839,45 @@ async fn clip_deps(
     Ok(clip_export::Deps { paths, caps, backend })
 }
 
-/// Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is deleted.
+/// Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is set aside,
+/// for `undo_unapprove_highlight`, until `discard_set_aside_clip`.
 #[tauri::command]
 #[specta::specta]
-pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
+pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::Unapproved> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
+}
+
+/// Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
+/// clip. Refused if the record changed since, also by an approve that is still running.
+#[tauri::command]
+#[specta::specta]
+pub async fn undo_unapprove_highlight(
+    publishing: State<'_, Publishing>,
+    recording: String,
+    unapproved: highlights::Unapproved,
+) -> AppResult<highlights::HighlightRecord> {
+    let dir = app_dirs::data_dir()?;
+    publishing.undo_unapprove(&dir, &recording, unapproved).await
+}
+
+/// Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered.
+#[tauri::command]
+#[specta::specta]
+pub async fn discard_set_aside_clip(file: String) -> AppResult<()> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || {
+        highlights::discard_set_aside(&dir, &file);
+        Ok(())
+    })
+    .await
+}
+
+/// Deletes the clips of un-approved highlights that a crash or quit left set aside.
+pub fn clear_set_aside_clips() {
+    if let Ok(dir) = app_dirs::data_dir() {
+        highlights::clear_set_aside(&dir);
+    }
 }
 
 #[tauri::command]
@@ -927,7 +976,7 @@ async fn preview_backend(
     let b = preview::transcode::detect(paths, &caps, dir, first_chunk, &preview.cache.tmp_dir(), &cancel).await;
     *preview.detected.lock().expect("detected lock") = Some(b);
     if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
-        log::warn!("could not store the preview backend: {e}");
+        log::warn!("could not store the preview backend: {}", e.full());
     }
     b
 }
@@ -1128,7 +1177,7 @@ fn export_dir(app: &AppHandle, account_id: &str) -> AppResult<PathBuf> {
     app.path()
         .video_dir()
         .or_else(|_| app.path().home_dir().map(|h| h.join("Videos")))
-        .map_err(|e| AppError::Io(format!("no export folder: {e}")))
+        .map_err(|e| AppError::Io(format!("no export folder: {e}").into()))
 }
 
 /// `<dir>/<Game>_<date>.mp4` for the in point, made unique; `dir`: the export folder when `None`.
@@ -1167,7 +1216,7 @@ pub async fn create_export_dir(dir: PathBuf) -> AppResult<()> {
     blocking(move || {
         std::fs::create_dir_all(&dir).map_err(|e| {
             log::warn!("could not create {}: {e}", dir.display());
-            AppError::Io(format!("Couldn't create {}. Check the path and your rights there.", dir.display()))
+            AppError::Io(format!("Couldn't create {}. Check the path and your rights there.", dir.display()).into())
         })
     })
     .await
@@ -1326,6 +1375,53 @@ pub async fn get_recent_exports() -> AppResult<Vec<RecentEntry>> {
 pub async fn remove_recent_export(path: PathBuf) -> AppResult<()> {
     let dir = app_dirs::data_dir()?;
     blocking(move || ledger::remove_from_recent(&dir, &path)).await
+}
+
+/// Puts a clip's file on the system's clipboard. If the file is gone, the clipboard stays as it was.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_file(app: AppHandle, path: PathBuf) -> AppResult<()> {
+    blocking(move || app.state::<FileClipboard>().copy_file(&path)).await
+}
+
+/// Runs `then` on the file of the kept highlight or gag video `of` of `recording`. An error says only the reason: the app
+/// knows what it asked for.
+async fn with_clip(
+    recording: String,
+    of: ClipOf,
+    then: impl FnOnce(&Path) -> AppResult<()> + Send + 'static,
+) -> AppResult<()> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || then(&clip_files::find(&dir, &recording, &of)?)).await
+}
+
+/// Plays a kept highlight's clip or a gag's video in the system's video player.
+#[tauri::command]
+#[specta::specta]
+pub async fn play_clip(recording: String, of: ClipOf) -> AppResult<()> {
+    with_clip(recording, of, open_file::play).await
+}
+
+/// Shows a kept highlight's clip or a gag's video in the system's file manager.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_clip_in_folder(recording: String, of: ClipOf) -> AppResult<()> {
+    with_clip(recording, of, open_file::show_in_folder).await
+}
+
+/// Shows an exported clip in the system's file manager. An error says only the reason.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_in_folder(path: PathBuf) -> AppResult<()> {
+    blocking(move || open_file::show_in_folder(&path)).await
+}
+
+/// Puts the file of a kept highlight's clip or a gag's video on the system's clipboard. If it is gone,
+/// the clipboard stays as it was.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_clip(app: AppHandle, recording: String, of: ClipOf) -> AppResult<()> {
+    with_clip(recording, of, move |path| app.state::<FileClipboard>().copy_file(path)).await
 }
 
 // --- Fireshare (M10) ------------------------------------------------------------------------------

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use specta::Type;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, Message};
 use crate::steam::recordings::file_stem;
 
 /// The file format version this build reads and writes.
@@ -24,6 +24,9 @@ pub const VERSION: u32 = 2;
 pub const MAX_SEGMENTS: usize = 3;
 /// Most seconds from the first segment's start to the last segment's end of a suggestion as it comes in.
 pub const MAX_SPAN_S: f64 = 180.0;
+
+/// The `model` of a running gag that a person started in the app.
+pub const BY_PERSON: &str = "person";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -95,18 +98,19 @@ impl HighlightRecord {
     }
 }
 
-/// A running gag: at least two records of one recording about one recurring joke. It has no
-/// status of its own; its members keep theirs. `id` (`g<number>`) is unique in its file and never
-/// reused.
+/// A running gag: records of one recording about one recurring joke, at least two when a gather run
+/// finds it and one when a person starts it. It has no status of its own; its members keep theirs.
+/// `id` (`g<number>`) is unique in its file and never reused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Gag {
     pub id: String,
     pub title: String,
+    /// Empty for one that a person started.
     pub reason: String,
     /// Ids of records of the same recording; a record is in at most one gag.
     pub members: Vec<String>,
-    /// The model that found it.
+    /// The model that found it, or [`BY_PERSON`].
     pub model: String,
     pub created_at: String,
     /// The gag video, once made: the name of the file in the `clips` folder ([`gag_video_path`]).
@@ -175,6 +179,22 @@ impl HighlightsFile {
         counts
     }
 
+    /// The highest number a gag of this file ever had. The next one gets the number after it, so
+    /// that no id is reused after a delete.
+    fn last_gag_number(&self) -> u32 {
+        self.gags_made.max(self.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0))
+    }
+
+    /// Record `id`, which is to join a gag. One that is not in the file is [`AppError::NotFound`]; one
+    /// already in a gag is [`AppError::Conflict`]. An error says only the reason, as the caller knows the record.
+    fn record_without_gag(&self, id: &str) -> AppResult<&HighlightRecord> {
+        let record = self.records.iter().find(|r| r.id == id).ok_or_else(record_gone)?;
+        match self.gags.iter().find(|g| g.members.iter().any(|m| m == id)) {
+            Some(holder) => Err(AppError::Conflict(format!("It is already in “{}”", holder.title))),
+            None => Ok(record),
+        }
+    }
+
     /// A recording is gathered once it has a finished run.
     pub fn is_gathered(&self) -> bool {
         !self.runs.is_empty()
@@ -228,7 +248,7 @@ pub fn counts_of(data_dir: &Path, ids: &[String]) -> BTreeMap<String, StatusCoun
         .filter_map(|id| match load(data_dir, id) {
             Ok(file) => (!file.records.is_empty()).then(|| (id.clone(), file.counts())),
             Err(e) => {
-                log::warn!("no counts for {id}: {e}");
+                log::warn!("no counts for {id}: {}", e.full());
                 None
             }
         })
@@ -244,22 +264,31 @@ pub fn path(data_dir: &Path, id: &str) -> PathBuf {
 /// A file that can't be read as such, or is from a newer version, is an error.
 pub fn load(data_dir: &Path, id: &str) -> AppResult<HighlightsFile> {
     let path = path(data_dir, id);
-    match read(&path)? {
+    match read(&path, FILE)? {
         Some(data) => parse(&path, &data),
         None => Ok(HighlightsFile::default()),
     }
 }
 
-pub(crate) fn read(path: &Path) -> AppResult<Option<Vec<u8>>> {
+/// What the highlights file is called in a sentence.
+const FILE: &str = "The highlights file";
+
+/// The bytes of the file at `path`, `None` without one. `what` names it in the error's sentence.
+pub(crate) fn read(path: &Path, what: &str) -> AppResult<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(data) => Ok(Some(data)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(AppError::io(path.display(), e)),
+        Err(e) => Err(AppError::Io(file_error(path, &format!("{what} can't be read"), e))),
     }
 }
 
+/// `sentence` about a file of the app's, with its path and the cause as details.
+pub(crate) fn file_error(path: &Path, sentence: &str, cause: impl std::fmt::Display) -> Message {
+    Message::new(sentence, format!("{}: {cause}", path.display()))
+}
+
 fn parse_error(path: &Path, e: serde_json::Error) -> AppError {
-    AppError::Parse(format!("{}: {e}", path.display()))
+    AppError::Parse(file_error(path, &format!("{FILE} can't be read"), e))
 }
 
 fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
@@ -267,9 +296,10 @@ fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
     if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
         && version > u64::from(VERSION)
     {
-        return Err(AppError::Parse(format!(
-            "{}: file version {version} is newer than this build knows ({VERSION})",
-            path.display()
+        return Err(AppError::Parse(file_error(
+            path,
+            &format!("{FILE} is from a newer version of SteamReplay"),
+            format!("file version {version} is newer than this build knows ({VERSION})"),
         )));
     }
     // Version 1 records have one range, `startS` and `endS`; it becomes their one segment.
@@ -684,16 +714,17 @@ fn gag_number(id: &str) -> Option<u32> {
 }
 
 fn to_raw(value: &impl Serialize) -> AppResult<Box<RawValue>> {
-    let text = serde_json::to_string(value).map_err(|e| AppError::Parse(e.to_string()))?;
-    RawValue::from_string(text).map_err(|e| AppError::Parse(e.to_string()))
+    let text = serde_json::to_string(value).map_err(|e| AppError::Parse(e.to_string().into()))?;
+    RawValue::from_string(text).map_err(|e| AppError::Parse(e.to_string().into()))
 }
 
 /// Writes `text` to `path` through a `.tmp` file next to it and a rename, so a crash leaves
 /// either the old file or the new one.
-pub(crate) fn write_atomic(path: &Path, text: &str) -> AppResult<()> {
+pub(crate) fn write_atomic(path: &Path, what: &str, text: &str) -> AppResult<()> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
+    let failed = |at: &Path, e: std::io::Error| AppError::Io(file_error(at, &format!("{what} can't be written"), e));
+    std::fs::create_dir_all(dir).map_err(|e| failed(dir, e))?;
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = PathBuf::from(tmp);
@@ -705,7 +736,7 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> AppResult<()> {
     };
     write().map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        AppError::io(path.display(), e)
+        failed(path, e)
     })
 }
 
@@ -742,7 +773,7 @@ pub fn add_suggestions_and_gags(
         return Err(AppError::Conflict("running gags are only accepted with done".to_owned()));
     }
     let path = path(data_dir, recording);
-    let data = read(&path)?;
+    let data = read(&path, FILE)?;
     let (file, mut stored) = match &data {
         None => (HighlightsFile::default(), Stored::default()),
         Some(data) => {
@@ -813,7 +844,7 @@ pub fn add_suggestions_and_gags(
     let (run, run_added) = closed.unzip();
 
     let mut made_gags: Vec<Gag> = Vec::new();
-    let mut gags_made = file.gags_made.max(file.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0));
+    let mut gags_made = file.last_gag_number();
     for draft in drafts {
         gags_made += 1;
         made_gags.push(Gag {
@@ -842,7 +873,7 @@ pub fn add_suggestions_and_gags(
         if let Some(run) = &run {
             stored.runs.push(to_raw(run)?);
         }
-        write_atomic(&path, &stored.render())?;
+        write_atomic(&path, FILE, &stored.render())?;
     }
     Ok(Suggested { added, dropped, run, run_added, gags: made_gags })
 }
@@ -899,7 +930,7 @@ impl Fields {
             out.push_str(value.get());
         }
         out.push('}');
-        RawValue::from_string(out).map_err(|e| AppError::Parse(e.to_string()))
+        RawValue::from_string(out).map_err(|e| AppError::Parse(e.to_string().into()))
     }
 }
 
@@ -943,6 +974,8 @@ enum ClipChange {
     Set(String),
     /// Removes the field and, once the file is written, the clip file it named.
     Delete,
+    /// Removes the field; the clip file stays, for the caller to set aside.
+    Detach,
 }
 
 /// The fields a decision writes besides `status`.
@@ -966,29 +999,39 @@ struct FoundRecord {
     record: HighlightRecord,
 }
 
+/// Why a decision on a highlight fails that is gone from the file, or whose file is gone. Like the other
+/// reasons of the decisions, it doesn't name the highlight: the caller knows it, and says what failed.
+pub(crate) fn record_gone() -> AppError {
+    AppError::NotFound("It is not on record any more".into())
+}
+
+/// The same for a running gag.
+pub(crate) fn gag_gone() -> AppError {
+    AppError::NotFound("The running gag is not on record any more".into())
+}
+
 /// A missing file or record is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
 fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundRecord> {
     let path = path(data_dir, recording);
-    let not_found = || AppError::NotFound(format!("highlight {id} of {recording} is not on record (any more)"));
-    let data = read(&path)?.ok_or_else(not_found)?;
+    let data = read(&path, FILE)?.ok_or_else(record_gone)?;
     let mut file = parse(&path, &data)?;
     let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
     // `file.records` and `stored.records` are the same array, read twice.
-    let index = file.records.iter().position(|r| r.id == id).ok_or_else(not_found)?;
+    let index = file.records.iter().position(|r| r.id == id).ok_or_else(record_gone)?;
     Ok(FoundRecord { path, stored, index, record: file.records.swap_remove(index) })
 }
 
 /// [`AppError::Conflict`] unless `record`'s status is one of `from`.
-fn allow(record: &HighlightRecord, verb: &str, from: &[Status]) -> AppResult<()> {
+fn allow(record: &HighlightRecord, from: &[Status]) -> AppResult<()> {
     if from.contains(&record.status) {
         return Ok(());
     }
-    Err(AppError::Conflict(format!(
-        "highlight {} is {}; only {} ones can be {verb}",
-        record.id,
-        status_name(record.status),
-        from.iter().map(|&s| status_name(s)).collect::<Vec<_>>().join(" or ")
-    )))
+    let now = match record.status {
+        Status::Suggested => "pending",
+        Status::Kept => "kept",
+        Status::Ignored => "ignored",
+    };
+    Err(AppError::Conflict(format!("It is {now} now")))
 }
 
 /// Moves record `id` of `recording` to status `to` (`None` keeps it) with `change`, if `check`
@@ -1033,35 +1076,26 @@ fn decide(
             fields.set("clip", clip)?;
             after.clip = Some(clip.clone());
         }
-        ClipChange::Delete => {
+        ClipChange::Delete | ClipChange::Detach => {
             fields.remove("clip");
             after.clip = None;
         }
     }
     stored.records[index] = fields.render()?;
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     // Only once the record no longer names it, so a failed write never leaves a kept highlight without footage.
     if let (ClipChange::Delete, Some(clip)) = (&change.clip, &record.clip) {
-        delete_clip(data_dir, clip);
+        remove_clip_file(&named_clip(data_dir, clip));
     }
     Ok(after)
 }
 
-/// Deletes a clip a record named; a relative path is taken from the highlights folder. A clip
-/// that is already gone is fine; one that can't be deleted stays behind as a stray file.
-fn delete_clip(data_dir: &Path, clip: &str) {
-    let path = data_dir.join("highlights").join(clip);
-    match std::fs::remove_file(&path) {
+/// Deletes a clip file. One that is already gone is fine; one that can't be deleted stays behind as
+/// a stray file.
+fn remove_clip_file(path: &Path) {
+    match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => log::warn!("could not delete {}: {e}", path.display()),
         _ => {}
-    }
-}
-
-/// The status as the file spells it, so messages say what the file says.
-fn status_name(status: Status) -> String {
-    match serde_json::to_value(status) {
-        Ok(serde_json::Value::String(name)) => name,
-        _ => unreachable!("a status serializes to its name"),
     }
 }
 
@@ -1083,15 +1117,8 @@ pub fn approve(
     export: impl FnOnce(&ClipRequest) -> AppResult<()>,
 ) -> AppResult<HighlightRecord> {
     let check = |record: &HighlightRecord| {
-        allow(record, "approved", &[Status::Suggested, Status::Ignored])?;
-        if record.status != expected {
-            return Err(AppError::Conflict(format!(
-                "highlight {id} is {} now, not {} as it was read",
-                status_name(record.status),
-                status_name(expected)
-            )));
-        }
-        Ok(())
+        allow(record, &[Status::Suggested, Status::Ignored])?;
+        allow(record, &[expected])
     };
     check(&find(data_dir, recording, id)?.record)?;
     let out = clip_path(data_dir, recording, id);
@@ -1118,15 +1145,145 @@ pub fn approve(
 /// doesn't suggest it again. Only a suggested record can be ignored (a kept one is un-approved).
 /// See [`decide`] for errors.
 pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
-    let check = |r: &HighlightRecord| allow(r, "ignored", &[Status::Suggested]);
+    let check = |r: &HighlightRecord| allow(r, &[Status::Suggested]);
     decide(data_dir, recording, id, check, Some(Status::Ignored), &NO_EDIT)
 }
 
+/// A highlight that was un-approved, with what [`undo_unapprove`] needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Unapproved {
+    /// The record as written: ignored, without a clip.
+    pub record: HighlightRecord,
+    /// `None` when the clip file was gone already: then there is nothing to undo with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_aside: Option<SetAside>,
+}
+
+/// The clip of an un-approved highlight, kept until its Undo is no longer offered. No record names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAside {
+    /// The clip as the record named it.
+    pub clip: String,
+    /// The file's name in the folder of clips set aside.
+    pub file: String,
+}
+
+/// The clip file a record names; a relative path is taken from the highlights folder.
+pub(crate) fn named_clip(data_dir: &Path, clip: &str) -> PathBuf {
+    data_dir.join("highlights").join(clip)
+}
+
+/// The folder of clips set aside. Inside the `clips` folder, so that a clip only has to be renamed
+/// into it, also when that folder is a link to another drive.
+fn set_aside_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("highlights").join("clips").join("set-aside")
+}
+
+/// Moves the clip a record named into [`set_aside_dir`] under a name of its own, which it returns;
+/// `None` when the file is gone. Its modified time stays.
+fn set_clip_aside(data_dir: &Path, clip: &str) -> std::io::Result<Option<String>> {
+    let from = named_clip(data_dir, clip);
+    if !from.try_exists()? {
+        return Ok(None);
+    }
+    let stem = from.file_stem().unwrap_or_default().to_string_lossy();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    // Un-approved twice, a record has two clips set aside for a moment.
+    let file = format!("{stem}.{}.mp4", now.as_nanos());
+    let dir = set_aside_dir(data_dir);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::rename(&from, dir.join(&file))?;
+    Ok(Some(file))
+}
+
 /// Un-approves kept highlight `id`: it becomes ignored with the range and title the person saved,
-/// and its clip is deleted. See [`decide`] for errors.
-pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
-    let check = |r: &HighlightRecord| allow(r, "un-approved", &[Status::Kept]);
-    decide(data_dir, recording, id, check, Some(Status::Ignored), &RecordEdit { clip: ClipChange::Delete, ..NO_EDIT })
+/// and its clip is set aside for [`undo_unapprove`] until [`discard_set_aside`]. If the clip can't be
+/// moved (open in a player on Windows), the highlight stays kept. See [`decide`] for errors.
+pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<Unapproved> {
+    let mut clip = None;
+    let check = |r: &HighlightRecord| {
+        allow(r, &[Status::Kept])?;
+        clip.clone_from(&r.clip);
+        Ok(())
+    };
+    let edit = RecordEdit { clip: ClipChange::Detach, ..NO_EDIT };
+    let record = decide(data_dir, recording, id, check, Some(Status::Ignored), &edit)?;
+    let Some(clip) = clip else { return Ok(Unapproved { record, set_aside: None }) };
+    // Only once the record no longer names it, so that breaking off in between never leaves a kept
+    // highlight without footage.
+    match set_clip_aside(data_dir, &clip) {
+        Ok(file) => Ok(Unapproved { record, set_aside: file.map(|file| SetAside { clip, file }) }),
+        Err(e) => {
+            keep_again(data_dir, recording, &record, clip.clone())?;
+            Err(AppError::Io(Message::new(
+                "Its clip could not be moved, perhaps because another program has it open",
+                format!("{}: {e}", named_clip(data_dir, &clip).display()),
+            )))
+        }
+    }
+}
+
+/// [`AppError::Conflict`] unless `now` is still `unapproved`, the record as un-approving it left it.
+/// A link may have come since, from an upload that was still running.
+fn still_unapproved(now: &HighlightRecord, unapproved: &HighlightRecord) -> AppResult<()> {
+    let without_link = |r: &HighlightRecord| HighlightRecord { fireshare_url: None, ..r.clone() };
+    if without_link(now) == without_link(unapproved) {
+        return Ok(());
+    }
+    Err(AppError::Conflict("It has changed since".into()))
+}
+
+/// Makes `unapproved` a kept highlight with the clip file `clip` again, if it is still as un-approving left it.
+fn keep_again(
+    data_dir: &Path,
+    recording: &str,
+    unapproved: &HighlightRecord,
+    clip: String,
+) -> AppResult<HighlightRecord> {
+    let check = |now: &HighlightRecord| still_unapproved(now, unapproved);
+    let edit = RecordEdit { clip: ClipChange::Set(clip), ..NO_EDIT };
+    decide(data_dir, recording, &unapproved.id, check, Some(Status::Kept), &edit)
+}
+
+/// Undo of [`unapprove`]: the record is kept again and has its clip file back, both as they were. A
+/// record that changed since is an [`AppError::Conflict`], a clip that is no longer set aside is
+/// [`AppError::NotFound`]; either way, and on any other error, the record stays as it is.
+pub fn undo_unapprove(data_dir: &Path, recording: &str, unapproved: &Unapproved) -> AppResult<HighlightRecord> {
+    let Unapproved { record, set_aside } = unapproved;
+    still_unapproved(&find(data_dir, recording, &record.id)?.record, record)?;
+    let gone = || AppError::NotFound("Its clip is gone".into());
+    let SetAside { clip, file } = set_aside.as_ref().ok_or_else(gone)?;
+    let (aside, back) = (set_aside_path(data_dir, file), named_clip(data_dir, clip));
+    // The clip first: a kept highlight always has its footage.
+    std::fs::rename(&aside, &back).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => gone(),
+        _ => AppError::Io(Message::new("Its clip could not be put back", format!("{}: {e}", back.display()))),
+    })?;
+    keep_again(data_dir, recording, record, clip.clone()).inspect_err(|_| {
+        if let Err(e) = std::fs::rename(&back, &aside) {
+            log::warn!("could not set {} aside again: {e}", back.display());
+        }
+    })
+}
+
+/// Where the clip `file` is set aside. Only the file name counts, so nothing outside the folder is reached.
+fn set_aside_path(data_dir: &Path, file: &str) -> PathBuf {
+    set_aside_dir(data_dir).join(Path::new(file).file_name().unwrap_or_default())
+}
+
+/// Deletes the clip `file` that was set aside, once its Undo is no longer offered. One that is gone
+/// already is fine; one that can't be deleted goes with [`clear_set_aside`].
+pub fn discard_set_aside(data_dir: &Path, file: &str) {
+    remove_clip_file(&set_aside_path(data_dir, file));
+}
+
+/// Deletes every clip that is still set aside: at the start of the app, when no Undo is offered.
+pub fn clear_set_aside(data_dir: &Path) {
+    for entry in std::fs::read_dir(set_aside_dir(data_dir)).into_iter().flatten().flatten() {
+        remove_clip_file(&entry.path());
+    }
 }
 
 /// Puts record `id` back among the suggestions: Undo of an ignore, or of an approve, which also
@@ -1138,7 +1295,7 @@ pub fn restore(
     id: &str,
     put_back: Option<&TitledSegments>,
 ) -> AppResult<HighlightRecord> {
-    let check = |r: &HighlightRecord| allow(r, "restored", &[Status::Ignored, Status::Kept]);
+    let check = |r: &HighlightRecord| allow(r, &[Status::Ignored, Status::Kept]);
     decide(
         data_dir,
         recording,
@@ -1170,11 +1327,10 @@ struct FoundGag {
 /// A missing file or gag is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
 fn find_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundGag> {
     let path = path(data_dir, recording);
-    let not_found = || AppError::NotFound(format!("running gag {id} of {recording} is not on record (any more)"));
-    let data = read(&path)?.ok_or_else(not_found)?;
+    let data = read(&path, FILE)?.ok_or_else(gag_gone)?;
     let file = parse(&path, &data)?;
     let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
-    let index = file.gags.iter().position(|g| g.id == id).ok_or_else(not_found)?;
+    let index = file.gags.iter().position(|g| g.id == id).ok_or_else(gag_gone)?;
     Ok(FoundGag { path, file, stored, index })
 }
 
@@ -1198,7 +1354,7 @@ fn edit_gag(
         fields.set("members", &after.members)?;
     }
     stored.gags[index] = fields.render()?;
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     Ok(after)
 }
 
@@ -1223,7 +1379,7 @@ pub fn record_gag_video(
     fields.set("videoMembers", &members)?;
     fields.remove("fireshareUrl");
     stored.gags[index] = fields.render()?;
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     let gag = &file.gags[index];
     Ok(Gag { video: Some(video), video_members: members.to_vec(), fireshare_url: None, ..gag.clone() })
 }
@@ -1235,14 +1391,41 @@ pub fn record_gag_upload(data_dir: &Path, recording: &str, id: &str, url: &str) 
     let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
     fields.set("fireshareUrl", &url)?;
     stored.gags[index] = fields.render()?;
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     Ok(Gag { fireshare_url: Some(url.to_owned()), ..file.gags[index].clone() })
+}
+
+/// Starts a running gag for a person: with `record` as its only member, named like it, without a
+/// reason and with [`BY_PERSON`] as its model. A record that is not in the file is
+/// [`AppError::NotFound`]; one already in a gag is [`AppError::Conflict`]. Nothing else changes.
+pub fn start_gag(data_dir: &Path, recording: &str, record: &str, created_at: &str) -> AppResult<Gag> {
+    let path = path(data_dir, recording);
+    let data = read(&path, FILE)?.ok_or_else(record_gone)?;
+    let file = parse(&path, &data)?;
+    let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    let member = file.record_without_gag(record)?;
+    let number = file.last_gag_number() + 1;
+    let gag = Gag {
+        id: format!("g{number}"),
+        title: member.title.clone(),
+        reason: String::new(),
+        members: vec![member.id.clone()],
+        model: BY_PERSON.to_owned(),
+        created_at: created_at.to_owned(),
+        video: None,
+        video_members: Vec::new(),
+        fireshare_url: None,
+    };
+    stored.gags.push(to_raw(&gag)?);
+    stored.extra.insert("gagsMade".to_owned(), to_raw(&number)?);
+    write_atomic(&path, FILE, &stored.render())?;
+    Ok(gag)
 }
 
 /// Renames running gag `id`. An empty title is an [`AppError::Conflict`]. See [`edit_gag`].
 pub fn rename_gag(data_dir: &Path, recording: &str, id: &str, title: &str) -> AppResult<Gag> {
     if title.trim().is_empty() {
-        return Err(AppError::Conflict("a running gag's title must not be empty".to_owned()));
+        return Err(AppError::Conflict("Its name must not be empty".to_owned()));
     }
     edit_gag(data_dir, recording, id, |gag, _| {
         gag.title = title.to_owned();
@@ -1254,12 +1437,7 @@ pub fn rename_gag(data_dir: &Path, recording: &str, id: &str, title: &str) -> Ap
 /// is [`AppError::NotFound`]; one already in a gag (this one too) is [`AppError::Conflict`].
 pub fn add_gag_member(data_dir: &Path, recording: &str, id: &str, record: &str) -> AppResult<Gag> {
     edit_gag(data_dir, recording, id, |gag, file| {
-        if !file.records.iter().any(|r| r.id == record) {
-            return Err(AppError::NotFound(format!("highlight {record} of {recording} is not on record (any more)")));
-        }
-        if let Some(holder) = file.gags.iter().find(|g| g.members.iter().any(|m| m == record)) {
-            return Err(AppError::Conflict(format!("highlight {record} is already in running gag {}", holder.id)));
-        }
+        file.record_without_gag(record)?;
         gag.members.push(record.to_owned());
         Ok(())
     })
@@ -1273,7 +1451,7 @@ pub fn remove_gag_member(data_dir: &Path, recording: &str, id: &str, record: &st
             .members
             .iter()
             .position(|m| m == record)
-            .ok_or_else(|| AppError::NotFound(format!("highlight {record} is not in running gag {id}")))?;
+            .ok_or_else(|| AppError::NotFound("It is not in the running gag any more".into()))?;
         gag.members.remove(at);
         Ok(())
     })
@@ -1284,9 +1462,8 @@ pub fn remove_gag_member(data_dir: &Path, recording: &str, id: &str, record: &st
 pub fn delete_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<()> {
     let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
     stored.gags.remove(index);
-    let made = file.gags_made.max(file.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0));
-    stored.extra.insert("gagsMade".to_owned(), to_raw(&made)?);
-    write_atomic(&path, &stored.render())
+    stored.extra.insert("gagsMade".to_owned(), to_raw(&file.last_gag_number())?);
+    write_atomic(&path, FILE, &stored.render())
 }
 
 /// Puts `gag`, as it was, back among the file's gags: Undo of [`delete_gag`], in id order. The id
@@ -1294,24 +1471,25 @@ pub fn delete_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<()> {
 /// a member that is not a record; nothing is written then.
 pub fn restore_gag(data_dir: &Path, recording: &str, gag: &Gag) -> AppResult<Gag> {
     let path = path(data_dir, recording);
-    let data = read(&path)?.ok_or_else(|| AppError::NotFound(format!("{recording} has no highlights")))?;
+    let data =
+        read(&path, FILE)?.ok_or_else(|| AppError::NotFound("The recording has no highlights any more".into()))?;
     let file = parse(&path, &data)?;
     let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
     if file.gags.iter().any(|g| g.id == gag.id) {
-        return Err(AppError::Conflict(format!("running gag {} exists already", gag.id)));
+        return Err(AppError::Conflict("It is there already".into()));
     }
     for member in &gag.members {
-        if !file.records.iter().any(|r| &r.id == member) {
-            return Err(AppError::Conflict(format!("highlight {member} is not on record")));
-        }
+        let Some(record) = file.records.iter().find(|r| &r.id == member) else {
+            return Err(AppError::Conflict("One of its members is not on record any more".into()));
+        };
         if let Some(holder) = file.gags.iter().find(|g| g.members.contains(member)) {
-            return Err(AppError::Conflict(format!("highlight {member} is already in running gag {}", holder.id)));
+            return Err(AppError::Conflict(format!("“{}” is in “{}” now", record.title, holder.title)));
         }
     }
     let number = gag_number(&gag.id);
     let at = file.gags.iter().position(|g| gag_number(&g.id) > number).unwrap_or(file.gags.len());
     stored.gags.insert(at, to_raw(gag)?);
-    write_atomic(&path, &stored.render())?;
+    write_atomic(&path, FILE, &stored.render())?;
     Ok(gag.clone())
 }
 
@@ -1330,7 +1508,7 @@ pub fn ignore_rest_of_gag(data_dir: &Path, recording: &str, id: &str) -> AppResu
         changed.push(HighlightRecord { status: Status::Ignored, ..file.records[at].clone() });
     }
     if !changed.is_empty() {
-        write_atomic(&path, &stored.render())?;
+        write_atomic(&path, FILE, &stored.render())?;
     }
     Ok(changed)
 }

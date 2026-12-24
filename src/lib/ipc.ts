@@ -2,10 +2,19 @@ import type { AppError } from "../bindings";
 
 export type Result<T> = { status: "ok"; data: T } | { status: "error"; error: AppError };
 
-export class IpcError extends Error {
+/** An error to show: its message is a sentence for the person, and Copy adds the technical `details`. */
+export class Failure extends Error {
+  readonly details: string | undefined;
+  constructor(message: string, details?: string | null) {
+    super(message);
+    this.details = details ?? undefined;
+  }
+}
+
+export class IpcError extends Failure {
   readonly kind: AppError["kind"];
   constructor(err: AppError) {
-    super(err.message);
+    super(err.message, err.details);
     this.kind = err.kind;
   }
 }
@@ -21,3 +30,10 @@ export function errorMessage(e: unknown): string {
   if (e instanceof Error) return e.message;
   return String(e);
 }
+
+/** What Copy adds to `errorMessage`. */
+export const errorDetails = (e: unknown): string | undefined => (e instanceof Failure ? e.details : undefined);
+
+/** No answer came from Fireshare, or it failed itself: the same call may work later, unlike a refused one. */
+export const mayWorkLater = (e: unknown): e is IpcError & { kind: "unreachable" | "serverError" } =>
+  e instanceof IpcError && (e.kind === "unreachable" || e.kind === "serverError");

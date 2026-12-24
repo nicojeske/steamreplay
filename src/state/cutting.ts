@@ -1,7 +1,7 @@
 import type { HighlightRecord, Segment } from "../bindings";
 import { cutSegments, gapsBetween, leadInto, stepBy, stepTaken, withoutCuts, type Cut } from "../lib/cuts";
 import { outerBounds } from "../lib/suggestions";
-import { editSegments, isInFlight, owningSuggestion, playOn, savedSegments, stepSegments, useHighlights } from "./highlights";
+import { editSegments, isInFlight, owningSuggestion, playOn, savedSegments, stepSegments, suggestionToStep, useHighlights } from "./highlights";
 import { toast } from "./toasts";
 import { useView, type CutSelection } from "./view";
 
@@ -56,6 +56,13 @@ function editFreeSelection(selection: CutSelection, segments: readonly Segment[]
   );
 }
 
+const nothingTo = (what: string) => `Nothing to ${what}: select a suggestion or a stretch of the recording`;
+
+/** Says so when there is no selection to export. */
+export function hintNothingToExport() {
+  if (!selectionSegments()) toast.info(nothingTo("export"));
+}
+
 /** What a cut would come out of now, or why there is nothing to cut. */
 function cutTarget(): CutTarget | string {
   const owner = selectionOwner();
@@ -66,7 +73,7 @@ function cutTarget(): CutTarget | string {
   }
   const selection = cutSelection();
   const segments = selectionSegments();
-  if (!selection || !segments) return "Nothing to cut: select a suggestion or a stretch of the recording";
+  if (!selection || !segments) return nothingTo("cut");
   return { name: "the selection", segments, edit: (s) => editFreeSelection(selection, s) };
 }
 
@@ -106,8 +113,9 @@ export function cutAtPlayhead() {
 }
 
 /**
- * Takes back the last cut of the selection or, when it has none, the last cut, drop or merge of
- * the suggestion that owns it. False when there is none, so the key does nothing.
+ * Takes back the last cut of the selection or, when it has none, the last trim, cut, drop or merge
+ * of the suggestion that owns it. Moving the ends of a selection that no suggestion owns is no step.
+ * False when there is none, so the key does nothing.
  */
 export const undoSegments = () => step(-1);
 
@@ -118,9 +126,9 @@ function step(dir: -1 | 1): boolean {
   const { id: recording, approvingId } = useHighlights.getState();
   // While the approve picker is open, what it saves stays as it is.
   if (approvingId !== null) return false;
-  // A selection that a suggestion owns has no steps of its own, unless an end is outside its segment.
-  if (stepFreeSelection(dir)) return true;
-  const r = owningSuggestion();
+  // A selection inside the suggestion that owns it has no steps of its own; one outside can have been cut.
+  if (!selectionOwner() && stepFreeSelection(dir)) return true;
+  const r = suggestionToStep();
   return !!recording && !!r && !isInFlight(recording, r.id) && stepSegments(r, dir);
 }
 

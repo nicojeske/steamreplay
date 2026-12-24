@@ -233,7 +233,7 @@ fn millis(time: DateTime<FixedOffset>) -> DateTime<FixedOffset> {
     time.with_nanosecond(nanos).unwrap_or(time)
 }
 
-/// A failed call:`{kind, message}` on stderr, exit code 2 for usage errors and 1 for the rest.
+/// A failed call: `{kind, message, details?}` on stderr, exit code 2 for usage errors and 1 for the rest.
 pub fn error_output(e: &CliError) -> Output {
     let exit_code = if matches!(e, CliError::Usage(_)) { 2 } else { 1 };
     Output { exit_code, stdout: String::new(), stderr: json(e) }
@@ -297,7 +297,7 @@ pub type CliResult<T> = Result<T, CliError>;
 /// One line of JSON with a trailing newline.
 fn json(value: &impl Serialize) -> String {
     let mut s = serde_json::to_string(value).unwrap_or_else(|e| {
-        serde_json::to_string(&AppError::Parse(format!("could not write the result: {e}"))).expect("error JSON")
+        serde_json::to_string(&AppError::Parse(format!("could not write the result: {e}").into())).expect("error JSON")
     });
     s.push('\n');
     s

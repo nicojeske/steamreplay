@@ -41,6 +41,12 @@ export const personChip = (name: string, ticked?: boolean) =>
 /** A toast that says `saying`. */
 export const toast = (saying: string) => `//*[@role="status" or @role="alert"][contains(.,"${saying}")]`;
 
+/** A button on the toast that says `saying`. */
+export const toastButton = (saying: string, name: string) => `${toast(saying)}//button[normalize-space(.)="${name}"]`;
+
+/** The Copy beside an error that says `saying`, in a Jobs row, the settings or the clip editor. */
+export const copyBeside = (saying: string) => `//*[contains(@class,"job-error") or contains(@class,"callout") or contains(@class,"empty-state")][contains(.,"${saying}")]//button[normalize-space(.)="Copy"]`;
+
 /** The toasts on screen, the newest last. */
 export const toastTexts = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll('[role="status"], [role="alert"]')].map((t) => t.innerText)`);
@@ -53,6 +59,9 @@ export const dialogSubmit = `//*[@role="dialog"]//button[@type="submit"][not(@di
 export const dialogSubmitText = (page: Page) =>
   page.js<string>(`return document.querySelector('[role="dialog"] button[type="submit"]').textContent`);
 
+/** The clips the question "Already clipped" names. */
+export const clippedNames = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll('[role="dialog"] li')].map((e) => e.textContent)`);
+
 /** What the list of keyboard shortcuts says `keys` does, while it is open. */
 export const shortcutText = (page: Page, keys: string) =>
   page.js<string | null>(
@@ -62,6 +71,12 @@ export const shortcutText = (page: Page, keys: string) =>
 
 /** An open dialog or sheet by its title. */
 export const dialog = (title: string) => `//*[@role="dialog"][.//h2[normalize-space(.)="${title}"]]`;
+
+/** The same dialog, once it says `saying`. */
+export const dialogSaying = (title: string, saying: string) => `${dialog(title)}[contains(.,"${saying}")]`;
+
+/** A button of one dialog, by its whole text, while another one is open below or above it. */
+export const buttonIn = (title: string, name: string) => `${dialog(title)}//button[normalize-space(.)="${name}"]`;
 
 export type Box = { width: number; height: number; left: number; top: number; fromRight: number; fromBottom: number };
 
@@ -77,6 +92,21 @@ export const dialogBox = (page: Page) => boxOf(page, '[role="dialog"]');
 
 /** Where the toasts stand in the window. */
 export const toastsBox = (page: Page) => boxOf(page, ".toasts");
+
+/** Watches the toasts from now on, every frame. The function it returns says how many frames had some, and how wide their scrollbar was at most. */
+export async function watchToastScrollbar(page: Page) {
+  await page.js(
+    `const seen = window.toastFrames = { frames: 0, scrollbar: 0 };
+     const look = () => {
+       if (window.toastFrames !== seen) return;
+       const stack = document.querySelector(".toasts");
+       if (stack?.childElementCount) { seen.frames++; seen.scrollbar = Math.max(seen.scrollbar, stack.offsetWidth - stack.clientWidth); }
+       requestAnimationFrame(look);
+     };
+     requestAnimationFrame(look)`,
+  );
+  return () => page.js<{ frames: number; scrollbar: number }>(`const seen = window.toastFrames; window.toastFrames = undefined; return seen`);
+}
 
 /** The keyboard is in the open dialog or sheet. */
 export const focusInDialog = (page: Page) => page.js<boolean>(`return document.activeElement?.closest('[role="dialog"]') != null`);
@@ -139,12 +169,12 @@ export const cutOffControls = (page: Page) =>
   }).map((c) => c.getAttribute("aria-label") ?? c.textContent)`);
 
 /**
- * The buttons in sight in the panel `name` that something else covers at their left end, middle or
+ * The buttons and recordings in sight in the panel `name` that something else covers at their left end, middle or
  * right end, so that a click there misses them. A scrollbar that floats over the content covers too.
  */
 export const coveredControls = (page: Page, name: string) =>
   page.js<string[]>(
-    `return [...document.querySelector('section[aria-label="' + arguments[0] + '"]').querySelectorAll("button, select, input")].filter((c) => {
+    `return [...document.querySelector('section[aria-label="' + arguments[0] + '"]').querySelectorAll('button, select, input, [role="option"]')].filter((c) => {
       const r = c.getBoundingClientRect();
       const y = r.top + r.height / 2;
       if (r.width === 0 || r.height === 0 || getComputedStyle(c).visibility !== "visible") return false;
@@ -155,6 +185,20 @@ export const coveredControls = (page: Page, name: string) =>
       return [r.left + 3, r.left + r.width / 2, r.right - 3].some((x) => !c.contains(document.elementFromPoint(x, y)));
     }).map((c) => c.getAttribute("aria-label") ?? c.textContent)`,
     name,
+  );
+
+/** Whether all of what `xpath` finds is in sight, and not scrolled out of its panel. */
+export const inSight = (page: Page, xpath: string) =>
+  page.js<boolean>(
+    `const e = document.evaluate(arguments[0], document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+     const r = e?.getBoundingClientRect();
+     if (!r?.height) return false;
+     for (let p = e.parentElement; p; p = p.parentElement) {
+       const box = p.getBoundingClientRect();
+       if (getComputedStyle(p).overflowY !== "visible" && (r.top < box.top - 1 || r.bottom > box.bottom + 1)) return false;
+     }
+     return true`,
+    xpath,
   );
 
 /** How far the content of the panel `name` can scroll, in pixels: 0 when all of it fits. */
@@ -206,6 +250,11 @@ export const settingsTab = (name: string) => `//*[@role="dialog"]//*[@role="tab"
 /** What the open section of the settings says. */
 export const settingsText = (page: Page) => page.js<string>(`return document.querySelector('[role="dialog"] [role="tabpanel"][data-state="active"]').innerText`);
 
+export const serverField = `//input[@aria-label="Fireshare server URL"]`;
+
+/** The code to approve in the browser, in the settings. */
+export const connectCode = (code: string) => `${dialog("Settings")}//strong[normalize-space(.)="${code}"]`;
+
 // --- No recording open, loading and failed ---
 
 /** What the wide panel says while no recording is open; `null` while one is. */
@@ -236,11 +285,50 @@ export const highlightRow = (title: string, ...saying: string[]) =>
 /** A button in that row. */
 export const rowButton = (title: string, name: string) => `${highlightRow(title)}//button[contains(.,"${name}")]`;
 
+/** The same by the whole name, for a button that is only an icon as well. */
+export const rowIconButton = (title: string, name: string) => `${highlightRow(title)}${button(name)}`;
+
+/** The header of a running gag by its title; with `saying`, only while it shows each of these texts. */
+export const gagHeader = (title: string, ...saying: string[]) => `${highlightRow(title, ...saying)}[contains(@class,"gag-header")]`;
+
+export const gagButton = (title: string, name: string) => `${gagHeader(title)}${button(name)}`;
+
+/** The name in a gag's name field while the keyboard is in it, else null. */
+export const gagNameField = (page: Page) =>
+  page.js<string | null>(`const a = document.activeElement; return a?.getAttribute("aria-label") === "Running gag title" ? a.value : null`);
+
+/** A button of the gag whose name field is open, and which so has no title to find it by. */
+export const namingGagButton = (name: string) => `//li[contains(@class,"gag-header")][.//input]${button(name)}`;
+
+/** The texts of the gag picker in the selected row; null without one. */
+export const gagChoices = (page: Page) =>
+  page.js<string[] | null>(`const s = document.querySelector("li.highlight.selected:not(.gag-header) .gag-picker"); return s && [...s.options].map((o) => o.text)`);
+
+/** Chooses `name` there as its menu does, which WebDriver can't press: the system draws it. */
+export const chooseGag = (page: Page, name: string) =>
+  page.js(
+    `const s = document.querySelector("li.highlight.selected:not(.gag-header) .gag-picker");
+     s.focus(); s.value = [...s.options].find((o) => o.text === arguments[0]).value; s.dispatchEvent(new Event("change", { bubbles: true }))`,
+    name,
+  );
+
+/** Which rows and gag headers of the Highlights list have buttons for their file, with the names of these, as "Title: Play in …, …". */
+export const fileButtons = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll("li.highlight")].filter((li) => li.querySelector(".path-actions")).map((li) =>
+    li.querySelector(".highlight-title").textContent + ": " + [...li.querySelectorAll(".path-actions button")].map((b) => b.getAttribute("aria-label")).join(", "))`);
+
 /** The row's badge for where its Clip transcript stands; a click opens the clip editor. */
 export const reviewChip = (title: string) => `${highlightRow(title)}//button[contains(@class,"review-chip")]`;
 
 /** The button beside "All 6 are ignored". */
 export const showIgnoredButton = `//section[@aria-label="Highlights and Moments"]//button[normalize-space(.)="Show"]`;
+
+/** The box "Show ignored" above the list. */
+export const showIgnoredBox = `//section[@aria-label="Highlights and Moments"]//label[contains(.,"Show ignored")]//input`;
+
+/** What the Highlights tab is called, with its count. */
+export const highlightsTabName = async (page: Page) =>
+  (await page.js<string>(`return document.querySelector('section[aria-label="Highlights and Moments"] [role="tab"]').innerText`)).replace(/\s+/g, " ");
 
 /** The title field of the approve picker. */
 export const titleField = `//input[@aria-label="Highlight title"]`;
@@ -277,6 +365,8 @@ export type HighlightRow = {
   /** The ranges of its segments, as shown; segments are joined by "+". */
   times: string;
   selected: boolean;
+  /** Marked as no longer having the stored range. */
+  changed: boolean;
 };
 
 /** What the Highlights tab says, all of it. */
@@ -289,7 +379,8 @@ export const highlightRows = (page: Page) =>
     title: li.querySelector(".highlight-title")?.textContent ?? "",
     status: li.querySelector(".highlight-status")?.textContent ?? "",
     times: li.querySelector(".highlight-head .highlight-times")?.textContent ?? "",
-    selected: li.getAttribute("aria-current") === "true" }))`);
+    selected: li.getAttribute("aria-current") === "true",
+    changed: !!li.querySelector(".highlight-changed") }))`);
 
 export const highlightRowByTitle = async (page: Page, title: string) => (await highlightRows(page)).find((r) => r.title.includes(title));
 
@@ -400,6 +491,9 @@ export const hoverCardText = (page: Page) => page.js<string | null>(`return docu
 export const rulerTimes = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll(".track-tick")].map((e) => e.textContent)`).then((times) => times.map(seconds));
 
+/** A button in the popover of a clip on the Exports track. */
+export const exportDetailsButton = (name: string) => `//*[contains(@class,"mark-details")]${button(name)}`;
+
 /** The popover of a clip on the Exports track, while it is open. */
 export const exportDetailsText = (page: Page) =>
   page.js<string | null>(`return document.querySelector(".mark-details")?.textContent ?? null`);
@@ -429,7 +523,21 @@ export const exportButtonsInSight = (page: Page) =>
 /** A notice of the Export form that says `saying`. */
 export const exportNotice = (saying: string) => `//*[contains(@class,"export-notices")]//*[contains(@class,"callout")][contains(.,"${saying}")]`;
 
+export const exportNameField = `//input[@aria-label="Clip name"]`;
 export const exportFolderField = `//input[@aria-label="Export folder"]`;
+
+/** The Title field of the upload dialog. */
+export const uploadTitleField = `//*[@role="dialog"]//label[contains(.,"Title")]//input`;
+
+/** What the upload dialog says its keys do where the keyboard is. */
+export const uploadHint = (page: Page) => page.js<string>(`return document.querySelector(".upload-hint").innerText.split("\\n").join(" · ")`);
+
+/** What has the keyboard in the upload dialog, by its name or text; the people's chips with their number. */
+export const uploadFocus = (page: Page) =>
+  page.js<string | null>(
+    `const a = document.activeElement;
+     return a?.closest('[role="dialog"]') ? (a.getAttribute("aria-label") ?? (a.matches("input") ? "Title" : a.textContent)) : null`,
+  );
 
 /** What the upload dialog says it sends. */
 export const uploadRangeText = (page: Page) =>
@@ -472,6 +580,15 @@ export const jobsBadge = (page: Page) =>
 export const finishedJobTexts = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll(".job-done")].map((e) => e.textContent)`);
 
+export type JobTitle = { title: string; tooltip: string; meta: string };
+
+/** What the rows of Jobs call their clips, from top to bottom, with the title's tooltip and the second line. */
+export const jobTitles = (page: Page) =>
+  page.js<JobTitle[]>(`return [...document.querySelectorAll('section[aria-label="Jobs"] .job')].map((e) => ({
+    title: e.querySelector(".job-title").textContent,
+    tooltip: e.querySelector(".job-title").title,
+    meta: e.querySelector(".job-meta").textContent }))`);
+
 // --- Clip editor ---
 
 /** The clip editor's transcript, once it shows `saying`. */
@@ -497,6 +614,9 @@ export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][c
 
 /** A word of that transcript. */
 export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(@class,"transcript-word")][normalize-space(.)="${text}"]`;
+
+/** The time at the start of a transcript line: selects the line and seeks to it. */
+export const transcriptTime = (time: string) => `//*[@aria-label="Transcript"]//button[contains(@class,"transcript-turn-seek")][normalize-space(.)="${time}"]`;
 
 /** The clip editor's tracks from top to bottom, those of the Speakers by name. */
 export const clipTracks = (page: Page) =>
@@ -526,6 +646,9 @@ export const clipWords = (page: Page) =>
 
 /** Whether the field that corrects a word on its track is open and has the keyboard. */
 export const wordField = (page: Page) => page.js<boolean>(`return document.activeElement?.getAttribute("aria-label") === "Edit word on its track"`);
+
+/** What stands in that field while it has the keyboard, else `null`. */
+export const wordFieldText = async (page: Page) => ((await wordField(page)) ? page.js<string>(`return document.activeElement.value`) : null);
 
 /** The texts of whole turns, which show while the words have no room for theirs. */
 export const clipTurnTexts = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll(".sl-turn-text")].map((t) => t.textContent)`);

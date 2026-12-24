@@ -108,8 +108,8 @@ pub fn load(path: &Path) -> Option<Transcript> {
 /// Writes atomically (temp file + rename) and removes stale files of the same recording.
 pub fn save(path: &Path, transcript: &Transcript) -> AppResult<()> {
     let file = CacheFile { pipeline_version: PIPELINE_VERSION, model: asr::model_id(), transcript: transcript.clone() };
-    let data =
-        serde_json::to_vec(&file).map_err(|e| AppError::Parse(format!("could not write the transcript: {e}")))?;
+    let data = serde_json::to_vec(&file)
+        .map_err(|e| AppError::Parse(format!("could not write the transcript: {e}").into()))?;
     pyramid::write_cache(path, &data)
 }
 

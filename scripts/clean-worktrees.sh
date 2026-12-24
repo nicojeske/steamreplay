@@ -3,6 +3,7 @@
 # Usage: scripts/clean-worktrees.sh
 # A worktree with uncommitted changes is kept. A branch is deleted only when it is merged
 # into the branch checked out here (`git branch -d`); unmerged ones are listed and kept.
+# Then deletes build output that has grown too large (clean-builds.sh).
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -24,4 +25,5 @@ done < <(git worktree list --porcelain | awk '
   END          { if (path ~ /\/\.claude\/worktrees\/agent-/) print path, branch }')
 
 git worktree prune
+scripts/clean-builds.sh || status=1
 exit $status

@@ -1,8 +1,12 @@
 import { create } from "zustand";
 import { commands, type AppError, type ConnectInfo, type FireshareConfig, type FireshareOptions, type Game, type TokenCheck, type UploadMeta } from "../bindings";
 import type { ClipRange } from "../lib/approvePeople";
-import { IpcError, unwrap, type Result } from "../lib/ipc";
+import { told } from "../lib/failure";
+import { Failure, IpcError, unwrap, type Result, mayWorkLater } from "../lib/ipc";
 import type { JobEnd } from "../lib/jobs";
+import { useSettingsDialog } from "./settingsDialog";
+import { openLink } from "./links";
+import { toast } from "./toasts";
 
 /** What the upload dialog is opened for. */
 export type UploadRequest = {
@@ -19,7 +23,13 @@ export type UploadRequest = {
 };
 
 /** What stood in the way of the last call to the connected Fireshare. */
-type Trouble = "unreachable" | "rejected";
+type Trouble = "unreachable" | "serverError" | "rejected";
+
+/**
+ * What the settings say about the connection, from a test or from how connecting ended. `reconnect`:
+ * the stored token is no good for the stored server, so connecting again is the way out.
+ */
+type Check = { ok: true; user: string } | { ok: false; message: string; details?: string; reconnect?: boolean } | "checking" | null;
 
 type FireshareState = {
   /** `null` until loaded. */
@@ -29,6 +39,10 @@ type FireshareState = {
   /** Games and tags of the server, cached for the session. */
   options: FireshareOptions | null;
   request: UploadRequest | null;
+  /** For the settings; empty again once they are closed. */
+  check: Check;
+  /** Connecting through the browser: contacting the server, then waiting for the approval of this code. */
+  connecting: ConnectInfo | "starting" | null;
   /** Bumped when the user wants the settings opened at the Fireshare section. */
   settingsSeq: number;
   loadConfig: () => Promise<FireshareConfig>;
@@ -37,6 +51,14 @@ type FireshareState = {
   openUpload: (request: UploadRequest) => void;
   closeUpload: () => void;
   openSettings: () => void;
+  testConnection: () => Promise<void>;
+  /**
+   * Connects to the server at `url` through the browser. It goes on when the settings are closed; only
+   * `cancelConnect`, another `connect` and the server end it. How it ended is in `check`, or in a toast
+   * if the settings are closed by then. Resolves to whether the app is connected now.
+   */
+  connect: (url: string) => Promise<boolean>;
+  cancelConnect: () => void;
 };
 
 export const isConfigured = (c: FireshareConfig | null) => !!c?.url && c.hasToken;
@@ -55,11 +77,22 @@ export const fireshareStatus = ({ config, trouble }: Pick<FireshareState, "confi
 /** Counts the connections; a call made on an earlier one says nothing about the one now. */
 let connection = 0;
 
+/** The wait for the browser in Rust, one at a time. */
+const CONNECT_JOB = "fireshare-connect";
+
+/** Counts the tries to connect; the end of an earlier one says nothing about the one now. */
+let connectTry = 0;
+
+/** Counts what `check` was about; a test that answers after something newer is dropped. */
+let checkRun = 0;
+
 export const useFireshare = create<FireshareState>((set, get) => ({
   config: null,
   trouble: null,
   options: null,
   request: null,
+  check: null,
+  connecting: null,
   settingsSeq: 0,
   loadConfig: async () => {
     const config = await unwrap(commands.getFireshareConfig());
@@ -75,6 +108,7 @@ export const useFireshare = create<FireshareState>((set, get) => ({
   setConfig: (config) => {
     connection++;
     set({ config, trouble: null, options: null });
+    newCheck(null);
   },
   loadOptions: async (force) => {
     const cached = get().options;
@@ -86,13 +120,71 @@ export const useFireshare = create<FireshareState>((set, get) => ({
   openUpload: (request) => set({ request }),
   closeUpload: () => set({ request: null }),
   openSettings: () => set((s) => ({ request: null, settingsSeq: s.settingsSeq + 1 })),
+  testConnection: async () => {
+    const show = newCheck("checking");
+    try {
+      const found = await checkFireshare();
+      show(found.kind === "connected" ? { ok: true, user: found.user } : { ok: false, message: found.message, reconnect: true });
+    } catch (e) {
+      show({ ok: false, ...told(e) });
+    }
+  },
+  connect: async (url) => {
+    const mine = ++connectTry;
+    const { config, check: before, connecting: earlier } = get();
+    const otherServer = url.trim() !== config?.url;
+    /** A failed or cancelled try leaves the stored token as rejected as it was. */
+    const stillRejected = !otherServer && !!before && before !== "checking" && !before.ok && !!before.reconnect;
+    newCheck(null);
+    set({ connecting: "starting" });
+    let end: Check;
+    try {
+      if (earlier) await unwrap(commands.cancelJob(CONNECT_JOB));
+      const info = await startConnect(url);
+      if (mine !== connectTry) return false;
+      set({ connecting: info });
+      // Not awaited: Cancel needs the wait to be running.
+      void openLink(info.verificationUrl);
+      const user = await unwrap(commands.fireshareConnectWait(CONNECT_JOB));
+      const connected = await unwrap(commands.getFireshareConfig());
+      if (mine !== connectTry) return false;
+      get().setConfig(connected);
+      end = { ok: true, user };
+    } catch (e) {
+      // The URL was stored by the start.
+      await get().loadConfig().catch(() => undefined);
+      const cancelled = e instanceof IpcError && e.kind === "cancelled";
+      end = cancelled ? null : { ok: false, ...told(e), reconnect: stillRejected || otherServer };
+    }
+    if (mine !== connectTry) return false;
+    set({ connecting: null });
+    if (useSettingsDialog.getState().open) newCheck(end ?? (stillRejected ? before : null));
+    else if (end?.ok) toast.success(`Connected to Fireshare as ${end.user}`);
+    else if (end) toast.error(new Failure(end.message, end.details));
+    return end?.ok ?? false;
+  },
+  cancelConnect: () => void commands.cancelJob(CONNECT_JOB),
 }));
+
+/** Shows `check` in the settings; the returned function replaces it, unless something newer has. */
+function newCheck(check: Check): (check: Check) => void {
+  const mine = ++checkRun;
+  useFireshare.setState({ check });
+  return (next) => {
+    if (mine === checkRun) useFireshare.setState({ check: next });
+  };
+}
+
+useSettingsDialog.subscribe((s) => {
+  if (!s.open) newCheck(null);
+});
 
 /** What a failed call says about the connection; `undefined`: nothing. A refusal is an answer, too. */
 function troubleOf(kind: AppError["kind"]): Trouble | null | undefined {
   switch (kind) {
-    case "unavailable":
-      return "unreachable";
+    case "unreachable":
+    case "serverError":
+      return kind;
     case "tokenRejected":
       return "rejected";
     case "fireshare":
@@ -147,7 +239,7 @@ export async function startConnect(url: string): Promise<ConnectInfo> {
     return await unwrap(commands.fireshareConnectStart(url));
   } catch (e) {
     await useFireshare.getState().loadConfig().catch(() => undefined);
-    if (e instanceof IpcError && e.kind === "unavailable") noteEnd()("unreachable");
+    if (mayWorkLater(e)) noteEnd()(e.kind);
     throw e;
   }
 }
