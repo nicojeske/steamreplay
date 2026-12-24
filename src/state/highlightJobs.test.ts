@@ -5,6 +5,7 @@ import { clippedBy, recordingClips } from "../lib/clipped";
 
 const mocks = vi.hoisted(() => ({
   publishHighlight: vi.fn(),
+  cancelJob: vi.fn(),
   undoHighlightApprove: vi.fn(),
   getHighlights: vi.fn(),
   setFireshareLastPeople: vi.fn(),
@@ -19,7 +20,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 const reviewStates = vi.hoisted(() => ({ refreshReviewStates: vi.fn() }));
 vi.mock("./reviewStates", () => reviewStates);
 
-import { confirmApprove, selectHighlight, selectSegment, uploadKept, useHighlights } from "./highlights";
+import { cancelHighlightJob, confirmApprove, retryFailed, selectHighlight, selectSegment, uploadKept, useHighlights } from "./highlights";
 import { useFireshare } from "./fireshare";
 import { useToasts } from "./toasts";
 import { useView } from "./view";
@@ -56,6 +57,7 @@ const action = (text: string, label: string) => {
   a.run();
 };
 const inFlight = () => useHighlights.getState().inFlight;
+const failed = () => useHighlights.getState().failedJobs;
 
 beforeEach(() => {
   jobs = [];
@@ -77,6 +79,7 @@ beforeEach(() => {
     selectedId: suggestion.id,
     approvingId: suggestion.id,
     inFlight: [],
+    failedJobs: [],
     draft: null,
     edits: {},
   });
@@ -169,37 +172,160 @@ describe("approving a suggestion runs one publish job", () => {
     expect(inFlight()).toEqual([]);
   });
 
-  it("offers Retry of the approve when the clip could not be saved", async () => {
+  it("keeps an approve that could not save its clip, with its message, until Retry runs it again", async () => {
     approveWithUpload(2);
-    jobs[0].end({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "ffmpeg couldn't write the clip." }, path: null });
-    await flush();
+    await failSaving();
     expect(toastTexts()).toEqual(["Could not save the clip of “Ace!”: ffmpeg couldn't write the clip."]);
     expect(inFlight()).toEqual([]);
+    expect(failed()).toMatchObject([{ kind: "approve", recording: "rec", id: "h1", title: "Ace!", message: "ffmpeg couldn't write the clip." }]);
     action("Could not save", "Retry");
+    await flush();
     expect(mocks.publishHighlight).toHaveBeenCalledTimes(2);
     expect(mocks.publishHighlight.mock.calls[1].slice(0, 4)).toEqual(mocks.publishHighlight.mock.calls[0].slice(0, 4));
+    expect(failed()).toEqual([]);
+    expect(inFlight()).toMatchObject([{ id: "h1", title: "Ace!", phase: "saving" }]);
   });
 
-  it("does nothing on Retry of the approve when the record is not the suggestion it was", async () => {
+  it("keeps a failed upload too, and Retry uploads alone", async () => {
     approveWithUpload(2);
-    jobs[0].end({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "no encoder" }, path: null });
-    await flush();
-    // Meanwhile the record was approved some other way.
-    mocks.getHighlights.mockImplementation(() => ok({ records: [kept], gags: [] }));
-    await useHighlights.getState().load("rec");
-    action("Could not save", "Retry");
-    expect(mocks.publishHighlight).toHaveBeenCalledTimes(1);
-  });
-
-  it("offers Retry of the upload alone when the upload failed", async () => {
-    approveWithUpload(2);
-    jobs[0].send({ kind: "running", phase: "upload", fraction: 0 });
-    jobs[0].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: null });
-    await flush();
+    await failUpload();
     expect(toastTexts()).toEqual(["Approved “Ace!”", "Could not upload “Ace!” to Fireshare: refused"]);
+    expect(failed()).toMatchObject([{ kind: "upload", id: "h1", title: "Ace!", message: "refused" }]);
+    // The file has it as kept by now, under a title given since.
+    mocks.getHighlights.mockImplementation(() => ok({ records: [{ ...kept, title: "Ace, again" }], gags: [] }));
     action("Could not upload", "Retry");
+    await flush();
     expect(mocks.publishHighlight.mock.calls[1].slice(0, 4)).toEqual(["rec", "h1", null, { steamGame: "Deadlock", game: null }]);
-    expect(inFlight()).toMatchObject([{ id: "h1", phase: "uploading" }]);
+    expect(inFlight()).toMatchObject([{ id: "h1", phase: "uploading", title: "Ace, again" }]);
+    expect(failed()).toEqual([]);
+  });
+});
+
+/** Ends the first job as one that failed while it saved the clip. */
+const failSaving = async () => {
+  jobs[0].end({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "ffmpeg couldn't write the clip." }, path: null });
+  await flush();
+};
+/** Ends the first job as one whose upload was refused. */
+const failUpload = async () => {
+  jobs[0].send({ kind: "running", phase: "upload", fraction: 0 });
+  jobs[0].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: null });
+  await flush();
+};
+
+describe("Retry of a failed job", () => {
+  const retry = async () => {
+    useToasts.setState({ toasts: [] });
+    await retryFailed(failed()[0].jobId);
+  };
+
+  it("works with another recording open, on the record as it is stored now", async () => {
+    approveWithUpload(2);
+    await failSaving();
+    useHighlights.setState({ id: "other", state: { kind: "ready", listing: { records: [], gags: [] } as never } });
+    await retry();
+    expect(mocks.getHighlights).toHaveBeenLastCalledWith("rec");
+    expect(mocks.publishHighlight.mock.calls[1].slice(0, 2)).toEqual(["rec", "h1"]);
+    expect(useHighlights.getState().id).toBe("other");
+  });
+
+  it("says so and ends when the record is not the suggestion it was", async () => {
+    const now = [record({ status: "kept" }), record({ status: "ignored" }), null];
+    for (const r of now) {
+      mocks.getHighlights.mockImplementation(() => ok({ records: [suggestion], gags: [] }));
+      await useHighlights.getState().load("rec");
+      useView.getState().setSelection(12, 18);
+      useHighlights.setState({ draft: null });
+      jobs = [];
+      approveWithUpload(2);
+      await failSaving();
+      mocks.publishHighlight.mockClear();
+      mocks.getHighlights.mockImplementation(() => ok({ records: r ? [r] : [], gags: [] }));
+      await retry();
+      expect(mocks.publishHighlight).not.toHaveBeenCalled();
+      expect(toastTexts()).toEqual([expect.stringMatching(/^Nothing to retry: “Ace!” is /)]);
+      expect(failed()).toEqual([]);
+    }
+  });
+
+  it("says so when the highlight to upload is no longer kept", async () => {
+    approveWithUpload(2);
+    await failUpload();
+    await retry();
+    expect(mocks.publishHighlight).toHaveBeenCalledTimes(1);
+    expect(toastTexts()).toEqual(["Nothing to retry: “Ace!” is no longer kept"]);
+    expect(failed()).toEqual([]);
+  });
+
+  it("keeps the job when the file can't be read", async () => {
+    approveWithUpload(2);
+    await failSaving();
+    mocks.getHighlights.mockResolvedValue({ status: "error", error: { kind: "parse", message: "broken" } });
+    await retry();
+    expect(toastTexts()).toEqual(["broken"]);
+    expect(failed()).toHaveLength(1);
+  });
+
+  it("runs once when asked twice, and not at all once cleared", async () => {
+    approveWithUpload(2);
+    await failSaving();
+    const { jobId } = failed()[0];
+    await Promise.all([retryFailed(jobId), retryFailed(jobId)]);
+    expect(mocks.publishHighlight).toHaveBeenCalledTimes(2);
+    jobs[1].end({ kind: "failed", phase: "export", error: { kind: "io", message: "disk full" }, path: null });
+    await flush();
+    const second = failed()[0].jobId;
+    useHighlights.setState({ failedJobs: [] });
+    await retryFailed(second);
+    expect(mocks.publishHighlight).toHaveBeenCalledTimes(2);
+  });
+
+  it("is over once the record is approved again, or the approve is undone", async () => {
+    approveWithUpload(2);
+    await failSaving();
+    useHighlights.setState({ selectedId: "h1", draft: null });
+    approveWithUpload(2);
+    expect(failed()).toEqual([]);
+    jobs[1].send({ kind: "running", phase: "upload", fraction: 0 });
+    jobs[1].end({ kind: "failed", phase: "upload", error: { kind: "fireshare", message: "refused" }, path: null });
+    await flush();
+    expect(failed()).toHaveLength(1);
+    mocks.undoHighlightApprove.mockReturnValue(ok(suggestion));
+    action("Approved", "Undo");
+    await flush();
+    expect(failed()).toEqual([]);
+  });
+});
+
+describe("Cancel", () => {
+  it("while saving leaves the record pending and takes “Saving…” back", async () => {
+    approveWithUpload(2);
+    cancelHighlightJob(inFlight()[0].jobId);
+    expect(mocks.cancelJob).toHaveBeenCalledWith(mocks.publishHighlight.mock.calls[0][4]);
+    jobs[0].end({ kind: "cancelled" });
+    await flush();
+    expect(inFlight()).toEqual([]);
+    expect(failed()).toEqual([]);
+    expect(toastTexts()).toEqual([]);
+  });
+
+  it("while uploading leaves the record kept, and its approval can still be undone", async () => {
+    approveWithUpload(2);
+    jobs[0].send({ kind: "running", phase: "upload", fraction: 0.3 });
+    mocks.getHighlights.mockImplementation(() => ok({ records: [kept], gags: [] }));
+    jobs[0].end({ kind: "cancelled" });
+    await flush();
+    expect(inFlight()).toEqual([]);
+    expect(toastTexts()).toEqual(["Approved “Ace!”"]);
+    expect(useHighlights.getState().state).toMatchObject({ listing: { records: [{ status: "kept" }] } });
+  });
+
+  it("that comes just after the clip was saved says approved", async () => {
+    approveWithUpload(2);
+    mocks.getHighlights.mockImplementation(() => ok({ records: [kept], gags: [] }));
+    jobs[0].end({ kind: "cancelled" });
+    await flush();
+    expect(toastTexts()).toEqual(["Approved “Ace!”"]);
   });
 });
 

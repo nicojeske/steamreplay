@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   commands,
@@ -18,11 +18,12 @@ import type { ClipRange } from "../lib/approvePeople";
 import { clippedBy, recordingClips } from "../lib/clipped";
 import { fileName } from "../lib/format";
 import { unwrap } from "../lib/ipc";
+import { fileOfJob, isActive } from "../lib/jobList";
 import { jobError, runJob } from "../lib/jobs";
 import { sameExport, sameRequest } from "../lib/sameExport";
 import { isConfigured, useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
-import { toast, type ToastAction } from "./toasts";
+import { toast } from "./toasts";
 
 /** The selection of a recording to export. */
 export type ExportSpec = {
@@ -46,7 +47,8 @@ export type JobStatus =
   | { kind: "done"; path: string; result: ExportResult | null; upload: UploadResult | null }
   /** `path`: the export worked but the upload failed, so it can be retried. */
   | { kind: "failed"; message: string; path: string | null }
-  | { kind: "cancelled" };
+  /** `path`: the file of a job cancelled during its upload. */
+  | { kind: "cancelled"; path?: string };
 
 export type Job = {
   jobId: string;
@@ -67,6 +69,8 @@ export type Job = {
   /** The preset's name, or "Upload". */
   label: string;
   status: JobStatus;
+  /** When it ended last (ms), once it has. */
+  endedAt?: number;
 };
 
 /** The question before a clipped selection is exported. */
@@ -106,40 +110,17 @@ type ExportsState = {
   cancel: (jobId: string) => void;
   /**
    * Runs a job whose export failed again, unless its clip is there or on the way by now: then the
-   * toast of `exportClip`. Nothing for any other job, or one that is gone.
+   * toast of `exportClip`. For one whose upload failed, opens the upload dialog for its file.
+   * Nothing for any other job, or one that is gone.
    */
   retry: (jobId: string) => Promise<void>;
+  /** Takes an ended job off the list, with the other ended ones of its file. */
+  removeFinished: (jobId: string) => void;
   clearFinished: () => void;
 };
 
-export const isActive = (j: Job) => j.status.kind === "queued" || j.status.kind === "running";
-
-/** An export or upload is queued or running. The updater waits for this before it installs. */
-export const selectBusy = (s: ExportsState) => s.jobs.some(isActive);
-
 /** The export of this job failed, so there is no file yet and running it again is safe. */
-export const canRetry = (j: Job) => j.status.kind === "failed" && j.status.path === null && j.export !== null;
-
-/** The file the row of this job stands for, or `null` while it has none or once it offers none. */
-function listedFile({ status, path }: Job): string | null {
-  if (status.kind === "done" || status.kind === "failed") return status.path;
-  if (status.kind === "cancelled") return null;
-  return (status.kind === "running" ? status.file : undefined) ?? path;
-}
-
-/** The entries of Recent exports to show under `jobs`: those whose file no job lists. */
-export function recentBeside<T extends { entry: { path: string } }>(recent: readonly T[], jobs: readonly Job[]): T[] {
-  const listed = new Set(jobs.map(listedFile));
-  return recent.filter((r) => !listed.has(r.entry.path));
-}
-
-/** "Copy link" and "Open" for a share link. */
-export function linkActions(url: string): ToastAction[] {
-  return [
-    { label: "Copy link", run: () => void copyLink(url) },
-    { label: "Open", run: () => void openUrl(url).catch(toast.error) },
-  ];
-}
+const exportFailed = (j: Job) => j.status.kind === "failed" && j.status.path === null && j.export !== null;
 
 export async function copyLink(url: string) {
   try {
@@ -226,7 +207,7 @@ function toastSameExport(spec: ExportSpec, existing: ExportedClip | null, again:
 
 /** The file an upload-only job of `jobs` goes on with: the finished row that stands for it. */
 const rowOfFile = (jobs: readonly Job[], path: string) =>
-  jobs.find((j) => !isActive(j) && (listedFile(j) ?? j.path) === path);
+  jobs.find((j) => !isActive(j) && fileOfJob(j) === path);
 
 function toExportRequest({ sessionId, segments, name, dir, opts, preset }: ExportSpec): ExportRequest {
   return { id: sessionId, segments: [...segments], name, dir, opts, preset };
@@ -247,7 +228,13 @@ const toRequest = (job: Job): ExportJobRequest => ({
  */
 export const useExports = create<ExportsState>((set, get) => {
   const update = (jobId: string, status: JobStatus) =>
-    set((s) => ({ jobs: s.jobs.map((j) => (j.jobId === jobId ? { ...j, status } : j)) }));
+    set((s) => ({
+      jobs: s.jobs.map((j) => {
+        if (j.jobId !== jobId) return j;
+        const next = { ...j, status };
+        return isActive(next) ? next : { ...next, endedAt: Date.now() };
+      }),
+    }));
 
   const bumpRecent = () => set((s) => ({ recentSeq: s.recentSeq + 1 }));
 
@@ -263,31 +250,15 @@ export const useExports = create<ExportsState>((set, get) => {
     });
     // A Clip was written, or a link attached; a job that did neither (cancelled, a failed export) changes nothing.
     if (end.kind === "done" || (end.kind === "failed" && end.path !== null)) bumpRecent();
+    const now = get().jobs.find((j) => j.jobId === job.jobId);
     if (end.kind === "cancelled") {
-      update(job.jobId, { kind: "cancelled" });
+      update(job.jobId, { kind: "cancelled", path: (now && fileOfJob(now)) ?? undefined });
     } else if (end.kind === "failed") {
       const error = jobError(end);
-      update(job.jobId, { kind: "failed", message: error.message, path: end.path });
-      const failed = get().jobs.find((j) => j.jobId === job.jobId);
-      toast.error(error, failed && canRetry(failed) ? [{ label: "Retry", run: () => void get().retry(job.jobId) }] : undefined);
+      update(job.jobId, { kind: "failed", message: error.message, path: end.path ?? job.path });
+      toast.error(error, [{ label: "Retry", run: () => void get().retry(job.jobId) }]);
     } else {
-      const path = end.export?.path ?? job.path ?? "";
-      const upload = end.upload;
-      update(job.jobId, { kind: "done", path, result: end.export, upload });
-      if (!upload) {
-        const actions: ToastAction[] = [{ label: "Show in folder", run: () => void revealItemInDir(path).catch(toast.error) }];
-        if (isConfigured(useFireshare.getState().config)) {
-          actions.push({ label: "Upload to Fireshare", run: () => requestUpload(path, job.gameName, job.defaultTitle, clipOfJob(job)) });
-        }
-        toast.success(`Exported ${fileName(path)}`, actions);
-      } else {
-        toast.success(
-          upload.duplicate
-            ? `${fileName(path)} is already on Fireshare`
-            : `Uploaded ${fileName(path)}. Fireshare shows it once it has processed it (seconds to a minute).`,
-          linkActions(upload.url),
-        );
-      }
+      update(job.jobId, { kind: "done", path: end.export?.path ?? job.path ?? "", result: end.export, upload: end.upload });
     }
   };
 
@@ -377,12 +348,15 @@ export const useExports = create<ExportsState>((set, get) => {
       else if (job?.status.kind === "running") void commands.cancelJob(jobId);
     },
     retry: async (jobId) => {
-      const retryable = () => get().jobs.find((j) => j.jobId === jobId && canRetry(j));
+      const retryable = () => get().jobs.find((j) => j.jobId === jobId && exportFailed(j));
       const requeue = () => {
         if (!retryable()) return;
         update(jobId, { kind: "queued" });
         pump();
       };
+      const job = get().jobs.find((j) => j.jobId === jobId);
+      if (job?.status.kind === "failed" && job.status.path !== null)
+        return requestUpload(job.status.path, job.gameName, job.upload?.title ?? job.defaultTitle, clipOfJob(job));
       const spec = retryable()?.export;
       if (!spec) return;
       const { existing, defaultDir } = await exportedBefore(spec);
@@ -391,6 +365,12 @@ export const useExports = create<ExportsState>((set, get) => {
       if (!existing && !onTheWay(get().jobs, spec, defaultDir)) return requeue();
       toastSameExport(spec, existing, requeue);
     },
+    removeFinished: (jobId) =>
+      set((s) => {
+        const job = s.jobs.find((j) => j.jobId === jobId && !isActive(j));
+        const file = job && fileOfJob(job);
+        return { jobs: s.jobs.filter((j) => j !== job && (isActive(j) || !file || fileOfJob(j) !== file)) };
+      }),
     clearFinished: () => set((s) => ({ jobs: s.jobs.filter(isActive) })),
   };
 });

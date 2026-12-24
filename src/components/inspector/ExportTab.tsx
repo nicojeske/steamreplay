@@ -7,7 +7,6 @@ import { CODEC_LABELS, PRESET_ORDER, isWiderThan16x9, maxLengthS, presetLabel } 
 import { formatDuration, formatTimecode } from "../../lib/format";
 import { shortcutKeys } from "../../lib/shortcuts";
 import { useConnectedServer } from "../../state/fireshare";
-import { RecordingJobs } from "../exports/RecordingJobs";
 import { Button, IconButton } from "../ui/Button";
 import { Callout, Kbd } from "../ui/misc";
 import { Slider } from "../ui/Slider";
@@ -133,8 +132,6 @@ export function ExportTab({ detail, form }: { detail: SessionDetail; form: Expor
           )}
           {form.codecMissing && <Callout tone="warn">This ffmpeg cannot encode {CODEC_LABELS[opts.codec]}; choose another codec.</Callout>}
         </div>
-
-        <RecordingJobs id={detail.summary.id} />
       </div>
       <ExportButtons form={form} />
     </div>

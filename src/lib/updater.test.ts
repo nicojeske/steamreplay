@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { answerLeave, setClipEdits, useClipEditor } from "../state/clipEditor";
 import { useExports } from "../state/exports";
+import { useHighlights } from "../state/highlights";
 import { installUpdate, type Update } from "./updater";
 
 const relaunch = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -18,6 +19,7 @@ beforeEach(() => {
   relaunch.mockClear();
   setClipEdits(null);
   useExports.setState({ jobs: [] });
+  useHighlights.setState({ inFlight: [], gagJobs: [] });
 });
 
 describe("installUpdate", () => {
@@ -54,6 +56,27 @@ describe("installUpdate", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(install).not.toHaveBeenCalled();
     useExports.setState(job("done"));
+    expect(await installing).toBe(true);
+    expect(install).toHaveBeenCalledTimes(1);
+  });
+
+  const highlight = { recording: "rec", id: "h1", jobId: "j", title: "Boss", fraction: 0 };
+  it.each([
+    ["a highlight being saved", { inFlight: [{ ...highlight, phase: "saving" as const }] }],
+    ["a highlight being uploaded", { inFlight: [{ ...highlight, phase: "uploading" as const }] }],
+    ["a gag video", { gagJobs: [{ recording: "rec", gagId: "g1", jobId: "g", title: "The hat", phase: "making" as const, fraction: 0 }] }],
+  ])("waits for %s", async (_, busy) => {
+    const { update, install } = fakeUpdate();
+    const waiting = vi.fn();
+    useHighlights.setState(busy);
+    const installing = installUpdate(update, () => {}, waiting);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(waiting).toHaveBeenCalled();
+    // An export that ends meanwhile doesn't end the wait.
+    useExports.setState({ jobs: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(install).not.toHaveBeenCalled();
+    useHighlights.setState({ inFlight: [], gagJobs: [] });
     expect(await installing).toBe(true);
     expect(install).toHaveBeenCalledTimes(1);
   });

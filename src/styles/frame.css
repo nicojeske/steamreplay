@@ -18,8 +18,23 @@
   gap: 4px;
   width: 42px;
 }
-.rail .btn { width: 30px; height: 30px; }
+.rail .btn { position: relative; width: 30px; height: 30px; }
 .rail .btn.is-active { border-color: var(--active-line); }
+.rail-badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--border-strong);
+  color: var(--text);
+  font-size: var(--text-mark);
+  font-weight: 600;
+  line-height: 15px;
+}
+.rail-badge.is-failed { background: var(--danger); color: var(--surface-1); }
 .rail hr { width: 20px; margin: 4px 0; border: 0; border-top: 1px solid var(--border-strong); }
 /* Seen on the ground, where the panels' hover colour doesn't show. */
 :is(.rail, .topbar) .btn-ghost:hover:not(:disabled, .is-active) { background: color-mix(in srgb, var(--text) 9%, transparent); }
@@ -50,6 +65,7 @@
 /* With a height of its own; it gets smaller before its neighbour vanishes. */
 .panel.is-sized { flex: 0 1 auto; }
 .panel.is-folded { flex: none; }
+.column-left > .panel:first-child:not(:last-child) { min-height: 120px; }
 .column-right > .panel:first-child:not(:last-child) { min-height: 160px; }
 .column-middle > .player-panel { min-height: 180px; }
 
