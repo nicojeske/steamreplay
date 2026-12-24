@@ -42,9 +42,6 @@
 .shortcuts-grid h3 { margin-bottom: 6px; }
 .shortcuts-list dl { margin: 0; }
 .shortcuts-folded { border-top: 1px solid var(--border); }
-.shortcuts-folded summary { display: flex; align-items: center; gap: 6px; padding: var(--space-2) 0; color: var(--faint); cursor: pointer; list-style: none; }
-.shortcuts-folded summary::-webkit-details-marker { display: none; }
-.shortcuts-folded[open] summary svg { transform: rotate(90deg); }
 .shortcuts-folded dl { padding-bottom: var(--space-3); }
 .shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0; }
 .shortcut-row dd { margin: 0; }
@@ -71,7 +68,7 @@
 .wide-input { flex: 1; width: 100%; min-width: 220px; color: var(--text); }
 .settings-actions { padding: var(--space-3) 0; }
 .settings-advanced { margin-top: var(--space-3); }
-.settings-advanced > summary { cursor: pointer; color: var(--muted); font-size: var(--text-sm); padding: var(--space-2) 0; }
+.settings-advanced > summary { color: var(--muted); font-size: var(--text-sm); }
 .callout .row { margin-top: var(--space-2); }
 
 .confirm-modal { width: 400px; overflow-y: auto; }

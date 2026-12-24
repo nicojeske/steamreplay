@@ -50,7 +50,7 @@ export function NoRecording({ onChooseFolder }: { onChooseFolder: () => void }) 
 function PickARecording() {
   return (
     <EmptyState icon={<MousePointerClick size={30} />} title="Pick a recording" className="stage-empty">
-      <p className="muted">Choose a recording or clip in the library to watch it, find the moments and cut a clip.</p>
+      <p className="muted">Choose a recording or clip in the Library to watch it, find the moments and cut a clip.</p>
       <dl className="hint-keys">
         {HINTS.map((id) => {
           const s = SHORTCUTS.find((x) => x.id === id);

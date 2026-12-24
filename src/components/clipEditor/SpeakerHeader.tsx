@@ -3,7 +3,7 @@ import { DropdownMenu } from "radix-ui";
 import { Check, ChevronRight, MoreHorizontal } from "lucide-react";
 import type { Person } from "../../bindings";
 import { mergeSpeakers, personsToKeep, setPerson, suggestionFor, type Doc, type OnClash, type Suggestion } from "../../lib/correctionModel";
-import { percent, speakerColor, speakerNumberName } from "./speakers";
+import { percent, speakerColor, speakerNumberName, wordCount } from "./speakers";
 
 export type SpeakerHeaderProps = {
   doc: Doc;
@@ -28,7 +28,8 @@ const keepFocus = (e: MouseEvent) => e.preventDefault();
 /**
  * What the header of Speaker `label`'s track holds: its number for the keys 1–9 in its colour, a
  * picker for the Person ("Speaker n" while anonymous), Fireshare's suggestion, which a click accepts,
- * and a menu to merge it into another Speaker. A `narrow` one leaves the suggestion's percentage to its tooltip.
+ * and a menu to merge it into another Speaker. A `narrow` one shows only the
+ * suggested name; its tooltip has the percentage.
  */
 export function SpeakerHeader({ label, index, narrow, ...p }: SpeakerHeaderProps & { label: string; index: number; narrow: boolean }) {
   const { doc, persons, nameOf, personName, editable, apply } = p;
@@ -57,7 +58,7 @@ export function SpeakerHeader({ label, index, narrow, ...p }: SpeakerHeaderProps
       <select
         className={`select speaker-person ${mine === null ? "is-anonymous" : ""}`}
         aria-label={`Person of ${nameOf(label)}`}
-        title={`${nameOf(label)} · ${count} ${count === 1 ? "word" : "words"}${why}`}
+        title={`${nameOf(label)} · ${wordCount(count)}${why}`}
         value={mine ?? ""}
         disabled={!editable}
         onChange={onPick}
@@ -79,7 +80,7 @@ export function SpeakerHeader({ label, index, narrow, ...p }: SpeakerHeaderProps
           onMouseDown={keepFocus}
           onClick={() => apply((d) => setPerson(d, label, suggestion.personId))}
         >
-          <Check size={12} aria-hidden />
+          {!narrow && <Check size={12} aria-hidden />}
           <span className="truncate">{suggestion.name}?</span> {!narrow && <span className="num">{percent(suggestion.score)}</span>}
         </button>
       )}

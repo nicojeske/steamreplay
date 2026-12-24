@@ -94,7 +94,7 @@ export function Detection({ detector, params, onChange, onReset, count, busy, ga
             </Collapsible.Root>
             <div className="detection-footer">
               <span className="faint truncate">Saved for {gameName}</span>
-              <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={onReset} title="Back to the defaults (Settings → Loud moments)">
+              <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={onReset} title="Back to the defaults (Settings → Moments)">
                 Reset
               </Button>
             </div>
