@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use steamreplay_core::error::{AppError, AppResult, Message};
+use steamreplay_core::error::{AppError, AppResult, FILE_GONE, Message};
 
 /// Plays the video `path` in the system's video player, which runs on without the app. Blocks: call
 /// it off the main thread.
@@ -23,7 +23,7 @@ pub fn play(path: &Path) -> AppResult<()> {
 /// Shows the file `path` in the system's file manager. Blocks, as [`play`] does.
 pub fn show_in_folder(path: &Path) -> AppResult<()> {
     if !path.is_file() {
-        return Err(AppError::NotFound("The file is gone, or its drive is not connected".into()));
+        return Err(AppError::NotFound(FILE_GONE.into()));
     }
     tauri_plugin_opener::reveal_item_in_dir(path)
         .map_err(|e| AppError::Io(Message::new("The file manager did not open", e.to_string())))

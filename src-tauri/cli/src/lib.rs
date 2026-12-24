@@ -297,7 +297,7 @@ pub type CliResult<T> = Result<T, CliError>;
 /// One line of JSON with a trailing newline.
 fn json(value: &impl Serialize) -> String {
     let mut s = serde_json::to_string(value).unwrap_or_else(|e| {
-        serde_json::to_string(&AppError::Parse(format!("could not write the result: {e}"))).expect("error JSON")
+        serde_json::to_string(&AppError::Parse(format!("could not write the result: {e}").into())).expect("error JSON")
     });
     s.push('\n');
     s

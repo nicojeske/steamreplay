@@ -74,15 +74,6 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + '
         .map_err(|e| AppError::Io(format!("background task failed: {e}").into()))?
 }
 
-/// Puts the technical details of a failed call in the log; the app shows only the sentence.
-fn logged<T>(call: AppResult<T>) -> AppResult<T> {
-    call.inspect_err(|e| {
-        if e.details().is_some() {
-            log::warn!("{}", e.full());
-        }
-    })
-}
-
 #[tauri::command]
 #[specta::specta]
 pub async fn get_discovery_info(app: AppHandle) -> AppResult<DiscoveryInfo> {
@@ -252,7 +243,7 @@ pub async fn analyze_audio(
                     log::warn!("audio analysis failed, retrying with a fresh inventory: {}", e.full());
                     let (app, id) = (app.clone(), id.clone());
                     let detail = blocking(move || session(&app, &id)).await?;
-                    logged(media::analyze(&paths, &cache_dir, &detail, on_progress, &job.token).await)?
+                    media::analyze(&paths, &cache_dir, &detail, on_progress, &job.token).await?
                 }
                 Ok(a) => a,
             }
@@ -305,7 +296,7 @@ async fn clip_analysis(
         (None, Some((job_id, on_progress))) => {
             let paths = ffmpeg_paths(app, state).await?;
             let job = state.start_job(job_id);
-            logged(media::analyze_clip(&paths, &cache_dir, path, on_progress, &job.token).await)?
+            media::analyze_clip(&paths, &cache_dir, path, on_progress, &job.token).await?
         }
     };
     let analysis = Arc::new(analysis);
@@ -482,7 +473,7 @@ pub async fn analyze_laughter(
         &job.token,
     )
     .await;
-    let curve = logged(curve)?;
+    let curve = curve?;
     let duration_s = media::duration_s(&detail);
     log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
     let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
@@ -854,7 +845,7 @@ async fn clip_deps(
 #[specta::specta]
 pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::Unapproved> {
     let dir = app_dirs::data_dir()?;
-    logged(blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await)
+    blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
 }
 
 /// Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
@@ -867,7 +858,7 @@ pub async fn undo_unapprove_highlight(
     unapproved: highlights::Unapproved,
 ) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
-    logged(publishing.undo_unapprove(&dir, &recording, unapproved).await)
+    publishing.undo_unapprove(&dir, &recording, unapproved).await
 }
 
 /// Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered.
@@ -1390,7 +1381,7 @@ pub async fn remove_recent_export(path: PathBuf) -> AppResult<()> {
 #[tauri::command]
 #[specta::specta]
 pub async fn copy_file(app: AppHandle, path: PathBuf) -> AppResult<()> {
-    logged(blocking(move || app.state::<FileClipboard>().copy_file(&path)).await)
+    blocking(move || app.state::<FileClipboard>().copy_file(&path)).await
 }
 
 /// Runs `then` on the file of the kept highlight or gag video `of` of `recording`. An error says only the reason: the app
@@ -1401,7 +1392,7 @@ async fn with_clip(
     then: impl FnOnce(&Path) -> AppResult<()> + Send + 'static,
 ) -> AppResult<()> {
     let dir = app_dirs::data_dir()?;
-    logged(blocking(move || then(&clip_files::find(&dir, &recording, &of)?)).await)
+    blocking(move || then(&clip_files::find(&dir, &recording, &of)?)).await
 }
 
 /// Plays a kept highlight's clip or a gag's video in the system's video player.
@@ -1422,7 +1413,7 @@ pub async fn show_clip_in_folder(recording: String, of: ClipOf) -> AppResult<()>
 #[tauri::command]
 #[specta::specta]
 pub async fn show_in_folder(path: PathBuf) -> AppResult<()> {
-    logged(blocking(move || open_file::show_in_folder(&path)).await)
+    blocking(move || open_file::show_in_folder(&path)).await
 }
 
 /// Puts the file of a kept highlight's clip or a gag's video on the system's clipboard. If it is gone,
@@ -1460,13 +1451,13 @@ pub async fn set_fireshare_config(
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_check(app: AppHandle) -> AppResult<TokenCheck> {
-    logged(fireshare_client(&app)?.check_token().await)
+    fireshare_client(&app)?.check_token().await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_options(app: AppHandle) -> AppResult<FireshareOptions> {
-    logged(fireshare_client(&app)?.options().await)
+    fireshare_client(&app)?.options().await
 }
 
 /// Starts connecting to the server at `url` (M12) and stores the URL. The user approves
@@ -1474,7 +1465,7 @@ pub async fn fireshare_options(app: AppHandle) -> AppResult<FireshareOptions> {
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_connect_start(app: AppHandle, url: String) -> AppResult<ConnectInfo> {
-    logged(fireshare::config::connect_start(&app, &url).await)
+    fireshare::config::connect_start(&app, &url).await
 }
 
 /// Waits for the approval of the started connection and stores the new token, replacing (and
@@ -1483,7 +1474,7 @@ pub async fn fireshare_connect_start(app: AppHandle, url: String) -> AppResult<C
 #[specta::specta]
 pub async fn fireshare_connect_wait(app: AppHandle, state: State<'_, MediaState>, job_id: String) -> AppResult<String> {
     let job = state.start_job(&job_id);
-    logged(fireshare::config::connect_wait(&app, &job.token).await)
+    fireshare::config::connect_wait(&app, &job.token).await
 }
 
 /// Deletes the token on the server (best effort) and forgets it. The URL stays.
@@ -1565,7 +1556,7 @@ pub async fn list_uploaded_clips() -> AppResult<Vec<UploadedClip>> {
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_review_states(app: AppHandle, video_ids: Vec<String>) -> AppResult<ReviewStates> {
-    let states = logged(fireshare_client(&app)?.review_states(&video_ids).await)?;
+    let states = fireshare_client(&app)?.review_states(&video_ids).await?;
     Ok(ReviewStates { supported: states.is_some(), clips: states.unwrap_or_default() })
 }
 
@@ -1573,7 +1564,7 @@ pub async fn fireshare_review_states(app: AppHandle, video_ids: Vec<String>) -> 
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_clip_context(app: AppHandle, video_id: String) -> AppResult<ClipContext> {
-    logged(fireshare_client(&app)?.clip_context(&video_id).await)
+    fireshare_client(&app)?.clip_context(&video_id).await
 }
 
 /// Saves a clip's whole Correction. A save extending a Correction that is gone fails with the
@@ -1585,21 +1576,21 @@ pub async fn fireshare_save_correction(
     video_id: String,
     save: CorrectionSave,
 ) -> AppResult<CorrectionMeta> {
-    logged(fireshare_client(&app)?.save_correction(&video_id, &save).await)
+    fireshare_client(&app)?.save_correction(&video_id, &save).await
 }
 
 /// Revert to Scribe: deletes the clip's Correction and its reviewed mark.
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_revert_correction(app: AppHandle, video_id: String) -> AppResult<()> {
-    logged(fireshare_client(&app)?.revert_correction(&video_id).await)
+    fireshare_client(&app)?.revert_correction(&video_id).await
 }
 
 /// A clip's Speakers as Fireshare names them now, and every Person to pick from.
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_speakers(app: AppHandle, video_id: String) -> AppResult<SpeakerList> {
-    logged(fireshare_client(&app)?.speakers(&video_id).await)
+    fireshare_client(&app)?.speakers(&video_id).await
 }
 
 /// Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now. Used for
@@ -1612,14 +1603,14 @@ pub async fn fireshare_set_speaker_person(
     label: String,
     person_id: Option<u32>,
 ) -> AppResult<TranscriptSpeaker> {
-    logged(fireshare_client(&app)?.set_speaker_person(&video_id, &label, person_id).await)
+    fireshare_client(&app)?.set_speaker_person(&video_id, &label, person_id).await
 }
 
 /// Marks a clip reviewed (`true`) or removes the mark; the clip's new review section.
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_set_reviewed(app: AppHandle, video_id: String, reviewed: bool) -> AppResult<ClipReview> {
-    logged(fireshare_client(&app)?.set_reviewed(&video_id, reviewed).await)
+    fireshare_client(&app)?.set_reviewed(&video_id, reviewed).await
 }
 
 /// Opens an uploaded clip's local file for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.

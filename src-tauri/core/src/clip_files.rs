@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, FILE_GONE};
 use crate::gag_video;
 use crate::highlights::{self, Status};
 
@@ -39,6 +39,5 @@ pub fn find(data_dir: &Path, recording: &str, of: &ClipOf) -> AppResult<PathBuf>
             Some(video)
         }
     };
-    path.filter(|p| p.is_file())
-        .ok_or_else(|| AppError::NotFound("The file is gone, or its drive is not connected".into()))
+    path.filter(|p| p.is_file()).ok_or_else(|| AppError::NotFound(FILE_GONE.into()))
 }

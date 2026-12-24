@@ -628,6 +628,35 @@ fn a_broken_or_newer_file_is_refused_and_not_rewritten() {
     }
 }
 
+#[test]
+fn a_file_that_cant_be_read_or_written_is_told_in_plain_words_with_path_and_cause_as_details() {
+    let dir = tempfile::tempdir().unwrap();
+    let added = gathered(dir.path(), &[100.0]);
+    let path = highlights::path(dir.path(), ID);
+    let file = path.display().to_string();
+    let told = |err: AppError, sentence: &str| {
+        assert_eq!(err.to_string(), sentence);
+        let details = err.details().unwrap_or_default();
+        assert!(details.starts_with(&format!("{file}: ")) && details.len() > file.len() + 2, "{details}");
+    };
+
+    // A folder where the file is written first, so that the write fails.
+    let no_write = std::path::PathBuf::from(format!("{file}.tmp"));
+    std::fs::create_dir(&no_write).unwrap();
+    told(highlights::ignore(dir.path(), ID, &added[0].id).unwrap_err(), "The highlights file can't be written");
+
+    std::fs::write(&path, "{ not json").unwrap();
+    told(highlights::ignore(dir.path(), ID, &added[0].id).unwrap_err(), "The highlights file can't be read");
+
+    std::fs::write(&path, r#"{"version": 99, "records": []}"#).unwrap();
+    told(highlights::list(dir.path(), ID).err().unwrap(), "The highlights file is from a newer version of SteamReplay");
+
+    // A folder in the file's place, so that reading it fails.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    told(highlights::list(dir.path(), ID).err().unwrap(), "The highlights file can't be read");
+}
+
 const LINK: &str = "https://fireshare.example/w/abc123";
 
 #[test]

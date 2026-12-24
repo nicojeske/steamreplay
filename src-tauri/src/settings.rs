@@ -52,7 +52,7 @@ fn move_out(
                 log::warn!("could not remove the imported recent exports from the settings: {e}");
             }
         }
-        Err(e) => log::warn!("could not import the recent exports into the Clip ledger: {e}"),
+        Err(e) => log::warn!("could not import the recent exports into the Clip ledger: {}", e.full()),
     }
 }
 

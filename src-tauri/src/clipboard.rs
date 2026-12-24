@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use steamreplay_core::error::{AppError, AppResult, Message};
+use steamreplay_core::error::{AppError, AppResult, FILE_GONE, Message};
 
 /// The app's one clipboard object, made with the first copy. On X11 what was copied is gone once
 /// its owner is, so this stays for as long as the app runs.
@@ -17,7 +17,7 @@ impl FileClipboard {
     /// Blocks: call it off the main thread.
     pub fn copy_file(&self, path: &Path) -> AppResult<()> {
         if !path.is_file() {
-            return Err(AppError::NotFound("The file is gone, or its drive is not connected".into()));
+            return Err(AppError::NotFound(FILE_GONE.into()));
         }
         let failed = |e: arboard::Error| AppError::Io(Message::new("The clipboard did not take it", e.to_string()));
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);

@@ -14,9 +14,13 @@ pub fn error_chain(e: &dyn std::error::Error) -> String {
     out
 }
 
+/// The sentence for a file that isn't where it was.
+pub const FILE_GONE: &str = "The file is gone, or its drive is not connected";
+
 /// What an error says: a sentence for the person, and what helps to find its cause, such as an HTTP
 /// status with its body, a request's address, an error chain or ffmpeg's output. The app shows only the
 /// sentence; Copy adds the details, and so do the log ([`AppError::full`]) and the CLI's output.
+/// Serialising an [`AppError`] with details logs both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub text: String,
@@ -62,7 +66,7 @@ pub enum AppError {
     #[error("{0}")]
     Io(Message),
     #[error("{0}")]
-    Parse(String),
+    Parse(Message),
     #[error("{0}")]
     Store(String),
     #[error("{0}")]
@@ -142,7 +146,7 @@ impl AppError {
         match self {
             Self::NotFound(s) => Self::NotFound(m(s)),
             Self::Io(s) => Self::Io(s.prefixed(prefix)),
-            Self::Parse(s) => Self::Parse(m(s)),
+            Self::Parse(s) => Self::Parse(s.prefixed(prefix)),
             Self::Store(s) => Self::Store(m(s)),
             Self::Ffmpeg(s) => Self::Ffmpeg(s.prefixed(prefix)),
             Self::Refused(s) => Self::Refused(m(s)),
@@ -161,13 +165,13 @@ impl AppError {
     pub fn details(&self) -> Option<&str> {
         match self {
             Self::Io(m)
+            | Self::Parse(m)
             | Self::Ffmpeg(m)
             | Self::Fireshare(m)
             | Self::Unreachable(m)
             | Self::ServerError(m)
             | Self::TokenRejected(m) => m.details.as_deref(),
             Self::NotFound(_)
-            | Self::Parse(_)
             | Self::Store(_)
             | Self::Refused(_)
             | Self::Model(_)
@@ -208,6 +212,11 @@ impl AppError {
 
 impl Serialize for AppError {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Every error an app command answers with and every one the CLI prints passes here, so here
+        // the log gets what the sentence leaves out.
+        if self.details().is_some() {
+            log::warn!("{}", self.full());
+        }
         let payload::AppError { kind, message, details } = self.payload();
         let mut out = serializer.serialize_struct("AppError", 2 + usize::from(details.is_some()))?;
         out.serialize_field("kind", &kind)?;

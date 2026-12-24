@@ -14,7 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
 use super::{FireshareOptions, FolderRule, Game, Tag, TokenCheck, UploadMeta, UploadResult, hash};
-use steamreplay_core::error::{AppError, AppResult, Message, error_chain};
+use steamreplay_core::error::{AppError, AppResult, FILE_GONE, Message, error_chain};
 use steamreplay_core::fireshare_answer::{TOO_LARGE, is_web_page, status_details};
 use steamreplay_core::media::ffmpeg::ProgressFn;
 
@@ -75,7 +75,7 @@ pub(super) fn unreachable(e: &reqwest::Error) -> AppError {
 /// The error of a clip's file that can't be read for its upload.
 pub(super) fn file_error(path: &Path, e: &std::io::Error) -> AppError {
     let text = match e.kind() {
-        std::io::ErrorKind::NotFound => "The file is gone, or its drive is not connected",
+        std::io::ErrorKind::NotFound => FILE_GONE,
         _ => "The file can't be read",
     };
     AppError::Io(Message::new(text, format!("{}: {e}", path.display())))

@@ -110,7 +110,7 @@ impl Settings {
             Err(e) => return Err(AppError::io(path.display(), e)),
         };
         let map: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(&text).map_err(|e| AppError::Parse(format!("{}: {e}", path.display())))?;
+            serde_json::from_str(&text).map_err(|e| AppError::Parse(format!("{}: {e}", path.display()).into()))?;
         let text_of = |key: &str| map.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
         let path_of = |key: &str| text_of(key).map(PathBuf::from);
         Ok(Self {

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::error::{AppError, AppResult};
-use crate::highlights::{self, Segment, read, write_atomic};
+use crate::highlights::{self, Segment, file_error, read, write_atomic};
 use crate::steam::recordings::file_stem;
 
 /// The file format version this build reads and writes.
@@ -191,17 +191,24 @@ pub fn log_path(data_dir: &Path, id: &str) -> PathBuf {
     data_dir.join("exports").join(format!("{}.exports.json", file_stem(id)))
 }
 
+/// What an export log is called in a sentence.
+const FILE: &str = "The list of exported clips";
+
 fn parse_error(path: &Path, e: impl std::fmt::Display) -> AppError {
-    AppError::Parse(format!("{}: {e}", path.display()))
+    AppError::Parse(file_error(path, &format!("{FILE} can't be read"), e))
 }
 
 fn load(path: &Path) -> AppResult<Vec<ExportedClip>> {
-    let Some(data) = read(path)? else { return Ok(Vec::new()) };
+    let Some(data) = read(path, FILE)? else { return Ok(Vec::new()) };
     let value: serde_json::Value = serde_json::from_slice(&data).map_err(|e| parse_error(path, e))?;
     if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
         && version > u64::from(VERSION)
     {
-        return Err(parse_error(path, format!("file version {version} is newer than this build knows ({VERSION})")));
+        return Err(AppError::Parse(file_error(
+            path,
+            &format!("{FILE} is from a newer version of SteamReplay"),
+            format!("file version {version} is newer than this build knows ({VERSION})"),
+        )));
     }
     let mut file: ExportsFile = serde_json::from_value(value).map_err(|e| parse_error(path, e))?;
     for clip in file.clips.iter_mut().filter(|c| c.segments.is_empty()) {
@@ -212,8 +219,8 @@ fn load(path: &Path) -> AppResult<Vec<ExportedClip>> {
 
 fn save(path: &Path, clips: Vec<ExportedClip>) -> AppResult<()> {
     let text = serde_json::to_string_pretty(&ExportsFile { version: VERSION, clips })
-        .map_err(|e| AppError::Parse(e.to_string()))?;
-    write_atomic(path, &(text + "\n"))
+        .map_err(|e| AppError::Parse(e.to_string().into()))?;
+    write_atomic(path, FILE, &(text + "\n"))
 }
 
 /// Reads the log of `id`, applies `update` to its clips and writes it back when `update` returned `true`.
@@ -258,7 +265,7 @@ fn all_logged(data_dir: &Path) -> AppResult<Vec<(String, Vec<ExportedClip>)>> {
     for id in logged_recordings(data_dir)? {
         match load(&log_path(data_dir, &id)) {
             Ok(clips) => out.push((id, clips)),
-            Err(e) => log::warn!("skipping the exports of {id}: {e}"),
+            Err(e) => log::warn!("skipping the exports of {id}: {}", e.full()),
         }
     }
     Ok(out)
@@ -268,7 +275,7 @@ fn all_logged(data_dir: &Path) -> AppResult<Vec<(String, Vec<ExportedClip>)>> {
 fn modify_all(data_dir: &Path, update: impl Fn(&mut Vec<ExportedClip>) -> bool) -> AppResult<()> {
     for id in logged_recordings(data_dir)? {
         if let Err(e) = modify(data_dir, &id, &update) {
-            log::warn!("left the exports of {id} as they are: {e}");
+            log::warn!("left the exports of {id} as they are: {}", e.full());
         }
     }
     Ok(())
@@ -395,7 +402,7 @@ pub fn uploaded(data_dir: &Path) -> AppResult<Vec<UploadedClip>> {
                     });
                 }
             }
-            Err(e) => log::warn!("skipping the highlights of {id}: {e}"),
+            Err(e) => log::warn!("skipping the highlights of {id}: {}", e.full()),
         }
         match clips_of(data_dir, &id) {
             Ok(clips) => {
@@ -415,7 +422,7 @@ pub fn uploaded(data_dir: &Path) -> AppResult<Vec<UploadedClip>> {
                     });
                 }
             }
-            Err(e) => log::warn!("skipping the exports of {id}: {e}"),
+            Err(e) => log::warn!("skipping the exports of {id}: {}", e.full()),
         }
     }
     Ok(out)
@@ -504,7 +511,7 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
             changed
         });
         if let Err(e) = result {
-            log::warn!("could not import the recent exports of {id}: {e}");
+            log::warn!("could not import the recent exports of {id}: {}", e.full());
             first_error.get_or_insert(e);
         }
     }
