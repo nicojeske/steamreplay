@@ -17,6 +17,8 @@
 .highlight.selected :is(.highlight-kind, .highlight-status) { color: var(--text); }
 .highlight-rank { color: var(--muted); font-size: var(--text-mark); }
 .highlight-title { font-weight: 600; }
+/* At the right end, also on a line of its own. */
+.highlight-times { margin-left: auto; }
 .highlight-segments { min-width: 0; text-align: right; }
 .highlight-segment { padding: 0 2px; white-space: nowrap; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
 .highlight-segment:hover { background: var(--surface-3); }

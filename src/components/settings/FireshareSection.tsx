@@ -1,4 +1,5 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { commands, type ConnectInfo } from "../../bindings";
 import { errorMessage, IpcError, unwrap } from "../../lib/ipc";
@@ -170,8 +171,11 @@ export function FireshareSection() {
       {check && check !== "checking" && (
         <Callout tone={check.ok ? "info" : "danger"}>{check.ok ? `Connected as ${check.user}.` : check.message}</Callout>
       )}
-      <details className="settings-advanced">
-        <summary>Advanced: paste an API token</summary>
+      <details className="settings-advanced folded">
+        <summary>
+          <ChevronRight size={14} aria-hidden />
+          Advanced: paste an API token
+        </summary>
         <Field
           label="API token"
           description="For servers without Connect. Create one in Fireshare under Settings → Security → API tokens."

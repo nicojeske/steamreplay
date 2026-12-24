@@ -498,6 +498,11 @@ input[type="checkbox"]:disabled { opacity: 0.42; cursor: default; }
 .lane-menu-anchor { position: fixed; width: 0; height: 0; pointer-events: none; }
 .menu-keys { margin-left: auto; padding-left: 16px; }
 
+/* A part that opens with a chevron before its name. */
+.folded > summary { display: flex; align-items: center; gap: 6px; padding: var(--space-2) 0; color: var(--faint); cursor: pointer; list-style: none; }
+.folded > summary::-webkit-details-marker { display: none; }
+.folded[open] > summary svg { transform: rotate(90deg); }
+
 /* --- rows of lists ----------------------------------------------------------------------------- */
 
 /* The one look of a selected row, in every list. */

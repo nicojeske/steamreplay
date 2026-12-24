@@ -54,7 +54,7 @@ function ShortcutList({ screen, search }: { screen: ShortcutScreen; search: RefO
         </div>
         {folded.map((s) => (
           // Keyed by screen as well, so a group never stays unfolded from another one.
-          <details key={`${screen}-${s.group}`} className="shortcuts-folded">
+          <details key={`${screen}-${s.group}`} className="shortcuts-folded folded">
             <summary>
               <ChevronRight size={14} aria-hidden />
               <h3>{s.group}</h3>

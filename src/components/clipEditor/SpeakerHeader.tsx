@@ -28,7 +28,8 @@ const keepFocus = (e: MouseEvent) => e.preventDefault();
 /**
  * What the header of Speaker `label`'s track holds: its number for the keys 1–9 in its colour, a
  * picker for the Person ("Speaker n" while anonymous), Fireshare's suggestion, which a click accepts,
- * and a menu to merge it into another Speaker. A `narrow` one leaves the suggestion's percentage to its tooltip.
+ * and a menu to merge it into another Speaker. A `narrow` one shows only the
+ * suggested name; its tooltip has the percentage.
  */
 export function SpeakerHeader({ label, index, narrow, ...p }: SpeakerHeaderProps & { label: string; index: number; narrow: boolean }) {
   const { doc, persons, nameOf, personName, editable, apply } = p;
@@ -79,7 +80,7 @@ export function SpeakerHeader({ label, index, narrow, ...p }: SpeakerHeaderProps
           onMouseDown={keepFocus}
           onClick={() => apply((d) => setPerson(d, label, suggestion.personId))}
         >
-          <Check size={12} aria-hidden />
+          {!narrow && <Check size={12} aria-hidden />}
           <span className="truncate">{suggestion.name}?</span> {!narrow && <span className="num">{percent(suggestion.score)}</span>}
         </button>
       )}

@@ -239,7 +239,6 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
           {status}
         </span>
         <ReviewChip url={r.fireshareUrl} />
-        <span className="spacer" />
         <SegmentRanges r={r} segments={segments} active={active} />
       </div>
       {approving ? <ApproveRow r={r} gameName={gameName} /> : <div className="highlight-title">{r.title}</div>}
@@ -286,7 +285,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
               variant="ghost"
               icon={<ExternalLink size={14} />}
               onClick={() => void openUrl(link).catch(toast.error)}
-              title="Open it on Fireshare"
+              title="Open it in Fireshare"
             >
               Open
             </Button>

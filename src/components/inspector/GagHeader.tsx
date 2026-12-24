@@ -75,7 +75,6 @@ export function GagHeader({
         <span className="highlight-status faint num" title="Members kept of all members">
           {kept}/{total} kept
         </span>
-        <span className="spacer" />
         {range && (
           <span className="highlight-times num">
             {formatTimecode(range.startS)}–{formatTimecode(range.endS)}
@@ -135,7 +134,7 @@ export function GagHeader({
               variant="ghost"
               icon={<ExternalLink size={14} />}
               onClick={() => void openUrl(upload.url).catch(toast.error)}
-              title="Open the video on Fireshare"
+              title="Open the video in Fireshare"
             >
               Open
             </Button>
