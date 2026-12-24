@@ -206,7 +206,11 @@ export class Page {
   }
 
   /** Moves the pointer to the middle of the element and clicks: real mouse events, hover included. */
-  async click(xpath: string) {
+  click = (xpath: string) => this.#press(xpath, 1);
+
+  doubleClick = (xpath: string) => this.#press(xpath, 2);
+
+  async #press(xpath: string, times: number) {
     const element = await until(xpath, () => this.#find(xpath));
     await this.js(`arguments[0].scrollIntoView({ block: "nearest" })`, { [ELEMENT_KEY]: element });
     await this.perform({
@@ -216,8 +220,7 @@ export class Page {
         { type: "pointerMove", x: 0, y: 0, origin: { [ELEMENT_KEY]: element } },
         // The drawn pointer glides there before the button goes down.
         { type: "pause", duration: VISIBLE ? PACE_MS : 0 },
-        { type: "pointerDown", button: 0 },
-        { type: "pointerUp", button: 0 },
+        ...Array.from({ length: times }, () => [{ type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }]).flat(),
       ],
     });
   }

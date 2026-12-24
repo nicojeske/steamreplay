@@ -34,6 +34,8 @@ type Prefs = {
   /** The panel of Export and Info shows only its title line. */
   exportFolded: boolean;
   timelineHeight: number;
+  /** The clip editor's transcript, as a share of the width it has beside the video. */
+  transcriptShare: number;
   /** The clip editor's Speakers lane; `null` until the user drags its splitter (it then fits its rows). */
   clipLaneHeight: number | null;
   lastSessionId: string | null;
@@ -96,6 +98,7 @@ const DEFAULTS: Prefs = {
   exportHeight: 296,
   exportFolded: false,
   timelineHeight: 315,
+  transcriptShare: 0.46,
   clipLaneHeight: null,
   lastSessionId: null,
   collapsedGames: [],

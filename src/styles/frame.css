@@ -141,7 +141,8 @@
 
 /* --- nothing open ------------------------------------------------------------------------------ */
 
-.center-fill { display: grid; height: 100%; place-items: center; color: var(--muted); }
+.center-fill.late { height: 100%; }
+.center-fill { display: grid; place-items: center; color: var(--muted); }
 .stage-empty .hint-keys {
   display: grid;
   grid-template-columns: max-content max-content;

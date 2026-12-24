@@ -3,6 +3,7 @@ import { ChevronDown, Search, X } from "lucide-react";
 import type { SessionSummary, StatusCounts } from "../../bindings";
 import { formatBytes, formatDuration, formatRelativeDate } from "../../lib/format";
 import { isShortAndIdle, pendingKeptText } from "../../lib/library";
+import { useClipEditor } from "../../state/clipEditor";
 import { useHighlightCounts } from "../../state/highlightCounts";
 import { useUi, type KindFilter } from "../../state/ui";
 import { Segmented } from "../ui/Segmented";
@@ -51,6 +52,8 @@ export function Library({ sessions, error, onRetry, selectedId, onSelect }: Prop
   const toggleGame = useUi((s) => s.toggleGame);
   const hideShort = useUi((s) => s.hideShort);
   const counts = useHighlightCounts((s) => s.counts);
+  /** An open clip is on screen in place of the recording, which is marked again once it closes. */
+  const clipOpen = useClipEditor((s) => s.entry !== null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const { groups, shortCount } = useMemo(() => {
@@ -141,7 +144,7 @@ export function Library({ sessions, error, onRetry, selectedId, onSelect }: Prop
               </button>
               {open &&
                 g.sessions.map((s) => (
-                  <SessionCard key={s.id} s={s} counts={counts[s.id]} selected={s.id === selectedId} tabbable={s.id === focusId} onSelect={onSelect} />
+                  <SessionCard key={s.id} s={s} counts={counts[s.id]} selected={!clipOpen && s.id === selectedId} tabbable={s.id === focusId} onSelect={onSelect} />
                 ))}
             </section>
           );

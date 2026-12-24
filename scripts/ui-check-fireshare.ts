@@ -6,6 +6,8 @@
 import { mockFireshare } from "./fireshare-mock.ts";
 import { type Page, RECORDING_ID, check, storedRecords, until, withApp } from "./ui-driver.ts";
 import {
+  button,
+  dialogButton,
   gameSelect,
   highlightRow,
   personChip,
@@ -18,9 +20,11 @@ import {
   titleField,
   toast,
   transcript,
+  transcriptWord,
 } from "./ui-finders.ts";
 
 const ENTER = "\uE007";
+const DELETE = "\uE017";
 const CHUNKS = "POST /api/upload/token/chunked";
 
 const fireshare = await mockFireshare({
@@ -83,6 +87,15 @@ async function steps(page: Page) {
   await page.click(reviewEntry("Second seeded moment"));
   await until("the second clip in the editor", () => fireshare.requestsTo("GET /api/clips/*/context").some((r) => r.path.includes(fireshare.uploads[1].videoId)));
   await see(page, "To review opens a clip in the editor", transcript("knap"));
+
+  fireshare.answer("PUT /api/clips/*/correction", { status: 400, body: { error: "Not today." } });
+  await page.click(transcriptWord("knap"));
+  await page.key(DELETE);
+  await page.click(button("Close the window"));
+  await see(page, "closing the window with an unsaved edit asks first", dialogButton("Discard"));
+  await page.click(dialogButton("Keep editing"));
+  await until("the question to go", async () => !(await shows(page, dialogButton("Discard"))));
+  check("the window stays open with the clip", await shows(page, transcript("")));
 }
 
 await withApp(steps, { fireshare });

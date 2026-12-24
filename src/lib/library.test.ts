@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionSummary, StatusCounts } from "../bindings";
-import { isShortAndIdle, pendingKeptText } from "./library";
+import { formatRelativeDate } from "./format";
+import { isShortAndIdle, pendingKeptText, recordingName } from "./library";
 
 const session = (over: Partial<SessionSummary>) => ({ id: "a", kind: "background", durationS: 30, ...over }) as SessionSummary;
 const counts = (over: Partial<StatusCounts>): StatusCounts => ({ suggested: 0, kept: 0, ignored: 0, ...over });
@@ -41,5 +42,22 @@ describe("pendingKeptText", () => {
   it("is nothing without pending or kept ones", () => {
     expect(pendingKeptText(counts({ ignored: 2 }))).toBeNull();
     expect(pendingKeptText(undefined)).toBeNull();
+  });
+});
+
+describe("recordingName", () => {
+  const goblin = session({ id: "111/bg/bg_900001_20261222_201530", appId: "900001", gameName: "Goblin Tunnels", startedAt: "2026-12-22T20:19:00" });
+
+  it("is the game and when the recording began", () => {
+    expect(recordingName(goblin.id, [goblin])).toBe(`Goblin Tunnels, ${formatRelativeDate("2026-12-22T20:19:00")}`);
+  });
+
+  it("goes by the id once Steam has deleted the recording, with the game if another one of it is there", () => {
+    expect(recordingName("111/bg/bg_900001_20260903_210012", [goblin])).toBe(`Goblin Tunnels, ${formatRelativeDate("2026-09-03T21:00:12")}`);
+    expect(recordingName("111/bg/bg_730_20260903_210012", [goblin])).toBe(formatRelativeDate("2026-09-03T21:00:12"));
+  });
+
+  it("is unknown for an id that says nothing", () => {
+    expect(recordingName("rec", [goblin])).toBeNull();
   });
 });

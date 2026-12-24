@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QueueEntry } from "../lib/reviewState";
 import { answerLeave, closeClipEditor, leaveClip, openClipEditor, setClipEdits, useClipEditor, type ClipEdits } from "./clipEditor";
+import { useUi } from "./ui";
 
 const entry = (videoId: string): QueueEntry => ({
   kind: "export",
@@ -27,6 +28,30 @@ beforeEach(() => {
 afterEach(() => {
   answerLeave(false);
   vi.useRealTimers();
+});
+
+describe("opening a clip", () => {
+  it("switches the Jobs panel to To review, and leaves a hidden one hidden", async () => {
+    useUi.getState().set({ jobsTab: "jobs", jobsOpen: false });
+    await openClipEditor(entry("bb"));
+    expect(useUi.getState()).toMatchObject({ jobsTab: "review", jobsOpen: false });
+  });
+
+  it("switches nothing if the clip open now stays", async () => {
+    useUi.getState().set({ jobsTab: "jobs" });
+    setClipEdits(failed());
+    const opening = openClipEditor(entry("bb"));
+    answerLeave(false);
+    await opening;
+    expect(useUi.getState().jobsTab).toBe("jobs");
+  });
+
+  it("keeps the Highlights / Moments tab for the way back", async () => {
+    useUi.getState().set({ topTab: "moments" });
+    await openClipEditor(entry("bb"));
+    await closeClipEditor();
+    expect(useUi.getState().topTab).toBe("moments");
+  });
 });
 
 describe("leaving the clip editor", () => {

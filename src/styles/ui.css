@@ -469,7 +469,7 @@ input[type="checkbox"]:disabled { opacity: 0.42; cursor: default; }
 /* --- rows of lists ----------------------------------------------------------------------------- */
 
 /* The one look of a selected row, in every list. */
-:is(.session-card, .moment, .highlight, .settings-nav-item):hover { background: var(--surface-hover); }
-:is(.session-card, .moment, .highlight).selected,
+:is(.session-card, .moment, .highlight, .review-row, .settings-nav-item):hover { background: var(--surface-hover); }
+:is(.session-card, .moment, .highlight, .review-row).selected,
 .settings-nav-item[data-state="active"] { background: var(--row-on); color: var(--text); }
-:is(.session-card, .moment, .highlight):focus-visible { outline-offset: -2px; }
+:is(.session-card, .moment, .highlight, .review-row):focus-visible { outline-offset: -2px; }

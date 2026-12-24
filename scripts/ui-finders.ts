@@ -58,6 +58,9 @@ export const railIcon = (name: string, lit?: boolean) =>
 /** The divider between two panels, by its name. */
 export const divider = (name: string) => `//*[@role="separator"][@aria-label="${name}"]`;
 
+/** The text marked in the window, as for copying it. */
+export const markedText = (page: Page) => page.js<string>(`return getSelection().toString()`);
+
 /** The size of a panel by its name, or `null` while it is hidden. */
 export const panelSize = (page: Page, name: string) =>
   page.js<{ width: number; height: number } | null>(
@@ -70,7 +73,18 @@ export const panelSize = (page: Page, name: string) =>
 export const activeTabs = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll('.column-right [role="tab"][aria-selected="true"]')].filter((t) => t.offsetParent).map((t) => t.firstChild.textContent)`);
 
-/** What the top bar says of the open recording or clip. */
+/** A free spot of the top bar, which moves the window: the app's name. */
+export const windowTitle = `//header//*[normalize-space(.)="SteamReplay"]`;
+
+/** Where a button of the window stands, and how far it is from the window's right edge. */
+export const windowButtonBox = (page: Page, name: "Minimise" | "Maximise" | "Restore" | "Close the window") =>
+  page.js<{ width: number; height: number; top: number; fromRight: number }>(
+    `const r = document.querySelector('header button[aria-label="' + arguments[0] + '"]').getBoundingClientRect();
+     return { width: r.width, height: r.height, top: r.top, fromRight: innerWidth - r.right }`,
+    name,
+  );
+
+/** What the top bar says of the open recording; `null` without one, and while a clip is open. */
 export const openRecordingText = (page: Page) => page.js<string | null>(`return document.querySelector("header .topbar-open")?.innerText ?? null`);
 
 // --- Status bar ---
@@ -105,6 +119,9 @@ export const libraryText = (page: Page) => page.js<string>(`return document.quer
 
 /** A recording in the Library; part of its id is enough. */
 export const recording = (id: string) => `//*[@role="option"][contains(@data-id,"${id}")]`;
+
+/** Whether the Library marks a recording as the open one. */
+export const recordingIsMarked = (page: Page) => page.js<boolean>(`return document.querySelector('[role="option"][aria-selected="true"]') !== null`);
 
 // --- Highlights ---
 
@@ -315,6 +332,9 @@ export const jobsTabs = (page: Page) =>
 export const reviewEntry = (title: string, group = "Awaiting review") =>
   `//section[@aria-label="Jobs"]//section[@aria-label="${group}"]//li[contains(.,"${title}")]`;
 
+/** That clip while it is marked as the open one. */
+export const openReviewEntry = (title: string) => `${reviewEntry(title)}[@aria-current="true"]`;
+
 /** What a clip that can't be reviewed here offers. */
 export const reviewInFireshare = (title: string, group?: string) => `${reviewEntry(title, group)}//button[@aria-label="Open in Fireshare"]`;
 
@@ -330,3 +350,24 @@ export const finishedJobTexts = (page: Page) =>
 
 /** The clip editor's transcript, once it shows `saying`. */
 export const transcript = (saying: string) => `//*[@aria-label="Transcript"][contains(.,"${saying}")]`;
+
+/** The bar over an open clip, once it shows `saying`. */
+export const clipBar = (saying: string) => `//section[@aria-label="Clip"][contains(.,"${saying}")]`;
+
+export const clipBarText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Clip"]').innerText.replace(/\\s+/g, " ")`);
+
+/** A button of that bar, by its text or name. */
+export const clipBarButton = (name: string) => `//section[@aria-label="Clip"]//button[@aria-label="${name}" or starts-with(normalize-space(.),"${name}")]`;
+
+/** An entry of the open menu; with `enabled`, only while it can be picked or not. */
+export const menuItem = (name: string, enabled?: boolean) =>
+  `//*[@role="menuitem"][contains(normalize-space(.),"${name}")]${enabled === undefined ? "" : enabled ? "[not(@data-disabled)]" : "[@data-disabled]"}`;
+
+/** What a key said it did, or why it did nothing. */
+export const clipMessage = (saying: string) => `//section[@aria-label="Speakers lane"]//*[contains(@class,"review-flash")][contains(.,"${saying}")]`;
+
+/** The clip's player, once it shows `saying`. */
+export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][contains(.,"${saying}")]`;
+
+/** A word of that transcript. */
+export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(@class,"transcript-word")][normalize-space(.)="${text}"]`;

@@ -86,14 +86,14 @@ export default function App() {
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
       <div className="app">
-        <TopBar session={summary} onSettings={() => setSettingsOpen(true)} onShortcuts={() => openShortcuts()} />
+        <TopBar session={clipEntry ? null : summary} onSettings={() => setSettingsOpen(true)} onShortcuts={() => openShortcuts()} />
 
         <div className="workspace">
           <LeftRail />
           <LeftColumn onSelect={(id) => void select(id)} />
           {/* First, so that a library that turns up empty doesn't take the open clip away. */}
           {clipEntry ? (
-            <ClipEditor key={clipEntry.videoId} entry={clipEntry} />
+            <ClipEditor key={clipEntry.videoId} entry={clipEntry} sessions={sessions ?? []} backTo={selectedId} />
           ) : recording?.kind === "ready" ? (
             <Editor key={recording.detail.summary.id} detail={recording.detail} />
           ) : recording?.kind === "opening" ? (
