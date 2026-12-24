@@ -139,12 +139,12 @@ export const cutOffControls = (page: Page) =>
   }).map((c) => c.getAttribute("aria-label") ?? c.textContent)`);
 
 /**
- * The buttons in sight in the panel `name` that something else covers at their left end, middle or
+ * The buttons and recordings in sight in the panel `name` that something else covers at their left end, middle or
  * right end, so that a click there misses them. A scrollbar that floats over the content covers too.
  */
 export const coveredControls = (page: Page, name: string) =>
   page.js<string[]>(
-    `return [...document.querySelector('section[aria-label="' + arguments[0] + '"]').querySelectorAll("button, select, input")].filter((c) => {
+    `return [...document.querySelector('section[aria-label="' + arguments[0] + '"]').querySelectorAll('button, select, input, [role="option"]')].filter((c) => {
       const r = c.getBoundingClientRect();
       const y = r.top + r.height / 2;
       if (r.width === 0 || r.height === 0 || getComputedStyle(c).visibility !== "visible") return false;

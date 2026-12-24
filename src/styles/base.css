@@ -51,11 +51,9 @@ textarea {
   background: var(--accent-soft);
 }
 
-/* Thin scrollbars on WebKitGTK and WebView2. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border-strong) transparent;
-}
+/* Thin scrollbars that take their own room, so that they cover no button at the right edge. Without
+ * `scrollbar-width` and `scrollbar-color`: with one of them set, both engines ignore these rules, and
+ * WebKitGTK floats its own scrollbar over the content. */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
