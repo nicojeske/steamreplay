@@ -156,7 +156,7 @@ export const selectionText = (page: Page) => page.js<string>(`return document.qu
 /** True once the recording can be played and its Highlights track is there, so the timeline has its final height. */
 export const recordingIsReady = (page: Page) =>
   page.js<boolean>(`const play = document.querySelector('button[aria-label="Play"], button[aria-label="Pause"]');
-    return !!document.querySelector(".highlights-lane canvas") && document.querySelector("video")?.readyState >= 3 && play?.disabled === false`);
+    return !!document.querySelector('[aria-label="Timeline"] .track[aria-label="Highlights"]') && document.querySelector("video")?.readyState >= 3 && play?.disabled === false`);
 
 /** The made-up recording's length: the timeline shows all of it, unless zoomed. */
 const SHOWN_S = 60;
@@ -171,16 +171,10 @@ export const waveformPoint = (page: Page, t: number) =>
   );
 
 /** The point of the Exports track at `t` seconds. */
-export const exportsTrackPoint = (page: Page, t: number) =>
-  page.js<{ x: number; y: number }>(
-    `const r = document.querySelector(".exports-lane canvas").getBoundingClientRect();
-     return { x: Math.round(r.left + r.width * arguments[0] / arguments[1]), y: Math.round(r.top + r.height / 2) }`,
-    t,
-    SHOWN_S,
-  );
+export const exportsTrackPoint = (page: Page, t: number) => trackPoint(page, "Exports", t);
 
-/** True once the Exports track is there. */
-export const hasExportsTrack = (page: Page) => page.js<boolean>(`return !!document.querySelector(".exports-lane canvas")`);
+/** True once something is on the Exports track. */
+export const hasExportsTrack = (page: Page) => page.js<boolean>(`return !!document.querySelector('[aria-label="Exports"] .block')`);
 
 export type Track = { name: string; count: string; height: number };
 

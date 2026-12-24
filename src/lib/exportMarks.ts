@@ -1,11 +1,7 @@
 import type { ExportPreset, ExportedClip_Serialize as ExportedClip, Segment } from "../bindings";
 import type { ExportSpec, Job } from "../state/exports";
+import { fileName } from "./format";
 import { outerBounds } from "./suggestions";
-
-/** Marks are drawn at least this wide, so a short clip stays visible and clickable at any zoom. */
-export const MIN_MARK_PX = 4;
-/** A click this many pixels outside a mark still counts as on it. */
-const PICK_TOLERANCE_PX = 2;
 
 /** Where a mark is, in seconds from the recording's start: the segments the clip joins and their outer range. */
 type MarkRange = { startS: number; endS: number; segments: readonly Segment[] };
@@ -73,16 +69,21 @@ export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: read
   return [...finished, ...pending];
 }
 
-/**
- * The shortest mark under time `t`, where a pixel is `pxS` seconds; marks count at least
- * [`MIN_MARK_PX`] wide and a little beyond their ends, like the highlights lane.
- */
-export function pickMark(marks: readonly LaneMark[], t: number, pxS: number): LaneMark | null {
-  const under = marks.filter(
-    (m) =>
-      t >= m.startS - PICK_TOLERANCE_PX * pxS &&
-      t <= Math.max(m.endS, m.startS + MIN_MARK_PX * pxS) + PICK_TOLERANCE_PX * pxS,
-  );
-  under.sort((a, b) => a.endS - a.startS - (b.endS - b.startS));
-  return under[0] ?? null;
+/** What a mark is called on its track and in its popover: a clip without a name goes by its file. */
+export const markName = (m: LaneMark) => (m.kind === "pending" ? (m.name ?? "Export") : (m.clip.name ?? fileName(m.clip.path)));
+
+/** Identifies a mark across reloads of the list; a pending mark by its job id. */
+export const markKey = (m: LaneMark) => (m.kind === "pending" ? `pending:${m.jobId}` : `finished:${m.clip.path}`);
+
+/** How far an export has come, as "40%". */
+export const markProgress = (m: PendingMark) => (m.fraction > 0 ? `${Math.round(m.fraction * 100)}%` : "Queued");
+
+/** The time an export that is done to `fraction` has reached: it runs over `segments`, not over the cuts between them. */
+export function reachedS(segments: readonly Segment[], fraction: number): number {
+  let left = fraction * segments.reduce((sum, s) => sum + s.endS - s.startS, 0);
+  for (const { startS, endS } of segments) {
+    if (left <= endS - startS) return startS + left;
+    left -= endS - startS;
+  }
+  return segments[segments.length - 1].endS;
 }

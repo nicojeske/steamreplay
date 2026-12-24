@@ -91,6 +91,53 @@
   pointer-events: none;
 }
 
+/* A block: its segments with the line that joins them, and its title. With several rows both lie in a
+ * frame as long as the title. --kind and --fill are its colour as a line and as a ground. */
+.blocks-lane { position: relative; height: 100%; isolation: isolate; }
+.block {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* A narrow one is easier to hit. */
+.block::before { content: ""; position: absolute; inset: 0 -2px; }
+.block-segment { position: absolute; top: 0; bottom: 0; overflow: hidden; border-radius: var(--radius-sm); }
+.block-link { position: absolute; top: calc(50% - 1px); height: 2px; background: var(--kind); }
+.is-framed > .block-link { top: auto; bottom: 0; }
+.block-title { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; gap: 4px; padding: 0 6px; overflow: hidden; }
+.block-title svg { flex-shrink: 0; }
+/* Over the line that joins a running gag. */
+.block-title.is-beside { margin: 2px 0; background: var(--surface-1); }
+.block:hover { filter: brightness(1.12); }
+.block.is-selected { outline: 2px solid var(--text); }
+.block:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.highlight-block.is-pending { --ground: color-mix(in srgb, var(--kind) 22%, var(--surface-1)); --edge: color-mix(in srgb, var(--kind) 70%, var(--surface-1)); }
+.highlight-block.is-pending .block-segment { background: var(--ground); box-shadow: inset 0 0 0 1px var(--edge); }
+.highlight-block.is-pending.is-framed { background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--edge); }
+.highlight-block.is-pending .block-title svg:first-child { color: var(--kind); }
+.highlight-block.is-kept .block-segment { background: var(--fill); }
+.highlight-block.is-kept > .block-link { background: var(--fill); }
+.highlight-block.is-kept.is-framed { background: color-mix(in srgb, var(--fill) var(--fill-rest), var(--surface-1)); }
+.highlight-block.is-kept .block-title:not(.is-beside) { color: var(--on-fill); }
+.highlight-block.is-kept .block-title.is-beside svg:first-child { color: var(--success); }
+.highlight-block.in-gag:not(.is-selected, :focus-visible) { outline: 1.5px dashed var(--gag); outline-offset: -1px; }
+.gag-line { position: absolute; inset: 0; pointer-events: none; }
+.gag-line line { stroke: var(--gag); stroke-width: 1.5; stroke-dasharray: 4 3; }
+
+.export-block { --kind: var(--export-mark); }
+.export-block .block-segment { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--export-mark); }
+.export-block.is-pending .block-segment { background: var(--surface-1); }
+.block-fill { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--export-mark) 40%, transparent); }
+
 .marker-pin {
   position: absolute;
   top: 0;
@@ -137,7 +184,6 @@
 .timeline-frame img.stale { opacity: 0.55; }
 .timeline-frame-text { display: flex; gap: 8px; padding: 3px 8px; white-space: nowrap; min-width: 0; }
 .timeline-frame-more { padding: 0 8px 4px; overflow-wrap: anywhere; white-space: pre-line; }
-.highlights-lane canvas { cursor: pointer; }
 .timeline-status {
   display: flex;
   align-items: center;
@@ -148,7 +194,6 @@
 }
 .timeline-status .progress { width: 280px; }
 
-.exports-lane canvas { cursor: pointer; }
 .mark-popover { width: 280px; padding: var(--space-3) var(--space-4); }
 .mark-details { display: flex; flex-direction: column; gap: var(--space-2); }
 .mark-title { font-weight: 600; }
