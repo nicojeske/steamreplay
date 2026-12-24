@@ -106,23 +106,29 @@ useUi.subscribe((s) => {
   }
 });
 
-/** Sets `data-theme` on <html>; "system" leaves it to the media query. */
-export function applyTheme(theme: Theme) {
-  const root = document.documentElement;
-  if (theme === "system") delete root.dataset.theme;
-  else root.dataset.theme = theme;
+const themeListeners = new Set<() => void>();
+
+/**
+ * Keeps `data-theme` on <html> at the theme on screen, "dark" or "light": the chosen one, or the
+ * system's, which can change while the app runs. Called once, before the first render.
+ */
+export function followTheme() {
+  const system = window.matchMedia("(prefers-color-scheme: light)");
+  const show = () => {
+    const { theme } = useUi.getState();
+    const shown = theme === "system" ? (system.matches ? "light" : "dark") : theme;
+    const { dataset } = document.documentElement;
+    if (dataset.theme === shown) return;
+    dataset.theme = shown;
+    for (const listener of themeListeners) listener();
+  };
+  show();
+  system.addEventListener("change", show);
+  useUi.subscribe(show);
 }
 
-/** Calls `redraw` when the colours may have changed (system scheme or the chosen theme). For canvases. */
+/** Calls `redraw` after the theme on screen has changed. For canvases, which read their colours when they draw. */
 export function onThemeChange(redraw: () => void): () => void {
-  const media = window.matchMedia("(prefers-color-scheme: dark)");
-  media.addEventListener("change", redraw);
-  const unsubscribe = useUi.subscribe((s, prev) => {
-    // `applyTheme` runs in its own subscriber; wait a frame so the new colours are computed.
-    if (s.theme !== prev.theme) requestAnimationFrame(redraw);
-  });
-  return () => {
-    media.removeEventListener("change", redraw);
-    unsubscribe();
-  };
+  themeListeners.add(redraw);
+  return () => void themeListeners.delete(redraw);
 }

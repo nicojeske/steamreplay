@@ -128,11 +128,11 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
             icon={playing ? <Pause size={16} /> : <Play size={16} />}
             onClick={toggleClip}
           />
-          <span className="timecode mono">
+          <span className="timecode num">
             {formatTimecode(t, 2)} <span className="faint">/ {formatTimecode(duration)}</span>
           </span>
           <Tip label="Playback speed">
-            <button type="button" className="rate-pill mono" aria-label="Playback speed" onMouseDown={(e) => e.preventDefault()} onClick={cycleRate}>
+            <button type="button" className="rate-pill num" aria-label="Playback speed" onMouseDown={(e) => e.preventDefault()} onClick={cycleRate}>
               {rate}×
             </button>
           </Tip>

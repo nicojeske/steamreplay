@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Sparkles } from "lucide-react";
+import { CircleAlert, Sparkles } from "lucide-react";
 import { errorMessage } from "../lib/ipc";
 import { installUpdate, waitForExports, type Update } from "../lib/updater";
 import { Button } from "./ui/Button";
@@ -36,7 +36,11 @@ export function UpdatePrompt({ update, onLater }: { update: Update; onLater: () 
         </div>
         {phase.kind === "waiting" && <div className="muted">Waiting for exports to finish…</div>}
         {phase.kind === "installing" && <ProgressBar value={phase.fraction} label="Downloading update" />}
-        {phase.kind === "failed" && <div className="danger">Update failed: {phase.message}</div>}
+        {phase.kind === "failed" && (
+          <div className="danger">
+            <CircleAlert size={14} className="inline-icon" aria-hidden /> Update failed: {phase.message}
+          </div>
+        )}
         {(phase.kind === "ask" || phase.kind === "failed") && (
           <div className="toast-actions">
             <Button variant="primary" size="sm" onClick={() => void install()}>

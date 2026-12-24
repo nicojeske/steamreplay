@@ -10,11 +10,15 @@ body,
   height: 100%;
 }
 
+/* Until `followTheme` has run: nothing is on the page yet, only its colour could flash. */
+:root:not([data-theme]) { color-scheme: light dark; }
+:root:not([data-theme]) body { background: Canvas; }
+
 body {
   margin: 0;
   overflow: hidden;
   font-family: var(--font-sans);
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   line-height: 1.4;
   color: var(--text);
   background: var(--bg);
@@ -65,11 +69,7 @@ textarea {
   background: transparent;
 }
 
-.mono {
-  font-family: var(--font-mono);
-  font-size: 0.93em;
-  font-variant-numeric: tabular-nums;
-}
+/* Digits of equal width, for times and other numbers that change or stand in a column. */
 .num {
   font-variant-numeric: tabular-nums;
 }
@@ -84,6 +84,10 @@ textarea {
 }
 .danger {
   color: var(--danger);
+}
+/* An icon in running text. */
+.inline-icon {
+  vertical-align: -2px;
 }
 .spacer {
   flex: 1;
@@ -104,4 +108,8 @@ textarea {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+.lucide {
+  stroke-width: 1.75;
 }

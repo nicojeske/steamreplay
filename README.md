@@ -99,3 +99,5 @@ Every push to `main` runs the checks on Linux and Windows and, in a job of its o
 SteamReplay is licensed under the [GNU General Public License v3.0](LICENSE).
 
 The Windows build bundles a GPL build of ffmpeg from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds). See `src-tauri/resources/ffmpeg/NOTICE.txt` (installed next to the app) for the version, licence and source.
+
+The app ships the font [IBM Plex Sans](https://github.com/IBM/plex) under the SIL Open Font License 1.1. Its licence is `src/assets/fonts/ibm-plex-sans/OFL.txt` (installed as `licenses/IBM-Plex-Sans-OFL.txt`).

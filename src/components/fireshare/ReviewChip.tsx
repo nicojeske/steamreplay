@@ -1,3 +1,4 @@
+import { CircleAlert } from "lucide-react";
 import { hasTranscript } from "../../lib/reviewState";
 import { openClipEditor } from "../../state/clipEditor";
 import { useClipEntry, useReviewChip } from "../../state/reviewStates";
@@ -14,6 +15,7 @@ export function ReviewChip({ url, onOpen }: { url: string | null | undefined; on
   const label = `Clip transcript: ${chip.label.toLowerCase()}${chip.edited ? " (edited)" : ""}`;
   const body = (
     <>
+      {chip.kind === "failed" && <CircleAlert size={12} aria-hidden />}
       {chip.label}
       {chip.edited && <em>edited</em>}
     </>

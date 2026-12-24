@@ -56,7 +56,8 @@
     },
     "license": "GPL-3.0-only",
     "resources": {
-      "resources/models/*": "models/"
+      "resources/models/*": "models/",
+      "../src/assets/fonts/ibm-plex-sans/OFL.txt": "licenses/IBM-Plex-Sans-OFL.txt"
     }
   },
   "plugins": {

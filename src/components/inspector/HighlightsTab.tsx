@@ -331,9 +331,9 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
  */
 function SegmentRanges({ r, segments, active }: { r: HighlightRecord; segments: readonly Segment[]; active: number | null }) {
   const range = (s: Segment) => `${formatTimecode(s.startS)}–${formatTimecode(s.endS)}`;
-  if (segments.length === 1) return <span className="mono">{range(segments[0])}</span>;
+  if (segments.length === 1) return <span className="highlight-times num">{range(segments[0])}</span>;
   return (
-    <span className="highlight-segments mono">
+    <span className="highlight-times highlight-segments num">
       {segments.map((s, i) => (
         <span key={i}>
           {i > 0 && " + "}

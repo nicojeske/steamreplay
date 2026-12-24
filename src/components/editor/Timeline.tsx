@@ -38,7 +38,7 @@ const EDGE_GRAB_PX = 5;
 /** How strong the band of a moment is. A clipped one is fainter, but the selected one always stands out. */
 const BAND_ALPHA = { plain: 0.16, selected: 0.32, clipped: 0.08, clippedSelected: 0.24 };
 
-type Colors = Record<"wave" | "rms" | "text" | "muted" | "border" | "accent" | "spike" | "playhead" | "warn" | "clip" | "panel" | "selection", string>;
+type Colors = Record<"wave" | "rms" | "muted" | "border" | "spike" | "playhead" | "playheadEdge" | "warn" | "marker" | "windowWash" | "selection", string>;
 
 function readColors(el: Element): Colors {
   const cs = getComputedStyle(el);
@@ -46,24 +46,19 @@ function readColors(el: Element): Colors {
   return {
     wave: v("--wave"),
     rms: v("--wave-rms"),
-    text: v("--text"),
     muted: v("--muted"),
     border: v("--border"),
-    accent: v("--accent"),
     spike: v("--spike"),
     playhead: v("--playhead"),
+    playheadEdge: v("--playhead-edge"),
     warn: v("--warn"),
-    clip: v("--clip"),
-    panel: v("--panel"),
+    marker: v("--marker"),
+    windowWash: v("--window-wash"),
     selection: v("--selection"),
   };
 }
 
-function markerColor(kind: string, c: Colors): string {
-  if (kind === "usermarker") return c.accent;
-  if (kind === "error") return c.warn;
-  return c.clip;
-}
+const markerColor = (kind: string, c: Colors): string => (kind === "error" ? c.warn : c.marker);
 
 /** The pointer over the timeline: the time under it, the marker or spike text, if any, and the clips of a clipped spike. */
 type Hover = { x: number; y: number; t: number; text: string | null; clips?: readonly string[] | null } | null;
@@ -127,13 +122,16 @@ export function Timeline({ id, tiles, spikes, clipped, markers, gaps, segS }: Pr
       for (const { x, w } of segmentBoxes(segments, ovX, 2)) ctx.fillRect(x, OVERVIEW_H - 4, w, 3);
       const vx0 = ovX(viewStartS);
       const vx1 = Math.max(vx0 + 2, ovX(viewEndS));
-      ctx.fillStyle = "rgb(128 128 128 / 0.18)";
+      ctx.fillStyle = c.windowWash;
       ctx.fillRect(vx0, 0, vx1 - vx0, OVERVIEW_H);
-      ctx.strokeStyle = c.accent;
+      ctx.strokeStyle = c.muted;
       ctx.lineWidth = 1;
       ctx.strokeRect(vx0 + 0.5, 0.5, vx1 - vx0 - 1, OVERVIEW_H - 1);
+      const ovPlayhead = Math.round(ovX(playheadS));
+      ctx.fillStyle = c.playheadEdge;
+      ctx.fillRect(ovPlayhead - 1, 0, 3, OVERVIEW_H);
       ctx.fillStyle = c.playhead;
-      ctx.fillRect(Math.round(ovX(playheadS)), 0, 1, OVERVIEW_H);
+      ctx.fillRect(ovPlayhead, 0, 1, OVERVIEW_H);
       ctx.fillStyle = c.border;
       ctx.fillRect(0, OVERVIEW_H - 1, w, 1);
 
@@ -141,7 +139,7 @@ export function Timeline({ id, tiles, spikes, clipped, markers, gaps, segS }: Pr
       const pxPerS = w / span;
       const step = tickStep(pxPerS, MIN_TICK_PX);
       const decimals = step < 1 ? 1 : 0;
-      ctx.font = "11px ui-monospace, Consolas, monospace";
+      ctx.font = `11.5px ${getComputedStyle(canvas).fontFamily}`;
       ctx.textBaseline = "middle";
       ctx.fillStyle = c.muted;
       for (let t = Math.ceil(viewStartS / step) * step; t <= viewEndS; t += step) {
@@ -254,6 +252,8 @@ export function Timeline({ id, tiles, spikes, clipped, markers, gaps, segS }: Pr
       // Playhead.
       const px = toX(playheadS);
       if (px >= 0 && px <= w) {
+        ctx.fillStyle = c.playheadEdge;
+        ctx.fillRect(Math.round(px) - 2, OVERVIEW_H + RULER_H, 4, FLAGS_H + MAIN_H);
         ctx.fillStyle = c.playhead;
         ctx.fillRect(Math.round(px) - 1, OVERVIEW_H + RULER_H, 2, FLAGS_H + MAIN_H);
       }
@@ -498,7 +498,7 @@ export function Timeline({ id, tiles, spikes, clipped, markers, gaps, segS }: Pr
         <div className="timeline-frame" ref={cardRef}>
           {hoverFrame && <img src={hoverFrame.src} alt="" className={hoverFrame.exact ? undefined : "stale"} onLoad={placeCard} />}
           <div className="timeline-frame-text">
-            <span className="mono">{formatTimecode(hover.t, 1)}</span>
+            <span className="num">{formatTimecode(hover.t, 1)}</span>
             {hover.text && <span className="truncate">{hover.text}</span>}
           </div>
           {hover.clips && <div className="timeline-frame-clips">{clippedText(hover.clips)}</div>}

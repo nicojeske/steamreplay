@@ -75,18 +75,18 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
           variant="primary"
           size="lg"
           className="play-button"
-          icon={playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
+          icon={playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
           disabled={!ready}
           onClick={onTogglePlay}
         />
         <IconButton label="Forward 5 s" shortcut="forward5" icon={<FastForward size={17} />} disabled={!ready} onClick={() => onJump(5)} />
         <IconButton label="Next frame" shortcut="nextFrame" icon={<ChevronRight size={18} />} disabled={!ready} onClick={() => onFrame(1)} />
         <span className="timecode">
-          <span className="mono">{formatTimecode(playhead, 2)}</span>
-          <span className="faint mono"> / {formatTimecode(duration)}</span>
+          <span className="num">{formatTimecode(playhead, 2)}</span>
+          <span className="faint num"> / {formatTimecode(duration)}</span>
         </span>
         <Tip label="Playback speed" shortcut="playForward">
-          <button type="button" className="rate-pill mono" onMouseDown={(e) => e.preventDefault()} onClick={onRate} disabled={!ready}>
+          <button type="button" className="rate-pill num" onMouseDown={(e) => e.preventDefault()} onClick={onRate} disabled={!ready}>
             {rateLabel}
           </button>
         </Tip>
@@ -98,9 +98,9 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
         <div className={`selection-readout ${hasSelection ? "" : "empty"}`}>
           {shown ? (
             <>
-              <span className="mono">{formatTimecode(shown.startS, 1)}</span>
+              <span className="num">{formatTimecode(shown.startS, 1)}</span>
               <span className="faint">→</span>
-              <span className="mono">{formatTimecode(shown.endS, 1)}</span>
+              <span className="num">{formatTimecode(shown.endS, 1)}</span>
               <span className="selection-length num">{joinedLength(segments ?? []).toFixed(1)} s</span>
             </>
           ) : (

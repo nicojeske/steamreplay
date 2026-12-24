@@ -52,7 +52,8 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
       for (const r of marks) {
         const segments = shownSegments(r);
         if (toX(segments[segments.length - 1].endS) + MIN_MARK_PX < 0 || toX(segments[0].startS) > width) continue;
-        const color = cs.getPropertyValue(`--kind-${r.kind}`).trim() || cs.getPropertyValue("--accent").trim();
+        // A kept one is filled in the brighter colour of its own.
+        const color = cs.getPropertyValue(`--${r.status === "kept" ? "fill" : "kind"}-${r.kind}`).trim();
         const selected = r.id === selectedId;
         ctx.fillStyle = color;
         ctx.strokeStyle = color;
@@ -68,7 +69,7 @@ export function HighlightsLane({ sessionId }: { sessionId: string }) {
         if (gagMembers?.includes(r.id)) {
           const x0 = toX(segments[0].startS);
           const last = boxes[boxes.length - 1];
-          ctx.strokeStyle = cs.getPropertyValue("--text").trim() || color;
+          ctx.strokeStyle = cs.getPropertyValue("--gag").trim();
           ctx.lineWidth = 1.5;
           ctx.strokeRect(x0 - 1.25, 0.75, last.x + last.w - x0 + 2.5, HEIGHT - 1.5);
         }

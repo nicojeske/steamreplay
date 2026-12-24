@@ -76,7 +76,7 @@ export function GagHeader({
         </span>
         <span className="spacer" />
         {range && (
-          <span className="mono">
+          <span className="highlight-times num">
             {formatTimecode(range.startS)}–{formatTimecode(range.endS)}
           </span>
         )}

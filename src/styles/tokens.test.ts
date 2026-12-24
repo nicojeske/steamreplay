@@ -1,0 +1,95 @@
+import { describe, expect, test } from "vitest";
+import css from "./tokens.css?raw";
+
+type Rgb = [number, number, number];
+type Theme = "dark" | "light";
+
+/** The declarations of the one block with this selector. */
+function block(selector: string): Map<string, string> {
+  const blocks = css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .split("}")
+    .map((b) => b.split("{"))
+    .filter(([s]) => s.trim() === selector);
+  expect(blocks, `blocks of ${selector}`).toHaveLength(1);
+  return new Map([...blocks[0][1].matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()]));
+}
+
+const dark = block(":root");
+const light = new Map([...dark, ...block(':root[data-theme="light"]')]);
+
+function value(theme: Theme, token: string): string {
+  const v = (theme === "dark" ? dark : light).get(token);
+  if (v === undefined) throw new Error(`${token} is missing`);
+  const alias = /^var\((--[\w-]+)\)$/.exec(v);
+  return alias ? value(theme, alias[1]) : v;
+}
+
+function colour(theme: Theme, token: string): Rgb {
+  const hex = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value(theme, token));
+  if (!hex) throw new Error(`${token} is no plain colour: ${value(theme, token)}`);
+  return [parseInt(hex[1], 16), parseInt(hex[2], 16), parseInt(hex[3], 16)];
+}
+
+const WHITE: Rgb = [255, 255, 255];
+const BLACK: Rgb = [0, 0, 0];
+
+/** `top`, `share` opaque, over `below`. */
+const over = (top: Rgb, share: number, below: Rgb) => top.map((v, i) => v * share + below[i] * (1 - share)) as Rgb;
+
+/** WCAG 2 contrast ratio. */
+function contrast(a: Rgb, b: Rgb): number {
+  const luminance = (c: Rgb) => {
+    const [r, g, bl] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+test("contrast is the WCAG ratio", () => {
+  expect(contrast(WHITE, BLACK)).toBeCloseTo(21);
+  expect(contrast(WHITE, [0x76, 0x76, 0x76])).toBeCloseTo(4.54, 2);
+});
+
+/** Panels and what lies on them. */
+const PANELS = ["--surface-1", "--surface-2", "--surface-hover"];
+const KINDS = ["funny", "hype", "fail", "story", "other"];
+
+/** Each text colour with every ground it is used on. */
+const TEXT_ON: [text: string, grounds: string[]][] = [
+  ["--text", ["--bg", ...PANELS, "--surface-3", "--row-on", "--accent-soft", "--warn-soft", "--danger-soft"]],
+  ["--muted", ["--bg", ...PANELS, "--surface-3", "--row-on", "--accent-soft"]],
+  ["--faint", [...PANELS, "--row-on"]],
+  ["--accent", [...PANELS, "--accent-soft"]],
+  ["--success", PANELS],
+  ["--warn", [...PANELS, "--row-on", "--warn-soft"]],
+  ["--danger", [...PANELS, "--row-on", "--danger-soft", "--danger-soft-hover"]],
+  ["--selection", [...PANELS, "--selection-soft"]],
+  // A kind isn't written on a selected row: "fail" is too dark there.
+  ...KINDS.map((k): [string, string[]] => [`--kind-${k}`, PANELS]),
+  ["--spike", PANELS],
+  ["--marker", [...PANELS, "--row-on"]],
+  ["--export-mark", PANELS],
+  ["--on-accent", ["--accent-fill", "--accent-fill-hover"]],
+  ["--active-fg", ["--active-bg"]],
+  ["--on-fill", [...KINDS.map((k) => `--fill-${k}`), ...Array.from({ length: 9 }, (_, i) => `--speaker-${i + 1}`)]],
+  ["--video-text", ["--video-bg"]],
+  ["--video-warn", ["--video-bg"]],
+];
+
+describe.each<Theme>(["dark", "light"])("%s: text can be read", (theme) => {
+  test.each(TEXT_ON)("%s", (text, grounds) => {
+    const low = grounds
+      .map((ground) => ({ ground, ratio: contrast(colour(theme, text), colour(theme, ground)) }))
+      .filter(({ ratio }) => ratio < 4.5);
+    expect(low).toEqual([]);
+  });
+
+  test.each(["--text", "--muted", "--warn", "--success", "--pop-danger"])("%s on a popover, whatever lies behind it", (text) => {
+    const share = parseFloat(value(theme, "--pop-share")) / 100;
+    for (const behind of [WHITE, BLACK]) {
+      expect(contrast(colour(theme, text), over(colour(theme, "--pop"), share, behind))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});

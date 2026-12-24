@@ -191,7 +191,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
               >
                 <MomentIcon size={15} className="moment-icon" aria-hidden />
                 <span className="moment-rank num">#{it.rank + 1}</span>
-                <span className="moment-time mono">{formatTimecode(it.spike.startS)}</span>
+                <span className="moment-time num">{formatTimecode(it.spike.startS)}</span>
                 <span className="moment-len num faint">{(it.spike.endS - it.spike.startS).toFixed(1)} s</span>
                 <span
                   className="score"
@@ -237,7 +237,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
                 <span className="moment-title truncate" title={it.marker.title || undefined}>
                   {it.marker.title || MARKER_LABELS[it.marker.kind] || it.marker.kind}
                 </span>
-                <span className="moment-time mono">{formatTimecode(it.marker.videoTimeS)}</span>
+                <span className="moment-time num">{formatTimecode(it.marker.videoTimeS)}</span>
                 <span className="moment-actions">
                   <IconButton
                     label="Play from here"

@@ -24,7 +24,7 @@ export function PeopleChips({
             type="button"
             tabIndex={tabbable ? undefined : -1}
             className={`tag-chip${on ? " is-on" : ""}`}
-            style={{ "--tag": t.color ?? "var(--accent)" } as CSSProperties}
+            style={{ "--tag": t.color ?? "var(--muted)" } as CSSProperties}
             aria-pressed={on}
             onClick={() => onToggle(t.name)}
           >
