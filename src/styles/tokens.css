@@ -83,16 +83,17 @@
   /* Transcript: the word being spoken, and the mark of an unsure one. */
   --word-now: rgb(255 255 255 / 0.24);
   --warn-fill: #f3b04c;
-  /* Speakers, the same in both themes: as fills, under `--on-fill`. */
+  /* Speakers, the same in both themes: as fills, under `--on-fill`. None is close to blue, teal, amber or
+   * white, which mean something else (tokens.test.ts). */
   --speaker-1: #b39cf5;
   --speaker-2: #f5907c;
   --speaker-3: #9bd05f;
   --speaker-4: #f08ab4;
-  --speaker-5: #86cfa0;
-  --speaker-6: #c9a98a;
-  --speaker-7: #b8b0ab;
-  --speaker-8: #c98be0;
-  --speaker-9: #b9bf6a;
+  --speaker-5: #c9a27e;
+  --speaker-6: #5fb87a;
+  --speaker-7: #d273e8;
+  --speaker-8: #b9bf6a;
+  --speaker-9: #c98a93;
   --speaker-new: #b1b1b1;
 
   /* Popovers, menus, tooltips and toasts: a see-through ground (used in one place, ui.css). */

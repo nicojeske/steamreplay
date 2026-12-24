@@ -78,6 +78,35 @@ const TEXT_ON: [text: string, grounds: string[]][] = [
   ["--video-warn", ["--video-bg"]],
 ];
 
+/** How different two colours look: their distance in OKLab, where black and white are 1 apart. */
+function difference(a: Rgb, b: Rgb): number {
+  const lab = (c: Rgb) => {
+    const [r, g, bl] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459939 * bl);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl);
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ];
+  };
+  return Math.hypot(...lab(a).map((v, i) => v - lab(b)[i]));
+}
+
+describe("the Speakers' colours", () => {
+  const speakers = Array.from({ length: 9 }, (_, i) => `--speaker-${i + 1}`);
+  const tooClose = (others: string[], least: number) =>
+    speakers.flatMap((s) => others.filter((o) => o !== s && difference(colour("dark", s), colour("dark", o)) < least).map((o) => `${s} and ${o}`));
+
+  test("can be told from each other", () => {
+    expect(tooClose(speakers, 0.06)).toEqual([]);
+  });
+  test("can be told from blue, teal, amber, white and the grey of a Speaker about to be made", () => {
+    expect(tooClose(["--accent", "--selection", "--warn", "--playhead", "--speaker-new"], 0.07)).toEqual([]);
+  });
+});
+
 describe.each<Theme>(["dark", "light"])("%s: text can be read", (theme) => {
   test.each(TEXT_ON)("%s", (text, grounds) => {
     const low = grounds
