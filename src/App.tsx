@@ -5,6 +5,7 @@ import { openShortcuts, useShortcutsOverlay } from "./state/shortcutsOverlay";
 import { checkForUpdate, type Update } from "./lib/updater";
 import { useView } from "./state/view";
 import { useFireshare } from "./state/fireshare";
+import { useSettingsDialog } from "./state/settingsDialog";
 import { loadHighlightCounts } from "./state/highlightCounts";
 import { useGlow } from "./state/glow";
 import { loadRecordings, openRecording, useRecordings } from "./state/recordings";
@@ -31,7 +32,8 @@ export default function App() {
   const info = useRecordings((s) => s.info);
   const selectedId = useRecordings((s) => s.selectedId);
   const recording = useRecordings((s) => s.recording);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsOpen = useSettingsDialog((s) => s.open);
+  const setSettingsOpen = useSettingsDialog((s) => s.set);
   const shortcutsOpen = useShortcutsOverlay((s) => s.open);
   const [update, setUpdate] = useState<Update | null>(null);
   const clipEntry = useClipEditor((s) => s.entry);
@@ -74,7 +76,7 @@ export default function App() {
     return useFireshare.subscribe((s, prev) => {
       if (s.settingsSeq !== prev.settingsSeq) setSettingsOpen(true);
     });
-  }, []);
+  }, [setSettingsOpen]);
 
   useReviewStatesLoading();
 
