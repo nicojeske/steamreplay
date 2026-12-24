@@ -313,6 +313,16 @@ describe("a title typed in the approve picker", () => {
     expect(kept("x")).toBeUndefined();
   });
 
+  it("stays when the clip could not be saved", async () => {
+    mocks.publishHighlight.mockResolvedValue({ status: "error", error: "disk full" });
+    select("x");
+    type("x", "Mine");
+    confirmApprove(byId("x"), "Mine", null);
+    await flush();
+    expect(useHighlights.getState().inFlight).toEqual([]);
+    expect(kept("x")).toBe("Mine");
+  });
+
   it("is gone once the record is kept", async () => {
     select("x");
     type("x", "Mine");
