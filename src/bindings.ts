@@ -114,8 +114,8 @@ export const commands = {
 /**  libx264. Works everywhere, but needs many CPU cores. */
 "software" | null, cacheMb: number) => typedError<null, AppError>(__TAURI_INVOKE("set_preview_settings", { mode, backend, cacheMb })),
 	clearPreviewCache: () => typedError<null, AppError>(__TAURI_INVOKE("clear_preview_cache")),
-	/**  `<export folder>/<Game>_<date>.mp4` for the in point, made unique. */
-	defaultExportPath: (id: string, inS: number | null) => typedError<string, AppError>(__TAURI_INVOKE("default_export_path", { id, inS })),
+	/**  `<dir>/<Game>_<date>.mp4` for the in point, made unique; `dir`: the export folder when `None`. */
+	defaultExportPath: (id: string, inS: number | null, dir: string | null) => typedError<string, AppError>(__TAURI_INVOKE("default_export_path", { id, inS, dir })),
 	/**  The folder an export goes to when the user does not choose one. */
 	defaultExportDir: (id: string) => typedError<string, AppError>(__TAURI_INVOKE("default_export_dir", { id })),
 	/**  Whether an export can go into `dir`, a folder the user typed. */
@@ -378,7 +378,7 @@ export type AppError = {
 	message: string,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unavailable" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unavailable" | "tokenRejected" | "cancelled";
 
 /**
  *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
@@ -641,7 +641,9 @@ export type ExportedClip_Deserialize = {
 	finishedAt: string,
 	/**  The share link once the clip was uploaded to Fireshare. */
 	fireshareUrl?: string | null,
-	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	/**  The title given on upload, kept beside `name`: an export is compared with the clips by name. */
+	uploadTitle?: string | null,
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports track. */
 	removedFromRecent?: boolean,
 };
 
@@ -673,7 +675,9 @@ export type ExportedClip_Serialize = {
 	finishedAt: string,
 	/**  The share link once the clip was uploaded to Fireshare. */
 	fireshareUrl?: string | null,
-	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
+	/**  The title given on upload, kept beside `name`: an export is compared with the clips by name. */
+	uploadTitle?: string | null,
+	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports track. */
 	removedFromRecent: boolean,
 };
 
@@ -1258,7 +1262,7 @@ export type UploadedClip = {
 	kind: UploadKind,
 	/**  The recording id the clip was cut from. */
 	recording: string,
-	/**  The highlight's title, or the export's name (its file name when it has none). */
+	/**  The highlight's title, or the export's upload title, else its name, else its file name. */
 	title: string,
 	/**  The local clip file; `None` for a highlight that was un-approved (its clip is deleted). */
 	clipPath: string | null,

@@ -22,7 +22,7 @@ export function FireshareActions({ path, url, gameName, defaultTitle, clip }: Pr
     return (
       <span className="path-actions">
         <IconButton label="Copy Fireshare link" size="sm" icon={<Link size={15} />} onClick={() => void copyLink(url)} />
-        <IconButton label="Open on Fireshare" size="sm" icon={<ExternalLink size={15} />} onClick={() => void openUrl(url).catch(toast.error)} />
+        <IconButton label="Open in Fireshare" size="sm" icon={<ExternalLink size={15} />} onClick={() => void openUrl(url).catch(toast.error)} />
       </span>
     );
   }

@@ -40,6 +40,7 @@ const approval = (over: Partial<InFlight> = {}): InFlight => ({
   recording: "rec",
   id: "h1",
   jobId: "p1",
+  title: "Hat!",
   phase: "saving",
   fraction: 0.5,
   saved: { segments: [span(10, 20)], title: "Hat!" },

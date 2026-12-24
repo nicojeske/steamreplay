@@ -64,7 +64,7 @@ export function Detection({ detector, params, onChange, onReset, count, busy, ga
                 max={100}
                 onChange={(v) => onChange(withSensitivity(params, v))}
               />
-              <span className="slider-value mono">{sensitivity}</span>
+              <span className="slider-value num">{sensitivity}</span>
             </div>
             <p className="detection-status muted">
               {count} {laughs ? "laughs" : "loud moments"} found{count >= params.maxResults && ` (top ${params.maxResults})`} · threshold{" "}
@@ -87,14 +87,14 @@ export function Detection({ detector, params, onChange, onReset, count, busy, ga
                       step={a.step}
                       onChange={(v) => onChange({ ...params, [a.key]: v })}
                     />
-                    <span className="slider-value mono">{formatValue(params[a.key], a.step, a.unit)}</span>
+                    <span className="slider-value num">{formatValue(params[a.key], a.step, a.unit)}</span>
                   </div>
                 ))}
               </Collapsible.Content>
             </Collapsible.Root>
             <div className="detection-footer">
               <span className="faint truncate">Saved for {gameName}</span>
-              <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={onReset} title="Back to the defaults (Settings → Loud moments)">
+              <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={onReset} title="Back to the defaults (Settings → Moments)">
                 Reset
               </Button>
             </div>

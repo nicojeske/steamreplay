@@ -3,22 +3,42 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-cuts.ts [--visible]
 
-import { type Segment, checkClip, close, combo, CTRL, ENTER, ESC, playhead, seek, SHIFT } from "./ui-cutting.ts";
-import { type Page, RECORDING_ID, check, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
+import { type Segment, checkClip, close, seek } from "./ui-cutting.ts";
+import { type Page, RECORDING_ID, check, sleep, storedRecords, until, withApp, combo, CTRL, ENTER, ESC, SHIFT } from "./ui-driver.ts";
+import {
+  cutEndButton,
+  cutStartButton,
+  focusedTitle,
+  highlightRow,
+  highlightRowByTitle,
+  playheadSeconds,
+  recording,
+  selectedHighlightRow,
+  selectionText,
+  tab,
+  toastTexts,
+  pageText,
+} from "./ui-finders.ts";
 
 const TITLE = "Second seeded moment";
 
 async function cuts(page: Page) {
-  const row = `//li[contains(@class,"highlight")][contains(.,"${TITLE}")]`;
-  const ranges = () =>
-    page.js<string>(`return [...document.querySelectorAll("li.highlight")].find((li) => li.textContent.includes(arguments[0])).querySelector(".highlight-head .mono").textContent`, TITLE);
+  const ranges = async () => (await highlightRowByTitle(page, TITLE))?.times ?? "";
   const segmentCount = async (n: number) => until(`${n} segments in the row`, async () => (await ranges()).split("+").length === n);
-  const selected = () => page.js<string>(`return document.querySelector("li.highlight.selected").textContent`);
+  const selected = async () => (await selectedHighlightRow(page))?.title ?? "";
 
-  await page.click(`//*[@data-id="${RECORDING_ID}"]`);
-  await page.click(`//*[@role="tab"][contains(.,"Highlights")]`);
-  await page.click(row);
-  await until("the suggestion to play", async () => (await playhead(page)) > 18.2);
+  // The row can be clicked before the preview is open, which takes seconds on a loaded machine. Held
+  // back here (Tauri sends its commands with `fetch`), so that it happens on every run.
+  await page.js(`const send = window.fetch;
+    window.fetch = async (url, ...rest) => {
+      if (String(url).includes("get_preview_info")) await new Promise((r) => setTimeout(r, 3000));
+      return send(url, ...rest);
+    };`);
+  await page.click(recording(RECORDING_ID));
+  await page.click(tab("Highlights"));
+  await page.click(highlightRow(TITLE));
+  check("the preview is still opening at the click", (await pageText(page)).includes("Preparing preview"));
+  await until("the suggestion to play", async () => (await playheadSeconds(page)) > 18.2);
 
   const a = await seek(page, 20);
   await page.key("c");
@@ -31,22 +51,22 @@ async function cuts(page: Page) {
     let last = 0;
     // The playhead never shows a time inside the cut, and comes out behind it.
     for (;;) {
-      const t = await playhead(page);
+      const t = await playheadSeconds(page);
       if (t > a + 0.15 && t < to - 0.15) throw new Error(`playback is at ${t} s, inside the cut`);
       if (last > 0 && last < a + 0.15 && t >= to - 0.15) return;
       if (t < a + 0.15) last = t;
       await sleep(30);
     }
   };
-  await until("playback from 2 s before the join", async () => close(await playhead(page), a - 1.8, 0.8));
+  await until("playback from 2 s before the join", async () => close(await playheadSeconds(page), a - 1.8, 0.8));
   await Promise.race([joinPlayed(), sleep(10_000).then(() => Promise.reject(new Error("playback never crossed the join")))]);
   console.log("ok  it plays across the join, skipping the gap");
 
   // The second cut with the button, from its end to its start.
   const secondTo = await seek(page, 24.5);
-  await page.click(`//button[contains(@aria-label,"Cut a part out")]`);
+  await page.click(cutStartButton);
   const secondFrom = await seek(page, 23.5);
-  await page.click(`//button[contains(@aria-label,"Cut out from the mark")]`);
+  await page.click(cutEndButton);
   await segmentCount(3);
   console.log(`ok  the button cuts ${secondFrom}–${secondTo} s out`);
   await page.screenshot("cut twice");
@@ -67,16 +87,16 @@ async function cuts(page: Page) {
   await seek(page, 22);
   await page.key("c");
   await page.key(ESC);
-  const label = await page.js<string>(`return document.querySelector(".selection-readout").textContent`);
+  const label = await selectionText(page);
   check("Esc cancels the half-made cut and keeps the selection", !label.includes("No selection"));
   await page.key("c");
   await page.key("c");
-  const hint = await until("the hint", () => page.js<string | null>(`return document.querySelector(".toast")?.textContent`));
+  const hint = await until("the hint", async () => (await toastTexts(page))[0]);
   check(`a cut without length is refused: ${hint}`, hint.includes("Move the playhead"));
   await page.key(ESC);
 
   await page.key("a");
-  await until("the title field", () => page.js<boolean>(`return document.activeElement?.getAttribute("aria-label") === "Highlight title"`));
+  await until("the title field", () => focusedTitle(page));
   await page.key(ENTER);
   const kept = await until("the record to be kept", () => storedRecords().find((r) => r.title === TITLE && r.status === "kept"), 30_000);
   const { segments } = kept as unknown as { segments: Segment[] };

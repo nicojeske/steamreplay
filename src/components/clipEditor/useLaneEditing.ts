@@ -25,8 +25,9 @@ import {
   type Turn,
   type Word,
 } from "../../lib/correctionModel";
+import { wordCount } from "./speakers";
 import { playSpan, seekClip } from "./playback";
-import type { LaneField } from "./SpeakersLane";
+import type { LaneField } from "./SpeakerTracks";
 import type { ClipSelection } from "./useClipSelection";
 import type { ClipReviewEditor } from "./useClipReview";
 import type { FieldStep } from "./WordField";
@@ -45,7 +46,7 @@ type Args = {
 };
 
 /**
- * What the clip editor's panel and Speakers lane do to the words: every edit is one undo step, says
+ * What the clip editor's transcript and Speaker tracks do to the words: every edit is one undo step, says
  * what it did (or why not) and moves the selection and the playhead like Fireshare's editor. Also
  * holds the lane's floating text field.
  */
@@ -68,7 +69,7 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
     (ids: string[], label: string | null) => {
       if (label !== null && !words.some((w) => ids.includes(w.id) && w.speaker !== label)) return setFlash(`Already ${nameOf(label)}`);
       if (apply((d) => (label === null ? splitWords(d, ids, onClash) : moveWords(d, ids, label, onClash)))) {
-        setFlash(`${ids.length} word(s) → ${label === null ? "a new Speaker" : nameOf(label)}`);
+        setFlash(`${wordCount(ids.length)} → ${label === null ? "a new Speaker" : nameOf(label)}`);
       }
     },
     [apply, words, nameOf, onClash, setFlash],
@@ -116,7 +117,7 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
       }
       const range = shiftedRange(words, ids, shift ?? 0);
       onRange(range);
-      if (label !== null && words.some((u) => ids.includes(u.id) && u.speaker !== label)) setFlash(`${ids.length} word(s) → ${nameOf(label)}`);
+      if (label !== null && words.some((u) => ids.includes(u.id) && u.speaker !== label)) setFlash(`${wordCount(ids.length)} → ${nameOf(label)}`);
       playSpan(range.a, range.b);
     },
     [doc, labels, words, duration, apply, onClash, onSelectWord, onRange, nameOf, setFlash],
@@ -125,7 +126,7 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
   const deleteSelection = useCallback(
     (ids: string[]) => {
       if (!apply((d) => deleteWords(d, ids))) return;
-      setFlash(`${ids.length} word(s) deleted`);
+      setFlash(`${wordCount(ids.length)} deleted`);
       onRange(null);
     },
     [apply, setFlash, onRange],

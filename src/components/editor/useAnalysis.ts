@@ -32,6 +32,10 @@ export type AnalysisStatus =
   | { kind: "cancelled" }
   | { kind: "failed"; message: string };
 
+/** What is said of an analysis that stopped without a result. */
+export const stoppedText = (status: Extract<AnalysisStatus, { kind: "failed" | "cancelled" }>) =>
+  status.kind === "failed" ? `Analysis failed: ${status.message}` : "Analysis cancelled";
+
 /** At most one spike request per this many ms while a slider moves (the last value always runs). */
 const SPIKES_THROTTLE_MS = 150;
 /** The game's preset is saved this long after the last change. */
@@ -52,7 +56,8 @@ export function useAnalysis(detail: SessionDetail) {
   const [spikes, setSpikes] = useState<Spike[]>([]);
   const [busy, setBusy] = useState(false);
   const cacheSeq = useView((s) => s.cacheSeq);
-  const jobRef = useRef<string | null>(null);
+  /** Ends the audio analysis under way. */
+  const cancelRef = useRef<(() => void) | null>(null);
   const paramsRef = useRef(params);
   // Keyed by session, so the previous session's laughter never shows.
   const [laughState, setLaughState] = useState<{ id: string; status: LaughStatus }>({ id, status: { kind: "idle" } });
@@ -68,8 +73,14 @@ export function useAnalysis(detail: SessionDetail) {
   useEffect(() => {
     if (!hasMedia) return;
     const jobId = crypto.randomUUID();
-    jobRef.current = jobId;
     let active = true;
+    // At once, whatever the job still answers: it may be done or not have started yet.
+    cancelRef.current = () => {
+      if (!active) return;
+      active = false;
+      setStatus({ kind: "cancelled" });
+      void commands.cancelJob(jobId);
+    };
     const progress = new Channel<Progress>();
     progress.onmessage = (p) => active && setStatus({ kind: "running", fraction: p.fraction });
     unwrap(commands.analyzeAudio(id, jobId, progress))
@@ -88,7 +99,6 @@ export function useAnalysis(detail: SessionDetail) {
           setStatus({ kind: "cancelled" });
         } else {
           setStatus({ kind: "failed", message: errorMessage(e) });
-          toast.error(e);
         }
       });
     return () => {
@@ -256,6 +266,6 @@ export function useAnalysis(detail: SessionDetail) {
       setStatus({ kind: "running", fraction: null });
       setAttempt((a) => a + 1);
     },
-    cancel: () => jobRef.current && void commands.cancelJob(jobRef.current),
+    cancel: () => cancelRef.current?.(),
   };
 }

@@ -1,47 +1,127 @@
-/* Design tokens. Dark is the default; light follows the system unless the user chose a theme
- * (`data-theme` on <html>, set from the `ui` store). The canvases read several of these with
- * `getComputedStyle` (`--wave`, `--wave-rms`, `--spike`, `--playhead`, `--selection`, `--accent`,
- * `--clip`, `--warn`, `--muted`, `--border`, `--panel`, `--text`), so keep those names. */
+/* Design tokens. Every colour of the app is here; no component and no canvas has one of its own.
+ *
+ * Dark is the default. The second block holds what is different in light, once: `followTheme`
+ * (state/ui.ts) sets `data-theme` on <html> to the theme on screen, also when it follows the
+ * system. The canvases read tokens with `getComputedStyle`, which returns them as they are written
+ * here: a token a canvas reads must be a plain colour, not a `color-mix()`.
+ *
+ * One meaning per colour. Text needs a contrast of 4.5 on its ground; tokens.test.ts knows which
+ * colour is used on which ground. */
 
 :root {
   color-scheme: dark;
-  --bg: #0d0f13;
-  --surface-1: #14171c;
-  --surface-2: #1a1e25;
-  --surface-3: #232831;
-  --surface-hover: #262c36;
-  --panel: var(--surface-1);
-  --border: #262b34;
-  --border-strong: #353c48;
-  --text: #e7e9ee;
-  --muted: #8d95a4;
-  --faint: #5f6775;
-  --accent: #4b9cf5;
-  --accent-hover: #69aef8;
-  --accent-text: #ffffff;
-  --accent-soft: rgb(75 156 245 / 0.16);
-  --focus: #69aef8;
-  --clip: #a78bfa;
-  --warn: #f5a524;
-  --warn-soft: rgb(245 165 36 / 0.12);
-  --danger: #f2555a;
-  --danger-soft: rgb(242 85 90 / 0.14);
-  --success: #3ccf91;
-  --wave: #47505f;
-  --wave-rms: #a3aec0;
-  --spike: #ff5c7a;
-  --kind-funny: #f5c451;
-  --kind-hype: #ff8a4c;
-  --kind-fail: #ff5c7a;
-  --kind-story: #a78bfa;
-  --kind-other: #8aa0b8;
-  --export-mark: #c4cad6;
-  --playhead: #ff4d4d;
+
+  /* Greys: the ground between the panels, a panel, something raised on it, a filled part, and what is
+   * under the pointer. */
+  --bg: #2a2a2a;
+  --surface-1: #1b1b1b;
+  --surface-2: #232323;
+  --surface-3: #333333;
+  --surface-hover: #2b2b2b;
+  /* How much of a panel is its own colour while the ground glows (used in one place, frame.css). */
+  --panel-share: 84%;
+  /* Lines between things, and around controls. */
+  --border: #333333;
+  --border-strong: #5b5b5b;
+  /* On the ground only text and muted, no faint and no coloured text. */
+  --text: #ebebeb;
+  --muted: #b1b1b1;
+  --faint: #a0a0a0;
+
+  /* Blue: clicked, selected, focused or progress. As text and line; darker as a fill under white text. */
+  --accent: #6aaefb;
+  --accent-fill: #2468bd;
+  --accent-fill-hover: #2d74cb;
+  --on-accent: #ffffff;
+  --accent-soft: #2b3542;
+  --row-on: #2b3542;
+  --focus: #6aaefb;
+  /* The icon of something switched on, in rails and toolbars. */
+  --active-bg: #25456f;
+  --active-fg: #ffffff;
+  --active-line: #2f78d2;
+
+  /* Teal: the selection. */
   --selection: #2dd4bf;
+  --selection-soft: #263633;
+  /* Pink: moments. */
+  --spike: #ee74c8;
+  --playhead: #ffffff;
+  --playhead-edge: rgb(0 0 0 / 0.55);
+
+  /* A highlight's kind as line, icon or text; and as the fill of a kept block, under `--on-fill`. */
+  --kind-funny: #f0c63f;
+  --kind-hype: #ff9447;
+  --kind-fail: #f4696f;
+  --kind-story: #ab90fb;
+  --kind-other: #8fa6bd;
+  --fill-funny: #f0c63f;
+  --fill-hype: #ff9447;
+  --fill-fail: #f4696f;
+  --fill-story: #ab90fb;
+  --fill-other: #8fa6bd;
+  --on-fill: #0d0d0d;
+  /* How much of that fill a kept block's frame has beside its segments. */
+  --fill-rest: 82%;
+
+  /* Kept, done, connected; failed; warning. The last two always come with an icon. */
+  --success: #56cf92;
+  --danger: #ff7b78;
+  --danger-soft: #3b2a29;
+  --danger-soft-hover: #472f2e;
+  --warn: #f3b04c;
+  --warn-soft: #372f25;
+
+  /* Grey, because they mean none of the above: markers, exports, the line that joins a running gag. */
+  --marker: var(--muted);
+  --export-mark: #b4b8bf;
+  --gag: #ebebeb;
+
+  /* The waveform's outer and inner part, and the visible stretch on the strip of the whole recording. */
+  --wave: #525252;
+  --wave-rms: #989898;
+  --window-wash: rgb(255 255 255 / 0.07);
+
+  /* Transcript: the word being spoken, and the mark of an unsure one. */
+  --word-now: rgb(255 255 255 / 0.24);
+  --warn-fill: #f3b04c;
+  /* Speakers, the same in both themes: as fills, under `--on-fill`. None is close to blue, teal, amber or
+   * white, which mean something else (tokens.test.ts). */
+  --speaker-1: #b39cf5;
+  --speaker-2: #f5907c;
+  --speaker-3: #9bd05f;
+  --speaker-4: #f08ab4;
+  --speaker-5: #c9a27e;
+  --speaker-6: #5fb87a;
+  --speaker-7: #d273e8;
+  --speaker-8: #b9bf6a;
+  --speaker-9: #c98a93;
+  --speaker-new: #b1b1b1;
+
+  /* Popovers, menus, tooltips and toasts: a see-through ground (used in one place, ui.css). */
+  --pop: #232323;
+  --pop-share: 86%;
+  --pop-danger: #ff9693;
+  /* The window's close button under the pointer, the same in both themes. */
+  --window-close: #c42b1c;
+  /* The layer behind dialogs. */
+  --veil: rgb(0 0 0 / 0.6);
+
+  /* Around the video, the same in both themes. */
   --video-bg: #000000;
-  --overlay: rgb(0 0 0 / 0.55);
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.35);
-  --shadow-2: 0 8px 28px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.4);
+  --video-text: #ebebeb;
+  --video-warn: #f3b04c;
+  --video-veil: rgb(0 0 0 / 0.45);
+
+  /* Parts of controls. */
+  --thumb: #f2f2f2;
+  --thumb-shadow: none;
+  --key-on-fill: rgb(0 0 0 / 0.22);
+  --check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 6.8 2.4 2.4 4.6-5'/%3E%3C/svg%3E");
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23aaa' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
+
+  --shadow-pop: 0 8px 28px rgb(0 0 0 / 0.55);
+  --shadow-dialog: 0 18px 60px rgb(0 0 0 / 0.6);
 
   --space-1: 4px;
   --space-2: 8px;
@@ -49,93 +129,90 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 28px;
-  --radius-sm: 4px;
-  --radius: 6px;
-  --radius-lg: 10px;
-  --font-sans: system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+  /* Controls; small parts inside them; panels, dialogs and popovers. */
+  --radius: 5px;
+  --radius-sm: 3px;
+  --radius-lg: 8px;
+  /* Heights of controls, small controls and panel titles. */
+  --ctl: 26px;
+  --ctl-sm: 24px;
+  --head: 30px;
+  --font-sans: "IBM Plex Sans Variable", system-ui, sans-serif;
   --text-xs: 11.5px;
   --text-sm: 12.5px;
   --text-md: 13.5px;
-  --text-lg: 16px;
-  --text-xl: 20px;
-  --topbar-h: 44px;
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --bg: #e9ecf1;
-    --surface-1: #ffffff;
-    --surface-2: #f5f6f8;
-    --surface-3: #eceef2;
-    --surface-hover: #e7eaef;
-    --border: #dde1e7;
-    --border-strong: #c6ccd6;
-    --text: #161a20;
-    --muted: #5d6676;
-    --faint: #8a93a1;
-    --accent: #1f6fe0;
-    --accent-hover: #175cc0;
-    --accent-soft: rgb(31 111 224 / 0.11);
-    --focus: #1f6fe0;
-    --clip: #7c3aed;
-    --warn: #b45309;
-    --warn-soft: rgb(180 83 9 / 0.1);
-    --danger: #dc2626;
-    --danger-soft: rgb(220 38 38 / 0.09);
-    --success: #15803d;
-    --wave: #a7b0bf;
-    --wave-rms: #4b5567;
-    --spike: #e11d48;
-    --kind-funny: #b7860b;
-    --kind-hype: #d9611e;
-    --kind-fail: #e11d48;
-    --kind-story: #7c3aed;
-    --kind-other: #5b6b80;
-    --export-mark: #4b5567;
-    --playhead: #dc2626;
-    --selection: #0d9488;
-    --overlay: rgb(0 0 0 / 0.5);
-    --shadow-1: 0 1px 2px rgb(16 24 40 / 0.08);
-    --shadow-2: 0 10px 30px rgb(16 24 40 / 0.16), 0 1px 3px rgb(16 24 40 / 0.1);
-  }
+  /* Only for stars and for numbers on icons. */
+  --text-mark: 10px;
+  --topbar-h: 36px;
+  --statusbar-h: 25px;
+  /* Between two panels: the width of a divider. */
+  --gap: 6px;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #e9ecf1;
+
+  --bg: #dadada;
   --surface-1: #ffffff;
-  --surface-2: #f5f6f8;
-  --surface-3: #eceef2;
-  --surface-hover: #e7eaef;
-  --border: #dde1e7;
-  --border-strong: #c6ccd6;
-  --text: #161a20;
-  --muted: #5d6676;
-  --faint: #8a93a1;
-  --accent: #1f6fe0;
-  --accent-hover: #175cc0;
-  --accent-soft: rgb(31 111 224 / 0.11);
-  --focus: #1f6fe0;
-  --clip: #7c3aed;
-  --warn: #b45309;
-  --warn-soft: rgb(180 83 9 / 0.1);
-  --danger: #dc2626;
-  --danger-soft: rgb(220 38 38 / 0.09);
-  --success: #15803d;
-  --wave: #a7b0bf;
-  --wave-rms: #4b5567;
-  --spike: #e11d48;
-  --kind-funny: #b7860b;
-  --kind-hype: #d9611e;
-  --kind-fail: #e11d48;
-  --kind-story: #7c3aed;
-  --kind-other: #5b6b80;
-  --export-mark: #4b5567;
-  --playhead: #dc2626;
-  --selection: #0d9488;
-  --overlay: rgb(0 0 0 / 0.5);
-  --shadow-1: 0 1px 2px rgb(16 24 40 / 0.08);
-  --shadow-2: 0 10px 30px rgb(16 24 40 / 0.16), 0 1px 3px rgb(16 24 40 / 0.1);
+  --surface-2: #f3f3f3;
+  --surface-3: #dfdfdf;
+  --surface-hover: #ededed;
+  --border: #dedede;
+  --border-strong: #9c9c9c;
+  --text: #1b1b1b;
+  --muted: #525252;
+  --faint: #646464;
+
+  --accent: #1b62ba;
+  --accent-fill-hover: #1d59a4;
+  --accent-soft: #d9e5f5;
+  --row-on: #d9e5f5;
+  --focus: #2f78d2;
+  --active-bg: #d9e5f5;
+  --active-fg: #1b62ba;
+  --active-line: #88acde;
+
+  --selection: #0a7064;
+  --selection-soft: #d9e6e3;
+  --spike: #b5298b;
+  --playhead: #111111;
+  --playhead-edge: rgb(255 255 255 / 0.8);
+
+  --kind-funny: #856000;
+  --kind-hype: #a94200;
+  --kind-fail: #bb2530;
+  --kind-story: #6a45d0;
+  --kind-other: #4d6277;
+  --fill-fail: #f98287;
+  --fill-story: #b9a3fc;
+  --fill-other: #a3b7cb;
+
+  --success: #17763f;
+  --danger: #c02824;
+  --danger-soft: #fcebe8;
+  --danger-soft-hover: #f9dbd7;
+  --warn: #8f5600;
+  --warn-soft: #fdebd4;
+
+  --export-mark: #5c6067;
+  --gag: #333333;
+
+  --wave: #bcbcbc;
+  --wave-rms: #707070;
+  --window-wash: rgb(0 0 0 / 0.06);
+
+  --word-now: rgb(0 0 0 / 0.16);
+  --warn-fill: #f3a52c;
+
+  --pop: #ffffff;
+  --pop-share: 94%;
+  --pop-danger: #c02824;
+  --veil: rgb(0 0 0 / 0.38);
+
+  --thumb: #ffffff;
+  --thumb-shadow: 0 0 0 1px #9c9c9c, 0 1px 2px rgb(0 0 0 / 0.25);
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23555' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E");
+
+  --shadow-pop: 0 8px 28px rgb(0 0 0 / 0.22);
+  --shadow-dialog: 0 18px 60px rgb(0 0 0 / 0.32);
 }

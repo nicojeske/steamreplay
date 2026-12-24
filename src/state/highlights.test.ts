@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Game, HighlightRecord } from "../bindings";
 import {
   fireshareRowState,
@@ -6,12 +6,18 @@ import {
   mergeSegments,
   needsGame,
   openApproveFor,
+  showHighlights,
   savedSegments,
   selectHighlight,
   selectSegment,
   useHighlights,
 } from "./highlights";
+const mocks = vi.hoisted(() => ({ getHighlights: vi.fn() }));
+vi.mock("../bindings", () => ({ commands: mocks }));
+
+import { toggleRightPanel } from "./panels";
 import { useToasts } from "./toasts";
+import { useUi } from "./ui";
 import { useView } from "./view";
 
 const record = (over: Partial<HighlightRecord>): HighlightRecord => ({
@@ -96,13 +102,14 @@ describe("approving a suggestion", () => {
       },
       selectedId: suggestion.id,
       approvingId: null,
+      draft: null,
       inFlight: [],
     });
     useView.setState({ durationS: 100 });
     useToasts.setState({ toasts: [] });
   });
 
-  it("opens the title row for a selection trimmed, extended or shifted from the suggestion", () => {
+  it("opens the picker for a selection trimmed, extended or shifted from the suggestion", () => {
     for (const [a, b] of [[11, 19], [5, 30], [18, 25], [2, 11]]) {
       useHighlights.setState({ approvingId: null });
       useView.getState().setSelection(a, b);
@@ -144,6 +151,32 @@ describe("approving a suggestion", () => {
   it("treats a selection that only touches the suggestion's edge as outside", () => {
     useView.getState().setSelection(20, 25);
     openApproveFor(suggestion);
+    expect(useHighlights.getState().approvingId).toBeNull();
+  });
+
+  it("opens the closed right column, where the picker is", () => {
+    useUi.getState().set({ rightOpen: false, topTab: "highlights" });
+    useView.getState().setSelection(11, 19);
+    openApproveFor(suggestion);
+    expect(useUi.getState()).toMatchObject({ rightOpen: true, topTab: "highlights" });
+  });
+
+  it("leaves the column closed when there is nothing to approve", () => {
+    useUi.getState().set({ rightOpen: false });
+    expect(openApproveFor(undefined)).toBe(false);
+    expect(useUi.getState().rightOpen).toBe(false);
+  });
+
+  // The sweep's keys and C pause for the picker; out of sight it would hold them up.
+  it.each([
+    ["the column closes", () => toggleRightPanel("highlights")],
+    ["Moments takes its place", () => toggleRightPanel("moments")],
+  ])("cancels the picker when %s", (_, hide) => {
+    useUi.getState().set({ rightOpen: true, topTab: "highlights" });
+    useView.getState().setSelection(11, 19);
+    openApproveFor(suggestion);
+    expect(useHighlights.getState().approvingId).toBe(suggestion.id);
+    hide();
     expect(useHighlights.getState().approvingId).toBeNull();
   });
 });
@@ -283,7 +316,7 @@ describe("trimming one segment of a suggestion", () => {
     expect(useHighlights.getState().approvingId).toBeNull();
   });
 
-  it("opens the title row with the clicked segment trimmed", () => {
+  it("opens the picker with the clicked segment trimmed", () => {
     selectSegment(gag, 1);
     useView.getState().dragSelection(152, 165);
     expect(openApproveFor(gag)).toBe(true);
@@ -347,3 +380,38 @@ describe("dropping and merging segments", () => {
   });
 });
 
+describe("coming back to a recording from a clip", () => {
+  const picked = record({ id: "h1" });
+  const inFile = (...records: HighlightRecord[]) =>
+    mocks.getHighlights.mockResolvedValue({ status: "ok", data: { records, gags: [] } });
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  beforeEach(async () => {
+    inFile(picked);
+    useHighlights.setState({ id: null, edits: {} });
+    useView.setState({ durationS: 100 });
+    showHighlights("rec");
+    await flush();
+    selectHighlight(picked);
+  });
+
+  it("has the highlight selected that was, as the owner of the selection", async () => {
+    showHighlights("rec");
+    await flush();
+    expect(useHighlights.getState().selectedId).toBe("h1");
+    expect(savedSegments(picked)).toEqual(picked.segments);
+  });
+
+  it("selects nothing when the highlight is gone", async () => {
+    inFile(record({ id: "h2" }));
+    showHighlights("rec");
+    await flush();
+    expect(useHighlights.getState()).toMatchObject({ selectedId: null, draft: null });
+  });
+
+  it("selects nothing of another recording", async () => {
+    showHighlights("other");
+    await flush();
+    expect(useHighlights.getState()).toMatchObject({ selectedId: null, draft: null });
+  });
+});

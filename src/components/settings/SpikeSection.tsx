@@ -66,7 +66,7 @@ export function SpikeSection() {
             onChange={(v) => setDefaults({ ...defaults, laughThreshold: laughSensitivityToThreshold(v) })}
             onCommit={(v) => void save({ ...defaults, laughThreshold: laughSensitivityToThreshold(v) })}
           />
-          <span className="slider-value mono">
+          <span className="slider-value num">
             {laughSensitivity} <span className="faint">({formatLaughThreshold(defaults.laughThreshold)})</span>
           </span>
           <Button size="sm" variant="ghost" onClick={() => void save({ ...defaults, laughThreshold: LAUGH_THRESHOLD_BUILT_IN })}>
@@ -88,7 +88,7 @@ export function SpikeSection() {
             onChange={(v) => setDefaults({ ...defaults, thresholdDb: sensitivityToThreshold(v) })}
             onCommit={(v) => void save({ ...defaults, thresholdDb: sensitivityToThreshold(v) })}
           />
-          <span className="slider-value mono">
+          <span className="slider-value num">
             {sensitivity} <span className="faint">({defaults.thresholdDb.toFixed(1)} dB)</span>
           </span>
           <Button size="sm" variant="ghost" onClick={() => void resetLoudness(defaults.laughThreshold)}>

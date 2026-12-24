@@ -1,0 +1,94 @@
+/* Named tracks below a ruler (components/tracks): the recording's timeline and the clip editor. What
+ * lies on them belongs to the place that shows them. */
+
+/* WebKitGTK only knows the prefixed one; without it a drag marks the blocks' texts. */
+.tracks { display: flex; flex-direction: column; flex: 1; min-height: 0; font-size: var(--text-xs); user-select: none; -webkit-user-select: none; }
+.tracks-main { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.tracks-scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden auto; }
+.tracks-measure { flex-shrink: 0; height: 0; margin-left: var(--track-head); }
+
+.track, .track-ruler, .track-strip { display: flex; flex-shrink: 0; }
+.track, .track-ruler { border-bottom: 1px solid var(--border); }
+.track.is-growing { flex-grow: 1; }
+.track-strip { border-top: 1px solid var(--border); }
+
+.track-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  width: var(--track-head);
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  border-right: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.track-name { color: var(--text); font-weight: 500; }
+.is-thin .track-name { color: var(--faint); }
+.track-strip .track-name { color: var(--muted); font-weight: 400; }
+.track-head .btn-icon { flex-shrink: 0; width: 18px; height: 18px; color: var(--muted); }
+.is-thin .track-head .btn-icon { height: 16px; }
+.track-head .btn-icon:hover:not(:disabled) { color: var(--text); }
+/* Over the count, which they would push out of the header. */
+.track-steps { position: absolute; top: 0; right: 4px; bottom: 0; display: flex; align-items: center; background: var(--surface-2); opacity: 0; }
+:is(.track:hover, .track-head:focus-within) .track-steps { opacity: 1; }
+
+/* Clipped, not hidden: it must not scroll when the keyboard goes to an item that is partly out of sight. */
+.track-lane { position: relative; width: var(--track-lane); min-width: 0; overflow: clip; cursor: crosshair; }
+.track-lane canvas { display: block; }
+.track-strip .track-lane { cursor: grab; touch-action: none; }
+.track-strip .track-lane:active { cursor: grabbing; }
+
+.track-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding-left: 4px;
+  border-left: 1px solid var(--border-strong);
+  color: var(--muted);
+  line-height: 18px;
+  pointer-events: none;
+}
+.track-window {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 1px solid var(--muted);
+  border-radius: var(--radius-sm);
+  background: var(--window-wash);
+  pointer-events: none;
+}
+
+/* Over the ruler and every track, also while they scroll below it. */
+.tracks-over {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--track-head);
+  width: var(--track-lane);
+  overflow: hidden;
+  pointer-events: none;
+}
+.track-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--playhead);
+  box-shadow: 0 0 0 1px var(--playhead-edge);
+  pointer-events: none;
+}
+.tracks-over .track-playhead::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -4px;
+  border: 5px solid transparent;
+  border-top-color: var(--playhead);
+  border-bottom: 0;
+}
+.track-strip .track-playhead { width: 1px; margin-left: 0; }

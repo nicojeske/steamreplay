@@ -53,5 +53,8 @@ export function formatRelativeDate(iso: string, now = new Date()): string {
   return `${date}, ${time}`;
 }
 
+/** A share of 1 as the app writes it everywhere: "40%", rounded to the nearest whole. */
+export const formatPercent = (fraction: number) => `${Math.round(fraction * 100)}%`;
+
 /** The last part of a path, Windows or Unix. */
 export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;

@@ -7,7 +7,7 @@
 // Everything a run writes, screenshots included, is in one temp folder that it prints and leaves behind.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,6 +36,21 @@ export const runDir = mkdtempSync(join(tmpdir(), "steamreplay-ui-"));
 export const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache") };
 export const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
 const children: ChildProcess[] = [];
+
+/** WebDriver's codes for keys without a character. */
+export const KEYS: Readonly<Record<string, string>> = {
+  ...{ Enter: "\uE007", Esc: "\uE00C", Tab: "\uE004", Del: "\uE017", Back: "\uE003", Space: " " },
+  ...{ Left: "\uE012", Up: "\uE013", Right: "\uE014", Down: "\uE015", Ctrl: "\uE009", Shift: "\uE008", Alt: "\uE00A" },
+};
+export const { Ctrl: CTRL, Shift: SHIFT, Esc: ESC, Enter: ENTER, Tab: TAB, Del: DELETE } = KEYS;
+
+/** Holds `keys` down together, in this order. */
+export const combo = (page: Page, ...keys: string[]) =>
+  page.perform({
+    type: "key",
+    id: "keys",
+    actions: [...keys.map((value) => ({ type: "keyDown", value })), ...[...keys].reverse().map((value) => ({ type: "keyUp", value }))],
+  });
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -200,13 +215,17 @@ export class Page {
   /** Runs `body` in the page; `args` are its `arguments`. */
   js = <T>(body: string, ...args: unknown[]) => webDriver<T>("POST", `${this.#session}/execute/sync`, { script: body, args });
 
-  /** Real key events for the focused element; `\uE007` is Enter, `\uE00C` Escape. */
+  /** Real key events for the focused element; `KEYS` has those without a character. */
   async key(value: string) {
     await this.perform({ type: "key", id: "keys", actions: [{ type: "keyDown", value }, { type: "keyUp", value }] });
   }
 
   /** Moves the pointer to the middle of the element and clicks: real mouse events, hover included. */
-  async click(xpath: string) {
+  click = (xpath: string) => this.#press(xpath, 1);
+
+  doubleClick = (xpath: string) => this.#press(xpath, 2);
+
+  async #press(xpath: string, times: number) {
     const element = await until(xpath, () => this.#find(xpath));
     await this.js(`arguments[0].scrollIntoView({ block: "nearest" })`, { [ELEMENT_KEY]: element });
     await this.perform({
@@ -216,10 +235,41 @@ export class Page {
         { type: "pointerMove", x: 0, y: 0, origin: { [ELEMENT_KEY]: element } },
         // The drawn pointer glides there before the button goes down.
         { type: "pause", duration: VISIBLE ? PACE_MS : 0 },
+        ...Array.from({ length: times }, () => [{ type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }]).flat(),
+      ],
+    });
+  }
+
+  /** Drags the middle of the element by `dx`, `dy` pixels. */
+  async drag(xpath: string, dx: number, dy: number) {
+    const element = await until(xpath, () => this.#find(xpath));
+    await this.perform({
+      type: "pointer",
+      id: "mouse",
+      actions: [
+        { type: "pointerMove", x: 0, y: 0, origin: { [ELEMENT_KEY]: element } },
         { type: "pointerDown", button: 0 },
+        { type: "pointerMove", x: Math.round(dx / 2), y: Math.round(dy / 2), origin: "pointer", duration: 100 },
+        { type: "pointerMove", x: dx - Math.round(dx / 2), y: dy - Math.round(dy / 2), origin: "pointer", duration: 100 },
         { type: "pointerUp", button: 0 },
       ],
     });
+  }
+
+  /** Gives the window another size, as its edges do for a person. The app stops it at its smallest one: `stopsAt`. */
+  async resize(width: number, height: number, stopsAt = { width, height }) {
+    await webDriver("POST", `${this.#session}/window/rect`, { width, height });
+    await until(`a window of ${stopsAt.width}×${stopsAt.height}`, () =>
+      this.js<boolean>(`return innerWidth === arguments[0] && innerHeight === arguments[1]`, stopsAt.width, stopsAt.height),
+    );
+    // The page hears of it with its next frame.
+    await this.js(`return new Promise((done) => requestAnimationFrame(() => done(true)))`);
+  }
+
+  /** Loads the page again, as a restart of the app does for all that is kept in `localStorage`. */
+  async reload() {
+    await webDriver("POST", `${this.#session}/refresh`, {});
+    if (VISIBLE) await this.js(DRAW_INPUT, PACE_MS);
   }
 
   /** Runs one WebDriver input source, for what `key` and `click` don't cover: drags, key combinations. */
@@ -265,6 +315,7 @@ async function startApp(fireshare: FireshareMock | undefined, seed: Seed): Promi
   }
   console.log(`run folder: ${runDir}`);
   const seeded = seed(fireshare);
+  cpSync(dataDir, seededData, { recursive: true });
   const env = await display();
   start("vite", join(root, "node_modules/.bin/vite"), []);
   const cargoBin = join(homedir(), ".cargo/bin/tauri-driver");
@@ -274,19 +325,51 @@ async function startApp(fireshare: FireshareMock | undefined, seed: Seed): Promi
   return Page.open();
 }
 
+/** The app's data folder as it was before the first start. */
+const seededData = join(runDir, "seeded-data");
+
+/** Whether this run's app, or a process of its webview, still runs. */
+const appRuns = () =>
+  readdirSync("/proc").some((pid) => {
+    if (!/^\d+$/.test(pid)) return false;
+    try {
+      const exe = readlinkSync(`/proc/${pid}/exe`);
+      return (exe === bin("steamreplay") || /\/WebKit(Web|Network)Process$/.test(exe)) && readFileSync(`/proc/${pid}/environ`, "utf8").includes(profile.XDG_DATA_HOME);
+    } catch {
+      return false; // Gone, or another user's.
+    }
+  });
+
+/**
+ * Closes the app and starts it on the library and profile as they were seeded: no exports, no decided
+ * highlights, default preferences. Only the caches stay. Connected to `fireshare` if given.
+ */
+async function startOver(page: Page, fireshare: FireshareMock | undefined): Promise<Page> {
+  await page.close();
+  await until("the app to quit", () => !appRuns());
+  for (const dir of [dataDir, join(runDir, "exports")]) rmSync(dir, { recursive: true, force: true });
+  cpSync(seededData, dataDir, { recursive: true });
+  const file = join(dataDir, "settings.json");
+  const settings = JSON.parse(readFileSync(file, "utf8")) as object;
+  writeFileSync(file, JSON.stringify({ ...settings, fireshareUrl: fireshare?.url, fireshareToken: fireshare?.token }));
+  return Page.open();
+}
+
 /**
  * Seeds and starts the app, runs `steps` on it and stops everything. A failure is a screenshot and
  * exit code 1. With `fireshare` the app starts connected to that mock, else it is not connected.
- * `seed` replaces the default library of one recording.
+ * `seed` replaces the default library of one recording. For a check with several parts, `again` starts
+ * the app over for the next one (see `startOver`).
  */
-export async function withApp(steps: (page: Page) => Promise<void>, { fireshare, seed = seedOneRecording }: { fireshare?: FireshareMock; seed?: Seed } = {}) {
+export async function withApp(steps: (page: Page, again: (fireshare?: FireshareMock) => Promise<Page>) => Promise<void>, { fireshare, seed = seedOneRecording }: { fireshare?: FireshareMock; seed?: Seed } = {}) {
   const started = Date.now();
   // The helpers have their own process groups, so Ctrl+C or a closed terminal does not reach them by itself.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => (stopAll(), process.exit(130)));
   let page: Page | undefined;
   try {
-    page = await startApp(fireshare, seed);
-    await steps(page);
+    const first = await startApp(fireshare, seed);
+    page = first;
+    await steps(first, async (mock) => (page = await startOver(page ?? first, mock)));
     console.log(`passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     if (VISIBLE) await sleep(3 * PACE_MS);
   } catch (e) {

@@ -1,0 +1,212 @@
+/* The timeline: toolbar, what lies on its tracks, and the popover of a mark on them. The tracks
+ * themselves are in tracks.css. */
+
+.timeline-panel { display: flex; flex-direction: column; }
+.timeline-toolbar {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+.toolbar-sep { width: 1px; height: 18px; margin: 0 6px; background: var(--border); }
+.toolbar-text { margin-left: var(--space-3); font-size: var(--text-xs); white-space: nowrap; }
+/* Texts go before a control would be cut off. */
+@container (max-width: 940px) {
+  .hide-narrow { display: none; }
+}
+/* A panel narrower than 700 px, without the toolbar's padding. */
+@container (max-width: 683px) {
+  .toolbar-span, .selection-length { display: none; }
+}
+@container (max-width: 540px) {
+  .toolbar-sep { margin: 0 2px; }
+}
+/* The wheel and the keys zoom too; every control of the selection stays in reach. */
+@container (max-width: 470px) {
+  .toolbar-zoom, .selection-readout .muted { display: none; }
+}
+.selection-controls { display: flex; align-items: center; flex-shrink: 0; gap: 2px; }
+.selection-readout {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ctl-sm);
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--selection-soft);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.selection-readout.empty { border-style: dashed; border-color: var(--border-strong); background: none; }
+.selection-length { color: var(--selection); font-weight: 600; }
+
+.timeline-clock { color: var(--text); font-size: var(--text-md); font-weight: 600; }
+.tracks-main { touch-action: none; }
+/* At an end of the selection, whatever lies there. */
+.tracks-main.on-edge :is(.track-lane, .track-lane *) { cursor: ew-resize; }
+
+/* --- through all tracks -------------------------------------------------------------------------- */
+
+.timeline-gap {
+  position: absolute;
+  top: 24px;
+  bottom: 0;
+  background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--muted) 45%, transparent) 5px 6px);
+}
+.timeline-selection {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--selection) 18%, transparent);
+  box-shadow: inset 1px 0 var(--selection), inset -1px 0 var(--selection), inset 0 3px var(--selection);
+}
+.timeline-edge { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--selection); }
+.timeline-cut { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--warn) 35%, transparent); }
+.timeline-cut-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--warn); }
+.timeline-cut-mark::before { content: ""; position: absolute; top: 0; left: -3px; width: 8px; height: 8px; background: inherit; }
+
+/* --- on the tracks ------------------------------------------------------------------------------- */
+
+/* What a track says instead of its items. */
+.analysis-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  height: 100%;
+  padding: 0 var(--space-3);
+  color: var(--muted);
+  cursor: default;
+}
+.analysis-status > :not(.truncate, .progress) { flex-shrink: 0; }
+.analysis-status .progress { width: 220px; min-width: 40px; }
+/* Cancel stays in reach in a narrow track. */
+.track-moments .track-lane { container-type: inline-size; }
+@container (max-width: 320px) {
+  .analysis-status > :is(.progress, svg) { display: none; }
+}
+.canvas-lane { position: relative; height: 100%; }
+.moments-lane { position: relative; height: 100%; }
+.moments-lane canvas { position: relative; pointer-events: none; }
+.moment-band { position: absolute; top: 0; bottom: 0; }
+.moment-band:hover { background: color-mix(in srgb, var(--spike) 14%, transparent); }
+.moment-band.is-selected { background: color-mix(in srgb, var(--spike) 26%, transparent); }
+/* Over the waveform's peaks, so it brings some of the ground along. */
+.moment-number {
+  position: absolute;
+  top: 1px;
+  color: var(--spike);
+  font-weight: 500;
+  line-height: 14px;
+  white-space: nowrap;
+  text-shadow: 0 0 2px var(--surface-1), 0 0 2px var(--surface-1), 0 0 3px var(--surface-1);
+  pointer-events: none;
+}
+
+/* A block: its segments with the line that joins them, and its title. With several rows both lie in a
+ * frame as long as the title. --kind and --fill are its colour as a line and as a ground. */
+.blocks-lane { position: relative; height: 100%; isolation: isolate; }
+.block {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* A narrow one is easier to hit. */
+.block::before { content: ""; position: absolute; inset: 0 -2px; }
+.block-segment { position: absolute; top: 0; bottom: 0; overflow: hidden; border-radius: var(--radius-sm); }
+.block-link { position: absolute; top: calc(50% - 1px); height: 2px; background: var(--kind); }
+.is-framed > .block-link { top: auto; bottom: 0; }
+.block-title { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; gap: 4px; padding: 0 6px; overflow: hidden; }
+.block-title svg { flex-shrink: 0; }
+.block-title.is-icon { justify-content: center; padding: 0; }
+/* Over the line that joins a running gag. */
+.block-title.is-beside { margin: 2px 0; background: var(--surface-1); }
+.block:hover { filter: brightness(1.12); }
+.block.is-selected { outline: 2px solid var(--text); }
+.block:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+.highlight-block.is-pending { --ground: color-mix(in srgb, var(--kind) 22%, var(--surface-1)); --edge: color-mix(in srgb, var(--kind) 70%, var(--surface-1)); }
+.highlight-block.is-pending .block-segment { background: var(--ground); box-shadow: inset 0 0 0 1px var(--edge); }
+.highlight-block.is-pending.is-framed { background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--edge); }
+.highlight-block.is-pending .block-title svg:first-child { color: var(--kind); }
+.highlight-block.is-kept .block-segment { background: var(--fill); }
+.highlight-block.is-kept > .block-link { background: var(--fill); }
+.highlight-block.is-kept.is-framed { background: color-mix(in srgb, var(--fill) var(--fill-rest), var(--surface-1)); }
+.highlight-block.is-kept .block-title:not(.is-beside) { color: var(--on-fill); }
+.highlight-block.is-kept .block-title.is-beside svg:first-child { color: var(--success); }
+.highlight-block.in-gag:not(.is-selected, :focus-visible) { outline: 1.5px dashed var(--gag); }
+/* On the frame's edge; without a frame the segments would cover it there. */
+.highlight-block.in-gag.is-framed:not(.is-selected, :focus-visible) { outline-offset: -1px; }
+.gag-line { position: absolute; inset: 0; pointer-events: none; }
+.gag-line line { stroke: var(--gag); stroke-width: 1.5; stroke-dasharray: 4 3; }
+
+.export-block { --kind: var(--export-mark); }
+.export-block .block-segment { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--export-mark); }
+.export-block.is-pending .block-segment { background: var(--surface-1); }
+.block-fill { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--export-mark) 40%, transparent); }
+
+.marker-pin {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 4px;
+  padding: 0 0 0 3px;
+  overflow: hidden;
+  border: 0;
+  border-left: 2px solid var(--marker);
+  background: none;
+  color: var(--marker);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.marker-pin svg { flex-shrink: 0; }
+.marker-pin span { color: var(--text); }
+.marker-pin:hover { background: var(--surface-hover); }
+.marker-pin:focus-visible { outline-offset: -2px; }
+.marker-pin.marker-error { border-color: var(--warn); color: var(--warn); }
+
+/* On the strip: highlights at the top, the selection at the bottom. */
+.strip-highlight { position: absolute; top: 0; height: 5px; }
+.strip-selection { position: absolute; bottom: 0; height: 4px; background: var(--selection); }
+.track-strip .track-window { z-index: 1; }
+
+/* --- the card at the pointer --------------------------------------------------------------------- */
+
+.timeline-frame {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  max-width: min(360px, calc(100vw - 8px));
+  font-size: var(--text-xs);
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
+.timeline-frame img { display: block; height: 72px; width: auto; max-width: 100%; object-fit: cover; background: var(--video-bg); }
+.timeline-frame img.stale { opacity: 0.55; }
+.timeline-frame-text { display: flex; gap: 8px; padding: 3px 8px; white-space: nowrap; min-width: 0; }
+.timeline-frame-more { padding: 0 8px 4px; overflow-wrap: anywhere; white-space: pre-line; }
+
+.mark-popover { width: 280px; padding: var(--space-3) var(--space-4); }
+.mark-details { display: flex; flex-direction: column; gap: var(--space-2); }
+.mark-title { font-weight: 600; }
+.mark-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }

@@ -83,8 +83,8 @@ export function AboutSection({
         {info?.checkedRoots.map((c) => (
           <li key={c.path} className={c.exists ? "" : "faint"}>
             {c.exists ? <Check size={14} className="ok" /> : <X size={14} />}
-            <span className="mono break">{c.path}</span>
-            {c.canonical && c.canonical !== c.path && <span className="mono faint break"> → {c.canonical}</span>}
+            <span className="break">{c.path}</span>
+            {c.canonical && c.canonical !== c.path && <span className="faint break"> → {c.canonical}</span>}
           </li>
         ))}
       </ul>
@@ -94,7 +94,7 @@ export function AboutSection({
           {info.accounts.map((a) => (
             <li key={a.accountId + a.recordingsRoot}>
               <span>{a.accountId}</span>
-              <span className="mono faint break">{a.recordingsRoot}</span>
+              <span className="faint break">{a.recordingsRoot}</span>
             </li>
           ))}
         </ul>

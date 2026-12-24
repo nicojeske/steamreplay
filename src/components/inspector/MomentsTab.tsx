@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { AudioWaveform, Brackets, Check, Flag, Laugh, Play, RotateCcw, TriangleAlert } from "lucide-react";
 import type { Marker, SessionDetail, Spike } from "../../bindings";
 import { clippedText } from "../../lib/clipped";
-import { formatTimecode } from "../../lib/format";
+import { formatPercent, formatTimecode } from "../../lib/format";
+import { markerName } from "../../lib/markers";
 import { useShortcut } from "../../lib/shortcuts";
 import { useClippedMoments } from "../../state/clippedMoments";
 import { useUi, type MomentsFilter, type MomentsSort } from "../../state/ui";
@@ -10,8 +11,8 @@ import { goToMarker, goToMoment, momentInTime, selectMoment, useView } from "../
 import { Button, IconButton } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
 import { Tip } from "../ui/Tooltip";
-import { EmptyState, ProgressBar } from "../ui/misc";
-import type { Analysis } from "../editor/useAnalysis";
+import { EmptyState } from "../ui/misc";
+import { stoppedText, type Analysis } from "../editor/useAnalysis";
 import { Detection } from "./Detection";
 
 /** Goes to moment `i` and plays it. */
@@ -43,12 +44,6 @@ function activate(run: () => void) {
   };
 }
 
-const MARKER_LABELS: Record<string, string> = {
-  usermarker: "Marker",
-  error: "Recording error",
-  achievement: "Achievement",
-};
-
 type Item = { kind: "loud"; rank: number; spike: Spike } | { kind: "marker"; index: number; marker: Marker };
 
 const time = (it: Item) => (it.kind === "loud" ? it.spike.startS : it.marker.videoTimeS);
@@ -59,15 +54,27 @@ const filters = (laughs: boolean): { value: MomentsFilter; label: string }[] => 
   { value: "markers", label: "Markers" },
 ];
 
-/** Why the list shows loud moments instead of laughs, while that is the case. */
-function LaughBanner({ analysis }: { analysis: Analysis }) {
-  const { laugh } = analysis;
+/** Why the list has no moments, or loud ones instead of laughs, while that is the case. */
+function AnalysisBanner({ analysis }: { analysis: Analysis }) {
+  const { status, laugh } = analysis;
+  if (status.kind === "failed" || status.kind === "cancelled") {
+    const text = stoppedText(status);
+    return (
+      <div className="laugh-banner">
+        <TriangleAlert size={15} className="warn" aria-hidden />
+        <span className="break-words">{text}</span>
+        <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={analysis.retry}>
+          Analyse again
+        </Button>
+      </div>
+    );
+  }
+  if (status.kind === "running") return null;
   if (laugh.kind === "running") {
     return (
       <div className="laugh-banner">
         <Laugh size={15} className="faint" aria-hidden />
-        <span>Finding laughs{laugh.fraction !== null && ` ${Math.round(laugh.fraction * 100)} %`}… showing loud moments until then.</span>
-        <ProgressBar value={laugh.fraction} label="Laughter analysis progress" />
+        <span className="truncate">Loud moments until laughs are found</span>
       </div>
     );
   }
@@ -86,6 +93,7 @@ function LaughBanner({ analysis }: { analysis: Analysis }) {
   }
   return null;
 }
+
 const SORTS: { value: MomentsSort; label: string }[] = [
   { value: "rank", label: "Rank" },
   { value: "time", label: "Time" },
@@ -144,12 +152,15 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
   useShortcut("nextSpikeTime", () => stepInTime(1), has);
   useShortcut("prevSpikeTime", () => stepInTime(-1), has);
 
+  // Also when the closed right column opens.
+  const columnOpen = useUi((s) => s.rightOpen);
   useEffect(() => {
     if (selected === null) return;
     listRef.current?.querySelector(`[data-rank="${selected}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
+  }, [selected, columnOpen]);
 
   const ready = analysis.status.kind === "ready";
+  const running = analysis.status.kind === "running" && filter !== "markers";
 
   return (
     <div className="moments-tab">
@@ -162,7 +173,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
         busy={busy}
         gameName={detail.summary.gameName}
       />
-      <LaughBanner analysis={analysis} />
+      <AnalysisBanner analysis={analysis} />
       <div className="moments-controls">
         <Segmented label="Show" size="sm" value={filter} options={filters(laughs)} onChange={(f) => useUi.getState().set({ momentsFilter: f })} />
         <span className="spacer" />
@@ -170,13 +181,15 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
       </div>
 
       {items.length === 0 ? (
-        <EmptyState icon={<MomentIcon size={22} />} title={ready || filter === "markers" ? "Nothing here" : "Analysing audio…"} className="compact">
+        <EmptyState icon={<MomentIcon size={22} />} title={running ? "Analysing audio…" : "Nothing here"} className={`compact ${running ? "late" : ""}`}>
           <p className="muted">
             {filter === "markers"
               ? "No Steam markers in this recording."
               : ready
                 ? `No ${laughs ? "laughs" : "loud moments"} found. Try a higher sensitivity.`
-                : "Moments appear when the analysis is done."}
+                : running
+                  ? "Moments appear when the analysis is done."
+                  : "Moments are found by the analysis of the audio."}
           </p>
         </EmptyState>
       ) : (
@@ -191,11 +204,11 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
               >
                 <MomentIcon size={15} className="moment-icon" aria-hidden />
                 <span className="moment-rank num">#{it.rank + 1}</span>
-                <span className="moment-time mono">{formatTimecode(it.spike.startS)}</span>
+                <span className="moment-time num">{formatTimecode(it.spike.startS)}</span>
                 <span className="moment-len num faint">{(it.spike.endS - it.spike.startS).toFixed(1)} s</span>
                 <span
                   className="score"
-                  title={laughs ? `Laughter ${Math.round(it.spike.score * 100)} %` : `Score ${it.spike.score.toFixed(1)}`}
+                  title={laughs ? `Laughter ${formatPercent(it.spike.score)}` : `Score ${it.spike.score.toFixed(1)}`}
                 >
                   <span style={{ width: `${(it.spike.score / maxScore) * 100}%` }} />
                 </span>
@@ -234,10 +247,10 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
                 ) : (
                   <Flag size={15} className="moment-icon" aria-hidden />
                 )}
-                <span className="moment-title truncate" title={it.marker.title || undefined}>
-                  {it.marker.title || MARKER_LABELS[it.marker.kind] || it.marker.kind}
+                <span className="moment-title truncate" title={markerName(it.marker)}>
+                  {markerName(it.marker)}
                 </span>
-                <span className="moment-time mono">{formatTimecode(it.marker.videoTimeS)}</span>
+                <span className="moment-time num">{formatTimecode(it.marker.videoTimeS)}</span>
                 <span className="moment-actions">
                   <IconButton
                     label="Play from here"

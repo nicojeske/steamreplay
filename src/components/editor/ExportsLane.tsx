@@ -1,108 +1,29 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Popover } from "radix-ui";
-import { gapsBetween } from "../../lib/cuts";
-import { MIN_MARK_PX, pickMark, type LaneMark } from "../../lib/exportMarks";
-import { fillConnectors, segmentBoxes } from "../../lib/laneGeometry";
-import { onThemeChange } from "../../state/ui";
+import { Link } from "lucide-react";
+import { ICON_PX, inSight, layOut, titleWidth } from "../../lib/blockLayout";
+import { gapsBetween, joinedLength } from "../../lib/cuts";
+import { markKey, markName, markProgress, reachedS, type LaneMark } from "../../lib/exportMarks";
+import { formatTimecode } from "../../lib/format";
+import { timeToPx, type LaneView } from "../../lib/laneGeometry";
 import { useView } from "../../state/view";
+import { Block } from "./Block";
 import { MarkDetails } from "./MarkDetails";
+import { useCoversHover } from "./timelineHover";
+import { useTextWidths } from "./useTextWidths";
 
-const HEIGHT = 22;
-/** A mark's box: this far from the lane's top and bottom, and its outline inset by half the line width. */
-const MARK_INSET_Y = 3;
-const OUTLINE_INSET = 0.75;
+type Props = { marks: readonly LaneMark[]; sessionId: string; gameName: string; view: LaneView; width: number };
 
-/** The clips exported from the recording on the timeline's time axis; overlapping ones show through each other. */
-export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly LaneMark[]; sessionId: string; gameName: string }) {
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [width, setWidth] = useState(0);
-  /** The mark whose popover is open and where it sat (px in the lane) when it was clicked. */
-  const [open, setOpen] = useState<{ key: string; x: number; w: number } | null>(null);
+/** The clips exported from the recording as grey blocks; one that is still being made fills up. */
+export function ExportsLane({ marks, sessionId, gameName, view, width }: Props) {
+  /** The mark whose popover is open; `byKey`: opened with Enter, so the keyboard goes along. */
+  const [open, setOpen] = useState<{ key: string; block: HTMLElement; byKey: boolean } | null>(null);
+  const anchor = useRef<HTMLElement | null>(null);
+  const inOrder = useMemo(() => [...marks].sort((a, b) => a.startS - b.startS), [marks]);
+  const titles = useMemo(() => inOrder.map((m) => (m.kind === "pending" ? `${markProgress(m)} ${markName(m)}` : markName(m))), [inOrder]);
+  const textWidths = useTextWidths(titles);
 
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([entry]) => setWidth(Math.floor(entry.contentRect.width)));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const draw = () => {
-      const canvas = canvasRef.current;
-      if (!canvas || width === 0) return;
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(HEIGHT * dpr);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, HEIGHT);
-      const color = getComputedStyle(canvas).getPropertyValue("--export-mark").trim() || "#999";
-      const { viewStartS, viewEndS } = useView.getState();
-      const span = viewEndS - viewStartS;
-      if (span <= 0) return;
-      const toX = (t: number) => ((t - viewStartS) / span) * width;
-      ctx.fillStyle = color;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
-      for (const m of marks) {
-        const boxes = segmentBoxes(m.segments, toX, MIN_MARK_PX);
-        const x0 = boxes[0].x;
-        const last = boxes[boxes.length - 1];
-        if (last.x + last.w < 0 || x0 > width) continue;
-        ctx.globalAlpha = 0.9;
-        fillConnectors(ctx, boxes, HEIGHT);
-        if (m.kind === "pending") {
-          // Pending: an outline, a faint fill and a stronger fill up to the progress, which runs over
-          // the segments only.
-          let done = m.fraction * boxes.reduce((sum, { w }) => sum + w, 0);
-          for (const { x, w } of boxes) {
-            ctx.globalAlpha = 0.15;
-            fillMark(ctx, x, w);
-            ctx.globalAlpha = 0.45;
-            fillMark(ctx, x, Math.min(w, done));
-            done = Math.max(0, done - w);
-            ctx.globalAlpha = 0.9;
-            ctx.setLineDash([4, 3]);
-            outlineMark(ctx, x, w);
-            ctx.setLineDash([]);
-          }
-          continue;
-        }
-        for (const { x, w } of boxes) {
-          // Each fill is translucent, so a stretch exported twice is drawn darker.
-          ctx.globalAlpha = 0.35;
-          fillMark(ctx, x, w);
-          ctx.globalAlpha = 0.9;
-          outlineMark(ctx, x, w);
-        }
-        if (m.shared) {
-          // The shared indicator: a small solid dot inside the mark's start.
-          ctx.beginPath();
-          ctx.arc(x0 + 7, HEIGHT / 2, 2.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      ctx.globalAlpha = 1;
-    };
-    draw();
-    let frame = 0;
-    const redraw = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(draw);
-    };
-    const unsubscribe = useView.subscribe(redraw);
-    const unsubscribeTheme = onThemeChange(redraw);
-    return () => {
-      unsubscribe();
-      unsubscribeTheme();
-      cancelAnimationFrame(frame);
-    };
-  }, [marks, width]);
-
-  // The popover is anchored at view pixels: panning or zooming moves the mark away, so it closes.
+  // Panning or zooming moves the block away from its popover, so that closes.
   useEffect(() => {
     if (!open) return;
     const start = useView.getState();
@@ -111,34 +32,38 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
     });
   }, [open]);
 
-  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const { viewStartS, viewEndS } = useView.getState();
-    const span = viewEndS - viewStartS;
-    if (width === 0 || span <= 0) return;
-    const pxS = span / width;
-    const x = e.clientX - e.currentTarget.getBoundingClientRect().left - 1;
-    const mark = pickMark(marks, viewStartS + x * pxS, pxS);
-    if (!mark) return;
-    if (mark.kind === "finished") useView.getState().setSelection(mark.startS, mark.endS, gapsBetween(mark.segments));
-    const x0 = ((mark.startS - viewStartS) / span) * width;
-    setOpen({ key: markKey(mark), x: x0, w: Math.max(((mark.endS - mark.startS) / span) * width, MIN_MARK_PX) });
-  };
-
   // Read the mark again from the current list: the reload after an upload replaces the clip.
   const current = open ? (marks.find((m) => markKey(m) === open.key) ?? null) : null;
+  useCoversHover(!!current);
 
+  const shared = (m: LaneMark) => m.kind === "finished" && m.shared;
+  const items = inOrder.map((m, i) => ({ segments: m.segments, titleW: titleWidth(textWidths[i], shared(m) ? 1 : 0) }));
   return (
     <Popover.Root open={!!current} onOpenChange={(o) => !o && setOpen(null)}>
-      <div
-        ref={wrapRef}
-        className="loudness-lane exports-lane"
-        title="Clips you exported from this recording. Click one to select it."
-        onPointerUp={onPointerUp}
-      >
-        <canvas ref={canvasRef} style={{ width: "100%", height: HEIGHT }} />
-        {open && (
-          <Popover.Anchor style={{ position: "absolute", top: 0, left: open.x, width: open.w, height: HEIGHT, pointerEvents: "none" }} />
-        )}
+      <Popover.Anchor virtualRef={anchor as RefObject<HTMLElement>} />
+      <div className="blocks-lane">
+        {inSight(layOut(items, { view, width }, 1), width).map((block) => {
+          const m = inOrder[block.index];
+          const state = m.kind === "pending" ? markProgress(m) : m.shared ? "on Fireshare" : null;
+          const details = [`${joinedLength(m.segments).toFixed(1)} s`, state].filter(Boolean).join(" · ");
+          return (
+            <Block
+              key={markKey(m)}
+              block={block}
+              className={`export-block is-${m.kind}`}
+              tip={`${markName(m)}\nExport · ${details}`}
+              label={`Export ${markName(m)}, ${details}, ${formatTimecode(m.startS)}–${formatTimecode(m.endS)}`}
+              filledTo={m.kind === "pending" ? timeToPx(view, width, reachedS(m.segments, m.fraction)) : undefined}
+              icon={shared(m) && <Link size={ICON_PX} aria-hidden />}
+              title={titles[block.index]}
+              onPick={(_, e) => {
+                useView.getState().setSelection(m.startS, m.endS, gapsBetween(m.segments));
+                anchor.current = e.currentTarget;
+                setOpen({ key: markKey(m), block: e.currentTarget, byKey: e.detail === 0 });
+              }}
+            />
+          );
+        })}
       </div>
       {current && (
         <Popover.Portal>
@@ -147,7 +72,13 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
             side="top"
             sideOffset={6}
             collisionPadding={8}
-            onOpenAutoFocus={(e) => e.preventDefault()}
+            onOpenAutoFocus={(e) => {
+              if (!open?.byKey) e.preventDefault();
+            }}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              if (open?.byKey) open.block.focus();
+            }}
           >
             <MarkDetails mark={current} sessionId={sessionId} gameName={gameName} />
           </Popover.Content>
@@ -155,22 +86,4 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
       )}
     </Popover.Root>
   );
-}
-
-function fillMark(ctx: CanvasRenderingContext2D, x: number, w: number) {
-  ctx.fillRect(x, MARK_INSET_Y, w, HEIGHT - 2 * MARK_INSET_Y);
-}
-
-function outlineMark(ctx: CanvasRenderingContext2D, x: number, w: number) {
-  ctx.strokeRect(
-    x + OUTLINE_INSET,
-    MARK_INSET_Y + OUTLINE_INSET,
-    w - 2 * OUTLINE_INSET,
-    HEIGHT - 2 * (MARK_INSET_Y + OUTLINE_INSET),
-  );
-}
-
-/** Identifies a mark across reloads of the list; a pending mark by its job id. */
-function markKey(m: LaneMark): string {
-  return m.kind === "pending" ? `pending:${m.jobId}` : `finished:${m.clip.path}`;
 }

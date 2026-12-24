@@ -40,7 +40,7 @@ export function FfmpegSection() {
             "Not found."
           ) : (
             <>
-              <span className="mono break">{ffmpeg.ffmpeg}</span> ({ffmpeg.source})
+              <span className="break">{ffmpeg.ffmpeg}</span> ({ffmpeg.source})
               <br />
               {ffmpeg.version}
             </>

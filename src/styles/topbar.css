@@ -1,0 +1,43 @@
+/* The top bar: the app's name, the open recording, what counts for the whole app, and the window's own
+ * buttons. It stands on the ground between the panels, so its text is never faint. */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: var(--topbar-h);
+  padding: 0 6px 0 11px;
+  user-select: none;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.brand img { border-radius: 5px; }
+.topbar-open {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 14px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.topbar-open strong { color: var(--text); font-weight: 600; }
+
+/* As high as the bar and up to the window's corner. */
+.window-buttons { display: flex; align-self: stretch; margin: 0 -6px 0 6px; }
+.window-buttons button { display: grid; place-items: center; width: 44px; padding: 0; border: 0; background: none; color: var(--text); }
+.window-buttons button:hover { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.window-buttons .window-close:hover { background: var(--window-close); color: var(--on-accent); }
+
+/* Under a dialog the bar still moves the window, and only the window's own buttons work. */
+:root:has(.modal-overlay) .topbar { pointer-events: auto; }
+:root:has(.modal-overlay) .topbar .btn { opacity: 0.42; pointer-events: none; }
+
+/* Another window has the focus. */
+.topbar.is-unfocused :is(.brand, .topbar-open strong, .window-buttons button:not(:hover)) { color: var(--muted); }

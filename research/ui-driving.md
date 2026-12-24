@@ -22,11 +22,13 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 
 ## The setup
 
-- `scripts/ui-driver.ts`: `withApp(steps)` seeds, starts everything, runs the steps, stops everything. `Page` has `click(xpath)`, `key(value)`, `js(body)` and `screenshot(name)`.
+- `scripts/ui-driver.ts`: `withApp(steps)` seeds, starts everything, runs the steps, stops everything. `Page` has `click(xpath)` (the XPaths come from the finders), `key(value)`, `js(body)`, `drag(xpath, dx, dy)`, `reload()` and `screenshot(name)`.
+- `scripts/ui-finders.ts`: everything the checks and the trial app look for, named after what a person sees (`highlightRow(title)`, `selectionTimes(page)`, `tab(name)`). They are grouped by place in the window. It is the only file that knows the app's markup, so **a change that alters markup, a label or a title adapts the finders there**, not the checks. A check has no selector or XPath of its own; a new thing to look for gets a finder. A finder goes by role, label and visible text where the app has them, and by class only where it doesn't.
 - `scripts/fireshare-mock.ts`: a fake Fireshare the app can be connected to (see below).
-- `scripts/ui-check-fireshare.ts`: approving with people, game and upload, a refused upload, and the transcript editor, in about 9 s.
+- `scripts/ui-check-fireshare.ts`: approving with people, game and upload (by keys, then with the buttons), a refused upload, and the transcript editor, in about 10 s.
 - `scripts/ui-check-cuts.ts`: cutting twice out of a suggestion, playing across the join, undo, and the approved clip compared with the recording, in about 12 s.
-- `scripts/ui-check-export-cuts.ts`: cutting twice out of a free selection, exporting it and then uploading that file, cutting a kept highlight for an export only, and a Shift+drag over a cut suggestion, which starts a selection of its own; the clips are compared with the recording and the Clip ledger, in about 30 s. It shares helpers with the check above in `scripts/ui-cutting.ts`.
+- `scripts/ui-check-export-cuts.ts`: cutting twice out of a free selection, exporting it and then uploading that file, cutting a kept highlight for an export only, and a Shift+drag over a cut suggestion, which starts a selection of its own; the clips are compared with the recording and the Clip ledger, in about 30 s. It shares helpers with the check above in `scripts/ui-cutting.ts`; key codes and `combo` are in `ui-driver.ts`.
+- `scripts/ui-check-frame.ts`: the window's frame, in about 10 s. It runs every file in `scripts/ui-frame/`, each from a freshly seeded app; `node scripts/ui-check-frame.ts panels` runs one. **To check another part of the window, add a file there** (a default export `{ steps, fireshare? }`, see `panels.ts`); nothing else has to change.
 - `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
 - `scripts/ui-trial.ts` and `ui-trial-library.ts`: the app kept open on a larger made-up library, for walking through it by hand (see "A trial run").
 - Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.
@@ -83,6 +85,7 @@ JS
 ```
 
 - **Library:** eight recordings and a Steam clip in a fake Steam folder. They cover two accounts, a very long name, an unnamed game, a silent recording, lost chunks, a broken manifest and an emptied session. The main recording has markers, ten suggestions and a running gag. Fireshare is the mock, already connected; to walk the connect flow, disconnect in the settings first.
+- **Finders:** every finder of `ui-finders.ts` is there by name in a step (`highlightRows(page)`, `page.click(highlightRow("…"))`); `toasts()` and `text(selector)` are shorthands.
 - **`TMPDIR=/var/tmp`:** a run writes about 600 MB, and `/tmp` is in RAM on many machines. Delete the printed run folder when done.
 - **`TRIAL_FOOTAGE=<video>`** replaces the test picture, looped to 12 minutes. Use it to judge moments, laughs or the look of the player. The made-up tone has no laughs.
 - **`answer(…)` ends with its step**, also when the step throws. Wait inside the step until the app has shown the failure; an approve first exports for some seconds.
@@ -99,8 +102,8 @@ JS
 ### Limits
 
 - On a German keyboard layout the driver's `y` arrives as `z`, so press Ctrl+Shift+Z for a redo, not Ctrl+Y.
-- Native file dialogs, the window frame and links opened in the browser are outside the webview: not visible, not clickable.
-- Canvas content (the timeline lanes) is in the screenshots, but not in the DOM. Judge it by eye or read pixels.
+- Native file dialogs and links opened in the browser are outside the webview: not visible, not clickable. The window's own buttons are in the page and a double-click on the top bar maximises, but moving the window or dragging its edges needs the system's pointer, which WebDriver doesn't have. `page.resize(width, height)` sets the window's size through WebDriver instead, down to the smallest one the app allows.
+- Canvas content (the waveform and the curves of the timeline) is in the screenshots, but not in the DOM. Judge it by eye or read pixels.
 - Screenshots do show video. A black picture is therefore a clue, not a limit of the tool: look at the window, or ask the person watching. Known causes: test footage whose pixels aren't square (`sample_aspect_ratio` not 1:1; WebKitGTK stayed black while `currentTime` and `readyState` looked fine), and a preview still being prepared.
 - The recording is H.264 at 720p. Steam's HEVC and 5K recordings, and their transcoding, are not covered.
 - This uses the system's WebKitGTK. The AppImage bundles its own (Ubuntu 26.04's since v0.10.3), which WebDriver can't attach to. It still refuses `replay://` in a video element, so its clip editor plays from a blob (checked in v0.10.3).

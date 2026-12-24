@@ -6,30 +6,24 @@
 // `--visible` shows it on your display, slowed down, with the pointer and the keys drawn.
 
 import { existsSync } from "node:fs";
-import { type Page, RECORDING_ID, check, storedRecords, until, withApp } from "./ui-driver.ts";
-
-/** The rows of the Highlights tab: title and status as shown. */
-const ROWS = `return [...document.querySelectorAll("li.highlight")].map((li) => ({
-  title: li.querySelector(".highlight-title")?.textContent ?? "",
-  status: li.querySelector(".highlight-status").textContent,
-  selected: li.getAttribute("aria-current") === "true" }))`;
-type Row = { title: string; status: string; selected: boolean };
+import { type Page, RECORDING_ID, check, storedRecords, until, withApp, ENTER } from "./ui-driver.ts";
+import { focusedTitle, highlightRow, highlightRowByTitle, highlightRows, pickerText, recording, tab } from "./ui-finders.ts";
 
 /** The M5 sweep: select a suggestion, press A, confirm, see the row become kept. */
 async function sweep(page: Page) {
-  const rows = () => page.js<Row[]>(ROWS);
-  const row = async (title: string) => (await rows()).find((r) => r.title === title);
+  const rows = () => highlightRows(page);
+  const row = (title: string) => highlightRowByTitle(page, title);
   const selected = async (title: string, how: string) => {
     await until(`"${title}" to be selected`, async () => (await row(title))?.selected);
     console.log(`ok  ${how}`);
   };
 
-  await page.click(`//*[@data-id="${RECORDING_ID}"]`);
-  await page.click(`//*[@role="tab"][contains(.,"Highlights")]`);
+  await page.click(recording(RECORDING_ID));
+  await page.click(tab("Highlights"));
   await until("the seeded rows", async () => (await rows()).length === 2);
   check("both suggestions are pending", (await rows()).every((r) => r.status === "pending"));
 
-  await page.click(`//li[contains(@class,"highlight")][contains(.,"Second seeded moment")]`);
+  await page.click(highlightRow("Second seeded moment"));
   await selected("Second seeded moment", "a click selects the row");
   await page.key("p");
   await selected("First seeded moment", "P selects the previous suggestion");
@@ -38,13 +32,13 @@ async function sweep(page: Page) {
   await page.screenshot("selected");
 
   await page.key("a");
-  const focused = await until("the title field to take the focus", () =>
-    page.js<string | null>(`const a = document.activeElement; return a?.getAttribute("aria-label") === "Highlight title" ? a.value : null`),
-  );
+  const focused = await until("the title field to take the focus", () => focusedTitle(page));
   check("A opens the picker with Claude's title", focused === "Second seeded moment");
+  const picker = await pickerText(page);
+  check("without Fireshare it has only the title and the buttons", picker?.replace(/\s+/g, " ").trim() === "Enter: approve Cancel Approve");
   await page.screenshot("picker");
 
-  await page.key("\uE007");
+  await page.key(ENTER);
   await until("the row to become kept", async () => (await row("Second seeded moment"))?.status === "kept", 30_000);
   await page.screenshot("kept");
   console.log("ok  Enter keeps it: the row says kept");

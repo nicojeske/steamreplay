@@ -13,7 +13,6 @@ type Props = {
   words: readonly Word[];
   turns: readonly Turn[];
   nameOf: (label: string) => string;
-  suggestionOf: (label: string) => string | null;
   selected: ReadonlySet<string>;
   /** The Speakers in the order of the 1–9 keys. */
   labels: readonly string[];
@@ -39,8 +38,8 @@ type Props = {
 };
 
 /**
- * The turns as editable words. A line that overlaps an earlier one (Crosstalk) is indented and
- * says whom it is "over". Every word being spoken is highlighted. The only part of the editor that
+ * The turns as editable words, one line per turn: Speaker, time, text. A line that overlaps an
+ * earlier one (Crosstalk) has a dashed edge. Every word being spoken is highlighted. The only part of the editor that
  * follows playback (the earliest current word); scrolling it by hand pauses that until "Follow
  * playback".
  */
@@ -48,7 +47,6 @@ export function TranscriptPanel({
   words,
   turns,
   nameOf,
-  suggestionOf,
   selected,
   labels,
   editable,
@@ -126,17 +124,20 @@ export function TranscriptPanel({
         tabIndex={-1}
       >
         {turns.map((tu, k) => {
-          const suggestion = suggestionOf(tu.speaker);
           const over = overIdx[k] >= 0 ? turns[overIdx[k]].speaker : null;
           return (
             <Fragment key={k}>
               {lineSlot(k)}
-              <div className={`transcript-turn ${over !== null ? "over" : ""}`} style={{ borderColor: speakerColor(tu.speaker) }}>
+              <div
+                className={`transcript-turn ${over !== null ? "over" : ""}`}
+                style={{ borderColor: speakerColor(tu.speaker) }}
+                title={over !== null ? `Speaks over ${nameOf(over)}` : undefined}
+              >
                 <div className="transcript-turn-head">
                   <select
-                    className="select speaker-select turn-speaker"
+                    className="select turn-speaker"
                     aria-label={`Speaker of the turn at ${formatDuration(tu.start)}`}
-                    title="Move this turn to another Speaker"
+                    title={`${nameOf(tu.speaker)}: move this turn to another Speaker`}
                     value={tu.speaker}
                     disabled={!editable}
                     onChange={(e) => {
@@ -152,12 +153,10 @@ export function TranscriptPanel({
                     ))}
                     <option value={NEW_SPEAKER}>New Speaker</option>
                   </select>
-                  {over !== null && <span className="muted transcript-turn-over">· over {nameOf(over)}</span>}
-                  <button type="button" className="link-button transcript-turn-seek" onClick={() => onSelectTurn(tu)} title="Select this turn and seek">
-                    {suggestion && <span className="suggestion-chip">{suggestion}</span>}
-                    <span className="mono faint">{formatDuration(tu.start)}</span>
-                  </button>
                   <LineMenu editable={editable} onPlay={() => onPlay(tu.start, tu.end)} onDelete={() => onDeleteLine(tu.words.map((w) => w.id))} />
+                  <button type="button" className="link-button transcript-turn-seek" onClick={() => onSelectTurn(tu)} title="Select this turn and seek">
+                    <span className="num faint">{formatDuration(tu.start)}</span>
+                  </button>
                 </div>
                 <div className="transcript-words">
                   {tu.words.map((w) =>
@@ -195,7 +194,7 @@ export function TranscriptPanel({
           );
         })}
         {lineSlot(turns.length)}
-        <p className="faint transcript-note">Laughter shows on the lane; it is not editable.</p>
+        <p className="faint transcript-note">Laughter has a track below; it is not editable.</p>
       </div>
       {!follow && (
         <Button

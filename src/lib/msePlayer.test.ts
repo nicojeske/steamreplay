@@ -145,3 +145,41 @@ describe("a paused seek to just past a segment's last frame", () => {
     expect(urls.mock.calls.map(([s]) => s)).toEqual([13, 14]);
   });
 });
+
+describe("the seek a new video starts with", () => {
+  /** Every value `currentTime` is set to. A set flushes the pipeline, also to where the video stands. */
+  const watchSets = () => {
+    const sets: number[] = [];
+    let t = 0;
+    Object.defineProperty(video, "currentTime", {
+      get: () => t,
+      set: (v: number) => {
+        t = v;
+        sets.push(v);
+      },
+    });
+    return sets;
+  };
+
+  it("leaves a video that stands there alone", async () => {
+    const sets = watchSets();
+    player.seek(0);
+    await land();
+    expect(sets).toEqual([]);
+  });
+
+  it("does so too where the first data begins just after the start", async () => {
+    const sets = watchSets();
+    player.seek(0);
+    video.buffered = { length: 1, start: () => 0.023, end: () => 3 };
+    await land();
+    expect(sets).toEqual([]);
+  });
+
+  it("moves it to a place further in", async () => {
+    const sets = watchSets();
+    player.seek(120);
+    await land();
+    expect(sets).toEqual([120]);
+  });
+});

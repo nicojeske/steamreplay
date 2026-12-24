@@ -1,7 +1,9 @@
 import { moveWords, splitWords, unsureWord, wordRange, type OnClash, type Word } from "../../lib/correctionModel";
 import { useShortcut } from "../../lib/shortcuts";
+import { whyNotReviewable } from "../../state/clipTranscript";
 import { nudge } from "./nudge";
 import { seekClip, toggleClip, useClipPlayback } from "./playback";
+import { wordCount } from "./speakers";
 import type { ClipReviewEditor } from "./useClipReview";
 import type { ClipSelection } from "./useClipSelection";
 
@@ -60,7 +62,7 @@ export function useClipShortcuts(args: Args) {
       if (!selected.size) return setFlash("Select words first");
       const moving = words.filter((w) => selected.has(w.id) && w.speaker !== label).length;
       if (!moving) return setFlash(`Already ${nameOf(label)}`);
-      if (apply((d) => moveWords(d, [...selected], label, onClash))) setFlash(`${moving} word(s) → ${nameOf(label)}`);
+      if (apply((d) => moveWords(d, [...selected], label, onClash))) setFlash(`${wordCount(moving)} → ${nameOf(label)}`);
     },
     editable,
   );
@@ -68,7 +70,7 @@ export function useClipShortcuts(args: Args) {
     "splitSpeaker",
     () => {
       if (!selected.size) return setFlash("Select words first");
-      if (apply((d) => splitWords(d, [...selected], onClash))) setFlash(`Split ${selected.size} word(s) into a new Speaker`);
+      if (apply((d) => splitWords(d, [...selected], onClash))) setFlash(`Split ${wordCount(selected.size)} into a new Speaker`);
     },
     editable,
   );
@@ -109,6 +111,8 @@ export function useClipShortcuts(args: Args) {
   });
   useShortcut("markReviewed", () => {
     if (reviewed) return setFlash("Already reviewed");
+    const why = whyNotReviewable(ed.transcript);
+    if (why) return setFlash(why);
     if (editable) void ed.setReviewed(true);
   });
   useShortcut("clipEscape", () => {

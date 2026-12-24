@@ -28,10 +28,10 @@ export function laughThresholdToSensitivity(p: number): number {
   return Math.min(100, Math.max(0, (Math.log(p / LAUGH_SENS_MAX) * 100) / LAUGH_LOG_SPAN));
 }
 
-/** A laughter probability for display: "1.0 %", "0.04 %", "25 %". */
+/** A laughter probability for display: "1.0%", "0.04%", "25%". */
 export function formatLaughThreshold(p: number): string {
   const pct = p * 100;
-  return `${pct >= 10 ? pct.toFixed(0) : pct.toPrecision(2)} %`;
+  return `${pct >= 10 ? pct.toFixed(0) : pct.toPrecision(2)}%`;
 }
 
 type NumKey = "thresholdDb" | "baselineS" | "minLenMs" | "mergeGapS" | "padS";

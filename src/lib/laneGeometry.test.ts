@@ -4,8 +4,7 @@ import {
   fitView,
   followView,
   gestureFor,
-  laneHeightFit,
-  laneLayout,
+  itemInTime,
   limitsFor,
   menuEntries,
   menuTargetFor,
@@ -14,11 +13,13 @@ import {
   panBy,
   pxToTime,
   revealView,
-  ROW_H,
   rowAtY,
+  speakerRows,
   ticksBetween,
   tickStep,
   timeToPx,
+  tracksHeightFit,
+  turnsShowText,
   wheelIntent,
   wordsInRect,
   zoneAt,
@@ -184,50 +185,47 @@ describe("ticksBetween", () => {
   });
 });
 
-describe("laneLayout", () => {
-  it("stacks the ruler, one 44 px row per Speaker (holding its word blocks), Laughter and the scrollbar (Fireshare)", () => {
-    const l = laneLayout(3);
-    expect(ROW_H).toBe(44);
-    expect([0, 1, 2].map(l.rowTop)).toEqual([18, 62, 106]);
-    expect(l.rowsEnd).toBe(150);
-    expect(l.laughY).toBe(150);
-    expect(l.trackHeight).toBe(150 + 14 + 4);
-    expect(l.height).toBe(150 + 14 + 4 + 16);
-  });
-  it("makes room for a waveform below the rows when asked", () => {
-    const l = laneLayout(3, { wave: true });
-    expect(l.waveY).toBe(150);
-    expect(l.laughY).toBe(150 + 48);
-  });
-  it("grows by one row height per Speaker (Fireshare)", () => {
-    expect(laneLayout(4).height - laneLayout(3).height).toBe(44);
+describe("speakerRows", () => {
+  it("stacks one 34 px row per Speaker, then the row that adds one", () => {
+    const rows = speakerRows(3);
+    expect([0, 1, 2].map(rows.rowTop)).toEqual([0, 34, 68]);
+    expect(rows.rowsEnd).toBe(102);
+    expect(rows.height).toBe(102 + 26);
   });
 });
 
 describe("rowAtY", () => {
-  const l = laneLayout(2);
+  const rows = speakerRows(2);
   it("gives the Speaker row under y (Fireshare)", () => {
-    expect(rowAtY(l, 18)).toBe(0);
-    expect(rowAtY(l, 61)).toBe(0);
-    expect(rowAtY(l, 62)).toBe(1);
-    expect(rowAtY(l, l.rowsEnd - 1)).toBe(1);
+    expect([0, 33, 34, rows.rowsEnd - 1].map((y) => rowAtY(rows, y))).toEqual([0, 0, 1, 1]);
   });
   it("gives the first row above the rows (Fireshare)", () => {
-    expect(rowAtY(l, 3)).toBe(0);
+    expect(rowAtY(rows, -15)).toBe(0);
   });
-  it("gives a new Speaker (rowCount) anywhere below the last row (Fireshare)", () => {
-    expect(rowAtY(l, l.rowsEnd)).toBe(2);
-    expect(rowAtY(l, l.laughY + 5)).toBe(2);
+  it("gives a new Speaker (rowCount) on Add Speaker and anywhere below it", () => {
+    expect(rowAtY(rows, rows.rowsEnd)).toBe(2);
+    expect(rowAtY(rows, rows.height + 50)).toBe(2);
   });
 });
 
-describe("laneHeightFit", () => {
-  it("fits every row and the lane's toolbar when the editor is tall (Fireshare)", () => {
-    const l = laneLayout(2);
-    expect(laneHeightFit(l, 2000)).toBe(l.height + 60);
+describe("tracksHeightFit", () => {
+  const all = { speakers: 2, audio: true };
+  it("grows by a row per Speaker", () => {
+    expect(tracksHeightFit({ ...all, speakers: 3 }, 2000) - tracksHeightFit(all, 2000)).toBe(34);
+  });
+  it("leaves out Audio without a file, and every row and Add Speaker without a transcript", () => {
+    expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, audio: false }, 2000)).toBe(40);
+    expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, speakers: null }, 2000)).toBe(2 * 34 + 26);
   });
   it("is capped at 60 % of the editor (Fireshare)", () => {
-    expect(laneHeightFit(laneLayout(14), 1000)).toBe(600);
+    expect(tracksHeightFit({ speakers: 14, audio: true }, 800)).toBe(480);
+  });
+});
+
+describe("turnsShowText", () => {
+  it("shows turns as text below 75 px per second, where a word has no room for its own", () => {
+    expect(turnsShowText(74.9)).toBe(true);
+    expect(turnsShowText(75)).toBe(false);
   });
 });
 
@@ -263,24 +261,18 @@ describe("wheelIntent", () => {
 
 // Ported from Fireshare's laneLayout.test.js (e0b3d6d9) "zoneAt" / "wordsInRect" / "gestureFor".
 describe("zoneAt", () => {
-  const l = laneLayout(2, { wave: true });
-  it("names what lies at a y below the track's top", () => {
-    expect(zoneAt(l, 5)).toEqual({ zone: "ruler" });
-    expect(zoneAt(l, 18)).toEqual({ zone: "row", row: 0 });
-    expect(zoneAt(l, 61)).toEqual({ zone: "row", row: 0 });
-    expect(zoneAt(l, 62)).toEqual({ zone: "row", row: 1 });
-    expect(zoneAt(l, l.waveY + 1)).toEqual({ zone: "wave" });
-    expect(zoneAt(l, l.laughY + 1)).toEqual({ zone: "laugh" });
-  });
-  it("has no waveform zone when the lane has no waveform row", () => {
-    const bare = laneLayout(2);
-    expect(zoneAt(bare, bare.rowsEnd + 1)).toEqual({ zone: "laugh" });
+  it("tells the Speaker rows from everything else, where only time counts", () => {
+    const rows = speakerRows(2);
+    expect(zoneAt(rows, -1)).toBe("time");
+    expect([0, 33, 34, 67].map((y) => zoneAt(rows, y))).toEqual(["row", "row", "row", "row"]);
+    expect(zoneAt(rows, rows.rowsEnd)).toBe("time");
+    expect(zoneAt(rows, rows.height + 10)).toBe("time");
   });
 });
 
 describe("wordsInRect (a Shift+drag rectangle)", () => {
   const labels = ["speaker_0", "speaker_1"];
-  const l = laneLayout(2);
+  const l = speakerRows(2);
   const words = [
     { id: "a", speaker: "speaker_0", start: 0, end: 1 },
     { id: "b", speaker: "speaker_0", start: 2, end: 3 },
@@ -289,16 +281,16 @@ describe("wordsInRect (a Shift+drag rectangle)", () => {
   ];
   const ids = (r: { a: number; b: number; y0: number; y1: number }) => wordsInRect(words, labels, l, r).sort();
   it("takes the blocks the rectangle touches in time and rows", () => {
-    expect(ids({ a: 0.9, b: 2.1, y0: 20, y1: 100 })).toEqual(["a", "b", "c"]);
+    expect(ids({ a: 0.9, b: 2.1, y0: 2, y1: 60 })).toEqual(["a", "b", "c"]);
   });
   it("takes only the rows it spans", () => {
-    expect(ids({ a: 0, b: 6, y0: 70, y1: 80 })).toEqual(["c", "d"]);
+    expect(ids({ a: 0, b: 6, y0: 40, y1: 50 })).toEqual(["c", "d"]);
   });
   it("counts a touching edge and takes the rectangle in any corner order", () => {
-    expect(ids({ a: 1, b: 0.9, y0: 70, y1: 50 })).toEqual(["a", "c"]);
+    expect(ids({ a: 1, b: 0.9, y0: 45, y1: 20 })).toEqual(["a", "c"]);
   });
-  it("selects nothing from a rectangle on the ruler, or words of no row", () => {
-    expect(ids({ a: 0, b: 9, y0: 0, y1: 10 })).toEqual([]);
+  it("selects nothing from a rectangle above the rows, or words of no row", () => {
+    expect(ids({ a: 0, b: 9, y0: -20, y1: -5 })).toEqual([]);
     expect(wordsInRect([{ id: "x", speaker: "speaker_9", start: 0, end: 1 }], labels, l, { a: 0, b: 1, y0: 0, y1: 200 })).toEqual([]);
   });
 });
@@ -315,10 +307,9 @@ describe("gestureFor", () => {
     expect(gestureFor({ ...base, shift: true })).toBe("marquee");
     expect(gestureFor({ ...base, onTurn: true, shift: true })).toBe("marquee");
   });
-  it("selects a time range from the ruler, the waveform and Laughter", () => {
-    expect(gestureFor({ zone: "ruler", shift: false })).toBe("range");
-    expect(gestureFor({ zone: "wave", shift: false })).toBe("range");
-    expect(gestureFor({ zone: "laugh", shift: true })).toBe("range");
+  it("selects a time range outside the Speaker rows", () => {
+    expect(gestureFor({ zone: "time", shift: false })).toBe("range");
+    expect(gestureFor({ zone: "time", shift: true })).toBe("range");
   });
 });
 
@@ -326,9 +317,7 @@ describe("menuTargetFor", () => {
   it("is word on a block, empty on a Speaker row, nothing elsewhere", () => {
     expect(menuTargetFor({ zone: "row", onWord: true })).toBe("word");
     expect(menuTargetFor({ zone: "row", onWord: false })).toBe("empty");
-    expect(menuTargetFor({ zone: "ruler", onWord: false })).toBeNull();
-    expect(menuTargetFor({ zone: "wave", onWord: false })).toBeNull();
-    expect(menuTargetFor({ zone: "laugh", onWord: false })).toBeNull();
+    expect(menuTargetFor({ zone: "time", onWord: false })).toBeNull();
   });
 });
 
@@ -395,5 +384,22 @@ describe("segmentBoxes", () => {
   });
   it("draws a short segment at the least width", () => {
     expect(segmentBoxes([{ startS: 10, endS: 11 }], toX, 4)).toEqual([{ x: 20, w: 4 }]);
+  });
+});
+
+describe("itemInTime", () => {
+  const starts = [50, 10, 30];
+  it("finds the nearest start on either side, in any order", () => {
+    expect(itemInTime(starts, 1, 20)).toBe(2);
+    expect(itemInTime(starts, -1, 20)).toBe(1);
+  });
+  it("finds none past the ends", () => {
+    expect(itemInTime(starts, 1, 50)).toBe(-1);
+    expect(itemInTime(starts, -1, 10)).toBe(-1);
+    expect(itemInTime([], 1, 0)).toBe(-1);
+  });
+  it("leaves out the one playback runs on from, so that going back leaves it", () => {
+    expect(itemInTime(starts, -1, 31.5)).toBe(2);
+    expect(itemInTime(starts, -1, 31.5, 2)).toBe(1);
   });
 });

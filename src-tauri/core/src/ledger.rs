@@ -136,7 +136,10 @@ pub struct ExportedClip {
     /// The share link once the clip was uploaded to Fireshare.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fireshare_url: Option<String>,
-    /// Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane.
+    /// The title given on upload, kept beside `name`: an export is compared with the clips by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_title: Option<String>,
+    /// Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports track.
     #[serde(default)]
     pub removed_from_recent: bool,
 }
@@ -167,7 +170,7 @@ pub struct UploadedClip {
     pub kind: UploadKind,
     /// The recording id the clip was cut from.
     pub recording: String,
-    /// The highlight's title, or the export's name (its file name when it has none).
+    /// The highlight's title, or the export's upload title, else its name, else its file name.
     pub title: String,
     /// The local clip file; `None` for a highlight that was un-approved (its clip is deleted).
     pub clip_path: Option<PathBuf>,
@@ -299,14 +302,24 @@ pub fn record(data_dir: &Path, id: &str, clip: &ExportedClip) -> AppResult<()> {
     })
 }
 
-/// Sets the Fireshare link of the Clip at `clip_path`. With `recording`, only that Recording's log is
+/// Sets the Fireshare link of the Clip at `clip_path` and, unless blank, the `title` given on the upload. With `recording`, only that Recording's log is
 /// looked at (a broken or newer one is an error); without, the ledger finds the Clip in its own logs,
 /// skipping any it can't read. A path no log knows changes nothing.
-pub fn attach_link(data_dir: &Path, clip_path: &Path, recording: Option<&str>, url: &str) -> AppResult<()> {
+pub fn attach_link(
+    data_dir: &Path,
+    clip_path: &Path,
+    recording: Option<&str>,
+    url: &str,
+    title: Option<&str>,
+) -> AppResult<()> {
+    let title = title.map(str::trim).filter(|t| !t.is_empty());
     let set = |clips: &mut Vec<ExportedClip>| {
         let mut found = false;
         for clip in clips.iter_mut().filter(|c| c.path == clip_path) {
             clip.fireshare_url = Some(url.to_owned());
+            if let Some(title) = title {
+                clip.upload_title = Some(title.to_owned());
+            }
             found = true;
         }
         found
@@ -388,7 +401,7 @@ pub fn uploaded(data_dir: &Path) -> AppResult<Vec<UploadedClip>> {
             Ok(clips) => {
                 for c in clips {
                     let Some(url) = c.fireshare_url else { continue };
-                    let title = c.name.unwrap_or_else(|| {
+                    let title = c.upload_title.or(c.name).unwrap_or_else(|| {
                         c.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
                     });
                     let exists = c.path.is_file();
@@ -482,6 +495,7 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
                         size_bytes: entry.size_bytes,
                         finished_at: entry.finished_at,
                         fireshare_url: entry.fireshare_url,
+                        upload_title: None,
                         removed_from_recent: false,
                     });
                     changed = true;

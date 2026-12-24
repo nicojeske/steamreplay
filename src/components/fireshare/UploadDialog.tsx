@@ -116,9 +116,8 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
         />
       </label>
       <div className="upload-field">
-        <span className="row">
+        <span className="upload-label">
           Game
-          <span className="spacer" />
           <IconButton
             label="Reload games and tags"
             size="sm"
@@ -180,7 +179,7 @@ function SentRange({ segments }: { segments: readonly Segment[] }) {
     <div className="upload-field">
       <span>Range</span>
       <span className="upload-range num">
-        <span className="mono">
+        <span className="num">
           {formatTimecode(startS, 1)} → {formatTimecode(endS, 1)}
         </span>{" "}
         · {joinedLength(segments).toFixed(1)} s{segments.length > 1 && ` · ${cutsLabel(segments)}`}

@@ -17,7 +17,11 @@ const KEY_STEP = 16;
 /** A drag handle between two panels. Arrow keys move it too. */
 export function Splitter({ axis, value, min, max, invert, label, onChange }: Props) {
   const drag = useRef<{ start: number; value: number } | null>(null);
-  const clamp = (v: number) => Math.round(Math.min(Math.max(v, min), Math.max(min, max)));
+  /** Only a real change: a size that the window keeps small must not replace the stored one. */
+  const change = (to: number) => {
+    const next = Math.round(Math.min(Math.max(to, min), Math.max(min, max)));
+    if (next !== value) onChange(next);
+  };
   const pos = (e: { clientX: number; clientY: number }) => (axis === "x" ? e.clientX : e.clientY);
 
   return (
@@ -30,6 +34,11 @@ export function Splitter({ axis, value, min, max, invert, label, onChange }: Pro
       aria-valuemin={min}
       aria-valuemax={max}
       tabIndex={0}
+      onMouseDown={(e) => {
+        // Else the drag selects the text of the panels beside it.
+        e.preventDefault();
+        e.currentTarget.focus();
+      }}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -39,7 +48,7 @@ export function Splitter({ axis, value, min, max, invert, label, onChange }: Pro
         const d = drag.current;
         if (!d) return;
         const delta = (pos(e) - d.start) * (invert ? -1 : 1);
-        onChange(clamp(d.value + delta));
+        change(d.value + delta);
       }}
       onPointerUp={() => (drag.current = null)}
       onPointerCancel={() => (drag.current = null)}
@@ -49,7 +58,7 @@ export function Splitter({ axis, value, min, max, invert, label, onChange }: Pro
         if (e.key !== grow && e.key !== shrink) return;
         e.preventDefault();
         const dir = (e.key === grow ? 1 : -1) * (invert ? -1 : 1);
-        onChange(clamp(value + dir * KEY_STEP));
+        change(value + dir * KEY_STEP);
       }}
     />
   );

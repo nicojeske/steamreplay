@@ -1,0 +1,49 @@
+/* Highlights: the list, running gags and the approve picker. */
+
+.highlights-counts { margin: 0; padding: 4px var(--space-3) 0; font-size: var(--text-sm); color: var(--muted); }
+.highlights-filter { display: flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.highlights-ignored { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+.highlights { margin: 0; padding: 0 var(--space-1) var(--space-2); list-style: none; }
+/* The kind's icon stands before the row's text. */
+.highlight { position: relative; padding: 3px 8px 3px 30px; border-radius: var(--radius); cursor: pointer; }
+.highlight + .highlight { margin-top: 1px; }
+.highlight-icon { position: absolute; top: 5px; left: 9px; color: var(--kind); }
+.highlight-head { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; font-size: var(--text-xs); }
+.highlight-kind { color: var(--kind, var(--text)); text-transform: capitalize; font-weight: 500; }
+.highlight-status { display: inline-flex; align-items: center; gap: 3px; }
+.highlight.status-kept .highlight-status { color: var(--success); }
+.highlight-check { color: var(--success); stroke-width: 2.5; }
+/* On the selected fill only icons are coloured: as text, some of the colours can't be read there. */
+.highlight.selected :is(.highlight-kind, .highlight-status) { color: var(--text); }
+.highlight-rank { color: var(--muted); font-size: var(--text-mark); }
+.highlight-title { font-weight: 600; }
+/* At the right end, also on a line of its own. */
+.highlight-times { margin-left: auto; }
+.highlight-segments { min-width: 0; text-align: right; }
+.highlight-segment { padding: 0 2px; white-space: nowrap; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; cursor: pointer; }
+.highlight-segment:hover { background: var(--surface-3); }
+.highlight-segment[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.highlight-quote { margin: 1px 0 0; padding-left: 8px; border-left: 2px solid var(--border); color: var(--muted); }
+.highlight.status-ignored:not(.selected) { opacity: 0.55; }
+.highlight-approve { display: flex; flex-direction: column; gap: 7px; padding: 4px 0 2px; font-size: var(--text-sm); }
+.highlight-approve > :is(.input, .select) { width: 100%; }
+.highlight-approve > .highlight-actions { margin-top: 0; }
+.highlight-approve-people { border-radius: var(--radius-sm); }
+.highlight-approve-people:focus { outline: 1px solid var(--focus); outline-offset: 3px; }
+/* Always one line, so that the row keeps its height: what has no room beside "Enter: …" wraps out of sight. */
+.highlight-approve-hint { display: flex; flex: 1; flex-wrap: wrap; column-gap: 4px; min-width: 0; height: 16px; overflow: hidden; font-size: var(--text-xs); line-height: 16px; }
+.highlight.gag-header { padding-left: 8px; }
+.gag-header .highlight-kind { text-transform: none; }
+.gag-title-input { width: 100%; margin-top: 2px; font-weight: 600; }
+/* A line joins the members under their header. */
+.highlight.gag-member { margin-left: 16px; }
+.gag-member::before { content: ""; position: absolute; top: -1px; bottom: 0; left: -7px; border-left: 1px solid var(--border-strong); }
+.gag-picker { height: var(--ctl-sm); max-width: 170px; }
+.highlight-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.highlight-actions .btn:not(.btn-icon) { gap: 4px; padding: 0 6px; }
+.highlight-fireshare { margin-right: auto; font-size: var(--text-xs); }
+/* One line also in the narrowest right column, with room left for the gag picker's label. */
+.highlight-decide { flex-wrap: nowrap; gap: 2px; }
+.highlight-decide .btn:not(.btn-icon) { flex: none; gap: 4px; padding: 0 3px; }
+.highlight-decide .kbd { padding: 0 3px; }
+.highlight-decide .gag-picker { min-width: 0; padding: 0 20px 0 6px; background-position: right 4px center; }

@@ -3,8 +3,9 @@ import { defaultSpan, insertAfterSpan, spanOf, wouldClash, type Doc, type Word }
 import { menuEntries, type MenuAction, type MenuItem, type MenuTarget } from "../../lib/laneGeometry";
 import type { LaneMenu } from "./LaneContextMenu";
 import { playSpan } from "./playback";
-import type { LaneField, LaneMenuRequest } from "./SpeakersLane";
+import type { LaneField } from "./SpeakerTracks";
 import type { ClipSelection } from "./useClipSelection";
+import type { LaneMenuRequest } from "./useTrackGestures";
 
 /** Where a right-click landed: the words it acts on, the row's Speaker and the time. */
 type Open = { x: number; y: number; target: MenuTarget; ids: string[]; label: string; t: number };
@@ -27,7 +28,7 @@ type Args = {
   };
 };
 
-/** The Speakers lane's right-click menu: what it offers where, and what each entry does. */
+/** The Speaker tracks' right-click menu: what it offers where, and what each entry does. */
 export function useLaneMenu({ doc, words, labels, nameOf, editable, duration, setFlash, selection, editing }: Args) {
   const { selected, onSelectWord } = selection;
   const { editWordOnLane, deleteSelection, moveIds, setField } = editing;

@@ -1,0 +1,140 @@
+/* The clip editor (Transcript review): the clip bar, the video beside the transcript, and the
+ * Speakers' tracks, between the left column and the window's edge. */
+
+.clip-upper { display: flex; flex: 1 1 0; min-height: 180px; }
+.clip-stage-opening { align-content: center; gap: 10px; padding: 24px; text-align: center; }
+.clip-words { padding-right: var(--space-2); }
+
+.clip-bar { flex: none; flex-direction: row; align-items: center; gap: 6px; height: 46px; padding: 0 10px 0 var(--space-2); }
+.clip-bar-title { display: flex; flex-direction: column; flex: 1; min-width: 0; margin-left: 2px; }
+.clip-bar-title > strong { font-size: var(--text-md); font-weight: 600; line-height: 18px; }
+.clip-bar-title > .muted { font-size: var(--text-xs); line-height: 16px; }
+.clip-state { display: flex; flex-shrink: 0; align-items: center; gap: 10px; color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
+.clip-state strong { display: inline-flex; align-items: center; gap: 4px; color: var(--text); font-weight: 600; }
+.clip-state .is-reviewed { color: var(--success); }
+
+.review-flash { padding: 1px 8px; border-radius: var(--radius-sm); background: var(--accent-soft); font-size: var(--text-xs); white-space: nowrap; }
+.clip-notices { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; padding: var(--space-2) var(--space-3) 0; }
+.clip-notices .callout > div { min-width: 0; }
+.clip-panel-body { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: var(--space-2) var(--space-3) var(--space-3); }
+
+/* The reason of a failed load, save or video can be a long technical line. */
+.load-error, .clip-save-error { display: -webkit-box; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
+.transcript-empty { margin: var(--space-3) 0; }
+.transcript-wrap { position: relative; display: flex; flex: 1; min-height: 0; }
+.transcript-scroll { flex: 1; overflow-y: auto; padding-right: 6px; outline: none; }
+/* One line per turn: Speaker and time in a column of their own, then the text. */
+.transcript-turn { position: relative; display: grid; grid-template-columns: 178px minmax(0, 1fr); gap: 0 12px; margin-bottom: 4px; padding: 2px 0 2px 9px; border-left: 3px solid; }
+/* Crosstalk: a line that overlaps an earlier one. */
+.transcript-turn.over { border-left-style: dashed; }
+.transcript-turn-head { display: flex; align-items: center; gap: 0 6px; height: 24px; font-size: var(--text-xs); }
+.transcript-turn-head .turn-speaker { flex: none; min-width: 0; max-width: 96px; height: 22px; margin-right: auto; padding: 0 2px 0 0; font-size: var(--text-xs); border-color: transparent; background-color: transparent; line-height: normal; color: var(--text); font-weight: 600; }
+.transcript-turn-head .turn-speaker:hover:not(:disabled) { background-color: var(--surface-hover); }
+.turn-speaker:not(:hover, :focus) { background-image: none; }
+/* A narrow transcript: the Speaker's column gives way first, and the line's menu lies over the text. */
+.clip-panel-body { container-type: inline-size; }
+@container (max-width: 560px) {
+  .transcript-turn { grid-template-columns: 140px minmax(0, 1fr); gap: 0 8px; }
+  .transcript-turn-head .line-menu { position: absolute; top: 4px; right: 0; background: var(--surface-1); }
+}
+.transcript-words { display: flex; flex-wrap: wrap; gap: 0 3px; font-size: var(--text-md); line-height: 24px; }
+.transcript-word { max-width: 100%; overflow-wrap: anywhere; padding: 0 2px; border-radius: 3px; cursor: text; }
+.transcript-word:hover { background: var(--surface-hover); }
+.transcript-word.unsure { background: var(--warn-soft); text-decoration: underline wavy var(--warn-fill); text-underline-offset: 3px; }
+.transcript-word.edited { box-shadow: inset 0 -2px var(--accent); }
+/* Typed in this editor and not placed by anyone yet. */
+.transcript-word.added { outline: 1px dashed var(--warn); outline-offset: 0; }
+.transcript-word.selected { background: color-mix(in srgb, var(--selection) 22%, transparent); }
+.transcript-word.current { background: var(--word-now); }
+.transcript-word-input { height: 22px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: var(--surface-2); color: var(--text); font: inherit; outline: none; }
+.line-menu { display: inline-flex; padding: 2px; border: 0; border-radius: 3px; background: none; color: var(--muted); cursor: pointer; opacity: 0; }
+.transcript-turn:hover .line-menu, .line-menu:focus-visible, .line-menu[data-state="open"] { opacity: 1; }
+.line-menu:hover { background: var(--surface-hover); color: var(--text); }
+.add-line-bar { display: flex; align-items: center; justify-content: center; width: 100%; height: 10px; padding: 0; border: 0; border-top: 1px dashed var(--accent); background: none; color: var(--accent); font: inherit; font-size: var(--text-xs); line-height: 1; cursor: pointer; opacity: 0; transition: opacity 0.1s; }
+.add-line-bar:hover, .add-line-bar:focus-visible { height: 16px; opacity: 1; }
+.add-line-row { display: flex; align-items: center; gap: 6px; padding: 4px 0 4px 8px; border-left: 3px solid var(--accent); font-size: var(--text-xs); }
+.add-line-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; outline: none; }
+.add-line-key { padding: 0 6px; border: 1px solid var(--border-strong); border-radius: 3px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.add-line-key:hover { background: var(--surface-hover); }
+.add-line-speaker { font-weight: 600; }
+.add-line-text { flex: 1; min-width: 0; height: 22px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 3px; background: var(--surface-2); color: var(--text); font: inherit; font-size: var(--text-md); outline: none; }
+.transcript-note { margin: var(--space-2) 0 0; font-size: var(--text-xs); }
+.transcript-follow { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); box-shadow: var(--shadow-pop); }
+
+/* The header of a Speaker's track: number, Person, suggestion, menu */
+.speaker-track > .track-head { gap: 4px; padding-right: 4px; }
+.speaker-key { display: grid; flex: none; place-items: center; width: 18px; height: 18px; border-radius: 4px; color: var(--on-fill); font-size: var(--text-xs); font-weight: 700; }
+.speaker-person { flex: 0 1 112px; min-width: 60px; height: 24px; padding: 0 17px 0 5px; border-color: transparent; background-position: right 2px center; color: var(--text); font-size: var(--text-sm); font-weight: 500; }
+.speaker-person.is-anonymous { color: var(--muted); font-style: italic; }
+/* The Person's name gives way first; a long one here then has what is left. */
+.speaker-accept { display: inline-flex; align-items: center; flex: none; max-width: calc(var(--track-head) - 130px); gap: 3px; min-width: 0; height: 20px; padding: 0 5px; border: 1px dashed var(--accent); border-radius: 4px; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.speaker-accept > svg { flex: none; }
+.speaker-accept:hover:not(:disabled) { border-style: solid; background: var(--accent-soft); }
+.speaker-dot { flex: none; width: 9px; height: 9px; border-radius: 3px; }
+.speaker-menu-label { padding: 4px 8px; color: var(--muted); font-size: var(--text-xs); }
+.speaker-add > .track-head { padding: 0; }
+.speaker-add button { display: flex; align-items: center; gap: 8px; width: 100%; height: 100%; padding: 0 10px; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
+.speaker-add button:hover:not(:disabled) { background: var(--surface-hover); }
+.speaker-add button:focus-visible { outline-offset: -2px; }
+.speaker-add.is-ready > .track-lane { box-shadow: inset 0 0 0 1px var(--border-strong); }
+.speaker-add.is-over > .track-lane { background: color-mix(in srgb, var(--selection) 18%, transparent); box-shadow: inset 0 0 0 1px var(--selection); }
+.speaker-add-hint { padding-left: 10px; color: var(--muted); line-height: 24px; }
+.is-over .speaker-add-hint { color: var(--text); }
+/* In line with the Speakers' names. */
+.clip-track .track-name { display: flex; align-items: center; gap: 5px; padding-left: 23px; color: var(--muted); font-weight: 400; }
+
+/* What lies on the Speakers' tracks: one layer over their lanes, so words can cross from one to the next */
+.sl-rows { position: relative; flex-shrink: 0; }
+.sl-layer { position: absolute; top: 0; left: var(--track-head); width: var(--track-lane); overflow: clip; cursor: crosshair; }
+.sl-sheet { position: absolute; top: 0; bottom: 0; }
+/* A turn is a faint ground on its Speaker's track; a click on it (between blocks) selects the turn. */
+.sl-turn { position: absolute; min-width: 3px; border-radius: 4px; opacity: 0.16; cursor: pointer; }
+.sl-turn:hover { opacity: 0.3; }
+/* A word block. Its marks use separate channels so they combine: added = dashed border,
+   unsure = outline with an amber line, current = glow, selected = outline. */
+.sl-block {
+  position: absolute; z-index: 1; box-sizing: border-box; overflow: hidden; border-radius: 3px; cursor: grab;
+  background: var(--block-color); color: var(--on-fill); font-weight: 500;
+}
+.sl-block.unsure { background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--block-color); color: var(--text); }
+.sl-block.added { border: 1px dashed currentColor; }
+.sl-block.unsure::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 2px; background: var(--warn-fill); pointer-events: none; }
+.sl-block.current { z-index: 2; box-shadow: 0 0 0 2px var(--playhead); }
+.sl-block.selected { outline: 2px solid var(--selection); outline-offset: 0; z-index: 2; }
+.sl-block.retiming,
+.sl-block.moving { z-index: 3; }
+.sl-block.moving { cursor: grabbing; }
+.sl-block.blocked { outline: 2px solid var(--danger); outline-offset: -1px; }
+/* A word being drawn (and under its field until its text is saved). */
+.sl-draft { position: absolute; z-index: 3; box-sizing: border-box; border: 1px dashed var(--text); border-radius: 3px; opacity: 0.6; pointer-events: none; }
+/* A Shift+drag selection rectangle. */
+.sl-marquee { position: absolute; z-index: 5; border: 1px dashed var(--selection); background: color-mix(in srgb, var(--selection) 14%, transparent); pointer-events: none; }
+/* The floating word field, above its block. */
+.sl-field { position: absolute; z-index: 6; cursor: text; }
+.sl-field-input {
+  min-width: 12ch; height: 22px; padding: 0 6px; border: 1px solid var(--selection); border-radius: 4px;
+  background: var(--surface-3); color: var(--text); font: inherit; font-size: var(--text-xs); box-shadow: var(--shadow-pop);
+}
+.sl-block-text { display: block; padding-inline: min(6px, 33%); overflow: hidden; font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.sl-handle { position: absolute; top: 0; bottom: 0; z-index: 1; width: min(6px, 33%); cursor: ew-resize; }
+.sl-handle.start { left: 0; }
+.sl-handle.end { right: 0; }
+.sl-handle:hover { background: color-mix(in srgb, currentColor 25%, transparent); }
+/* Zoomed out: a turn's text, and its words as a strip below it, an unsure one higher and amber. A word
+ * still takes the pointer over its full height. */
+.sl-turn-text { position: absolute; z-index: 2; height: 18px; padding: 0 4px; overflow: hidden; color: var(--text); font-size: var(--text-xs); line-height: 18px; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+.is-far .sl-turn { opacity: 0.3; }
+.is-far .sl-turn:hover { opacity: 0.4; }
+.is-far .sl-block:not(.moving, .retiming) { background: linear-gradient(var(--block-color), var(--block-color)) bottom / 100% 6px no-repeat; }
+.is-far .sl-block.unsure:not(.moving, .retiming) { background: linear-gradient(var(--warn-fill), var(--warn-fill)) bottom / 100% 10px no-repeat; box-shadow: none; }
+.is-far .sl-block.unsure:not(.moving, .retiming)::after { display: none; }
+.is-far .sl-block.current:not(.moving, .retiming) { background-image: linear-gradient(var(--playhead), var(--playhead)); box-shadow: none; }
+.sl-laugh { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; background: color-mix(in srgb, var(--spike) 45%, transparent); }
+.sl-turn-bar { position: absolute; min-width: 1px; border-radius: 1px; opacity: 0.8; }
+.sl-selection { position: absolute; top: 0; bottom: 0; border-right: 1px solid var(--selection); border-left: 1px solid var(--selection); background: color-mix(in srgb, var(--selection) 18%, transparent); }
+.sl-boundary { position: absolute; z-index: 3; width: 8px; margin-left: -4px; pointer-events: none; }
+.sl-boundary-grip { position: absolute; left: 0; right: 0; cursor: ew-resize; pointer-events: auto; }
+.sl-boundary::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: var(--text); opacity: 0.3; }
+.is-far .sl-boundary::after { opacity: 0; }
+.sl-boundary:hover::after,
+.sl-boundary.dragging::after { width: 2px; background: var(--selection); opacity: 1; }

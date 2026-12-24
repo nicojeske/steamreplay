@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { commands, type ExportedClip_Serialize as ExportedClip } from "../bindings";
-import { unwrap } from "../lib/ipc";
+import { errorMessage, unwrap } from "../lib/ipc";
 import { useExports } from "./exports";
 
 type Store = {
@@ -9,6 +9,8 @@ type Store = {
   id: string | null;
   /** The clips exported from it, in time order. Empty while they are not read or when reading failed. */
   clips: readonly ExportedClip[];
+  /** Why the last read failed. */
+  error: string | null;
   /** Reads the recording's export log again. Keeps showing the old clips while it reads. */
   load: (id: string) => Promise<void>;
 };
@@ -16,18 +18,19 @@ type Store = {
 export const useExportedClips = create<Store>((set, get) => ({
   id: null,
   clips: [],
+  error: null,
   load: async (id) => {
-    if (get().id !== id) set({ id, clips: [] });
+    if (get().id !== id) set({ id, clips: [], error: null });
     let clips: readonly ExportedClip[];
     try {
       clips = await unwrap(commands.getExportedClips(id));
     } catch (e) {
-      // The lane is an aid: a log that can't be read leaves it hidden instead of raising an error.
-      console.warn("exported clips", e);
+      // The Exports track says so.
+      if (get().id === id) set({ error: errorMessage(e) });
       return;
     }
     // The recording may have changed while reading.
-    if (get().id === id) set({ clips });
+    if (get().id === id) set({ clips, error: null });
   },
 }));
 

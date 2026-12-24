@@ -18,10 +18,12 @@ import {
   type Doc,
   type Session,
 } from "../../lib/correctionModel";
-import { errorMessage, IpcError, unwrap } from "../../lib/ipc";
+import { errorMessage } from "../../lib/ipc";
 import { joinStates } from "../../lib/saver";
 import { createNameSaver, type NameSaver } from "../../lib/speakerNames";
 import { setClipEdits } from "../../state/clipEditor";
+import { followTranscript, type TranscriptState } from "../../state/clipTranscript";
+import { fireshareCall } from "../../state/fireshare";
 import { refreshReviewStates } from "../../state/reviewStates";
 
 /** About a second and a half after the last edit. */
@@ -35,21 +37,21 @@ const finishTyping = () => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 };
 
-/** Fireshare's message for a refusal (missing edit rights, unknown clip), else what went wrong. */
-const messageOf = (e: unknown) => (e instanceof IpcError ? e.message : errorMessage(e));
 
 /**
  * Editor state for one clip on Fireshare: loads its Clip Context and the Persons, keeps the session
  * (doc + undo/redo) and stores every edit. On a clip with no Correction, naming Speakers goes through
  * the Speaker route; the first word or Speaker-label edit starts a Correction, and from then on
  * every edit autosaves as the whole Correction. An edit is kept until Fireshare has it; `clipEditor.ts`
- * is told, so that leaving can ask. A reset refusal reloads the clip and sets `notice`. Mount it
- * keyed by the clip.
+ * is told, so that leaving can ask. A reset refusal reloads the clip and sets `notice`. Without a
+ * transcript there is no doc, so nothing to edit; one that arrives later is loaded by itself
+ * (`followTranscript`). Mount it keyed by the clip.
  */
 export function useClipReview(videoId: string) {
   const [ctx, setCtx] = useState<ClipContext | null>(null);
   const [persons, setPersons] = useState<Person[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [transcript, setTranscript] = useState<TranscriptState>("loading");
   const [session, setSession] = useState<Session | null>(null);
   const [save, setSave] = useState<SaveState>({
     status: "idle",
@@ -69,8 +71,9 @@ export function useClipReview(videoId: string) {
   const alive = useRef(true);
   /** Counts loads; an answer to an older one is dropped. */
   const loadSeq = useRef(0);
-  /** `load` itself, for the reset refusal's reload from inside a load. */
+  /** `load` itself, for a reload from inside a load: after a reset refusal, or once there is a transcript. */
   const reload = useRef(() => {});
+  const follower = useRef<ReturnType<typeof followTranscript> | null>(null);
 
   // Fireshare reopens a reviewed or skipped clip when an edit is stored.
   const reopen = () =>
@@ -80,25 +83,26 @@ export function useClipReview(videoId: string) {
     if (savers.current) dispose(savers.current);
     savers.current = null;
     setClipEdits(null);
+    follower.current?.loading();
     const seq = ++loadSeq.current;
     const current = () => alive.current && seq === loadSeq.current;
     // The Person picker; without it the Speakers can still be accepted and merged.
-    unwrap(commands.fireshareSpeakers(videoId)).then(
+    fireshareCall(commands.fireshareSpeakers(videoId)).then(
       (list) => current() && setPersons(list.persons),
       () => {},
     );
-    unwrap(commands.fireshareClipContext(videoId)).then(
+    fireshareCall(commands.fireshareClipContext(videoId)).then(
       (c) => {
         if (!current()) return;
         started.current = false;
         // An old Correction in which one Speaker overlaps itself is trimmed, so saving it is not
         // refused. The trim is no undo step and is stored only with the first edit.
-        const s = startSession(trimSelfOverlaps(fromTranscript(c.transcript)));
+        const s = c.transcript ? startSession(trimSelfOverlaps(fromTranscript(c.transcript))) : null;
         sessionRef.current = s;
         // A disposed saver calls nothing back, so these act on the clip as loaded here.
         const names: NameSaver = createNameSaver({
           send: async (label, personId) => {
-            await unwrap(commands.fireshareSetSpeakerPerson(videoId, label, personId));
+            await fireshareCall(commands.fireshareSetSpeakerPerson(videoId, label, personId));
             if (current()) reopen();
           },
           onChange: () => report(),
@@ -107,7 +111,7 @@ export function useClipReview(videoId: string) {
           send: async (body) => {
             // A name still on its way would overwrite the one in this Correction if it came later.
             await names.settled();
-            const meta = await unwrap(commands.fireshareSaveCorrection(videoId, body));
+            const meta = await fireshareCall(commands.fireshareSaveCorrection(videoId, body));
             if (current()) reopen();
             return meta;
           },
@@ -134,6 +138,7 @@ export function useClipReview(videoId: string) {
         setReview(c.review);
         setSession(s);
         report();
+        follower.current?.loaded(c);
       },
       (e: unknown) => {
         if (!current()) return;
@@ -141,7 +146,8 @@ export function useClipReview(videoId: string) {
         sessionRef.current = null;
         setSession(null);
         setSave({ status: "idle", error: null, correctionId: null });
-        setLoadError(messageOf(e));
+        setLoadError(errorMessage(e));
+        follower.current?.loadFailed();
       },
     );
   }, [videoId]);
@@ -158,9 +164,12 @@ export function useClipReview(videoId: string) {
 
   useEffect(() => {
     alive.current = true;
+    const mine = followTranscript(videoId, { reload: () => reload.current(), onChange: setTranscript });
+    follower.current = mine;
     load();
     return () => {
       alive.current = false;
+      mine.stop();
       const s = savers.current;
       savers.current = null;
       // `leaveClip` had the last edit stored or discarded. If the editor goes some other way, send it now.
@@ -172,7 +181,7 @@ export function useClipReview(videoId: string) {
       // Let the chips and the queue catch up.
       if (s) void settled(s).then(() => refreshReviewStates());
     };
-  }, [load]);
+  }, [load, videoId]);
 
   /** Stores the edit from `prev` to `next`: names-only through the Speaker route, else as the Correction. */
   const commit = useCallback(
@@ -241,7 +250,7 @@ export function useClipReview(videoId: string) {
       }
       await call();
     } catch (e) {
-      if (alive.current) setReviewError({ message: messageOf(e), unsaved: false });
+      if (alive.current) setReviewError({ message: errorMessage(e), unsaved: false });
     } finally {
       if (alive.current) setReviewBusy(false);
       void refreshReviewStates();
@@ -251,7 +260,7 @@ export function useClipReview(videoId: string) {
   const setReviewed = useCallback(
     (on: boolean) =>
       reviewAction(async () => {
-        const r = await unwrap(commands.fireshareSetReviewed(videoId, on));
+        const r = await fireshareCall(commands.fireshareSetReviewed(videoId, on));
         if (alive.current) setReview(r);
       }),
     [reviewAction, videoId],
@@ -267,7 +276,7 @@ export function useClipReview(videoId: string) {
         s?.correction.hold();
         s?.names.hold();
         try {
-          await unwrap(commands.fireshareRevertCorrection(videoId));
+          await fireshareCall(commands.fireshareRevertCorrection(videoId));
         } catch (e) {
           s?.correction.release();
           s?.names.release();
@@ -284,6 +293,8 @@ export function useClipReview(videoId: string) {
 
   return {
     ctx,
+    /** Where the transcript stands; `doc` is there while it is "ready". */
+    transcript,
     persons,
     speakers,
     suggestions,

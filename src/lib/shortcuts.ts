@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useClipEditor } from "../state/clipEditor";
-import { useUi } from "../state/ui";
+import { useUi, type TopTab } from "../state/ui";
 
 export type ShortcutGroup = "Playback" | "Navigation" | "Selection" | "Highlights" | "Timeline" | "Clip editor" | "General";
 
@@ -25,8 +25,8 @@ const deleteKeys: Match = (e) => !mods(e) && (e.key === "Delete" || e.key === "B
 /** Ignores Shift: `?` and `+` need it on some layouts. */
 const symbol = (...keys: string[]): Match => (e) => !mods(e) && keys.includes(e.key);
 
-/** Keys that only count while the Highlights tab is open; listed before the same keys of the Moments tab. */
-const onHighlights = (m: Match): Match => (e) => useUi.getState().inspectorTab === "highlights" && m(e);
+/** Keys that only count on Highlights rather than Moments, also while the right column is closed; listed before the same keys of the Moments tab. */
+const onHighlights = (m: Match): Match => (e) => useUi.getState().topTab === "highlights" && m(e);
 
 /** Keys that only count while the clip editor is open; listed before the same keys of the recording editor. */
 const inClipEditor = (m: Match): Match => (e) => useClipEditor.getState().entry !== null && m(e);
@@ -49,20 +49,20 @@ const DEFS = [
   { id: "redoEdit", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo the edit an undo took back (saved like any edit)", group: "Clip editor", match: inClipEditor(redoKeys) },
   { id: "nudgeWords", keys: "Alt+← / Alt+→", action: "Nudge the selected words 10 ms (with Shift 50 ms); a run of nudges is one undo step", group: "Clip editor", match: inClipEditor(altArrow(false)) },
   { id: "nudgeWordEnd", keys: "Alt+Ctrl+← / Alt+Ctrl+→", action: "Nudge only the end of the one selected word (with Shift 50 ms)", group: "Clip editor", match: inClipEditor(altArrow(true)) },
-  { id: "editSelectedWord", keys: "Enter", action: "Edit the one selected word's text, in the transcript or on the lane, wherever it was selected", group: "Clip editor", match: inClipEditor(plain("enter")) },
+  { id: "editSelectedWord", keys: "Enter", action: "Edit the one selected word's text, in the transcript or on its track, wherever it was selected", group: "Clip editor", match: inClipEditor(plain("enter")) },
   { id: "deleteWords", keys: "Delete / Backspace", action: "Delete the selected words (one undo step)", group: "Clip editor", match: inClipEditor(deleteKeys) },
   { id: "clipEscape", keys: "Esc", action: "Clear the selection; with none, close the editor", group: "Clip editor", match: inClipEditor(plain("escape")) },
-  { id: "clipZoom", keys: "+ / −", action: "Zoom the lane in / out", group: "Clip editor", match: widgetKeys },
+  { id: "clipZoom", keys: "+ / −", action: "Zoom the tracks in / out", group: "Clip editor", match: widgetKeys },
   { id: "clipFit", keys: "0", action: "Show the whole Clip", group: "Clip editor", match: widgetKeys },
   { id: "clipFollow", keys: "F", action: "Follow the playhead on / off", group: "Clip editor", match: widgetKeys },
-  { id: "laneWheel", keys: "Wheel / Shift+wheel", action: "Zoom the lane around the pointer / pan it", group: "Clip editor", match: widgetKeys },
-  { id: "laneDraw", keys: "Drag on a row", action: "Draw a word for that Speaker, then type it (a short drag only seeks)", group: "Clip editor", match: widgetKeys },
-  { id: "laneDrag", keys: "Drag a word", action: "Move it in time and to another Speaker (below the last row: a new Speaker); a selection moves together", group: "Clip editor", match: widgetKeys },
+  { id: "laneWheel", keys: "Wheel / Shift+wheel", action: "Zoom the tracks around the pointer / pan them", group: "Clip editor", match: widgetKeys },
+  { id: "laneDraw", keys: "Drag on a Speaker's track", action: "Draw a word for that Speaker, then type it (a short drag only seeks)", group: "Clip editor", match: widgetKeys },
+  { id: "laneDrag", keys: "Drag a word", action: "Move it in time and to another Speaker (onto Add Speaker: a new one); a selection moves together", group: "Clip editor", match: widgetKeys },
   { id: "laneEdges", keys: "Drag a word's edge", action: "Retime that edge", group: "Clip editor", match: widgetKeys },
   { id: "laneBoundary", keys: "Drag a turn boundary", action: "Move words across it", group: "Clip editor", match: widgetKeys },
   { id: "laneMarquee", keys: "Shift+drag", action: "Select the words a rectangle touches", group: "Clip editor", match: widgetKeys },
   { id: "laneToggle", keys: "Shift+click", action: "Add a word to the selection or take it out", group: "Clip editor", match: widgetKeys },
-  { id: "laneDoubleClick", keys: "Double-click a word", action: "Edit its text, on the lane or in the transcript", group: "Clip editor", match: widgetKeys },
+  { id: "laneDoubleClick", keys: "Double-click a word", action: "Edit its text, on its track or in the transcript", group: "Clip editor", match: widgetKeys },
   { id: "laneRightClick", keys: "Right-click", action: "Menu on a word, a selection or empty row space: Edit text, Delete, Move to Speaker, Insert word after, Play these words, Add word here", group: "Clip editor", match: widgetKeys },
   { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it); Tab / Shift+Tab: the next / previous word; Esc cancels", group: "Clip editor", match: widgetKeys },
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
@@ -93,16 +93,16 @@ const DEFS = [
   { id: "export", keys: "Ctrl+E", action: "Export the selection", group: "Selection", match: ctrl("e") },
   { id: "approveHighlight", keys: "A", action: "Approve the selected suggestion with the selection as its range (Highlights tab)", group: "Highlights", match: onHighlights(plain("a")) },
   { id: "ignoreHighlight", keys: "X", action: "Ignore the selected suggestion (Highlights tab)", group: "Highlights", match: onHighlights(plain("x")) },
-  { id: "pickerTitle", keys: "Enter / Tab", action: "In the approve picker: from the title to the people", group: "Highlights", match: widgetKeys },
+  { id: "pickerNext", keys: "Enter", action: "In the approve picker: from the title to the people, then to the game if it is asked, then approve", group: "Highlights", match: widgetKeys },
   { id: "pickerPeople", keys: "1–9", action: "In the approve picker and the upload dialog: toggle the person with that number", group: "Highlights", match: widgetKeys },
-  { id: "pickerConfirm", keys: "Enter", action: "In the approve picker: keep it (from the people, first to the game when it is asked)", group: "Highlights", match: widgetKeys },
+  { id: "pickerFields", keys: "Tab / Shift+Tab", action: "In the approve picker: the next / previous field or button", group: "Highlights", match: widgetKeys },
   { id: "pickerCancel", keys: "Esc", action: "In the approve picker: cancel", group: "Highlights", match: widgetKeys },
   { id: "zoomIn", keys: "+", action: "Zoom in", group: "Timeline", match: symbol("+", "=") },
   { id: "zoomOut", keys: "−", action: "Zoom out", group: "Timeline", match: symbol("-") },
   { id: "zoomFit", keys: "0", action: "Show the whole recording or Clip", group: "Timeline", match: symbol("0") },
   { id: "zoomSelection", keys: "Z", action: "Zoom to the selection", group: "Timeline", match: plain("z") },
   { id: "follow", keys: "F", action: "Follow the playhead on / off", group: "Timeline", match: plain("f") },
-  { id: "library", keys: "Ctrl+B", action: "Show / hide the library", group: "General", match: ctrl("b") },
+  { id: "library", keys: "Ctrl+B", action: "Show / hide the Library", group: "General", match: ctrl("b") },
   { id: "settings", keys: "Ctrl+,", action: "Settings", group: "General", match: ctrl(",") },
   { id: "shortcuts", keys: "?", action: "Keyboard shortcuts", group: "General", match: symbol("?") },
 ] as const satisfies readonly { id: string; keys: string; action: string; group: ShortcutGroup; match: Match }[];
@@ -114,8 +114,14 @@ export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string;
 
 const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
 
-/** What is on screen: the clip editor, a recording (on its Highlights tab or another) or neither. */
+/** What is on screen: the clip editor, a recording (on Highlights or on Moments) or neither. */
 export type ShortcutScreen = "clipEditor" | "highlights" | "recording" | "none";
+
+export function shortcutScreen(at: { inClipEditor: boolean; recordingOpen: boolean; topTab: TopTab }): ShortcutScreen {
+  if (at.inClipEditor) return "clipEditor";
+  if (!at.recordingOpen) return "none";
+  return at.topTab === "highlights" ? "highlights" : "recording";
+}
 
 /** The groups that apply on each screen, the screen's own first. */
 const SCREEN_GROUPS: Record<ShortcutScreen, ShortcutGroup[]> = {
@@ -128,18 +134,23 @@ const SCREEN_GROUPS: Record<ShortcutScreen, ShortcutGroup[]> = {
 /** Keys and actions as they are searched: any case, and a typed hyphen for the minus sign. */
 const searchable = (text: string) => text.toLowerCase().replace(/−/g, "-");
 
+/** What Ctrl+E does while Fireshare is connected: it follows the main export button (`exportMain`). */
+const EXPORT_CONNECTED = "Export & upload the selection";
+
 /**
  * The `?` overlay's groups for `screen`: those that apply first and `open`, the rest folded. A search
  * keeps the shortcuts whose key or action holds `query`, and opens every group that has one.
+ * `connected`: Fireshare is.
  */
-export function shortcutSections(screen: ShortcutScreen, query: string) {
+export function shortcutSections(screen: ShortcutScreen, query: string, connected = false) {
   const applies = SCREEN_GROUPS[screen];
   const q = searchable(query.trim());
+  const all = SHORTCUTS.map((s) => (connected && s.id === "export" ? { ...s, action: EXPORT_CONNECTED } : s));
   return [...applies, ...SHORTCUT_GROUPS.filter((g) => !applies.includes(g))]
     .map((group) => ({
       group,
       open: q !== "" || applies.includes(group),
-      shortcuts: SHORTCUTS.filter((s) => s.group === group && (searchable(s.keys).includes(q) || searchable(s.action).includes(q))),
+      shortcuts: all.filter((s) => s.group === group && (searchable(s.keys).includes(q) || searchable(s.action).includes(q))),
     }))
     .filter((s) => s.shortcuts.length > 0);
 }
@@ -158,9 +169,22 @@ export function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
 
-/** True while a modal (settings, shortcuts, a popover) is open; the page's shortcuts pause. */
+/** Marks an open dialog that leaves the app usable beside it (`Sheet`), so the shortcuts go on. */
+export const BESIDE_APP = "data-beside-app";
+
+/** True while a dialog or popover is open that pauses the page's shortcuts. */
 export function dialogOpen(): boolean {
-  return document.querySelector('dialog[open], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]') !== null;
+  const open = document.querySelectorAll('dialog[open], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
+  return [...open].some((dialog) => !dialog.hasAttribute(BESIDE_APP));
+}
+
+/**
+ * True while something is open that the next Esc closes: a dialog, a popover, a menu or a `Sheet`.
+ * A click is the app's also beside a `Sheet`: `besideApp: false` leaves it out.
+ */
+export function layerOpen({ besideApp = true } = {}): boolean {
+  const open = ['[role="dialog"]', '[role="alertdialog"]', '[role="menu"]'].map((role) => `${role}[data-state="open"]`);
+  return document.querySelector(open.map((one) => (besideApp ? one : `${one}:not([${BESIDE_APP}])`)).join(", ")) !== null;
 }
 
 const ACTIVATE = [" ", "Enter"];

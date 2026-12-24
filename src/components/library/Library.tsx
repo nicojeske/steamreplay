@@ -3,16 +3,20 @@ import { ChevronDown, Search, X } from "lucide-react";
 import type { SessionSummary, StatusCounts } from "../../bindings";
 import { formatBytes, formatDuration, formatRelativeDate } from "../../lib/format";
 import { isShortAndIdle, pendingKeptText } from "../../lib/library";
+import { useClipEditor } from "../../state/clipEditor";
 import { useHighlightCounts } from "../../state/highlightCounts";
 import { useUi, type KindFilter } from "../../state/ui";
 import { Segmented } from "../ui/Segmented";
 import { Badge } from "../ui/misc";
-import { ReviewQueue } from "./ReviewQueue";
+import { LoadFailed } from "../ui/states";
 import { Thumbnail } from "./Thumbnail";
 
 type Props = {
   /** `null` while the first list loads. */
-  sessions: SessionSummary[] | null;
+  sessions: readonly SessionSummary[] | null;
+  /** Why there is no list. */
+  error: string | null;
+  onRetry: () => void;
   selectedId: string | null;
   onSelect: (id: string) => void;
 };
@@ -41,13 +45,15 @@ const KINDS: { value: KindFilter; label: string }[] = [
 ];
 
 /** The recordings and clips of all accounts, grouped by game, with search and a kind filter. */
-export function Library({ sessions, selectedId, onSelect }: Props) {
+export function Library({ sessions, error, onRetry, selectedId, onSelect }: Props) {
   const [query, setQuery] = useState("");
   const kind = useUi((s) => s.kindFilter);
   const collapsed = useUi((s) => s.collapsedGames);
   const toggleGame = useUi((s) => s.toggleGame);
   const hideShort = useUi((s) => s.hideShort);
   const counts = useHighlightCounts((s) => s.counts);
+  /** An open clip is on screen in place of the recording, which is marked again once it closes. */
+  const clipOpen = useClipEditor((s) => s.entry !== null);
   const listRef = useRef<HTMLDivElement>(null);
 
   const { groups, shortCount } = useMemo(() => {
@@ -80,7 +86,7 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
   };
 
   return (
-    <aside className="library" aria-label="Library">
+    <div className="library">
       <div className="library-controls">
         <div className="search">
           <Search size={15} aria-hidden />
@@ -102,8 +108,6 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
         <Segmented label="Kind" size="sm" value={kind} options={KINDS} onChange={(k) => useUi.getState().set({ kindFilter: k })} />
       </div>
 
-      <ReviewQueue />
-
       {shortCount > 0 && (
         <p className="library-short muted">
           {shortCount} under 1 min {hideShort ? "hidden" : "shown"} ·{" "}
@@ -114,9 +118,11 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
       )}
 
       <div className="library-list" ref={listRef} role="listbox" aria-label="Recordings" onKeyDown={onKeyDown}>
+        {error !== null && <LoadFailed title="Recordings could not be read" message={error} onRetry={onRetry} className="compact" />}
         {sessions === null &&
+          error === null &&
           Array.from({ length: 6 }, (_, i) => (
-            <div key={i} className="session-card skeleton" aria-hidden>
+            <div key={i} className="session-card skeleton late" aria-hidden>
               <span className="thumb" />
               <span className="skeleton-lines">
                 <span />
@@ -124,7 +130,7 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
               </span>
             </div>
           ))}
-        {sessions !== null && groups.length === 0 && !(hideShort && shortCount > 0) && <p className="library-empty muted">No recordings match.</p>}
+        {sessions !== null && groups.length === 0 && !(hideShort && shortCount > 0) && <p className="library-empty muted">{sessions.length === 0 ? "No recordings" : "No recordings match."}</p>}
         {groups.map((g) => {
           const open = isOpen(g);
           return (
@@ -138,13 +144,13 @@ export function Library({ sessions, selectedId, onSelect }: Props) {
               </button>
               {open &&
                 g.sessions.map((s) => (
-                  <SessionCard key={s.id} s={s} counts={counts[s.id]} selected={s.id === selectedId} tabbable={s.id === focusId} onSelect={onSelect} />
+                  <SessionCard key={s.id} s={s} counts={counts[s.id]} selected={!clipOpen && s.id === selectedId} tabbable={s.id === focusId} onSelect={onSelect} />
                 ))}
             </section>
           );
         })}
       </div>
-    </aside>
+    </div>
   );
 }
 
@@ -184,10 +190,10 @@ function SessionCard({
         <span className="card-title">
           <span className="truncate">{formatRelativeDate(s.startedAt)}</span>
         </span>
-        <span className="card-meta">
+        <span className="card-meta card-facts">
           <span title="Length">{formatDuration(s.durationS)}</span>
           {s.markerCount > 0 && <span title="Markers">◆ {s.markerCount}</span>}
-          <span title="Size on disk">{formatBytes(s.sizeBytes)}</span>
+          <span className="card-size" title="Size on disk">{formatBytes(s.sizeBytes)}</span>
           {s.kind === "clip" && <Badge tone="clip">Clip</Badge>}
           {empty && <Badge tone="warn">Empty</Badge>}
         </span>

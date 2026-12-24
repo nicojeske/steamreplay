@@ -1,0 +1,61 @@
+/* The Jobs panel: the rows of Jobs and of To review. */
+
+.jobs { padding: 4px 0; }
+.jobs-empty { margin: 0; padding: 6px 10px; }
+.jobs-head { display: flex; align-items: center; height: 28px; padding: 0 4px 0 10px; }
+.jobs-head h3 { color: var(--muted); font-size: var(--text-xs); font-weight: 600; }
+.jobs-head .btn { font-size: var(--text-xs); }
+
+.job-list { margin: 0; padding: 0; list-style: none; }
+.job {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+}
+.job + .job { border-top: 1px solid var(--border); }
+.job:hover { background: var(--surface-hover); }
+.job-icon { display: grid; place-items: center; flex-shrink: 0; height: 18px; color: var(--muted); }
+.job-done .job-icon { color: var(--success); }
+.job-failed .job-icon { color: var(--danger); }
+.job-running .job-icon { color: var(--accent); }
+.job-main { display: flex; flex-direction: column; flex: 1; gap: 2px; min-width: 0; }
+.job-title { font-weight: 500; line-height: 18px; }
+.job-meta { font-size: var(--text-xs); line-height: 16px; overflow-wrap: anywhere; }
+.job-meta .review-chip { margin-left: 6px; }
+.job-main .progress { margin: 3px 0; }
+.job-error { font-size: var(--text-xs); line-height: 16px; overflow-wrap: anywhere; }
+.job-missing .job-title { color: var(--muted); text-decoration: line-through; }
+
+.job-actions { display: flex; flex-shrink: 0; }
+/* A finished row shows them over its title, under the pointer or with the focus in it: with five
+ * of them beside it, the title would have no room. */
+:is(.job-done, .job-cancelled) .job-actions {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  padding-left: 4px;
+  border-radius: var(--radius);
+  background: var(--surface-hover);
+  opacity: 0;
+}
+.job:is(:hover, :focus-within) .job-actions { opacity: 1; }
+
+.review-list { margin: 0; padding: 0 4px; list-style: none; }
+.review-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 2px 0 6px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  text-align: left;
+}
+button.review-row { cursor: pointer; }
+.review-row > svg { flex-shrink: 0; color: var(--muted); }
+.review-row > svg.danger { color: var(--danger); }
+.review-row > .truncate { flex: 1; }

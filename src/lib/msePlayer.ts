@@ -13,6 +13,8 @@ const KEEP_BEHIND_S = 60;
 const MAX_GAP_JUMP_S = 3;
 /** How long after a pause a `play` that nothing here asked for is undone (ms). */
 const PAUSE_HOLD_MS = 1500;
+/** A video that has not moved yet counts as standing at any time before this (s). */
+const AT_START_S = 0.1;
 
 const isQuota = (e: unknown) => e instanceof DOMException && e.name === "QuotaExceededError";
 
@@ -421,7 +423,11 @@ export class MsePlayer {
       this.ms.endOfStream();
     }
     if (this.target !== null && this.segmentOf(this.target) === s) {
-      this.video.currentTime = this.snap(this.target);
+      const at = this.snap(this.target);
+      // Setting `currentTime` flushes the pipeline, also to where the video stands. On a new
+      // MediaSource the decoder is just being set up then, and WebKitGTK's main thread can lock up
+      // with it for good: the window stops answering.
+      if (this.video.currentTime !== 0 || at >= AT_START_S) this.video.currentTime = at;
       this.target = null;
       this.opts.onStatus({ kind: "idle" });
       if (this.resume) {

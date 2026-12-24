@@ -3,7 +3,7 @@
 //
 //   (cd src-tauri && cargo build --workspace) && TMPDIR=/var/tmp node scripts/ui-trial.ts --visible
 //   curl -s --data-binary @- http://127.0.0.1:4999/ <<'JS'
-//   await page.click(tab("Highlights")); await shot("highlights"); log(await text(".highlights-tab"));
+//   await page.click(tab("Highlights")); await shot("highlights"); log(await highlightRows(page));
 //   JS
 //
 // A step is the body of an async function; what it `log`s comes back, and a thrown error as "ERROR …".
@@ -11,7 +11,8 @@
 
 import { createServer } from "node:http";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { Page, root, runDir, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
+import { Page, root, runDir, sleep, storedRecords, until, withApp, KEYS } from "./ui-driver.ts";
+import * as finders from "./ui-finders.ts";
 import { MAIN_RECORDING, openedLinks, seedTrialLibrary } from "./ui-trial-library.ts";
 
 const PORT = 4999;
@@ -22,12 +23,6 @@ const fireshare = await mockFireshare({
   tags: PEOPLE.map((name, i) => ({ id: 11 + i, name, color: ["#ff5500", "#0088ff", null, "#22aa55"][i % 4] })),
   persons: PEOPLE.slice(0, 4).map((name, i) => ({ id: i + 1, name })),
 });
-
-/** WebDriver's codes for keys without a character. */
-const KEYS: Record<string, string> = {
-  ...{ Enter: "\uE007", Esc: "\uE00C", Tab: "\uE004", Del: "\uE017", Back: "\uE003", Space: " " },
-  ...{ Left: "\uE012", Up: "\uE013", Right: "\uE014", Down: "\uE015", Ctrl: "\uE009", Shift: "\uE008", Alt: "\uE00A" },
-};
 
 let page: Page;
 /** Scripted answers of the current step; they end with it, so a step that fails leaves none behind. */
@@ -58,18 +53,15 @@ const helpers = {
     return page.perform({ type: "pointer", id: "mouse", actions: [move(x, y), { type: "pointerDown", button }, ...drag, { type: "pointerUp", button }] });
   },
   text: (selector = "body") => page.js<string | null>(`return document.querySelector(arguments[0])?.innerText ?? null`, selector),
-  toasts: () => page.js<string[]>(`return [...document.querySelectorAll(".toast")].map((t) => t.innerText)`),
+  toasts: () => finders.toastTexts(page),
   shot: (name: string) => page.screenshot(name),
   /** Closes and reopens the app on the same profile. */
   restart: async () => {
     await page.close();
     page = await Page.open();
   },
-  // XPaths for `page.click`.
-  tab: (name: string) => `//*[@role="tab"][contains(normalize-space(.),"${name}")]`,
-  button: (name: string) => `//button[@aria-label="${name}" or normalize-space(.)="${name}"]`,
-  recording: (id: string) => `//*[contains(@data-id,"${id}")]`,
-  suggestion: (title: string) => `//li[contains(@class,"highlight")][.//*[contains(@class,"highlight-title")][contains(.,"${title}")]]`,
+  // What a person sees, by the names in `ui-finders.ts`: `page.click(highlightRow("…"))`.
+  ...finders,
 };
 
 const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...args: unknown[]) => Promise<void>;

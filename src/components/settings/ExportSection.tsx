@@ -49,7 +49,7 @@ export function ExportSection() {
     <>
       <Field
         label="Export folder"
-        description={dir ? <span className="mono break">{dir}</span> : "Steam's export folder (from Steam's recording settings)."}
+        description={dir ? <span className="break">{dir}</span> : "Steam's export folder (from Steam's recording settings)."}
       >
         <div className="row">
           <Button onClick={() => void pickDir()}>Choose folder…</Button>

@@ -47,6 +47,8 @@ export function Player({ id, onInfo }: Props) {
   // else (or after it failed to play) the transcoded preview.
   useEffect(() => {
     let active = true;
+    // Play asked for while there is no player (a suggestion clicked as the preview opens) is for the next one.
+    let playedSeq = useView.getState().playSeq;
     const start = (info: PreviewInfo, original: boolean) => {
       const video = videoRef.current;
       if (!active || !video) return;
@@ -66,6 +68,7 @@ export function Player({ id, onInfo }: Props) {
       });
       playerRef.current = player;
       player.seek(useView.getState().playheadS);
+      if (useView.getState().playSeq !== playedSeq) player.play();
       setLoad({ kind: "ready", info });
       onInfoRef.current(info);
     };
@@ -73,6 +76,8 @@ export function Player({ id, onInfo }: Props) {
       fellBack.add(id);
       playerRef.current?.destroy();
       playerRef.current = null;
+      // The failed player had those so far.
+      playedSeq = useView.getState().playSeq;
       setStatus({ kind: "loading" });
       try {
         const info = await unwrap(commands.previewFallback(id, useView.getState().playheadS));
@@ -256,13 +261,13 @@ export function Player({ id, onInfo }: Props) {
           onClick={togglePlay}
         />
         {load.kind === "opening" && (
-          <div className="video-overlay">
+          <div className="video-overlay late">
             <Spinner size={22} />
             <span>Preparing preview…</span>
           </div>
         )}
         {ready && status.kind === "loading" && (
-          <div className="video-overlay subtle">
+          <div className="video-overlay subtle late">
             <Spinner size={22} />
           </div>
         )}

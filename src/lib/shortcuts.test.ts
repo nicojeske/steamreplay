@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useClipEditor } from "../state/clipEditor";
-import { SHORTCUTS, shortcutFor, shortcutSections, type ShortcutScreen } from "./shortcuts";
+import { BESIDE_APP, SHORTCUTS, dialogOpen, layerOpen, shortcutFor, shortcutSections, type ShortcutScreen } from "./shortcuts";
 
 const press = (key: string) => ({ key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }) as KeyboardEvent;
 const open = () =>
@@ -60,6 +60,21 @@ describe("the ? overlay's groups", () => {
   });
 });
 
+describe("Ctrl+E in the ? overlay", () => {
+  const says = (connected: boolean) =>
+    shortcutSections("recording", "ctrl+e", connected).flatMap((s) => s.shortcuts.map((x) => `${x.keys}: ${x.action}`));
+
+  it("exports and uploads while Fireshare is connected", () => {
+    expect(says(true)).toEqual(["Ctrl+E: Export & upload the selection"]);
+    expect(shortcutSections("recording", "upload the sel", true)).toHaveLength(1);
+  });
+
+  it("only exports while it isn't", () => {
+    expect(says(false)).toEqual(["Ctrl+E: Export the selection"]);
+    expect(shortcutSections("recording", "upload the sel", false)).toEqual([]);
+  });
+});
+
 describe("searching the ? overlay", () => {
   const found = (query: string, screen: ShortcutScreen = "recording") =>
     shortcutSections(screen, query).flatMap((s) => s.shortcuts.map((x) => x.id));
@@ -86,5 +101,42 @@ describe("searching the ? overlay", () => {
 
   it("is empty without a match", () => {
     expect(shortcutSections("recording", "xyzzy")).toEqual([]);
+  });
+});
+
+describe("what pauses the shortcuts", () => {
+  const dialog = { hasAttribute: () => false };
+  const sheet = { hasAttribute: (name: string) => name === BESIDE_APP };
+  const pausedBy = (...open: { hasAttribute: (name: string) => boolean }[]) => {
+    vi.stubGlobal("document", { querySelectorAll: () => open });
+    return dialogOpen();
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is an open dialog", () => {
+    expect(pausedBy()).toBe(false);
+    expect(pausedBy(dialog)).toBe(true);
+  });
+
+  it("is not the sheet beside the app, but a dialog over it", () => {
+    expect(pausedBy(sheet)).toBe(false);
+    expect(pausedBy(sheet, dialog)).toBe(true);
+  });
+});
+
+describe("what stands on top of a floating panel", () => {
+  const sheet = `[${BESIDE_APP}]`;
+  // The sheet is the one thing open: a selector finds it unless it leaves it out.
+  const withSheet = () => vi.stubGlobal("document", { querySelector: (q: string) => (q.includes(`:not(${sheet})`) ? null : {}) });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("takes the next Esc while it is the sheet", () => {
+    withSheet();
+    expect(layerOpen()).toBe(true);
+  });
+
+  it("leaves a click beside the panel to it, the sheet being beside the app", () => {
+    withSheet();
+    expect(layerOpen({ besideApp: false })).toBe(false);
   });
 });
