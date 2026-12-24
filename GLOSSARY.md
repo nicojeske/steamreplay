@@ -41,7 +41,7 @@ One continuous range of a recording within a **Suggestion**, a **Highlight** or 
 _Avoid_: Part, cut, range (for a stored segment)
 
 **Running gag**:
-A joke that recurs within one recording, grouping at least two of its **Suggestions** or **Highlights** that lie more than 3 minutes apart, with a title and a reason. It has no status of its own, and a record belongs to at most one running gag.
+A joke that recurs within one recording, grouping at least two of its **Suggestions** or **Highlights** that lie more than 3 minutes apart, with a title and a reason. One started by a person begins with a single member and has no reason. It has no status of its own, and a record belongs to at most one running gag.
 _Avoid_: Story, callback, thread
 
 **Gather run**:

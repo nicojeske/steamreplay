@@ -25,8 +25,10 @@ use crate::media::encoders::{self, Capabilities, VideoCodec};
 use crate::media::export::{self, ExportModeKind, ExportPrefs, ExportRequest};
 use crate::media::preview::{self, Backend, PreviewCache, PreviewInfo, PreviewMode, PreviewState, SessionSetup};
 use crate::media::{MediaState, clip_export, review_clip, thumbs};
+use crate::open_file;
 use steamreplay_core::app as app_dirs;
-use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::clip_files::{self, ClipOf};
+use steamreplay_core::error::{AppError, AppResult, Message};
 use steamreplay_core::highlights;
 use steamreplay_core::ledger::{self, ExportedClip, RecentEntry, UploadedClip};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
@@ -599,6 +601,16 @@ pub async fn get_exported_clips(id: String) -> AppResult<Vec<ExportedClip>> {
 pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
     blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
+}
+
+/// Starts a running gag with record `highlight` of `recording` as its only member and its title as
+/// the name. A record that is gone is `notFound`; one already in a gag is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_gag(recording: String, highlight: String) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    let now = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    blocking(move || highlights::start_gag(&dir, &recording, &highlight, &now)).await
 }
 
 /// Renames running gag `gag` of `recording`. A gag that is gone is `notFound`; an empty title is `conflict`.
@@ -1379,6 +1391,43 @@ pub async fn remove_recent_export(path: PathBuf) -> AppResult<()> {
 #[specta::specta]
 pub async fn copy_file(app: AppHandle, path: PathBuf) -> AppResult<()> {
     blocking(move || app.state::<FileClipboard>().copy_file(&path)).await
+}
+
+/// Runs `then` on the file of the kept highlight or gag video `of` of `recording`. An error says only the reason: the app
+/// knows what it asked for.
+async fn with_clip(
+    recording: String,
+    of: ClipOf,
+    then: impl FnOnce(&Path) -> AppResult<()> + Send + 'static,
+) -> AppResult<()> {
+    let dir = app_dirs::data_dir()?;
+    blocking(move || then(&clip_files::find(&dir, &recording, &of)?)).await
+}
+
+/// Plays a kept highlight's clip or a gag's video in the system's video player.
+#[tauri::command]
+#[specta::specta]
+pub async fn play_clip(recording: String, of: ClipOf) -> AppResult<()> {
+    with_clip(recording, of, open_file::play).await
+}
+
+/// Shows a kept highlight's clip or a gag's video in the system's file manager.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_clip_in_folder(recording: String, of: ClipOf) -> AppResult<()> {
+    with_clip(recording, of, |path| {
+        tauri_plugin_opener::reveal_item_in_dir(path)
+            .map_err(|e| AppError::Io(Message::new("The file manager did not open", e.to_string())))
+    })
+    .await
+}
+
+/// Puts the file of a kept highlight's clip or a gag's video on the system's clipboard. If it is gone,
+/// the clipboard stays as it was.
+#[tauri::command]
+#[specta::specta]
+pub async fn copy_clip(app: AppHandle, recording: String, of: ClipOf) -> AppResult<()> {
+    with_clip(recording, of, move |path| app.state::<FileClipboard>().copy_file(path)).await
 }
 
 // --- Fireshare (M10) ------------------------------------------------------------------------------

@@ -17,9 +17,9 @@ import {
 import type { ClipRange } from "../lib/approvePeople";
 import { clippedBy, recordingClips } from "../lib/clipped";
 import { clipName } from "../lib/clipName";
-import { couldNot } from "../lib/failure";
+import { couldNot, failedTo } from "../lib/failure";
 import { fileName } from "../lib/format";
-import { errorDetails, errorMessage, Failure, unwrap } from "../lib/ipc";
+import { Failure, unwrap } from "../lib/ipc";
 import { deedOfJob, fileOfJob, isActive } from "../lib/jobList";
 import { jobError, runJob } from "../lib/jobs";
 import { sameExport, sameRequest } from "../lib/sameExport";
@@ -150,7 +150,7 @@ export async function copyFile(path: string, name: string) {
     await unwrap(commands.copyFile(path));
     toast.info("Clip copied");
   } catch (e) {
-    toast.error(new Failure(couldNot("copy", name, errorMessage(e)), errorDetails(e)));
+    toast.error(failedTo(`copy “${name}”`, e));
   }
 }
 

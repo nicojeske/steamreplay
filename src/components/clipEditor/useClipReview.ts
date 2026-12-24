@@ -18,7 +18,7 @@ import {
   type Doc,
   type Session,
 } from "../../lib/correctionModel";
-import { sentence } from "../../lib/failure";
+import { failedTo, sentence } from "../../lib/failure";
 import { errorDetails, errorMessage } from "../../lib/ipc";
 import { joinStates } from "../../lib/saver";
 import { createNameSaver, type NameSaver } from "../../lib/speakerNames";
@@ -256,7 +256,8 @@ export function useClipReview(videoId: string) {
       }
       await call();
     } catch (e) {
-      if (alive.current) setReviewError({ message: sentence(`Could not ${what}: ${errorMessage(e)}`), details: errorDetails(e), unsaved: false });
+      const { message, details } = failedTo(what, e);
+      if (alive.current) setReviewError({ message, details, unsaved: false });
     } finally {
       if (alive.current) setReviewBusy(false);
       void refreshReviewStates();

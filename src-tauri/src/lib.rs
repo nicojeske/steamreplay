@@ -3,6 +3,7 @@ mod commands;
 mod fireshare;
 mod jobs;
 mod media;
+mod open_file;
 mod settings;
 
 use tauri::{Manager, RunEvent};
@@ -53,6 +54,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_highlights,
             commands::get_exported_clips,
             commands::ignore_highlight,
+            commands::start_gag,
             commands::rename_gag,
             commands::add_gag_member,
             commands::remove_gag_member,
@@ -72,6 +74,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_recent_exports,
             commands::remove_recent_export,
             commands::copy_file,
+            commands::play_clip,
+            commands::show_clip_in_folder,
+            commands::copy_clip,
             commands::get_cache_sizes,
             commands::clear_caches,
             commands::updater_supported,

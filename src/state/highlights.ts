@@ -13,7 +13,7 @@ import {
   type Unapproved,
 } from "../bindings";
 import { gapsBetween, NO_STEPS, stepBy, type Steps, stepTaken } from "../lib/cuts";
-import { couldNot } from "../lib/failure";
+import { couldNot, failedTo } from "../lib/failure";
 import { errorMessage, Failure, IpcError, unwrap, type Result } from "../lib/ipc";
 import { deedOfFailed } from "../lib/jobList";
 import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
@@ -140,6 +140,8 @@ type Store = {
   edits: Readonly<Record<string, SegmentEdits>>;
   /** The running gag the dev last clicked on its header; null when they selected a record instead. */
   selectedGagId: string | null;
+  /** The running gag whose name field is open. */
+  namingGagId: string | null;
   /** The running gags whose members the list hides. */
   collapsedGags: ReadonlySet<string>;
   /** Goes up with every selection of a suggestion, also of the selected one, so the list can scroll to it. */
@@ -163,6 +165,7 @@ export const useHighlights = create<Store>((set, get) => ({
   draft: null,
   edits: {},
   selectedGagId: null,
+  namingGagId: null,
   collapsedGags: new Set<string>(),
   selectionCount: 0,
   approvingId: null,
@@ -177,6 +180,7 @@ export const useHighlights = create<Store>((set, get) => ({
         selectedId: null,
         draft: null,
         selectedGagId: null,
+        namingGagId: null,
         collapsedGags: new Set(),
         approvingId: null,
       });
@@ -325,7 +329,7 @@ export function retryHighlights() {
  */
 export function showHighlights(id: string) {
   useView.getState().setCutFrom(null);
-  useHighlights.setState({ selectedGagId: null, approvingId: null });
+  useHighlights.setState({ selectedGagId: null, namingGagId: null, approvingId: null });
   void useHighlights.getState().load(id);
 }
 
@@ -656,6 +660,9 @@ async function decide<T>(
     await refresh(recording);
   }
 }
+
+/** For `decide`: a toast that says `what` could not be done, and why. */
+const saysNot = (what: string) => (e: unknown) => void toast.error(failedTo(what, e));
 
 /**
  * Ignores the selected pending suggestion, then selects and plays the next pending one (none
@@ -1176,27 +1183,67 @@ export function selectGag(gag: Gag) {
   useHighlights.setState({ selectedGagId: gag.id });
 }
 
+/** The name being written to disk. Leaving the name field with a click on a button saves and acts at once. */
+let savingName: Promise<unknown> | null = null;
+
+/** Runs `act` once that name is written; right away when none is being written. */
+function onceNamed(act: () => void) {
+  if (savingName) void savingName.then(act);
+  else act();
+}
+
+/** `gag` of `recording` as last read, such as with the name saved a moment ago; as it was given while another recording is open. */
+function gagNow(recording: string, gag: Gag): Gag {
+  const { id, state } = useHighlights.getState();
+  return (id === recording && state.kind === "ready" && state.listing.gags.find((g) => g.id === gag.id)) || gag;
+}
+
+/** Opens the name field of `gag`, once a name just typed there is saved and so stands in it. */
+export function nameGag(gag: Gag) {
+  onceNamed(() => useHighlights.setState({ namingGagId: gag.id }));
+}
+
 /**
- * Renames `gag` of the open recording to `title` (trimmed; a blank one changes nothing), then
- * reads the file again.
+ * Closes the name field of `gag` and saves `title` (trimmed; a blank one changes nothing), or drops
+ * it with null. Does nothing once the field is closed, so `Enter` and the field going away save once.
  */
-export async function renameGag(gag: Gag, title: string) {
-  const { id: recording } = useHighlights.getState();
-  const trimmed = title.trim();
+export async function endGagNaming(gag: Gag, title: string | null) {
+  const { id: recording, namingGagId } = useHighlights.getState();
+  if (namingGagId !== gag.id) return;
+  useHighlights.setState({ namingGagId: null });
+  const trimmed = title?.trim();
   if (!recording || !trimmed || trimmed === gag.title) return;
-  await decide(recording, commands.renameGag(recording, gag.id, trimmed));
+  const saving = decide(recording, commands.renameGag(recording, gag.id, trimmed), saysNot(`rename “${gag.title}”`));
+  savingName = saving;
+  await saving;
+  if (savingName === saving) savingName = null;
+}
+
+/** Starts a running gag with `record`, which is in none, as its only member and name, and opens its name field. */
+export async function startGag(record: HighlightRecord) {
+  const { id: recording } = useHighlights.getState();
+  if (!recording) return;
+  await savingName;
+  const gag = await decide(recording, commands.startGag(recording, record.id), saysNot(`start a running gag with “${record.title}”`));
+  if (!gag || useHighlights.getState().id !== recording) return;
+  selectGag(gag);
+  nameGag(gag);
 }
 
 /** Takes `record` out of `gag`; the record itself stays as it is. */
 export async function takeOutOfGag(gag: Gag, record: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
-  if (recording) await decide(recording, commands.removeGagMember(recording, gag.id, record.id));
+  if (!recording) return;
+  await savingName;
+  await decide(recording, commands.removeGagMember(recording, gag.id, record.id), saysNot(`take “${record.title}” out of “${gag.title}”`));
 }
 
 /** Adds `record`, which is in no running gag, to `gag`. */
 export async function addToGag(gag: Gag, record: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
-  if (recording) await decide(recording, commands.addGagMember(recording, gag.id, record.id));
+  if (!recording) return;
+  await savingName;
+  await decide(recording, commands.addGagMember(recording, gag.id, record.id), saysNot(`add “${record.title}” to “${gag.title}”`));
 }
 
 /**
@@ -1206,6 +1253,7 @@ export async function addToGag(gag: Gag, record: HighlightRecord) {
 export async function ignoreRestOfGag(gag: Gag) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
+  await savingName;
   const before = idsAsListed();
   const ignored = await decide(recording, commands.ignoreRestOfGag(recording, gag.id));
   if (!ignored) return;
@@ -1227,10 +1275,12 @@ export async function ignoreRestOfGag(gag: Gag) {
   if (selected && ignored.some((r) => r.id === selected.id)) moveOn(recording, selected.id, before);
 }
 
-/** Deletes `gag`, only the grouping: its members stay as they are. Undo puts it back as it was. */
-export async function deleteGag(gag: Gag) {
+/** Deletes the gag `clicked`, only the grouping: its members stay as they are. Undo puts it back as it was. */
+export async function deleteGag(clicked: Gag) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
+  await savingName;
+  const gag = gagNow(recording, clicked);
   let failed = false;
   await decide(recording, commands.deleteGag(recording, gag.id), (e) => {
     failed = true;
@@ -1280,7 +1330,7 @@ function runGagJob(recording: string, gag: Gag, make: boolean, upload: Highlight
 /** "Make video": joins the clips of `gag`'s kept members, in time order, into its video, replacing an earlier one. */
 export function makeGagVideo(gag: Gag) {
   const { id: recording } = useHighlights.getState();
-  if (recording) runGagJob(recording, gag, true, null);
+  if (recording) onceNamed(() => runGagJob(recording, gagNow(recording, gag), true, null));
 }
 
 /**
@@ -1289,5 +1339,6 @@ export function makeGagVideo(gag: Gag) {
  */
 export function uploadGagVideo(gag: Gag, gameName: string) {
   const { id: recording } = useHighlights.getState();
-  if (recording && isConfigured(useFireshare.getState().config)) runGagJob(recording, gag, false, { steamGame: gameName, game: null });
+  if (!recording || !isConfigured(useFireshare.getState().config)) return;
+  onceNamed(() => runGagJob(recording, gagNow(recording, gag), false, { steamGame: gameName, game: null }));
 }

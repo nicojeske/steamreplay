@@ -40,7 +40,7 @@ fn kept_members<'a>(file: &'a HighlightsFile, gag: &Gag) -> Vec<&'a HighlightRec
     kept
 }
 
-fn find_gag<'a>(file: &'a HighlightsFile, recording: &str, id: &str) -> AppResult<&'a Gag> {
+pub(crate) fn find_gag<'a>(file: &'a HighlightsFile, recording: &str, id: &str) -> AppResult<&'a Gag> {
     file.gags
         .iter()
         .find(|g| g.id == id)

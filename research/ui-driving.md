@@ -33,7 +33,7 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 - `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
 - `scripts/ui-trial.ts` and `ui-trial-library.ts`: the app kept open on a larger made-up library, for walking through it by hand (see "A trial run").
 - Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.
-- Each run prints a temp folder with its screenshots, logs and profile, about 80 MB. It is kept so the screenshots can be read. A failed step adds `<n>-failed.png` and exits 1.
+- Each run prints its temp folder. A run that passed keeps only its screenshots and logs there; one that failed keeps everything, 80 MB and more, until a run two days later deletes it. A failed step adds `<n>-failed.png` and exits 1.
 
 How to observe: read the PNGs, read the DOM with `page.js`, read the files on disk (`storedRecords()`), and read the clipboard of the run's own display with `clipboard(type)`. That needs `wl-clipboard` and the headless KWin; a check asks `ownClipboard()` first, so that it never copies anything onto the dev's clipboard.
 
@@ -71,7 +71,8 @@ await withApp(steps, { fireshare });
 - Upload errors: the app retries 5xx and dropped connections for 13 s before it shows them. Use a 4xx to see an error at once.
 - The state of a transcribing clip is read again only every 30 s, or after another upload.
 - Speaker guesses in the picker come from a cache that `steamreplay-cli` fills. The mock answers that lookup with "nobody"; script `POST /api/voices/identify` for matches.
-- "Open" and Connect hand a link to the system's browser. Every run puts stand-ins for the programs that do this first in the app's `PATH`, so no tab opens on your desktop; the links are in `openedLinks`.
+- "Open" and Connect hand a link to the system's browser. Every run puts stand-ins for the programs that do this first in the app's `PATH`, so no tab opens on your desktop; the links are in `openedLinks`. So are the files that Play on a kept highlight or a gag hands to the video player.
+- **Never press "Show in folder" for a file that exists.** It goes over D-Bus to the file manager of your own desktop, and no stand-in catches it. `clip-files` presses it only for a file that is gone.
 
 The repo's opt-in live tests (`live_review`, `live_speakers`, `live_upload`, `live_connect`) pass against it, so its answers fit the real client. It imitates Fireshare from this repo's code and tests, not from the server itself: a green run doesn't prove the real server behaves the same. One known difference: taking a confirmed name off a Speaker does not bring its old suggestion back.
 

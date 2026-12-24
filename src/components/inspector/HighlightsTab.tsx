@@ -19,6 +19,7 @@ import {
   addToGag,
   selectHighlight,
   selectSegment,
+  startGag,
   stepHighlight,
   takeOutOfGag,
   toggleGag,
@@ -34,6 +35,7 @@ import { toast } from "../../state/toasts";
 import { useUi, type HighlightsSort } from "../../state/ui";
 import { useView } from "../../state/view";
 import { ReviewChip } from "../fireshare/ReviewChip";
+import { ClipActions } from "../PathActions";
 import { Button } from "../ui/Button";
 import { KIND_ICON, kindColour } from "../ui/kinds";
 import { Segmented } from "../ui/Segmented";
@@ -41,6 +43,9 @@ import { EmptyState } from "../ui/misc";
 import { Loading, LoadFailed } from "../ui/states";
 import { ApproveRow } from "./ApproveRow";
 import { GagHeader } from "./GagHeader";
+
+/** The gag picker's choice that starts one; no gag has it as its id. */
+const NEW_GAG = "new gag";
 
 const SORTS: { value: HighlightsSort; label: string }[] = [
   { value: "time", label: "Time" },
@@ -175,7 +180,7 @@ function GagRows({
 
 /**
  * A suggestion of the list. A member of a running gag (`member`) can be taken out of it; any other
- * record can be added to one of `gags`. Its buttons, and whether it is on Fireshare, show only while
+ * record can be added to one of `gags` or start a new one. Its buttons, and whether it is on Fireshare, show only while
  * it is selected.
  */
 function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; gameName: string; member?: Gag; gags?: readonly Gag[] }) {
@@ -199,29 +204,30 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
   const idle = !inFlight && !approving;
   const pending = r.status === "suggested";
   const showActions = selected && idle && (!pending || link !== null);
+  const clipActions = r.status === "kept" && <ClipActions of={{ kind: "highlight", id: r.id }} title={r.title} />;
   const gagAction = member ? (
     <Button size="sm" variant="ghost" onClick={() => void takeOutOfGag(member, r)} title="Take it out of the running gag; it stays as it is">
       Take out
     </Button>
   ) : (
-    gags.length > 0 && (
-      <select
-        className="select gag-picker"
-        aria-label="Add to a running gag"
-        value=""
-        onChange={(e) => {
-          const gag = gags.find((g) => g.id === e.target.value);
-          if (gag) void addToGag(gag, r);
-        }}
-      >
-        <option value="">Add to a gag…</option>
-        {gags.map((g) => (
-          <option key={g.id} value={g.id}>
-            {g.title}
-          </option>
-        ))}
-      </select>
-    )
+    <select
+      className="select gag-picker"
+      aria-label="Add to a running gag"
+      value=""
+      onChange={(e) => {
+        const gag = gags.find((g) => g.id === e.target.value);
+        if (gag) void addToGag(gag, r);
+        else if (e.target.value === NEW_GAG) void startGag(r);
+      }}
+    >
+      <option value="">Add to a gag…</option>
+      {gags.map((g) => (
+        <option key={g.id} value={g.id}>
+          {g.title}
+        </option>
+      ))}
+      <option value={NEW_GAG}>New gag…</option>
+    </select>
   );
   return (
     <li
@@ -302,6 +308,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
               Still on Fireshare
             </span>
           )}
+          {clipActions}
           {link && (
             <Button
               size="sm"
@@ -340,6 +347,12 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
               Approve
             </Button>
           )}
+        </div>
+      )}
+      {selected && inFlight && clipActions && (
+        // Its clip is there while it uploads.
+        <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
+          {clipActions}
         </div>
       )}
       {idle && pending && selected && (

@@ -218,3 +218,68 @@ fn ignoring_the_rest_ignores_only_pending_members_in_one_write() {
     assert_eq!(status(&ids[4]).status, Status::Suggested);
     assert!(highlights::ignore_rest_of_gag(dir.path(), ID, "g1").unwrap().is_empty());
 }
+
+#[test]
+fn a_person_starts_a_gag_with_one_member_named_like_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = gathered(dir.path());
+
+    let gag = highlights::start_gag(dir.path(), ID, &ids[2], AT).unwrap();
+
+    assert_eq!((gag.id.as_str(), gag.title.as_str(), gag.reason.as_str()), ("g1", "Titel", ""));
+    assert_eq!((&gag.members, gag.model.as_str(), gag.created_at.as_str()), (&vec![ids[2].clone()], "person", AT));
+    assert_eq!(gags(dir.path()), std::slice::from_ref(&gag));
+
+    let two = highlights::add_gag_member(dir.path(), ID, "g1", &ids[0]).unwrap();
+    assert_eq!(two.members, [ids[2].as_str(), ids[0].as_str()]);
+    highlights::delete_gag(dir.path(), ID, "g1").unwrap();
+    assert_eq!(highlights::restore_gag(dir.path(), ID, &two).unwrap(), two);
+}
+
+#[test]
+fn a_started_gag_never_gets_an_id_that_was_used_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = gathered(dir.path());
+    create(dir.path(), &[draft("A", &[&ids[0], &ids[1]])]).unwrap();
+    assert_eq!(highlights::start_gag(dir.path(), ID, &ids[2], AT).unwrap().id, "g2");
+    highlights::delete_gag(dir.path(), ID, "g2").unwrap();
+    highlights::delete_gag(dir.path(), ID, "g1").unwrap();
+
+    assert_eq!(highlights::start_gag(dir.path(), ID, &ids[2], AT).unwrap().id, "g3");
+    // A gather run goes on from there.
+    assert_eq!(create(dir.path(), &[draft("B", &[&ids[0], &ids[1]])]).unwrap()[0].id, "g4");
+}
+
+#[test]
+fn a_record_that_is_in_a_gag_or_unknown_starts_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = gathered(dir.path());
+    create(dir.path(), &[draft("A", &[&ids[0], &ids[1]])]).unwrap();
+    let before = on_disk(dir.path());
+
+    assert!(matches!(highlights::start_gag(dir.path(), ID, &ids[1], AT), Err(AppError::Conflict(_))));
+    assert!(matches!(highlights::start_gag(dir.path(), ID, "h99", AT), Err(AppError::NotFound(_))));
+    assert!(matches!(highlights::start_gag(dir.path(), "clip_2", "h1", AT), Err(AppError::NotFound(_))));
+
+    assert_eq!(on_disk(dir.path()), before);
+}
+
+#[test]
+fn starting_a_gag_leaves_unknown_fields_and_everything_else_as_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let ids = gathered(dir.path());
+    create(dir.path(), &[draft("A", &[&ids[0], &ids[1]])]).unwrap();
+    let mut before: serde_json::Value = serde_json::from_str(&on_disk(dir.path())).unwrap();
+    before["later"] = serde_json::json!({ "x": 1.50 });
+    before["records"][3]["mood"] = "neu".into();
+    before["gags"][0]["colour"] = "red".into();
+    std::fs::write(highlights::path(dir.path(), ID), before.to_string()).unwrap();
+
+    highlights::start_gag(dir.path(), ID, &ids[3], AT).unwrap();
+
+    let mut after: serde_json::Value = serde_json::from_str(&on_disk(dir.path())).unwrap();
+    assert_eq!(after["gags"].as_array_mut().unwrap().pop().unwrap()["members"], serde_json::json!([ids[3]]));
+    assert_eq!(after["gagsMade"], 2);
+    after["gagsMade"] = 1.into();
+    assert_eq!(after, before);
+}
