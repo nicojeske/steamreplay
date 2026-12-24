@@ -4,7 +4,7 @@ import { commands, type EncodeOpts, type ExportFolder, type ExportPreset, type S
 import { joinedLength } from "../../lib/cuts";
 import { MIN_VIDEO_KBPS, PRESETS, presetLabel, videoKbps } from "../../lib/exportPresets";
 import { fileName } from "../../lib/format";
-import { unwrap } from "../../lib/ipc";
+import { errorMessage, unwrap } from "../../lib/ipc";
 import { useShortcut } from "../../lib/shortcuts";
 import { useSelectionSegments } from "../../state/cutting";
 import { useExports, type NewExport } from "../../state/exports";
@@ -29,6 +29,8 @@ export function useExportForm(detail: SessionDetail) {
   const [opts, setOpts] = useState<EncodeOpts>(PRESETS.original.opts);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [codecs, setCodecs] = useState<VideoCodec[] | null>(null);
+  /** Why the codecs could not be asked for. */
+  const [codecsError, setCodecsError] = useState<string | null>(null);
   /** The clip name; empty gives the default name, shown as the placeholder. */
   const [name, setName] = useState("");
   const [placeholder, setPlaceholder] = useState("");
@@ -71,8 +73,9 @@ export function useExportForm(detail: SessionDetail) {
     unwrap(commands.getExportCapabilities(id))
       .then((c) => active && setCodecs(c))
       .catch((e: unknown) => {
-        if (active) setCodecs([]);
-        toast.error(e);
+        if (!active) return;
+        setCodecs([]);
+        setCodecsError(errorMessage(e));
       });
     return () => {
       active = false;
@@ -222,6 +225,11 @@ export function useExportForm(detail: SessionDetail) {
     opts,
     editOpts,
     codecs,
+    codecsError,
+    retryCodecs: () => {
+      setCodecsError(null);
+      setCodecs(null);
+    },
     name,
     setName,
     placeholder,

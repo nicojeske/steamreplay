@@ -13,7 +13,7 @@ export function RightRail({ hasMedia }: { hasMedia: boolean }) {
       label={label}
       icon={icon}
       lit={shown.includes(panel)}
-      disabled={!hasMedia && panel !== "info"}
+      unavailable={!hasMedia && panel !== "info" ? "this recording is empty" : undefined}
       onClick={() => toggleRightPanel(panel, hasMedia)}
     />
   );

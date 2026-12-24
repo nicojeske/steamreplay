@@ -54,9 +54,22 @@ const filters = (laughs: boolean): { value: MomentsFilter; label: string }[] => 
   { value: "markers", label: "Markers" },
 ];
 
-/** Why the list shows loud moments instead of laughs, while that is the case. */
-function LaughBanner({ analysis }: { analysis: Analysis }) {
-  const { laugh } = analysis;
+/** Why the list has no moments, or loud ones instead of laughs, while that is the case. */
+function AnalysisBanner({ analysis }: { analysis: Analysis }) {
+  const { status, laugh } = analysis;
+  if (status.kind === "failed" || status.kind === "cancelled") {
+    const text = status.kind === "failed" ? `Analysis failed: ${status.message}` : "Analysis cancelled";
+    return (
+      <div className="laugh-banner">
+        <TriangleAlert size={15} className="warn" aria-hidden />
+        <span className="break-words">{text}</span>
+        <Button size="sm" variant="ghost" icon={<RotateCcw size={13} />} onClick={analysis.retry}>
+          Analyse again
+        </Button>
+      </div>
+    );
+  }
+  if (status.kind === "running") return null;
   if (laugh.kind === "running") {
     return (
       <div className="laugh-banner">
@@ -147,6 +160,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
   }, [selected, columnOpen]);
 
   const ready = analysis.status.kind === "ready";
+  const running = analysis.status.kind === "running" && filter !== "markers";
 
   return (
     <div className="moments-tab">
@@ -159,7 +173,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
         busy={busy}
         gameName={detail.summary.gameName}
       />
-      <LaughBanner analysis={analysis} />
+      <AnalysisBanner analysis={analysis} />
       <div className="moments-controls">
         <Segmented label="Show" size="sm" value={filter} options={filters(laughs)} onChange={(f) => useUi.getState().set({ momentsFilter: f })} />
         <span className="spacer" />
@@ -167,13 +181,15 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
       </div>
 
       {items.length === 0 ? (
-        <EmptyState icon={<MomentIcon size={22} />} title={ready || filter === "markers" ? "Nothing here" : "Analysing audio…"} className="compact">
+        <EmptyState icon={<MomentIcon size={22} />} title={running ? "Analysing audio…" : "Nothing here"} className={`compact ${running ? "late" : ""}`}>
           <p className="muted">
             {filter === "markers"
               ? "No Steam markers in this recording."
               : ready
                 ? `No ${laughs ? "laughs" : "loud moments"} found. Try a higher sensitivity.`
-                : "Moments appear when the analysis is done."}
+                : running
+                  ? "Moments appear when the analysis is done."
+                  : "Moments are found by the analysis of the audio."}
           </p>
         </EmptyState>
       ) : (

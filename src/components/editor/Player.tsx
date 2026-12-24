@@ -261,13 +261,13 @@ export function Player({ id, onInfo }: Props) {
           onClick={togglePlay}
         />
         {load.kind === "opening" && (
-          <div className="video-overlay">
+          <div className="video-overlay late">
             <Spinner size={22} />
             <span>Preparing preview…</span>
           </div>
         )}
         {ready && status.kind === "loading" && (
-          <div className="video-overlay subtle">
+          <div className="video-overlay subtle late">
             <Spinner size={22} />
           </div>
         )}
