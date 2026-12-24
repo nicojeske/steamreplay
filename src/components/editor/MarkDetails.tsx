@@ -1,7 +1,7 @@
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { CloudUpload, Copy, ExternalLink, FolderOpen, Link, X } from "lucide-react";
 import { joinedLength } from "../../lib/cuts";
-import { markName, markProgress, type LaneMark } from "../../lib/exportMarks";
+import { markProgress, type LaneMark } from "../../lib/exportMarks";
 import { presetLabel } from "../../lib/exportPresets";
 import { formatBytes, formatRelativeDate } from "../../lib/format";
 import { copyFile, copyLink, requestUpload, useExports } from "../../state/exports";
@@ -17,7 +17,7 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
     case "pending":
       return (
         <div className="mark-details">
-          <div className="mark-title truncate">{markName(mark)}</div>
+          <div className="mark-title truncate">{mark.name}</div>
           <div className="muted">
             {joinedLength(mark.segments).toFixed(1)} s · {presetLabel(mark.preset)} · {markProgress(mark)}
           </div>
@@ -33,7 +33,7 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
       const url = clip.fireshareUrl ?? null;
       return (
         <div className="mark-details">
-          <div className="mark-title truncate">{markName(mark)}</div>
+          <div className="mark-title truncate">{mark.name}</div>
           <div className="muted">
             {joinedLength(mark.segments).toFixed(1)} s · {clip.preset && `${presetLabel(clip.preset)} · `}
             {formatBytes(clip.sizeBytes)} · {formatRelativeDate(clip.finishedAt)}

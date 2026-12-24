@@ -39,6 +39,9 @@ export function formatTimecode(totalSeconds: number, decimals = 0): string {
   return formatDuration(whole) + (t - whole).toFixed(decimals).slice(1);
 }
 
+/** Where a stretch of a recording is, as "3:12–3:40". */
+export const formatRange = (startS: number, endS: number) => `${formatTimecode(startS)}–${formatTimecode(endS)}`;
+
 /** The time of day as cards write it. */
 export const formatClockTime = (d: Date) => d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 

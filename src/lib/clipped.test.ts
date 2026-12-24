@@ -126,9 +126,9 @@ describe("the names", () => {
     expect(names(span(10, 20), sources)).toEqual(["Jump (in progress)", "Bow (in progress)", "Ace", "Hat"]);
   });
 
-  it("fall back to the file name of a logged clip, and to Export for a job", () => {
+  it("fall back to the range, also of one still being made", () => {
     const unnamed = logged([span(10, 20)], { name: null, path: "C:\\clips\\Game 12.mp4" });
-    expect(names(span(10, 20), { logged: [unnamed], jobs: [job({ kind: "queued" }, null)] })).toEqual(["Game 12.mp4", "Export (in progress)"]);
+    expect(names(span(10, 20), { logged: [unnamed], jobs: [job({ kind: "queued" }, null)] })).toEqual(["0:10–0:20", "0:10–0:20 (in progress)"]);
   });
 
   it("have a highlight once that is kept while its approval still runs", () => {

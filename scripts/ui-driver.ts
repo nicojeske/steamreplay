@@ -394,12 +394,13 @@ const appRuns = () =>
 
 /**
  * Closes the app and starts it on the library and profile as they were seeded: no exports, no decided
- * highlights, default preferences. Only the caches stay. Connected to `fireshare` if given.
+ * highlights, default preferences. Only the waveform's cache stays, not that of the laughter analysis:
+ * whether that got done would depend on how long the parts before ran. Connected to `fireshare` if given.
  */
 async function startOver(page: Page, fireshare: FireshareMock | undefined): Promise<Page> {
   await page.close();
   await until("the app to quit", () => !appRuns());
-  for (const dir of [dataDir, join(runDir, "exports")]) rmSync(dir, { recursive: true, force: true });
+  for (const dir of [dataDir, join(runDir, "exports"), join(profile.XDG_CACHE_HOME, "de.steamreplay.app/steamreplay/laughter")]) rmSync(dir, { recursive: true, force: true });
   cpSync(seededData, dataDir, { recursive: true });
   const file = join(dataDir, "settings.json");
   const settings = JSON.parse(readFileSync(file, "utf8")) as object;

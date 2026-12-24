@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ORIGINAL_OPTS } from "../bindings";
 import type { ExportedClip_Serialize as ExportedClip } from "../bindings";
 import type { Job, JobStatus } from "../state/exports";
-import { laneMarks, markName, reachedS, type FinishedMark } from "./exportMarks";
+import { laneMarks, reachedS, type FinishedMark } from "./exportMarks";
 
 const clip = (over: Partial<ExportedClip>): ExportedClip => {
   const { inS, outS } = { inS: 10, outS: 20, ...over };
@@ -111,16 +111,16 @@ describe("laneMarks", () => {
   });
 });
 
-describe("markName", () => {
-  it("is the clip's name, else its file's", () => {
-    const [named, unnamed] = laneMarks("rec1", [clip({ name: "Ace" }), clip({ path: "C:\\clips\\b.mp4" })]);
-    expect([markName(named), markName(unnamed)]).toEqual(["Ace", "b.mp4"]);
+describe("the name of a mark", () => {
+  it("is the clip's name, else its range", () => {
+    const marks = laneMarks("rec1", [clip({ name: "Ace" }), clip({ path: "C:\\clips\\b.mp4" })]);
+    expect(marks.map((m) => m.name)).toEqual(["Ace", "0:10–0:20"]);
   });
 
-  it("is the name asked for while the clip is still being made", () => {
+  it("is the name asked for while the clip is still being made, else its range", () => {
     const queued = job({ kind: "queued" });
     const unnamed = { ...queued, export: queued.export && { ...queued.export, name: null } };
-    expect(laneMarks("rec1", [], [queued, unnamed]).map(markName)).toEqual(["Ace", "Export"]);
+    expect(laneMarks("rec1", [], [queued, unnamed]).map((m) => m.name)).toEqual(["Ace", "0:30–0:50"]);
   });
 });
 
