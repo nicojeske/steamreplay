@@ -68,7 +68,7 @@ function linkOf({ source }: JobEntry): string | null {
   return (status.kind === "done" ? status.upload?.url : null) ?? source.clip?.entry.fireshareUrl ?? null;
 }
 
-/** Upload or the link, Show in folder and Copy path. Nothing for a job without a file. */
+/** Upload or the link, Show in folder and Copy file. Nothing for a job without a file. */
 function FileActions({ entry: { source, file }, link }: { entry: JobEntry; link: string | null }) {
   if (file === null) return null;
   let upload;

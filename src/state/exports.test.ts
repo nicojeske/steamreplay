@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   defaultExportDir: vi.fn(),
   defaultExportPath: vi.fn(),
   getLoggedClips: vi.fn(),
+  copyFile: vi.fn(),
 }));
 vi.mock("../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -19,7 +20,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir:
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { clipOfJob, requestUpload, useExports, type ExportSpec } from "./exports";
+import { clipOfJob, copyFile, requestUpload, useExports, type ExportSpec } from "./exports";
 import { useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
 import { jobList } from "./jobs";
@@ -71,6 +72,21 @@ beforeEach(() => {
   useFireshare.setState({ config: { url: "https://clips.example.com", hasToken: true } });
   useToasts.setState({ toasts: [] });
   useHighlights.setState({ id: null, state: { kind: "loading" }, inFlight: [] });
+});
+
+describe("Copy file", () => {
+  it("copies the file itself and says so", async () => {
+    mocks.copyFile.mockReset().mockResolvedValue({ status: "ok", data: null });
+    await copyFile("/videos/Grüße aus Köln.mp4");
+    expect(mocks.copyFile).toHaveBeenCalledWith("/videos/Grüße aus Köln.mp4");
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "info", text: "Clip copied" }]);
+  });
+
+  it("says why when it could not", async () => {
+    mocks.copyFile.mockReset().mockResolvedValue({ status: "error", error: { kind: "notFound", message: "ace.mp4 is gone" } });
+    await copyFile("/videos/ace.mp4");
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: "ace.mp4 is gone" }]);
+  });
 });
 
 describe("an export without a name", () => {

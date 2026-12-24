@@ -285,6 +285,8 @@ export const commands = {
 	getRecentExports: () => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports")),
 	/**  Hides an exported clip from Recent exports; it stays in its recording's export log. */
 	removeRecentExport: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("remove_recent_export", { path })),
+	/**  Puts a clip's file on the system's clipboard. If the file is gone, the clipboard stays as it was. */
+	copyFile: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("copy_file", { path })),
 	getCacheSizes: () => typedError<CacheSizes, AppError>(__TAURI_INVOKE("get_cache_sizes")),
 	/**
 	 *  Deletes the waveform, thumbnail, preview and export caches and forgets the loaded analyses. Files of
