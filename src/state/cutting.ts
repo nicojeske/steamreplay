@@ -56,6 +56,13 @@ function editFreeSelection(selection: CutSelection, segments: readonly Segment[]
   );
 }
 
+const nothingTo = (what: string) => `Nothing to ${what}: select a suggestion or a stretch of the recording`;
+
+/** Says so when there is no selection to export. */
+export function hintNothingToExport() {
+  if (!selectionSegments()) toast.info(nothingTo("export"));
+}
+
 /** What a cut would come out of now, or why there is nothing to cut. */
 function cutTarget(): CutTarget | string {
   const owner = selectionOwner();
@@ -66,7 +73,7 @@ function cutTarget(): CutTarget | string {
   }
   const selection = cutSelection();
   const segments = selectionSegments();
-  if (!selection || !segments) return "Nothing to cut: select a suggestion or a stretch of the recording";
+  if (!selection || !segments) return nothingTo("cut");
   return { name: "the selection", segments, edit: (s) => editFreeSelection(selection, s) };
 }
 

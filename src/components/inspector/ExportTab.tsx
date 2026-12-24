@@ -11,6 +11,7 @@ import { Button, IconButton } from "../ui/Button";
 import { Callout, Kbd } from "../ui/misc";
 import { Slider } from "../ui/Slider";
 import { Tip } from "../ui/Tooltip";
+import { onNameKey } from "./exportKeys";
 import type { ExportForm } from "./useExportForm";
 
 const HEIGHTS = [1440, 1080, 720];
@@ -35,7 +36,7 @@ const FOLDER_TEXT: Record<Exclude<ExportFolder, "ready">, string> = {
 
 /** The export form as label/value rows, which scroll, above its buttons, which don't. */
 export function ExportTab({ detail, form }: { detail: SessionDetail; form: ExportForm }) {
-  const { segments, opts, preset, dir, folderState, canExport, reasonSeq } = form;
+  const { segments, opts, preset, dir, folderState, reasonSeq } = form;
   const selection = useRef<HTMLDivElement>(null);
   const notices = useRef<HTMLDivElement>(null);
   const reason = segments ? notices : selection;
@@ -85,9 +86,7 @@ export function ExportTab({ detail, form }: { detail: SessionDetail; form: Expor
               title="The file name and the Fireshare title"
               aria-label="Clip name"
               onChange={(e) => form.setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && canExport) form.exportClip();
-              }}
+              onKeyDown={(e) => onNameKey(e, form.exportMain)}
             />
           </label>
           <div className="export-row">
