@@ -19,6 +19,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(), revealItemInDir:
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { onNameKey } from "../components/inspector/exportKeys";
 import { clipOfJob, copyFile, requestUpload, useExports, type ExportSpec } from "./exports";
 import { useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
@@ -475,6 +476,50 @@ describe("Export & upload", () => {
     expect(queued).toHaveBeenCalledTimes(1);
     expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/ace.mp4", recording: "rec", upload: meta });
   });
+
+  describe("without a connection", () => {
+    const connected = { url: "https://clips.example.com", hasToken: true };
+    /** Clipped by another clip, and on the way already: two reasons to ask. */
+    const askedTwice = async () => {
+      logged = [onDisk({ path: "/videos/boss.mp4", name: "Boss", segments: [{ startS: 2, endS: 7 }] })];
+      enqueue();
+      await flush();
+      useFireshare.setState({ config: null });
+    };
+
+    it("opens the dialog, which says so, before any question or the check of the folder", async () => {
+      await askedTwice();
+      const ready = vi.fn();
+      await useExports.getState().exportAndUpload(clipJob(), undefined, ready);
+      expect(request()).not.toBeNull();
+      expect(useExports.getState().clippedQuestion).toBeNull();
+      expect(toastTexts()).toEqual([]);
+      expect(ready).not.toHaveBeenCalled();
+    });
+
+    it("asks the questions after all when the connection comes while the dialog is open", async () => {
+      await askedTwice();
+      await exportAndUpload();
+      useFireshare.setState({ config: connected });
+      await flush();
+      expect(request()).toBeNull();
+      expect(toastTexts()).toEqual(["ace is already being exported"]);
+    });
+
+    it("drops the export when the dialog was closed before", async () => {
+      useFireshare.setState({ config: null });
+      await exportAndUpload();
+      useFireshare.getState().closeUpload();
+      useFireshare.setState({ config: connected });
+      await flush();
+      expect(request()).toBeNull();
+    });
+  });
+
+  it("goes no further when the folder isn't ready", async () => {
+    await useExports.getState().exportAndUpload(clipJob(), undefined, () => Promise.resolve(false));
+    expect(request()).toBeNull();
+  });
 });
 
 describe("the main export, on the main button and Ctrl+E", () => {
@@ -500,6 +545,31 @@ describe("the main export, on the main button and Ctrl+E", () => {
     expect(queued).toHaveBeenCalledTimes(1);
     expect(request()).toBeNull();
     expect(runs[0].args[0]).toMatchObject({ export: { id: "rec" }, upload: null });
+  });
+
+  describe("by Enter in the Name field", () => {
+    const press = async (over: object = {}) => {
+      onNameKey({ key: "Enter", repeat: false, nativeEvent: { isComposing: false }, ...over }, () => void exportMain());
+      await flush();
+    };
+
+    it("opens the upload dialog with Fireshare", async () => {
+      await press();
+      expect(request()).toMatchObject({ submitLabel: "Export & upload" });
+      expect(runs).toHaveLength(0);
+    });
+
+    it("exports without it", async () => {
+      useFireshare.setState({ config: null });
+      await press();
+      expect(request()).toBeNull();
+      expect(runs).toHaveLength(1);
+    });
+
+    it.each([{ repeat: true }, { key: "a" }, { nativeEvent: { isComposing: true } }])("does nothing for a held Enter, another key or one that ends a composition (%o)", async (over) => {
+      await press(over);
+      expect(request()).toBeNull();
+    });
   });
 });
 

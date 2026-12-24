@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent } from "react";
 import { CloudUpload, RefreshCw } from "lucide-react";
 import { commands, type Segment } from "../../bindings";
 import { cutsLabel, joinedLength } from "../../lib/cuts";
@@ -25,8 +25,14 @@ export function UploadDialog() {
   );
 }
 
+/** What can have the keyboard in the dialog; `form` and `dialog`: none of their fields and buttons, after a click beside them. */
+type Place = "title" | "game" | "people" | "settings" | "reload" | "cancel" | "submit" | "close" | "form" | "dialog";
+
+/** What Enter does on the buttons that don't send the form. */
+const BUTTON_ENTER: Partial<Record<Place, string>> = { settings: "settings", reload: "reload", cancel: "cancel", close: "close" };
+
 /**
- * One form, by keyboard: Enter in the title moves to the people, Enter there uploads. `1`–`9` toggle
+ * One form, by keyboard: Enter in the title moves to the people, Enter there or in the game uploads. `1`–`9` toggle
  * the first nine people wherever the focus is, except where a digit is text: the title, and the
  * game list's type-ahead.
  */
@@ -37,6 +43,7 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
   /** `undefined`: not picked yet, so the remembered game or the guess by name stands. */
   const [game, setGame] = useState<number | null | undefined>(undefined);
   const [reload, setReload] = useState(0);
+  const [at, setAt] = useState<Place>("title");
   const configured = isConfigured(config);
   const options = usePickerOptions(configured, request.gameName, request.clip, reload);
   const people = usePeopleSelection(options);
@@ -80,8 +87,8 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
     if (!e.repeat) peopleRef.current?.focus();
   };
 
-  // Also on a focused chip, which Enter would otherwise toggle.
-  const onPeopleKey = (e: KeyboardEvent) => {
+  // For the people, also on a focused chip, which Enter would otherwise toggle, and for the game.
+  const uploadOnEnter = (e: KeyboardEvent) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
     // A held Enter that moved here from the title must not upload.
@@ -93,13 +100,31 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
     people.toggleKey(e.key);
   };
 
+  /** The × is the only button outside the form. */
+  const onBlur = (e: FocusEvent<HTMLFormElement>) => {
+    const to = e.relatedTarget;
+    if (to && !e.currentTarget.contains(to)) setAt(to instanceof HTMLButtonElement ? "close" : "dialog");
+  };
+
+  const sends = at === "game" || at === "people" || at === "submit";
+  const enter = at === "title" ? options.status !== "error" && "people" : sends ? ready && request.submitLabel : BUTTON_ENTER[at];
+  const inField = at === "title" || at === "game";
+  const digits = !inField && at !== "close" && at !== "dialog" && ready !== null && ready.tags.length > 0;
+
   return (
     // Focusable, so that a click beside a field leaves the number keys working.
-    <form className="modal-body upload-form" tabIndex={-1} onSubmit={submit} onKeyDown={onKeyDown}>
+    <form
+      className="modal-body upload-form"
+      tabIndex={-1}
+      onSubmit={submit}
+      onKeyDown={onKeyDown}
+      onFocus={(e) => e.target === e.currentTarget && setAt("form")}
+      onBlur={onBlur}
+    >
       {options.status === "error" && (
         <Callout tone="danger">
           Could not load games and people: {sentence(options.message)}{" "}
-          <button type="button" className="link-button" onClick={openSettings}>
+          <button type="button" className="link-button" onFocus={() => setAt("settings")} onClick={openSettings}>
             Settings
           </button>
         </Callout>
@@ -111,6 +136,7 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
           className="input"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
+          onFocus={() => setAt("title")}
           onKeyDown={toPeople}
           placeholder="The file name"
           autoFocus
@@ -123,6 +149,7 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
             label="Reload games and tags"
             size="sm"
             icon={<RefreshCw size={14} />}
+            onFocus={() => setAt("reload")}
             onClick={() => {
               setGame(undefined);
               setReload((n) => n + 1);
@@ -133,6 +160,8 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
           <select
             className="select"
             value={gameId ?? ""}
+            onFocus={() => setAt("game")}
+            onKeyDown={uploadOnEnter}
             onChange={(e) => setGame(e.target.value ? Number(e.target.value) : null)}
             aria-label="Game"
           >
@@ -149,7 +178,15 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
         {ready && gameId === null && <span className="muted hint-text">Missing a game? Add it in Fireshare, then reload.</span>}
       </div>
       {options.status !== "error" && (
-        <div className="upload-field upload-people" role="group" aria-label="People" ref={peopleRef} tabIndex={-1} onKeyDown={onPeopleKey}>
+        <div
+          className="upload-field upload-people"
+          role="group"
+          aria-label="People"
+          ref={peopleRef}
+          tabIndex={-1}
+          onFocus={() => setAt("people")}
+          onKeyDown={uploadOnEnter}
+        >
           <span>People</span>
           {!ready ? (
             <span className="muted">Loading people…</span>
@@ -158,14 +195,17 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
           ) : (
             <PeopleChips tags={ready.tags} selected={people.selected} onToggle={people.toggle} />
           )}
-          <span className="faint hint-text">1–9 toggle · Enter: {request.submitLabel}</span>
         </div>
       )}
       <div className="modal-footer">
-        <Button variant="ghost" onClick={onDone}>
+        <span className="upload-hint faint">
+          {enter && <span>Enter: {enter}</span>}
+          {digits && <span>1–9: people</span>}
+        </span>
+        <Button variant="ghost" onFocus={() => setAt("cancel")} onClick={onDone}>
           Cancel
         </Button>
-        <Button variant="primary" type="submit" icon={<CloudUpload size={16} />} disabled={!ready}>
+        <Button variant="primary" type="submit" onFocus={() => setAt("submit")} icon={<CloudUpload size={16} />} disabled={!ready}>
           {request.submitLabel}
         </Button>
       </div>

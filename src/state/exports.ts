@@ -23,7 +23,7 @@ import { errorDetails, errorMessage, Failure, unwrap } from "../lib/ipc";
 import { deedOfJob, fileOfJob, isActive } from "../lib/jobList";
 import { jobError, runJob } from "../lib/jobs";
 import { sameExport, sameRequest } from "../lib/sameExport";
-import { fireshareJob, isConfigured, useFireshare } from "./fireshare";
+import { fireshareJob, isConfigured, useFireshare, type UploadRequest } from "./fireshare";
 import { useHighlights } from "./highlights";
 import { useRecentExports } from "./recentExports";
 import { toast } from "./toasts";
@@ -89,6 +89,12 @@ export type ClippedQuestion = {
 /** An export to queue. */
 export type NewExport = Pick<Job, "gameName" | "upload" | "defaultTitle" | "label"> & { export: ExportSpec };
 
+/**
+ * Asks to export `job`. `onQueued` once it is queued. `folderReady` checks its folder first and says
+ * what is wrong with it; `false` drops the export.
+ */
+type AskExport = (job: NewExport, onQueued?: () => void, folderReady?: () => Promise<boolean>) => Promise<void>;
+
 type ExportsState = {
   jobs: Job[];
   /** Bumped after each finished export or upload, so the recent list reloads. */
@@ -102,17 +108,18 @@ type ExportsState = {
   /**
    * Queues `job`, unless its clip was exported before and the file is still there, or a job is about
    * to write it: then a toast says so, with "Export again" to queue `job` anyway. Else, a clipped
-   * selection asks first (`clippedQuestion`). `onQueued` once it is queued.
+   * selection asks first (`clippedQuestion`).
    */
-  exportClip: (job: NewExport, onQueued?: () => void) => Promise<void>;
+  exportClip: AskExport;
   /**
    * Opens the upload dialog for `job`, which exports and then uploads; a clip exported before whose
    * file is still there is uploaded as it is. While a job is about to write the clip, a toast says
-   * so first; else a clipped selection asks before the dialog. `onQueued` once the dialog is sent.
+   * so first; else a clipped selection asks before the dialog. Without a connection the dialog comes
+   * before all of that and says so. `onQueued` once the dialog is sent.
    */
-  exportAndUpload: (job: NewExport, onQueued?: () => void) => Promise<void>;
+  exportAndUpload: AskExport;
   /** What the main export button and Ctrl+E do: `exportAndUpload` while Fireshare is connected, else `exportClip`. */
-  exportMain: (job: NewExport, onQueued?: () => void) => Promise<void>;
+  exportMain: AskExport;
   cancel: (jobId: string) => void;
   /**
    * Runs a job whose export failed again, unless its clip is there or on the way by now: then the
@@ -165,6 +172,22 @@ export function requestUpload(path: string, gameName: string, defaultTitle: stri
     showRange: false,
     onSubmit: (upload) =>
       useExports.getState().enqueue({ gameName, export: null, path, clip, upload, defaultTitle, label: "Upload" }),
+  });
+}
+
+/**
+ * Opens the upload dialog, which says that Fireshare is not connected. If it gets connected while the
+ * dialog is still open, the dialog closes and `onConnected` runs.
+ */
+function sayNotConnected({ gameName, defaultTitle }: NewExport, onConnected: () => void) {
+  const request: UploadRequest = { gameName, defaultTitle, submitLabel: "Export & upload", clip: null, showRange: false, onSubmit: () => {} };
+  useFireshare.getState().openUpload(request);
+  const stop = useFireshare.subscribe((now) => {
+    if (now.request === request && !isConfigured(now.config)) return;
+    stop();
+    if (now.request !== request) return;
+    now.closeUpload();
+    onConnected();
   });
 }
 
@@ -323,19 +346,23 @@ export const useExports = create<ExportsState>((set, get) => {
       });
       pump();
     },
-    exportClip: async (job, onQueued) => {
+    exportClip: async (job, onQueued, folderReady) => {
       const queue = () => {
         get().enqueue({ ...job, path: null });
         onQueued?.();
       };
       const atPress = highlightsOf(job.export.sessionId);
+      if (folderReady && !(await folderReady())) return;
       const { existing, logged, defaultDir } = await exportedBefore(job.export);
       // The jobs are read and `job` queued in one go, so of two asked for at once one is queued.
       if (!existing && !onTheWay(get().jobs, job.export, defaultDir)) return unlessClipped(job.export, atPress, logged, queue);
       toastSameExport(job.export, existing, queue);
     },
-    exportAndUpload: async (job, onQueued) => {
+    exportAndUpload: async (job, onQueued, folderReady) => {
+      if (!isConfigured(useFireshare.getState().config))
+        return sayNotConnected(job, () => void get().exportAndUpload(job, onQueued, folderReady));
       const atPress = highlightsOf(job.export.sessionId);
+      if (folderReady && !(await folderReady())) return;
       const { existing, logged, defaultDir } = await exportedBefore(job.export);
       const { gameName, defaultTitle } = job;
       const clip = { recording: job.export.sessionId, segments: existing?.segments ?? job.export.segments };
@@ -359,9 +386,9 @@ export const useExports = create<ExportsState>((set, get) => {
       if (onTheWay(get().jobs, job.export, defaultDir)) toastSameExport(job.export, null, open);
       else unlessClipped(job.export, atPress, logged, open);
     },
-    exportMain: (job, onQueued) => {
+    exportMain: (job, ...rest) => {
       const { exportAndUpload, exportClip } = get();
-      return (isConfigured(useFireshare.getState().config) ? exportAndUpload : exportClip)(job, onQueued);
+      return (isConfigured(useFireshare.getState().config) ? exportAndUpload : exportClip)(job, ...rest);
     },
     cancel: (jobId) => {
       const job = get().jobs.find((j) => j.jobId === jobId);

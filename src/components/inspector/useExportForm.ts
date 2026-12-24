@@ -6,7 +6,7 @@ import { MIN_VIDEO_KBPS, PRESETS, presetLabel, videoKbps } from "../../lib/expor
 import { fileName } from "../../lib/format";
 import { errorMessage, unwrap } from "../../lib/ipc";
 import { useShortcut } from "../../lib/shortcuts";
-import { useSelectionSegments } from "../../state/cutting";
+import { hintNothingToExport, useSelectionSegments } from "../../state/cutting";
 import { useExports, type NewExport } from "../../state/exports";
 import { defaultTitle } from "../../state/fireshare";
 import { openPanel } from "../../state/panels";
@@ -181,18 +181,22 @@ export function useExportForm(detail: SessionDetail) {
   /** The next clip gets its own name; one typed meanwhile stays. */
   const clearName = (used: string | null) => setName((n) => ((n.trim() || null) === used ? "" : n));
 
-  /** Hands the job to `queue`, or shows why there is none. */
-  const start = async (queue: (job: NewExport, onQueued: () => void) => Promise<void>) => {
+  /** Asks for the export, or shows why there is none. */
+  const start = (action: "exportMain" | "exportClip" | "exportAndUpload") => {
     const job = jobFor();
     if (!job) return showReason();
-    if (await folderReady(job)) await queue(job, () => clearName(job.export.name));
+    void useExports.getState()[action](job, () => clearName(job.export.name), () => folderReady(job));
   };
 
-  const exportMain = () => void start(useExports.getState().exportMain);
-  const exportClip = () => void start(useExports.getState().exportClip);
-  const exportAndUpload = () => void start(useExports.getState().exportAndUpload);
+  const exportMain = () => {
+    hintNothingToExport();
+    start("exportMain");
+  };
+  const exportClip = () => start("exportClip");
+  const exportAndUpload = () => start("exportAndUpload");
 
-  useShortcut("export", exportMain);
+  // Held down, it runs once.
+  useShortcut("export", (e) => e.repeat || exportMain());
 
   /** The problem of the folder in the field now; typing another one hides it. */
   const folderState = folderProblem && dirEdited && folderProblem.dir === dir.trim() ? folderProblem.state : null;
