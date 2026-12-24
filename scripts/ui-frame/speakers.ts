@@ -4,8 +4,8 @@
 import { rmSync } from "node:fs";
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { CTRL, ENTER, ESC, close, combo } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, sleep, storedRecords, until } from "../ui-driver.ts";
+import { close } from "../ui-cutting.ts";
+import { type Page, RECORDING_ID, check, sleep, storedRecords, until, CTRL, ENTER, ESC, combo } from "../ui-driver.ts";
 import {
   acceptAllButton,
   addSpeakerButton,
@@ -31,6 +31,7 @@ import {
   tab,
   trackPoint,
   transcript,
+  seer,
 } from "../ui-finders.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
@@ -54,7 +55,7 @@ const TRANSCRIPT = {
 type Point = { x: number; y: number };
 
 async function steps(page: Page, fireshare: FireshareMock) {
-  const see = (what: string, xpath: string) => until(what, () => shows(page, xpath), 30_000);
+  const see = seer(page);
   const pointer = (...actions: object[]) => page.perform({ type: "pointer", id: "mouse", actions });
   const [down, up] = [{ type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }];
   const to = ({ x, y }: Point) => ({ type: "pointerMove", x, y, duration: 100 });

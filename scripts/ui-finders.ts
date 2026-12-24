@@ -6,7 +6,7 @@
 // Grouped by the place in the window: a new finder goes to its group, not to the end of the file.
 // Some finders are XPaths, for `page.click` and `shows`; the others read from the page.
 
-import type { Page } from "./ui-driver.ts";
+import { type Page, until } from "./ui-driver.ts";
 
 // --- General: buttons, dialogs and toasts ---
 
@@ -17,6 +17,15 @@ export const button = (name: string) => `//button[@aria-label="${name}" or norma
 export const shows = (page: Page, xpath: string) =>
   page.js<boolean>(`return document.evaluate(arguments[0], document, null, XPathResult.BOOLEAN_TYPE, null).booleanValue`, `boolean(${xpath})`);
 
+/** Waits until `xpath` finds something; `what` names it if it never does. */
+export const seer = (page: Page) => (what: string, xpath: string) => until(what, () => shows(page, xpath), 30_000);
+
+/** The same until it finds nothing any more. */
+export const goner = (page: Page) => (what: string, xpath: string) => until(`${what} to go`, async () => !(await shows(page, xpath)), 30_000);
+
+/** All the text of the page, also what is out of sight. */
+export const pageText = (page: Page) => page.js<string>(`return document.body.textContent`);
+
 /** The middle of what an XPath from above finds, to click what a dialog blocks: WebDriver refuses to do that by the element. */
 export const middleOf = (page: Page, xpath: string) =>
   page.js<{ x: number; y: number }>(
@@ -25,9 +34,9 @@ export const middleOf = (page: Page, xpath: string) =>
     xpath,
   );
 
-/** A person to tick, in the approve picker or the upload dialog; `ticked` finds them only once ticked. */
-export const personChip = (name: string, ticked = false) =>
-  `//button[@aria-pressed${ticked ? `="true"` : ""}][contains(.,"${name}")]`;
+/** A person to tick, in the approve picker or the upload dialog; `ticked` finds them only while ticked, or not. */
+export const personChip = (name: string, ticked?: boolean) =>
+  `//button[@aria-pressed${ticked === undefined ? "" : `="${ticked}"`}][contains(.,"${name}")]`;
 
 /** A toast that says `saying`. */
 export const toast = (saying: string) => `//*[@role="status" or @role="alert"][contains(.,"${saying}")]`;
@@ -100,6 +109,12 @@ export const panelSize = (page: Page, name: string) =>
      return r && r.width > 0 && r.height > 0 ? { width: Math.round(r.width), height: Math.round(r.height) } : null`,
     name,
   );
+
+/** Waits for the panel `name` to be in sight, or to be gone. */
+export const panelWaits = (page: Page) => ({
+  shown: (name: string) => until(`the panel ${name}`, () => panelSize(page, name)),
+  hidden: (name: string) => until(`the panel ${name} to go`, async () => (await panelSize(page, name)) === null),
+});
 
 /** Where a panel stands in the window, by its name. */
 export const panelBox = (page: Page, name: string) => boxOf(page, `section[aria-label="${name}"]`);

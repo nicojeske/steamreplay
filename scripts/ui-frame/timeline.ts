@@ -3,7 +3,7 @@
 
 import type { Part } from "../ui-check-frame.ts";
 import { close } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, until, ENTER } from "../ui-driver.ts";
 import {
   button,
   focusBlock,
@@ -67,7 +67,7 @@ async function steps(page: Page) {
   check(`the card at the pointer: ${card.replaceAll("\n", " / ")}`, /Second seeded moment[\s\S]*rank \d of 5 · pending/.test(card));
   const other = blocks.find((b) => !b.selected)!.title;
   await focusBlock(page, "Highlights", other);
-  await page.key("\uE007");
+  await page.key(ENTER);
   await until("the highlight picked with Enter", async () => (await selectedHighlightRow(page))?.title === other);
   await page.key("k");
   console.log("ok  Enter on a block selects it");

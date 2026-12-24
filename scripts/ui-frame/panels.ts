@@ -1,8 +1,7 @@
 // Rails, columns and dividers: hide and show panels, resize them, and find them as they were after a reload.
 
 import type { Part } from "../ui-check-frame.ts";
-import { combo, CTRL, ESC } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, until, combo, CTRL, ESC } from "../ui-driver.ts";
 import {
   activeTabs,
   button,
@@ -17,14 +16,14 @@ import {
   selectedHighlightRow,
   shows,
   tab,
+  panelWaits,
 } from "../ui-finders.ts";
 
 const RIGHT = "Highlights and Moments";
 const LOWER = "Export and Info";
 
 async function steps(page: Page) {
-  const shown = (panel: string) => until(`the panel ${panel}`, () => panelSize(page, panel));
-  const hidden = (panel: string) => until(`the panel ${panel} to go`, async () => (await panelSize(page, panel)) === null);
+  const { shown, hidden } = panelWaits(page);
   const lit = (icon: string, on = true) => until(`the icon ${icon} to be ${on ? "lit" : "dark"}`, () => shows(page, railIcon(icon, on)));
   const tabs = async (...names: string[]) => until(`the tabs ${names.join(" and ")}`, async () => (await activeTabs(page)).join() === names.join());
   const selected = (title: string) => until(`"${title}" to be selected`, async () => (await selectedHighlightRow(page))?.title.includes(title));

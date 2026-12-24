@@ -6,7 +6,7 @@
 // `--visible` shows it on your display, slowed down, with the pointer and the keys drawn.
 
 import { existsSync } from "node:fs";
-import { type Page, RECORDING_ID, check, storedRecords, until, withApp } from "./ui-driver.ts";
+import { type Page, RECORDING_ID, check, storedRecords, until, withApp, ENTER } from "./ui-driver.ts";
 import { focusedTitle, highlightRow, highlightRowByTitle, highlightRows, pickerText, recording, tab } from "./ui-finders.ts";
 
 /** The M5 sweep: select a suggestion, press A, confirm, see the row become kept. */
@@ -38,7 +38,7 @@ async function sweep(page: Page) {
   check("without Fireshare it has only the title and the buttons", picker?.replace(/\s+/g, " ").trim() === "Enter: approve Cancel Approve");
   await page.screenshot("picker");
 
-  await page.key("\uE007");
+  await page.key(ENTER);
   await until("the row to become kept", async () => (await row("Second seeded moment"))?.status === "kept", 30_000);
   await page.screenshot("kept");
   console.log("ok  Enter keeps it: the row says kept");

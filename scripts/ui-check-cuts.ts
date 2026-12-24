@@ -3,8 +3,8 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-cuts.ts [--visible]
 
-import { type Segment, checkClip, close, combo, CTRL, ENTER, ESC, seek, SHIFT } from "./ui-cutting.ts";
-import { type Page, RECORDING_ID, check, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
+import { type Segment, checkClip, close, seek } from "./ui-cutting.ts";
+import { type Page, RECORDING_ID, check, sleep, storedRecords, until, withApp, combo, CTRL, ENTER, ESC, SHIFT } from "./ui-driver.ts";
 import {
   cutEndButton,
   cutStartButton,
@@ -17,6 +17,7 @@ import {
   selectionText,
   tab,
   toastTexts,
+  pageText,
 } from "./ui-finders.ts";
 
 const TITLE = "Second seeded moment";
@@ -36,7 +37,7 @@ async function cuts(page: Page) {
   await page.click(recording(RECORDING_ID));
   await page.click(tab("Highlights"));
   await page.click(highlightRow(TITLE));
-  check("the preview is still opening at the click", (await page.js<string>(`return document.body.textContent`)).includes("Preparing preview"));
+  check("the preview is still opening at the click", (await pageText(page)).includes("Preparing preview"));
   await until("the suggestion to play", async () => (await playheadSeconds(page)) > 18.2);
 
   const a = await seek(page, 20);

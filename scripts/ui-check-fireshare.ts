@@ -4,7 +4,7 @@
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-fireshare.ts [--visible]
 
 import { mockFireshare } from "./fireshare-mock.ts";
-import { type Page, RECORDING_ID, check, storedRecords, until, withApp } from "./ui-driver.ts";
+import { type Page, RECORDING_ID, check, storedRecords, until, withApp, ENTER, DELETE, ESC, TAB } from "./ui-driver.ts";
 import {
   button,
   dialogButton,
@@ -25,12 +25,9 @@ import {
   toast,
   transcript,
   transcriptWord,
+  seer,
 } from "./ui-finders.ts";
 
-const ENTER = "\uE007";
-const DELETE = "\uE017";
-const ESC = "\uE00C";
-const TAB = "\uE004";
 const CHUNKS = "POST /api/upload/token/chunked";
 
 const fireshare = await mockFireshare({
@@ -39,7 +36,7 @@ const fireshare = await mockFireshare({
 });
 
 const see = async (page: Page, what: string, xpath: string) => {
-  await until(what, () => shows(page, xpath), 30_000);
+  await seer(page)(what, xpath);
   console.log(`ok  ${what}`);
 };
 const stored = (title: string) => storedRecords().find((r) => r.title === title);
@@ -71,7 +68,7 @@ async function steps(page: Page) {
 
   await page.key("a");
   await focus("A opens it again", "Highlight title");
-  await see(page, "what was ticked is forgotten", `${personChip("Ben")}[@aria-pressed="false"]`);
+  await see(page, "what was ticked is forgotten", personChip("Ben", false));
   await page.key(ENTER);
   await focus("Enter goes on to the people", "People");
   await page.key("2");

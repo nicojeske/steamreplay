@@ -2,8 +2,7 @@
 // rest, Export folded by the window, the clip editor, and everything back in a larger window.
 
 import type { Part } from "../ui-check-frame.ts";
-import { combo, CTRL, ENTER, ESC } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, until, combo, CTRL, ENTER, ESC } from "../ui-driver.ts";
 import {
   button,
   clipBar,
@@ -26,6 +25,7 @@ import {
   tab,
   transcript,
   videoBox,
+  panelWaits,
 } from "../ui-finders.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
@@ -36,8 +36,7 @@ const FOLDED = 30;
 const [BAR, STATUS] = [36, 25];
 
 async function steps(page: Page) {
-  const shown = (panel: string) => until(`the panel ${panel}`, () => panelSize(page, panel));
-  const hidden = (panel: string) => until(`the panel ${panel} to go`, async () => (await panelSize(page, panel)) === null);
+  const { shown, hidden } = panelWaits(page);
   const lit = (icon: string, on = true) => until(`the icon ${icon} to be ${on ? "lit" : "dark"}`, () => shows(page, railIcon(icon, on)));
   const select = async (title: string) => {
     await page.click(highlightRow(title));

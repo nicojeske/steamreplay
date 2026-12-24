@@ -2,8 +2,7 @@
 // resizing need the system's pointer, which WebDriver doesn't have.
 
 import type { Part } from "../ui-check-frame.ts";
-import { ESC } from "../ui-cutting.ts";
-import { type Page, check, until } from "../ui-driver.ts";
+import { type Page, check, until, ESC } from "../ui-driver.ts";
 import { button, shows, windowButtonBox, windowTitle } from "../ui-finders.ts";
 
 async function steps(page: Page) {

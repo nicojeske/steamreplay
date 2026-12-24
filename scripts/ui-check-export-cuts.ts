@@ -6,8 +6,8 @@
 
 import { statSync } from "node:fs";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { type Segment, checkClip, close, combo, CTRL, ENTER, ESC, joinedS, ledger, seek, SHIFT } from "./ui-cutting.ts";
-import { type Page, RECORDING_ID, check, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
+import { type Segment, checkClip, close, joinedS, ledger, seek } from "./ui-cutting.ts";
+import { type Page, RECORDING_ID, check, sleep, storedRecords, until, withApp, combo, CTRL, ENTER, ESC, SHIFT } from "./ui-driver.ts";
 import {
   dialogButton,
   dialogSubmit,

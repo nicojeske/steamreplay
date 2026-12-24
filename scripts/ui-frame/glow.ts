@@ -1,8 +1,7 @@
 // The glow behind the panels: it comes with a recording's picture, follows the theme, and stays while a clip is open.
 
 import type { Part } from "../ui-check-frame.ts";
-import { ENTER } from "../ui-cutting.ts";
-import { type Page, RECORDING_ID, check, until } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, until, ENTER } from "../ui-driver.ts";
 import { button, clipBar, focusedTitle, glow, highlightRow, recording, recordingIsReady, reviewChip, selectedHighlightRow, shows, tab, themeButton } from "../ui-finders.ts";
 
 const TITLE = "First seeded moment";

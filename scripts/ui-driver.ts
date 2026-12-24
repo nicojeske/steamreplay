@@ -37,6 +37,21 @@ export const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: jo
 export const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
 const children: ChildProcess[] = [];
 
+/** WebDriver's codes for keys without a character. */
+export const KEYS: Readonly<Record<string, string>> = {
+  ...{ Enter: "\uE007", Esc: "\uE00C", Tab: "\uE004", Del: "\uE017", Back: "\uE003", Space: " " },
+  ...{ Left: "\uE012", Up: "\uE013", Right: "\uE014", Down: "\uE015", Ctrl: "\uE009", Shift: "\uE008", Alt: "\uE00A" },
+};
+export const { Ctrl: CTRL, Shift: SHIFT, Esc: ESC, Enter: ENTER, Tab: TAB, Del: DELETE } = KEYS;
+
+/** Holds `keys` down together, in this order. */
+export const combo = (page: Page, ...keys: string[]) =>
+  page.perform({
+    type: "key",
+    id: "keys",
+    actions: [...keys.map((value) => ({ type: "keyDown", value })), ...[...keys].reverse().map((value) => ({ type: "keyUp", value }))],
+  });
+
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function until<T>(what: string, probe: () => Promise<T | null | undefined | false> | T | null | undefined | false, timeoutMs = 15_000): Promise<T> {
@@ -200,7 +215,7 @@ export class Page {
   /** Runs `body` in the page; `args` are its `arguments`. */
   js = <T>(body: string, ...args: unknown[]) => webDriver<T>("POST", `${this.#session}/execute/sync`, { script: body, args });
 
-  /** Real key events for the focused element; `\uE007` is Enter, `\uE00C` Escape. */
+  /** Real key events for the focused element; `KEYS` has those without a character. */
   async key(value: string) {
     await this.perform({ type: "key", id: "keys", actions: [{ type: "keyDown", value }, { type: "keyUp", value }] });
   }
