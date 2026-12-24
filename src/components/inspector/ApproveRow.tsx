@@ -199,7 +199,7 @@ function People({
     return <p className="muted">Loading people…</p>;
   if (options.status === "error") {
     return (
-      <p className="muted break">
+      <p className="muted break-words">
         Could not load people from Fireshare ({options.message}). Approving
         works without them; upload it again from the row later.
       </p>
