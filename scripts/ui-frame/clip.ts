@@ -17,6 +17,7 @@ import {
   focusedTitle,
   highlightRow,
   jobsTabs,
+  markedText,
   menuItem,
   openRecordingText,
   openReviewEntry,
@@ -89,6 +90,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   check(`the transcript has 46 % of the width: ${share.toFixed(3)}`, Math.abs(share - 0.46) < 0.005);
   await page.drag(divider("Resize the transcript"), -80, 0);
   await until("a wider transcript", async () => (await panelSize(page, "Transcript"))?.width === (text?.width ?? 0) + 80);
+  check("dragging the divider marks no text", (await markedText(page)) === "");
   await page.screenshot("clip");
   check("R marked nothing before", clip(FIRST).reviewState === "awaiting_review");
 

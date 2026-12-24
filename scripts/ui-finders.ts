@@ -58,6 +58,9 @@ export const railIcon = (name: string, lit?: boolean) =>
 /** The divider between two panels, by its name. */
 export const divider = (name: string) => `//*[@role="separator"][@aria-label="${name}"]`;
 
+/** The text marked in the window, as for copying it. */
+export const markedText = (page: Page) => page.js<string>(`return getSelection().toString()`);
+
 /** The size of a panel by its name, or `null` while it is hidden. */
 export const panelSize = (page: Page, name: string) =>
   page.js<{ width: number; height: number } | null>(

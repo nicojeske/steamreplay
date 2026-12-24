@@ -121,7 +121,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   });
 
   return (
-    <main className="column column-middle clip-editor" ref={rootRef}>
+    <main className="column column-middle" ref={rootRef}>
       <ClipBar
         entry={entry}
         ed={ed}
