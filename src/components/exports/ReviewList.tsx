@@ -3,17 +3,20 @@ import { CircleAlert, ExternalLink, FileX, ListChecks } from "lucide-react";
 import type { QueueEntry } from "../../lib/reviewState";
 import { useClipEditor } from "../../state/clipEditor";
 import { openInFireshare, openQueueEntry } from "../../state/reviewQueue";
-import { refreshReviewStates, useReviewQueue } from "../../state/reviewStates";
+import { refreshReviewStates, useReviewQueue, useReviewStates } from "../../state/reviewStates";
 import { IconButton } from "../ui/Button";
+import { LoadFailedLine } from "../ui/states";
 
 /** The clips waiting for a transcript review, and those Fireshare could not transcribe. */
 export function ReviewList() {
   const { awaiting, failed } = useReviewQueue();
+  const error = useReviewStates((s) => s.error);
   // Opening the list reads the states once, so it is current.
   useEffect(() => void refreshReviewStates(), []);
   return (
     <div className="jobs">
-      {awaiting.length === 0 && failed.length === 0 && <p className="muted jobs-empty">Nothing to review</p>}
+      {error !== null && <LoadFailedLine title="Clips to review could not be read" message={error} onRetry={() => void refreshReviewStates()} />}
+      {error === null && awaiting.length === 0 && failed.length === 0 && <p className="muted jobs-empty">Nothing to review</p>}
       {awaiting.length > 0 && <Group title="Awaiting review" entries={awaiting} />}
       {failed.length > 0 && <Group title="Transcription failed" entries={failed} failed />}
     </div>

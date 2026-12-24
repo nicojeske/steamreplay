@@ -97,7 +97,25 @@ export const statusText = (page: Page) => page.js<string>(`return document.query
 /** The open section of the settings, while they are open. */
 export const settingsSection = (name: string) => `//*[@role="dialog"]//*[@role="tab"][@aria-selected="true"][normalize-space(.)="${name}"]`;
 
+// --- No recording open, loading and failed ---
+
+/** What the wide panel says while no recording is open; `null` while one is. */
+export const noRecordingText = (page: Page) => page.js<string | null>(`return document.querySelector('section[aria-label="Recording"]')?.innerText ?? null`);
+
+/** Retry in a panel, by the panel's name. */
+export const retryIn = (panel: string) => `//section[@aria-label="${panel}"]//button[normalize-space(.)="Retry"]`;
+
+/** What the Player's panel says. */
+export const playerText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Player"]').innerText`);
+
+/** An icon at the window's edge that can't be used now. */
+export const unavailableIcon = (name: string) => `//nav//button[@aria-label="${name}"][@aria-disabled="true"]`;
+
 // --- Library ---
+
+/** What the Library says. */
+export const libraryText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Library"]').innerText`);
+
 
 /** A recording in the Library; part of its id is enough. */
 export const recording = (id: string) => `//*[@role="option"][contains(@data-id,"${id}")]`;
@@ -180,10 +198,10 @@ export const selectionText = (page: Page) => page.js<string>(`return document.qu
 
 // --- Timeline ---
 
-/** True once the recording can be played and its Highlights track is there, so the timeline has its final height. */
+/** True once the recording can be played and its audio is analysed, so the timeline has its waveform. */
 export const recordingIsReady = (page: Page) =>
   page.js<boolean>(`const play = document.querySelector('button[aria-label="Play"], button[aria-label="Pause"]');
-    return !!document.querySelector('[aria-label="Timeline"] .track[aria-label="Highlights"]') && document.querySelector("video")?.readyState >= 3 && play?.disabled === false`);
+    return !!document.querySelector('[aria-label="Timeline"] .moments-lane canvas') && document.querySelector("video")?.readyState >= 3 && play?.disabled === false`);
 
 /** The made-up recording's length: the timeline shows all of it, unless zoomed. */
 const SHOWN_S = 60;
@@ -196,6 +214,12 @@ export const waveformPoint = (page: Page, t: number) =>
     t,
     SHOWN_S,
   );
+
+/** What the Moments track says instead of the waveform, "Analysing audio…" for example; empty once that is there. */
+export const analysisText = (page: Page) => page.js<string>(`return document.querySelector(".track-moments .analysis-status")?.innerText ?? ""`);
+
+/** A button in the Moments track: "Cancel" or "Analyse again". */
+export const analysisButton = (name: string) => `//*[@aria-label="Timeline"]//*[contains(@class,"track-moments")]//button[normalize-space(.)="${name}"]`;
 
 /** The point of the Exports track at `t` seconds. */
 export const exportsTrackPoint = (page: Page, t: number) => trackPoint(page, "Exports", t);

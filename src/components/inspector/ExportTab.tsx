@@ -130,7 +130,17 @@ export function ExportTab({ detail, form }: { detail: SessionDetail; form: Expor
               At most {formatDuration(maxLengthS(opts.target.mb))} fits in {opts.target.mb} MB. Shorten the selection.
             </Callout>
           )}
-          {form.codecMissing && <Callout tone="warn">This ffmpeg cannot encode {CODEC_LABELS[opts.codec]}; choose another codec.</Callout>}
+          {form.codecsError !== null && (
+            <Callout tone="danger">
+              Could not find out what ffmpeg can encode: {form.codecsError}
+              <div className="row">
+                <Button size="sm" onClick={form.retryCodecs}>
+                  Retry
+                </Button>
+              </div>
+            </Callout>
+          )}
+          {form.codecMissing && form.codecsError === null && <Callout tone="warn">This ffmpeg cannot encode {CODEC_LABELS[opts.codec]}; choose another codec.</Callout>}
         </div>
       </div>
       <ExportButtons form={form} />

@@ -27,6 +27,10 @@
 .video-overlay.error { color: var(--video-warn); pointer-events: auto; }
 .video-overlay .btn { pointer-events: auto; }
 
+/* While a recording opens. */
+.video-frame > .center-fill { color: var(--video-text); }
+.opening-empty { flex: 1; min-height: 0; }
+
 .transport {
   container-type: inline-size;
   display: flex;
