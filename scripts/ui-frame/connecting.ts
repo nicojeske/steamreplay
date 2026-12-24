@@ -46,6 +46,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
 
   await page.click(buttonIn("Settings", "Disconnect"));
   await see("the question to name the server", dialogSaying(QUESTION, fireshare.url));
+  await sleep(300); // It fades in.
   await page.screenshot("disconnect question");
   await page.key(ESC);
   await gone("the question", dialog(QUESTION));
@@ -107,6 +108,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.resize(960, 600);
   await page.click(buttonIn("Settings", "Disconnect"));
   await see("the question", dialog(QUESTION));
+  await sleep(300); // It fades in.
   await page.screenshot("disconnect question light 960x600");
 }
 
