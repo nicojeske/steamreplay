@@ -1,0 +1,38 @@
+// Opening a recording: what is read of it, and what starts over with it.
+
+import { commands, type SessionDetail } from "../bindings";
+import { unwrap } from "../lib/ipc";
+import { useHighlightCounts } from "./highlightCounts";
+import { useUi, type TopTab } from "./ui";
+import { useView } from "./view";
+
+/** The recording shown last. Read again, or back from the clip editor, it is no new one. */
+let shownId: string | null = null;
+
+/**
+ * Highlights if recording `id` has any, else Moments. The Library's counts tell, but they leave out
+ * a recording whose highlights can't be read: that one opens on Highlights too, where it says so.
+ */
+async function openingTab(id: string): Promise<TopTab> {
+  if (useHighlightCounts.getState().counts[id]) return "highlights";
+  return unwrap(commands.getHighlights(id)).then(
+    (listing) => (listing.records.length > 0 ? "highlights" : "moments"),
+    () => "highlights",
+  );
+}
+
+/**
+ * Reads recording `id`. `show` is for the caller to run right before it shows it, unless another one
+ * was picked meanwhile: for a recording that wasn't open it resets the view, so that the player can
+ * seek at once, and picks the tab.
+ */
+export async function readRecording(id: string): Promise<{ detail: SessionDetail; show: () => void }> {
+  const [detail, topTab] = await Promise.all([unwrap(commands.getSession(id)), shownId === id ? null : openingTab(id)]);
+  const show = () => {
+    if (shownId === id) return;
+    shownId = id;
+    useView.getState().reset(detail.summary.durationS);
+    if (topTab) useUi.getState().set({ topTab });
+  };
+  return { detail, show };
+}
