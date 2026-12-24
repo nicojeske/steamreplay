@@ -16,6 +16,7 @@ import {
 } from "../../state/highlights";
 import { isConfigured, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
+import { ClipActions } from "../PathActions";
 import { Button, IconButton } from "../ui/Button";
 
 type GagRow = Extract<ListRow, { kind: "gag" }>;
@@ -25,7 +26,8 @@ type GagRow = Extract<ListRow, { kind: "gag" }>;
  * while it is selected, its actions. Clicking it selects it, which marks the gag's members on the
  * timeline lane; the chevron folds its members.
  * "Make video" joins the kept members' clips (and makes the video again when it is out of date);
- * once a video exists it can be uploaded to Fireshare, and opened there.
+ * once a video exists it can be played, found and copied, also when it is out of date, and uploaded
+ * to Fireshare and opened there.
  */
 export function GagHeader({
   row,
@@ -112,6 +114,7 @@ export function GagHeader({
       )}
       {selected && (
         <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
+          {gag.video && <ClipActions of={{ kind: "gag", id: gag.id }} />}
           <IconButton label="Rename" size="sm" icon={<Pencil size={14} />} onClick={() => setRenaming(true)} />
           <Button
             size="sm"
