@@ -40,9 +40,17 @@ const children: ChildProcess[] = [];
 /** WebDriver's codes for keys without a character. */
 export const KEYS: Readonly<Record<string, string>> = {
   ...{ Enter: "\uE007", Esc: "\uE00C", Tab: "\uE004", Del: "\uE017", Back: "\uE003", Space: " " },
+  ...{ Home: "\uE011", End: "\uE010", PageUp: "\uE00E", PageDown: "\uE00F" },
   ...{ Left: "\uE012", Up: "\uE013", Right: "\uE014", Down: "\uE015", Ctrl: "\uE009", Shift: "\uE008", Alt: "\uE00A" },
 };
 export const { Ctrl: CTRL, Shift: SHIFT, Esc: ESC, Enter: ENTER, Tab: TAB, Del: DELETE } = KEYS;
+
+/** The code of a key by its name in `KEYS`, or the character itself. WebDriver's own message for a wrong one names no key. */
+export function keyCode(name: string): string {
+  if (Object.hasOwn(KEYS, name)) return KEYS[name];
+  if ([...name].length === 1) return name;
+  throw new Error(`no key "${name}"; there are ${Object.keys(KEYS).join(", ")}, and single characters`);
+}
 
 /** Holds `keys` down together, in this order. */
 export const combo = (page: Page, ...keys: string[]) =>
@@ -283,9 +291,12 @@ export class Page {
     return found.length > 0 ? Object.values(found[0])[0] : null;
   }
 
-  async screenshot(name: string) {
+  /** Returns the file. */
+  async screenshot(name: string): Promise<string> {
     const png = await webDriver<string>("GET", `${this.#session}/screenshot`);
-    writeFileSync(join(runDir, `${++this.#shots}-${name}.png`), Buffer.from(png, "base64"));
+    const file = join(runDir, `${++this.#shots}-${name}.png`);
+    writeFileSync(file, Buffer.from(png, "base64"));
+    return file;
   }
 }
 
@@ -355,16 +366,33 @@ async function startOver(page: Page, fireshare: FireshareMock | undefined): Prom
   return Page.open();
 }
 
+/** Ends the run after a signal. The app still writes while it quits, so its folder can only go once it is gone. */
+async function stopped(discard: boolean) {
+  stopAll();
+  if (discard) {
+    try {
+      await until("the app to quit", () => !appRuns(), 5_000);
+      rmSync(runDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (e) {
+      console.error(`${runDir} is still there: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  process.exit(130);
+}
+
 /**
  * Seeds and starts the app, runs `steps` on it and stops everything. A failure is a screenshot and
  * exit code 1. With `fireshare` the app starts connected to that mock, else it is not connected.
  * `seed` replaces the default library of one recording. For a check with several parts, `again` starts
- * the app over for the next one (see `startOver`).
+ * the app over for the next one (see `startOver`). `discard` deletes the run folder when a signal ends the run.
  */
-export async function withApp(steps: (page: Page, again: (fireshare?: FireshareMock) => Promise<Page>) => Promise<void>, { fireshare, seed = seedOneRecording }: { fireshare?: FireshareMock; seed?: Seed } = {}) {
+export async function withApp(
+  steps: (page: Page, again: (fireshare?: FireshareMock) => Promise<Page>) => Promise<void>,
+  { fireshare, seed = seedOneRecording, discard = false }: { fireshare?: FireshareMock; seed?: Seed; discard?: boolean } = {},
+) {
   const started = Date.now();
   // The helpers have their own process groups, so Ctrl+C or a closed terminal does not reach them by itself.
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => (stopAll(), process.exit(130)));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, () => void stopped(discard));
   let page: Page | undefined;
   try {
     const first = await startApp(fireshare, seed);

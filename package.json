@@ -14,6 +14,7 @@
     "test:web": "vitest run",
     "check:rust": "cd src-tauri && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace",
     "check": "pnpm check:rust && git diff --exit-code -- src/bindings.ts && pnpm lint && pnpm typecheck && pnpm test:web",
+    "check:ui": "cd src-tauri && cargo build --workspace && cd .. && node scripts/ui-check-all.ts",
     "fetch-ffmpeg": "node scripts/fetch-ffmpeg.ts",
     "fetch-model": "node scripts/fetch-model.ts",
     "fetch-asr-model": "node scripts/fetch-asr-model.ts",

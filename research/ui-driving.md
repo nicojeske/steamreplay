@@ -10,6 +10,7 @@
 (cd src-tauri && cargo build --workspace)
 node scripts/ui-check.ts            # headless
 node scripts/ui-check.ts --visible  # on your display, slowed down, about 13 s
+pnpm check:ui                       # builds, then runs every scripts/ui-check*.ts and lists what failed
 ```
 
 Why this one:
@@ -28,7 +29,7 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 - `scripts/ui-check-fireshare.ts`: approving with people, game and upload (by keys, then with the buttons), a refused upload, and the transcript editor, in about 10 s.
 - `scripts/ui-check-cuts.ts`: cutting twice out of a suggestion, playing across the join, undo, and the approved clip compared with the recording, in about 12 s.
 - `scripts/ui-check-export-cuts.ts`: cutting twice out of a free selection, exporting it and then uploading that file, cutting a kept highlight for an export only, and a Shift+drag over a cut suggestion, which starts a selection of its own; the clips are compared with the recording and the Clip ledger, in about 30 s. It shares helpers with the check above in `scripts/ui-cutting.ts`; key codes and `combo` are in `ui-driver.ts`.
-- `scripts/ui-check-frame.ts`: the window's frame, in about 10 s. It runs every file in `scripts/ui-frame/`, each from a freshly seeded app; `node scripts/ui-check-frame.ts panels` runs one. **To check another part of the window, add a file there** (a default export `{ steps, fireshare? }`, see `panels.ts`); nothing else has to change.
+- `scripts/ui-check-frame.ts`: the window's frame, in about 10 s. It runs every file in `scripts/ui-frame/`, each from a freshly seeded app; `node scripts/ui-check-frame.ts panels` runs one. **To check another part of the window, add a file there** (a default export `{ steps, fireshare? }`, see `panels.ts`); nothing else has to change. A part that fails is reported and the next one still runs.
 - `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
 - `scripts/ui-trial.ts` and `ui-trial-library.ts`: the app kept open on a larger made-up library, for walking through it by hand (see "A trial run").
 - Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.
@@ -39,6 +40,8 @@ How to observe: read the PNGs, read the DOM with `page.js`, and read the files o
 ### Watching it
 
 `--visible` opens the app on the current display and pauses 0.7 s after each action. WebDriver sends events straight into the webview and never moves the system's pointer, so the script draws a yellow pointer into the page. It follows the mouse events the page receives, a ring marks each click, and a caption names each key. Moving your own mouse over the window moves it too, and your input can disturb the run. The headless run does not add any of this, so it tests the unchanged page.
+
+The drawn pointer can distort what WebKitGTK paints around it: in the trial of 2026-12-24 a selection on the timeline looked far too wide, three times out of three, and was right without the pointer. Before you report something that is only drawn wrongly, look at it again without that layer: hide the `popover="manual"` element at the end of `<body>`, or run headless.
 
 ### What is seeded, what is faked
 
@@ -63,7 +66,7 @@ await withApp(steps, { fireshare });
 ```
 
 - It has every route SteamReplay calls and keeps state: an uploaded clip is there afterwards, with a sample transcript awaiting review. `uploadedClip` changes that, for example to a clip still transcribing.
-- `answer(route, …)` replaces a route's answer (status, body, headers), delays it or drops the connection, for good, `times` times, or until the function it returns is called. It also takes a function of the request.
+- `answer(route, …)` replaces a route's answer (status, body, headers), delays it or drops the connection, for good, `times` times, or until the function it returns is called. It throws for a route the mock doesn't have; a new route goes into `ROUTES` first. It also takes a function of the request.
 - `fireshare.requests`, `requestsTo(route)`, `uploads` and `clips` show what arrived and what the server now holds.
 - Upload errors: the app retries 5xx and dropped connections for 13 s before it shows them. Use a 4xx to see an error at once.
 - The state of a transcribing clip is read again only every 30 s, or after another upload.
@@ -85,9 +88,12 @@ JS
 ```
 
 - **Library:** eight recordings and a Steam clip in a fake Steam folder. They cover two accounts, a very long name, an unnamed game, a silent recording, lost chunks, a broken manifest and an emptied session. The main recording has markers, ten suggestions and a running gag. Fireshare is the mock, already connected; to walk the connect flow, disconnect in the settings first.
-- **Finders:** every finder of `ui-finders.ts` is there by name in a step (`highlightRows(page)`, `page.click(highlightRow("…"))`); `toasts()` and `text(selector)` are shorthands.
-- **`TMPDIR=/var/tmp`:** a run writes about 600 MB, and `/tmp` is in RAM on many machines. Delete the printed run folder when done.
+- **Screenshots:** a step ends with `shots: <file>`, everything it took tiled in one picture (needs ImageMagick's `montage`), also when it failed halfway. Look at that one file.
+- **Settings:** `log(await settings("Fireshare"))` opens a section and returns what it says.
+- **Finders:** every finder of `ui-finders.ts` is there by name in a step (`highlightRows(page)`, `page.click(highlightRow("…"))`); `toasts()` and `text(selector)` are shorthands. `coveredControls(page, "Jobs")` names the buttons a click would miss.
+- **`TMPDIR=/var/tmp`:** a run writes about 600 MB, and `/tmp` is in RAM on many machines. Ctrl+C or SIGTERM deletes the run folder with its screenshots; start with `--keep` to keep it.
 - **`TRIAL_FOOTAGE=<video>`** replaces the test picture, looped to 12 minutes. Use it to judge moments, laughs or the look of the player. The made-up tone has no laughs.
+- **Sound:** the app starts muted, also after `restart()`. With a recording open, `await key("m")` turns the sound on.
 - **`answer(…)` ends with its step**, also when the step throws. Wait inside the step until the app has shown the failure; an approve first exports for some seconds.
 - **Links** the app opens are written to `openedLinks` instead of a browser.
 - **Clip editor:** on Linux every build plays clips from a blob, so a run here tests the route that AppImage users get. Windows plays them straight from their URL.

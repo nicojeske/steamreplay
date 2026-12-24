@@ -138,6 +138,33 @@ export const cutOffControls = (page: Page) =>
     return false;
   }).map((c) => c.getAttribute("aria-label") ?? c.textContent)`);
 
+/**
+ * The buttons in sight in the panel `name` that something else covers at their left end, middle or
+ * right end, so that a click there misses them. A scrollbar that floats over the content covers too.
+ */
+export const coveredControls = (page: Page, name: string) =>
+  page.js<string[]>(
+    `return [...document.querySelector('section[aria-label="' + arguments[0] + '"]').querySelectorAll("button, select, input")].filter((c) => {
+      const r = c.getBoundingClientRect();
+      const y = r.top + r.height / 2;
+      if (r.width === 0 || r.height === 0 || getComputedStyle(c).visibility !== "visible") return false;
+      for (let p = c.parentElement; p; p = p.parentElement) {
+        const box = p.getBoundingClientRect();
+        if (getComputedStyle(p).overflowY !== "visible" && (y < box.top || y > box.bottom)) return false;
+      }
+      return [r.left + 3, r.left + r.width / 2, r.right - 3].some((x) => !c.contains(document.elementFromPoint(x, y)));
+    }).map((c) => c.getAttribute("aria-label") ?? c.textContent)`,
+    name,
+  );
+
+/** How far the content of the panel `name` can scroll, in pixels: 0 when all of it fits. */
+export const scrollRoom = (page: Page, name: string) =>
+  page.js<number>(
+    `const panel = document.querySelector('section[aria-label="' + arguments[0] + '"]');
+     return Math.max(0, ...[...panel.querySelectorAll("*")].filter((e) => /auto|scroll/.test(getComputedStyle(e).overflowY)).map((e) => e.scrollHeight - e.clientHeight))`,
+    name,
+  );
+
 /** The active tabs of the panels at the right that are in sight, for example "Highlights" and "Export". */
 export const activeTabs = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll('.column-right [role="tab"][aria-selected="true"]')].filter((t) => t.offsetParent).map((t) => t.firstChild.textContent)`);
@@ -172,6 +199,12 @@ export const themeButton = (name: "System" | "Dark" | "Light") => `//*[@aria-lab
 
 /** The open section of the settings, while they are open. */
 export const settingsSection = (name: string) => `//*[@role="dialog"]//*[@role="tab"][@aria-selected="true"][normalize-space(.)="${name}"]`;
+
+/** A section's name at the left of the settings. */
+export const settingsTab = (name: string) => `//*[@role="dialog"]//*[@role="tab"][normalize-space(.)="${name}"]`;
+
+/** What the open section of the settings says. */
+export const settingsText = (page: Page) => page.js<string>(`return document.querySelector('[role="dialog"] [role="tabpanel"][data-state="active"]').innerText`);
 
 // --- No recording open, loading and failed ---
 
@@ -490,6 +523,9 @@ export const clipWords = (page: Page) =>
         speaker: tracks.find((t) => { const b = t.getBoundingClientRect(); return y >= b.top && y < b.bottom; })?.getAttribute("aria-label") ?? "",
         x: Math.round(r.left + r.width / 2), y, width: r.width };
     })`);
+
+/** Whether the field that corrects a word on its track is open and has the keyboard. */
+export const wordField = (page: Page) => page.js<boolean>(`return document.activeElement?.getAttribute("aria-label") === "Edit word on its track"`);
 
 /** The texts of whole turns, which show while the words have no room for theirs. */
 export const clipTurnTexts = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll(".sl-turn-text")].map((t) => t.textContent)`);

@@ -1,0 +1,84 @@
+// Panels whose content scrolls: every button in sight can still be clicked, also at the right edge,
+// where the scrollbar is.
+
+import { type FireshareMock, sampleTranscript } from "../fireshare-mock.ts";
+import type { Part } from "../ui-check-frame.ts";
+import { type Page, RECORDING_ID, check, until, ENTER, ESC } from "../ui-driver.ts";
+import {
+  coveredControls,
+  divider,
+  exportClipButton,
+  finishedJobTexts,
+  focusedTitle,
+  highlightRow,
+  jobButton,
+  jobRow,
+  recording,
+  recordingIsReady,
+  reviewChip,
+  scrollRoom,
+  seer,
+  selectedHighlightRow,
+  shows,
+  tab,
+  transcript,
+} from "../ui-finders.ts";
+
+const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
+
+/** The sample's words over and over, so that the turns don't fit the panel. */
+function longTranscript() {
+  const sample = sampleTranscript();
+  return { ...sample, words: Array.from({ length: 40 }, (_, i) => sample.words.map((w) => ({ ...w, start: (w.start + i * 3.5) / 20, end: (w.end + i * 3.5) / 20 }))).flat() };
+}
+
+async function steps(page: Page, fireshare: FireshareMock) {
+  const see = seer(page);
+  const approve = async (title: string) => {
+    await page.click(highlightRow(title));
+    await until(`"${title}" to be selected`, async () => (await selectedHighlightRow(page))?.title.includes(title));
+    await page.key("a");
+    await until("the picker", () => focusedTitle(page));
+    await page.key(ENTER);
+    await page.key(ENTER);
+  };
+  const problems: string[] = [];
+  const allClickable = async (panel: string) => {
+    check(`${panel} scrolls`, (await scrollRoom(page, panel)) > 0);
+    const covered = await coveredControls(page, panel);
+    if (covered.length > 0) problems.push(`${panel}: ${[...new Set(covered)].join(", ")}`);
+  };
+
+  await page.click(recording(RECORDING_ID));
+  await until("the recording", () => recordingIsReady(page));
+  await page.click(tab("Highlights"));
+  await approve(FIRST);
+  await see("the first clip to await its review", highlightRow(FIRST, "Awaiting review"));
+  await page.click(reviewChip(FIRST));
+  await see("its transcript", transcript("knap"));
+  await allClickable("Transcript");
+  await page.screenshot("transcript scrolls");
+
+  await page.key(ESC);
+  await until("the recording again", () => recordingIsReady(page));
+  await page.click(tab("Jobs"));
+  await page.drag(divider("Resize Jobs"), 0, 150);
+  // A finished export below the running upload: together they are higher than the smallest panel.
+  await page.click(highlightRow(SECOND));
+  await until("the second suggestion to be selected", async () => (await selectedHighlightRow(page))?.title.includes(SECOND));
+  await page.click(exportClipButton);
+  await until("the finished export", async () => (await finishedJobTexts(page)).length === 1, 30_000);
+  const free = fireshare.answer("POST /api/upload/token/chunked", { delayMs: 20_000 });
+  await approve(SECOND);
+  await see("the second upload to run", jobRow(SECOND, "uploading"));
+  await allClickable("Jobs");
+  await page.screenshot("jobs scroll");
+  // WebDriver refuses to click a button whose middle is covered.
+  await page.click(jobButton(SECOND, "Cancel")).catch(() => {});
+  const gone = await until("the job to go", async () => !(await shows(page, jobRow(SECOND, "uploading"))), 3_000).catch(() => false);
+  free();
+  if (!gone) problems.push("Jobs: a click on Cancel does nothing");
+  check(`every button in a panel that scrolls can be clicked${problems.length > 0 ? `, but something covers ${problems.join("; ")}` : ""}`, problems.length === 0);
+}
+
+export default { fireshare: { tags: [], games: [], uploadedClip: () => ({ transcript: longTranscript() }) }, steps } satisfies Part;

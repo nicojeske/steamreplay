@@ -124,8 +124,35 @@ type Reply = { status: number; body?: unknown; headers?: Record<string, string> 
 const ok = (body: unknown): Reply => ({ status: 200, body });
 const refuse = (status: number, error: string, code?: string): Reply => ({ status, body: { error, ...(code ? { code } : {}) } });
 
+/** Every route the mock serves under `/api/`; the app gets a 404 for any other. `*` is one path segment. */
+const ROUTES = [
+  "POST /api/connect/start",
+  "POST /api/connect/token",
+  "GET /api/upload/token",
+  "DELETE /api/upload/token",
+  "GET /api/upload/token/options",
+  "GET /api/upload/token/exists",
+  "POST /api/upload/token/chunked",
+  "POST /api/clips/review-states",
+  "POST /api/voices/identify",
+  "GET /api/clips/*/context",
+  "PUT /api/clips/*/correction",
+  "DELETE /api/clips/*/correction",
+  "PUT /api/clips/*/reviewed",
+  "DELETE /api/clips/*/reviewed",
+  "GET /api/clips/*/speakers",
+  "PUT /api/clips/*/speakers/*",
+];
+
+/** Throws for a route the app can never ask for, which would otherwise change nothing and say nothing. */
+function known(route: string): string {
+  const [method, path = ""] = route.split(" ");
+  if (ROUTES.some((r) => matches(r, { method, path }))) return route;
+  throw new Error(`the mock has no route "${route}"; there are ${ROUTES.join(", ")}`);
+}
+
 // Whether a route such as `GET /api/clips/*/context` names the request; `*` is one path segment.
-function matches(route: string, req: Request): boolean {
+function matches(route: string, req: Pick<Request, "method" | "path">): boolean {
   const [method, path] = route.split(" ");
   const want = path.split("/");
   const got = req.path.split("/");
@@ -198,7 +225,7 @@ export class FireshareMock {
   // Scripts the answers of `route`, e.g. `PUT /api/clips/*/correction` (`*`: one path segment), for
   // the next `times` requests or until the returned function is called. The latest one wins.
   answer(route: string, answer: Answer | ((req: Request) => Answer), { times = Infinity } = {}): () => void {
-    const entry = { route, answer, left: times };
+    const entry = { route: known(route), answer, left: times };
     this.#answers.unshift(entry);
     return () => {
       entry.left = 0;
@@ -207,6 +234,7 @@ export class FireshareMock {
 
   /** The requests made to `route` so far. */
   requestsTo(route: string): Request[] {
+    known(route);
     return this.requests.filter((r) => matches(route, r));
   }
 
@@ -242,6 +270,7 @@ export class FireshareMock {
     }
     if (!req.path.startsWith("/api/")) return { status: 200, body: `<h1>Fireshare mock</h1><p>${req.path.replace(/[<&]/g, "")}</p>` };
     if (this.tokenRevoked || authorization !== `Bearer ${TOKEN}`) return refuse(401, "Invalid API token.");
+    if (!ROUTES.some((r) => matches(r, req))) return refuse(404, `The mock has no route ${route}.`);
 
     switch (route) {
       case "GET /api/upload/token":
