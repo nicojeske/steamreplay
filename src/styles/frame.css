@@ -6,6 +6,16 @@
   flex-direction: column;
   height: 100%;
 }
+/* The open recording's picture (state/glow.ts), blurred already: it is only stretched over the window.
+ * The panels let a little of it through, but not beside the video. */
+:root[data-glow] .app { background: var(--glow) 0 0 / 100% 100%; }
+:root[data-glow] .panel:not(.player-panel) { background: color-mix(in srgb, var(--surface-1) var(--panel-share), transparent); }
+/* What covers other things in such a panel is solid, and looks like the panel: ground and all. */
+:root[data-glow] .track-head { background: none; }
+:root[data-glow] :is(.game-header, .track-steps) {
+  --panel: color-mix(in srgb, var(--surface-1) var(--panel-share), transparent);
+  background: linear-gradient(var(--panel), var(--panel)), var(--glow) 0 0 / 100vw 100vh fixed;
+}
 .workspace { display: flex; flex: 1; min-height: 0; }
 
 /* --- rails ------------------------------------------------------------------------------------- */

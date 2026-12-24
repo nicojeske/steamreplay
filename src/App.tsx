@@ -6,6 +6,7 @@ import { checkForUpdate, type Update } from "./lib/updater";
 import { useView } from "./state/view";
 import { useFireshare } from "./state/fireshare";
 import { loadHighlightCounts } from "./state/highlightCounts";
+import { useGlow } from "./state/glow";
 import { loadRecordings, openRecording, useRecordings } from "./state/recordings";
 import { useReviewStatesLoading } from "./state/reviewStates";
 import { closeClipEditor, useClipEditor } from "./state/clipEditor";
@@ -82,6 +83,8 @@ export default function App() {
 
   // The list knows it before the recording is read.
   const summary = recording?.kind === "ready" ? recording.detail.summary : (sessions?.find((s) => s.id === selectedId) ?? null);
+  // Also while a clip is open: the recording is still the one behind it.
+  useGlow(recording?.kind === "failed" ? null : selectedId);
 
   return (
     <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
