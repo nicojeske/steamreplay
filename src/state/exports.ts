@@ -21,7 +21,7 @@ import { unwrap } from "../lib/ipc";
 import { fileOfJob, isActive } from "../lib/jobList";
 import { jobError, runJob } from "../lib/jobs";
 import { sameExport, sameRequest } from "../lib/sameExport";
-import { useFireshare } from "./fireshare";
+import { isConfigured, useFireshare } from "./fireshare";
 import { useHighlights } from "./highlights";
 import { toast } from "./toasts";
 
@@ -105,6 +105,8 @@ type ExportsState = {
    * so first; else a clipped selection asks before the dialog. `onQueued` once the dialog is sent.
    */
   exportAndUpload: (job: NewExport, onQueued?: () => void) => Promise<void>;
+  /** What the main export button and Ctrl+E do: `exportAndUpload` while Fireshare is connected, else `exportClip`. */
+  exportMain: (job: NewExport, onQueued?: () => void) => Promise<void>;
   cancel: (jobId: string) => void;
   /**
    * Runs a job whose export failed again, unless its clip is there or on the way by now: then the
@@ -335,6 +337,10 @@ export const useExports = create<ExportsState>((set, get) => {
       if (existing) return open();
       if (onTheWay(get().jobs, job.export, defaultDir)) toastSameExport(job.export, null, open);
       else unlessClipped(job.export, atPress, logged, open);
+    },
+    exportMain: (job, onQueued) => {
+      const { exportAndUpload, exportClip } = get();
+      return (isConfigured(useFireshare.getState().config) ? exportAndUpload : exportClip)(job, onQueued);
     },
     cancel: (jobId) => {
       const job = get().jobs.find((j) => j.jobId === jobId);

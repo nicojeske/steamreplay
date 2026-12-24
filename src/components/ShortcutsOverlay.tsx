@@ -2,6 +2,7 @@ import { useRef, useState, type RefObject } from "react";
 import { ChevronRight } from "lucide-react";
 import { shortcutScreen, shortcutSections, type ShortcutScreen } from "../lib/shortcuts";
 import { useClipEditor } from "../state/clipEditor";
+import { useConnectedServer } from "../state/fireshare";
 import { useUi } from "../state/ui";
 import { Modal } from "./ui/Modal";
 import { Kbd } from "./ui/misc";
@@ -25,7 +26,7 @@ export function ShortcutsOverlay({ open, onClose, recordingOpen }: Props) {
 /** Mounted with the dialog, so each opening starts without a search and folded as the screen says. */
 function ShortcutList({ screen, search }: { screen: ShortcutScreen; search: RefObject<HTMLInputElement | null> }) {
   const [query, setQuery] = useState("");
-  const sections = shortcutSections(screen, query);
+  const sections = shortcutSections(screen, query, useConnectedServer() !== null);
   const shown = sections.filter((s) => s.open);
   const folded = sections.filter((s) => !s.open);
   return (
