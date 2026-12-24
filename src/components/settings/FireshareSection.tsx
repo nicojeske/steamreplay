@@ -5,6 +5,7 @@ import { commands } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
 import { isConfigured, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
+import { CopyError } from "../CopyError";
 import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { Modal } from "../ui/Modal";
@@ -128,7 +129,15 @@ export function FireshareSection() {
       )}
       {check === "checking" && <p className="muted">Connecting…</p>}
       {check && check !== "checking" && (
-        <Callout tone={check.ok ? "info" : "danger"}>{check.ok ? `Connected as ${check.user}.` : check.message}</Callout>
+        <Callout tone={check.ok ? "info" : "danger"}>
+          {check.ok ? (
+            `Connected as ${check.user}.`
+          ) : (
+            <>
+              {check.message} <CopyError message={check.message} details={check.details} />
+            </>
+          )}
+        </Callout>
       )}
       <details className="settings-advanced folded">
         <summary>

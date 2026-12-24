@@ -168,9 +168,9 @@ describe("starting a running gag", () => {
   });
 
   it("only says so when the record can't start one", async () => {
-    mocks.startGag.mockReturnValue(Promise.resolve({ status: "error", error: { kind: "conflict", message: "already in a gag" } }));
+    mocks.startGag.mockReturnValue(Promise.resolve({ status: "error", error: { kind: "conflict", message: "It is already in “The hat”" } }));
     await startGag(records[0]);
-    expect(useToasts.getState().toasts[0].kind).toBe("error");
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: "Could not start a running gag with “h1”: It is already in “The hat”." }]);
     expect(useHighlights.getState()).toMatchObject({ selectedGagId: null, namingGagId: null });
   });
 
@@ -195,9 +195,9 @@ describe("editing a running gag", () => {
   });
 
   it("shows an error and still reads the list again when a change fails", async () => {
-    mocks.addGagMember.mockReturnValue(Promise.resolve({ status: "error", error: { kind: "conflict", message: "already in a gag" } }));
+    mocks.addGagMember.mockReturnValue(Promise.resolve({ status: "error", error: { kind: "conflict", message: "It is already in “The hat”" } }));
     await addToGag(g1, records[3]);
-    expect(useToasts.getState().toasts[0].kind).toBe("error");
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: "Could not add “h4” to “Claw”: It is already in “The hat”." }]);
     expect(mocks.getHighlights).toHaveBeenCalled();
   });
 

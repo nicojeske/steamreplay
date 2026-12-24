@@ -323,7 +323,7 @@ pub async fn analyze_sounds(
         job.cancel();
     }
     drop(tx);
-    let scored = compute.await.map_err(|e| AppError::Io(format!("laughter task: {e}")))?;
+    let scored = compute.await.map_err(|e| AppError::Io(format!("laughter task: {e}").into()))?;
     if cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }

@@ -286,7 +286,7 @@ pub fn upload_meta_of(options: &FireshareOptions, title: &str, people: &[String]
 
 /// Runs filesystem work off the async runtime.
 pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}")))?
+    tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}").into()))?
 }
 
 /// Exports the clip and keeps the record (see [`highlights::approve`]); a failed or cancelled export
@@ -467,7 +467,7 @@ mod tests {
         let JobEvent::Failed { phase: JobPhase::Export, error: AppError::Ffmpeg(message), .. } = &end else {
             panic!("{end:?}")
         };
-        assert!(message.starts_with("ffmpeg couldn't write the clip."), "{message}");
+        assert!(message.text.starts_with("ffmpeg couldn't write the clip."), "{message}");
         assert_eq!(std::fs::read(highlights::path(data.path(), RECORDING)).unwrap(), before);
         assert!(seen.lock().unwrap().is_empty());
     }

@@ -58,8 +58,8 @@ async function steps(page: Page) {
     await page.key(ENTER);
     await until(`${title} to be kept`, async () => (await highlightRowByTitle(page, title))?.status === "kept", 30_000);
   };
-  /** Presses each button that `named` finds: with `file` there, then away, when an error says `gone`. */
-  const tryButtons = async (named: (name: string) => string, file: string, gone: string, copied: string) => {
+  /** Presses each button that `named` finds: with `file` there, then away, when an error says what could not be done with `it`. */
+  const tryButtons = async (named: (name: string) => string, file: string, it: string, copied: string) => {
     const before = opened().length;
     await page.click(named(PLAY));
     await until("the video player to open", () => opened().length > before);
@@ -71,7 +71,8 @@ async function steps(page: Page) {
       console.log("ok  Copy file puts the file on the clipboard");
     }
     renameSync(file, `${file}.away`);
-    for (const name of [PLAY, SHOW, COPY]) {
+    for (const [name, what] of [[PLAY, `play ${it}`], [SHOW, `show ${it} in its folder`], [COPY, `copy ${it}`]] as const) {
+      const gone = `Could not ${what}: The file is gone, or its drive is not connected.`;
       await page.click(named(name));
       await see(`the error of ${name}`, toast(gone));
       if (name === PLAY) await page.screenshot("file gone");
@@ -96,14 +97,14 @@ async function steps(page: Page) {
   check("a kept highlight has them while it is selected, and only there", (await fileButtons(page)).join() === only(FIRST));
   const clip = storedRecords().find((r) => r.title === FIRST)?.clip;
   if (!clip) throw new Error("the kept highlight has no clip");
-  await tryButtons((name) => rowIconButton(FIRST, name), clip, `The clip of “${FIRST}” is gone or its drive is not connected`, "Clip copied");
+  await tryButtons((name) => rowIconButton(FIRST, name), clip, `“${FIRST}”`, "Clip copied");
 
   await page.click(gagHeader(GAG));
   await page.click(gagButton(GAG, "Make video"));
   await see("the gag's Play", gagButton(GAG, PLAY));
   check("a gag with a video has them, beside the row that is still selected", (await fileButtons(page)).join() === only(GAG, FIRST));
   const video = clip.replace(/[^.]+\.mp4$/, "g1.mp4");
-  await tryButtons((name) => gagButton(GAG, name), video, `The video of “${GAG}” is gone or its drive is not connected`, "Video copied");
+  await tryButtons((name) => gagButton(GAG, name), video, `the video of “${GAG}”`, "Video copied");
 
   await page.resize(960, 600);
   await until("the narrowest right column", async () => (await panelSize(page, "Highlights and Moments"))?.width === 300);

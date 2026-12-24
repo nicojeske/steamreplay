@@ -123,7 +123,7 @@ pub fn save(path: &Path, level0: &[Bin]) -> AppResult<()> {
 /// Writes a cache file atomically (temp file + rename) and removes the other `<stem>-*.bin` files
 /// of the same session next to it. Shared with the laughter cache.
 pub fn write_cache(path: &Path, data: &[u8]) -> AppResult<()> {
-    let dir = path.parent().ok_or_else(|| AppError::Io(format!("bad cache path {}", path.display())))?;
+    let dir = path.parent().ok_or_else(|| AppError::Io(format!("bad cache path {}", path.display()).into()))?;
     std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
     let tmp = path.with_extension("tmp");
     let result = std::fs::write(&tmp, data).and_then(|()| std::fs::rename(&tmp, path));

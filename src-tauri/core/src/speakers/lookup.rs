@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::{Connection, Excerpt, GuessedLine, Person, Skip, Window};
-use crate::error::{AppError, AppResult, error_chain};
+use crate::error::{AppError, AppResult, Message, error_chain};
 use crate::fireshare_answer::status_message;
 
 const ROUTE: &str = "/api/voices/identify";
@@ -55,7 +55,7 @@ impl Client {
             .timeout(timeout)
             .user_agent(concat!("SteamReplay/", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|e| AppError::Fireshare(format!("could not set up HTTP: {}", error_chain(&e))))?;
+            .map_err(|e| AppError::Fireshare(Message::new("Could not set up the connection", error_chain(&e))))?;
         Ok(Self { url: conn.url.trim().trim_end_matches('/').to_owned(), token: conn.token.0.clone(), http })
     }
 

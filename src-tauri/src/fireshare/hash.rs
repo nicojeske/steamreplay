@@ -3,7 +3,8 @@
 use std::io::Read;
 use std::path::Path;
 
-use steamreplay_core::error::{AppError, AppResult};
+use super::client::file_error;
+use steamreplay_core::error::AppResult;
 
 const HASHED_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -11,7 +12,7 @@ pub fn video_id(path: &Path) -> AppResult<String> {
     let mut head = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take(HASHED_BYTES).read_to_end(&mut head))
-        .map_err(|e| AppError::io(path.display(), e))?;
+        .map_err(|e| file_error(path, &e))?;
     Ok(digest(&head))
 }
 

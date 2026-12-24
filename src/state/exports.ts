@@ -16,13 +16,16 @@ import {
 } from "../bindings";
 import type { ClipRange } from "../lib/approvePeople";
 import { clippedBy, recordingClips } from "../lib/clipped";
+import { clipName } from "../lib/clipName";
+import { couldNot, failedTo } from "../lib/failure";
 import { fileName } from "../lib/format";
-import { unwrap } from "../lib/ipc";
-import { fileOfJob, isActive } from "../lib/jobList";
+import { Failure, unwrap } from "../lib/ipc";
+import { deedOfJob, fileOfJob, isActive } from "../lib/jobList";
 import { jobError, runJob } from "../lib/jobs";
 import { sameExport, sameRequest } from "../lib/sameExport";
 import { fireshareJob, isConfigured, useFireshare, type UploadRequest } from "./fireshare";
 import { useHighlights } from "./highlights";
+import { useRecentExports } from "./recentExports";
 import { toast } from "./toasts";
 
 /** The selection of a recording to export. */
@@ -45,8 +48,11 @@ export type JobStatus =
   | { kind: "running"; phase: "export" | "upload"; fraction: number; file?: string }
   /** `result` is `null` for an upload-only job. */
   | { kind: "done"; path: string; result: ExportResult | null; upload: UploadResult | null }
-  /** `path`: the export worked but the upload failed, so it can be retried. */
-  | { kind: "failed"; message: string; path: string | null }
+  /**
+   * `message`: the reason alone, with its technical `details`. `path`: the export worked but the upload
+   * failed, so it can be retried.
+   */
+  | { kind: "failed"; message: string; details?: string; path: string | null }
   /** `path`: the file of a job cancelled during its upload. */
   | { kind: "cancelled"; path?: string };
 
@@ -138,13 +144,13 @@ export async function copyLink(url: string) {
   }
 }
 
-/** Puts the file itself on the clipboard, for pasting it into a chat or a file manager. */
-export async function copyFile(path: string) {
+/** Puts the file itself on the clipboard, for pasting it into a chat or a file manager. `name`: what the clip is called there. */
+export async function copyFile(path: string, name: string) {
   try {
     await unwrap(commands.copyFile(path));
     toast.info("Clip copied");
   } catch (e) {
-    toast.error(e);
+    toast.error(failedTo(`copy “${name}”`, e));
   }
 }
 
@@ -288,9 +294,13 @@ export const useExports = create<ExportsState>((set, get) => {
     if (end.kind === "cancelled") {
       update(job.jobId, { kind: "cancelled", path: (now && fileOfJob(now)) ?? undefined });
     } else if (end.kind === "failed") {
-      const error = jobError(end);
-      update(job.jobId, { kind: "failed", message: error.message, path: end.path ?? job.path });
-      toast.jobFailed(job.jobId, error, () => void get().retry(job.jobId));
+      const { message, details } = jobError(end);
+      const status = { kind: "failed", message, details, path: end.path ?? job.path } as const;
+      update(job.jobId, status);
+      const failed = { ...(now ?? job), status };
+      const logged = useRecentExports.getState().recent.find((r) => r.entry.path === status.path)?.entry;
+      const name = clipName({ job: failed, logged }, { withGame: true });
+      toast.jobFailed(job.jobId, new Failure(couldNot(deedOfJob(failed), name, message), details), () => void get().retry(job.jobId));
     } else {
       update(job.jobId, { kind: "done", path: end.export?.path ?? job.path ?? "", result: end.export, upload: end.upload });
     }

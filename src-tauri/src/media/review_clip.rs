@@ -158,7 +158,7 @@ pub async fn make_proxy(
         match result {
             Err(AppError::Cancelled) => return Err(AppError::Cancelled),
             Err(e) => {
-                log::info!("clip proxy with {backend:?} failed: {e}");
+                log::info!("clip proxy with {backend:?} failed: {}", e.full());
                 last = e;
             }
             Ok(_) => unreachable!(),

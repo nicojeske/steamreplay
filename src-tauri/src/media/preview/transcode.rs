@@ -236,7 +236,7 @@ pub async fn transcode(
     let stderr = ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), None);
 
     let status = ffmpeg::wait_or_kill(&mut child, cancel).await;
-    let write_result = writer.await.map_err(|e| AppError::Io(format!("writer task: {e}")))?;
+    let write_result = writer.await.map_err(|e| AppError::Io(format!("writer task: {e}").into()))?;
     ffmpeg::check_exit(status?, stderr, "preview transcode").await?;
     write_result?;
     tokio::fs::rename(&part, out).await.map_err(|e| AppError::io(out.display(), e))?;
@@ -281,7 +281,7 @@ pub async fn detect(
                 return backend;
             }
             Ok(Err(AppError::Cancelled)) => break,
-            Ok(Err(e)) => log::info!("preview backend {backend:?} failed: {e}"),
+            Ok(Err(e)) => log::info!("preview backend {backend:?} failed: {}", e.full()),
             Err(_) => log::info!("preview backend {backend:?} timed out"),
         }
     }

@@ -131,7 +131,7 @@ export function GagHeader({
       )}
       {selected && (
         <div className="highlight-actions" onClick={(e) => e.stopPropagation()}>
-          {gag.video && <ClipActions of={{ kind: "gag", id: gag.id }} />}
+          {gag.video && <ClipActions of={{ kind: "gag", id: gag.id }} title={gag.title} />}
           <IconButton label="Rename" size="sm" icon={<Pencil size={14} />} onClick={() => nameGag(gag)} />
           <Button
             size="sm"

@@ -59,7 +59,7 @@ async fn list(paths: &FfmpegPaths, what: &str, cancel: &CancellationToken) -> St
     match ffmpeg::run(cmd, None, None, cancel).await {
         Ok(out) => String::from_utf8_lossy(&out).into_owned(),
         Err(e) => {
-            log::warn!("ffmpeg -{what}: {e}");
+            log::warn!("ffmpeg -{what}: {}", e.full());
             String::new()
         }
     }

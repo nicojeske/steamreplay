@@ -168,13 +168,13 @@ async fn decode_all(
         let (paths, permits, cancel) = (paths.clone(), permits.clone(), cancel.clone());
         let dir = detail.summary.dir.clone();
         jobs.spawn(async move {
-            let _permit = permits.acquire().await.map_err(|e| AppError::Io(e.to_string()))?;
+            let _permit = permits.acquire().await.map_err(|e| AppError::Io(e.to_string().into()))?;
             frame_at(&paths, &dir, n, offset, &cancel).await.map(|png| (i, png))
         });
     }
     let mut frames = vec![None; plan.len()];
     while let Some(done) = jobs.join_next().await {
-        let (i, png) = done.map_err(|e| AppError::Io(format!("background task failed: {e}")))??;
+        let (i, png) = done.map_err(|e| AppError::Io(format!("background task failed: {e}").into()))??;
         frames[i] = Some(png);
     }
     Ok(frames)
@@ -212,7 +212,9 @@ pub async fn frame_at(
     ]);
     let png = ffmpeg::run(cmd, Some(data), None, cancel).await?;
     if png.is_empty() {
-        return Err(AppError::Ffmpeg(format!("no frame at {offset_s:.2} s in chunk {n} of {}", session_dir.display())));
+        return Err(AppError::Ffmpeg(
+            format!("no frame at {offset_s:.2} s in chunk {n} of {}", session_dir.display()).into(),
+        ));
     }
     Ok(png)
 }
@@ -244,7 +246,7 @@ fn fallback_height(detail: &SessionDetail) -> u32 {
 }
 
 fn write_atomic(path: &Path, data: &[u8]) -> AppResult<()> {
-    let dir = path.parent().ok_or_else(|| AppError::Io(format!("bad cache path {}", path.display())))?;
+    let dir = path.parent().ok_or_else(|| AppError::Io(format!("bad cache path {}", path.display()).into()))?;
     std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
     let tmp = path.with_extension("tmp");
     let result = std::fs::write(&tmp, data).and_then(|()| std::fs::rename(&tmp, path));

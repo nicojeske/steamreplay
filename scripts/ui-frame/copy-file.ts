@@ -62,7 +62,7 @@ async function steps(page: Page) {
   await page.screenshot("popover");
   renameSync(file, `${file}.away`);
   await page.click(exportDetailsButton("Copy file"));
-  const gone = `Could not copy the clip: ${NAME}.mp4 is gone or its drive is not connected`;
+  const gone = `Could not copy “${NAME}”: The file is gone, or its drive is not connected.`;
   await see("the error for a file that is gone", toast(gone));
   check("a file that is gone is an error, and the clipboard stays as it was", isCopied());
   await page.screenshot("file gone");

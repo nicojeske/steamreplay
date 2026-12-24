@@ -46,7 +46,7 @@ describe("how Fireshare is doing", () => {
   });
 
   it("follows the last call: not reachable, token rejected, connected again", async () => {
-    await call(fails("unavailable"));
+    await call(fails("unreachable"));
     expect(status()).toBe("unreachable");
     await call(fails("tokenRejected"));
     expect(status()).toBe("rejected");
@@ -54,14 +54,23 @@ describe("how Fireshare is doing", () => {
     expect(status()).toBe("connected");
   });
 
+  it("tells a server that failed itself from one that doesn't answer", async () => {
+    await call(fails("serverError"));
+    expect(status()).toBe("serverError");
+    await call(fails("unreachable"));
+    expect(status()).toBe("unreachable");
+    await fireshareJob(Promise.resolve(uploadFailed("serverError")));
+    expect(status()).toBe("serverError");
+  });
+
   it("is connected when Fireshare answered with a refusal", async () => {
-    await call(fails("unavailable"));
+    await call(fails("unreachable"));
     await call(fails("fireshare"));
     expect(status()).toBe("connected");
   });
 
   it("doesn't change with a failure that says nothing about Fireshare", async () => {
-    await call(fails("unavailable"));
+    await call(fails("unreachable"));
     await call(fails("cancelled"));
     await call(fails("io"));
     expect(status()).toBe("unreachable");
@@ -69,11 +78,11 @@ describe("how Fireshare is doing", () => {
 
   it("hands on the answer and the error of a call", async () => {
     await expect(fireshareCall(ok(7))).resolves.toBe(7);
-    await expect(fireshareCall(fails("unavailable"))).rejects.toMatchObject({ kind: "unavailable" });
+    await expect(fireshareCall(fails("unreachable"))).rejects.toMatchObject({ kind: "unreachable" });
   });
 
   it("follows the upload of a job, not its export", async () => {
-    await fireshareJob(Promise.resolve(uploadFailed("unavailable")));
+    await fireshareJob(Promise.resolve(uploadFailed("unreachable")));
     expect(status()).toBe("unreachable");
     await fireshareJob(Promise.resolve({ ...uploaded, upload: null }));
     await fireshareJob(Promise.resolve({ kind: "failed", phase: "export", error: { kind: "ffmpeg", message: "" }, path: null }));
@@ -84,7 +93,7 @@ describe("how Fireshare is doing", () => {
   });
 
   it("follows the games and tags an upload asks for, and the test in the settings", async () => {
-    mocks.fireshareOptions.mockReturnValue(fails("unavailable"));
+    mocks.fireshareOptions.mockReturnValue(fails("unreachable"));
     await useFireshare.getState().loadOptions().catch(() => {});
     expect(status()).toBe("unreachable");
     mocks.fireshareCheck.mockReturnValue(ok({ kind: "rejected", message: "no" }));
@@ -117,9 +126,9 @@ describe("how Fireshare is doing", () => {
   });
 
   it("is not reachable after connecting to a server that doesn't answer", async () => {
-    mocks.fireshareConnectStart.mockReturnValue(fails("unavailable"));
+    mocks.fireshareConnectStart.mockReturnValue(fails("unreachable"));
     mocks.getFireshareConfig.mockReturnValue(ok({ url: "https://other.example", hasToken: true }));
-    await expect(startConnect("other.example")).rejects.toMatchObject({ kind: "unavailable" });
+    await expect(startConnect("other.example")).rejects.toMatchObject({ kind: "unreachable" });
     expect(status()).toBe("unreachable");
   });
 });
@@ -182,6 +191,20 @@ describe("connecting", () => {
     expect(toasts()).toEqual([{ kind: "error", text: EXPIRED }]);
     settings(true);
     expect(store().check).toBeNull();
+  });
+
+  it("keeps the technical details for Copy, in the toast and in the settings", async () => {
+    const down = { status: "error", error: { kind: "serverError", message: "Fireshare had an error (502)", details: "HTTP 502: bad gateway" } } as const;
+    const told = { message: "Fireshare had an error (502).", details: "HTTP 502: bad gateway" };
+    const first = await connect();
+    waits[0](down);
+    await first.ended;
+    expect(store().check).toMatchObject({ ok: false, ...told });
+    const second = await connect();
+    settings(false);
+    waits[1](down);
+    await second.ended;
+    expect(useToasts.getState().toasts).toMatchObject([{ kind: "error", text: told.message, details: told.details }]);
   });
 
   it("ends in the settings, without a toast, while they are open", async () => {

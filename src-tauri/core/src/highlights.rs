@@ -185,15 +185,16 @@ impl HighlightsFile {
         self.gags_made.max(self.gags.iter().filter_map(|g| gag_number(&g.id)).max().unwrap_or(0))
     }
 
-    /// Record `id` of `recording`, which is to join a gag. One that is not in the file is
-    /// [`AppError::NotFound`]; one already in a gag is [`AppError::Conflict`].
-    fn record_without_gag(&self, recording: &str, id: &str) -> AppResult<&HighlightRecord> {
-        let record =
-            self.records.iter().find(|r| r.id == id).ok_or_else(|| {
-                AppError::NotFound(format!("highlight {id} of {recording} is not on record (any more)"))
-            })?;
+    /// Record `id`, which is to join a gag. One that is not in the file is [`AppError::NotFound`]; one
+    /// already in a gag is [`AppError::Conflict`]. An error says only the reason, as the caller knows the record.
+    fn record_without_gag(&self, id: &str) -> AppResult<&HighlightRecord> {
+        let record = self
+            .records
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| AppError::NotFound("It is not on record any more".into()))?;
         match self.gags.iter().find(|g| g.members.iter().any(|m| m == id)) {
-            Some(holder) => Err(AppError::Conflict(format!("highlight {id} is already in running gag {}", holder.id))),
+            Some(holder) => Err(AppError::Conflict(format!("It is already in “{}”", holder.title))),
             None => Ok(record),
         }
     }
@@ -1399,7 +1400,7 @@ pub fn start_gag(data_dir: &Path, recording: &str, record: &str, created_at: &st
     let data = read(&path)?.ok_or_else(|| AppError::NotFound(format!("{recording} has no highlights")))?;
     let file = parse(&path, &data)?;
     let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
-    let member = file.record_without_gag(recording, record)?;
+    let member = file.record_without_gag(record)?;
     let number = file.last_gag_number() + 1;
     let gag = Gag {
         id: format!("g{number}"),
@@ -1421,7 +1422,7 @@ pub fn start_gag(data_dir: &Path, recording: &str, record: &str, created_at: &st
 /// Renames running gag `id`. An empty title is an [`AppError::Conflict`]. See [`edit_gag`].
 pub fn rename_gag(data_dir: &Path, recording: &str, id: &str, title: &str) -> AppResult<Gag> {
     if title.trim().is_empty() {
-        return Err(AppError::Conflict("a running gag's title must not be empty".to_owned()));
+        return Err(AppError::Conflict("Its name must not be empty".to_owned()));
     }
     edit_gag(data_dir, recording, id, |gag, _| {
         gag.title = title.to_owned();
@@ -1433,7 +1434,7 @@ pub fn rename_gag(data_dir: &Path, recording: &str, id: &str, title: &str) -> Ap
 /// is [`AppError::NotFound`]; one already in a gag (this one too) is [`AppError::Conflict`].
 pub fn add_gag_member(data_dir: &Path, recording: &str, id: &str, record: &str) -> AppResult<Gag> {
     edit_gag(data_dir, recording, id, |gag, file| {
-        file.record_without_gag(recording, record)?;
+        file.record_without_gag(record)?;
         gag.members.push(record.to_owned());
         Ok(())
     })

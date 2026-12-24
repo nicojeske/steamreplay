@@ -13,8 +13,10 @@ import {
   type Unapproved,
 } from "../bindings";
 import { gapsBetween, NO_STEPS, stepBy, type Steps, stepTaken } from "../lib/cuts";
-import { errorMessage, IpcError, unwrap, type Result } from "../lib/ipc";
-import { runJob, type JobEnd, type JobRunning } from "../lib/jobs";
+import { couldNot, failedTo } from "../lib/failure";
+import { errorMessage, Failure, IpcError, unwrap, type Result } from "../lib/ipc";
+import { deedOfFailed } from "../lib/jobList";
+import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
 import { arrangeHighlights, gagOf, listedRecords, pendingAfter, stepPending } from "../lib/gagList";
 import { outerBounds, trimSegments } from "../lib/suggestions";
 import { fireshareJob, isConfigured, useFireshare } from "./fireshare";
@@ -103,7 +105,9 @@ export type FailedJob = {
   recording: string;
   /** Of the highlight or the running gag. */
   title: string;
+  /** The reason alone, with its technical details. */
   message: string;
+  details?: string;
   /** When it failed (ms). */
   endedAt: number;
 } & (
@@ -657,6 +661,9 @@ async function decide<T>(
   }
 }
 
+/** For `decide`: a toast that says `what` could not be done, and why. */
+const saysNot = (what: string) => (e: unknown) => void toast.error(failedTo(what, e));
+
 /**
  * Ignores the selected pending suggestion, then selects and plays the next pending one (none
  * left: stays put) and offers Undo. False when nothing pending is selected, so the key does nothing.
@@ -916,7 +923,6 @@ function approve(
       jobFailed(
         { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, recordTitle: r.title, saved, people, upload },
         end,
-        `Could not save the clip of “${saved.title}”`,
       );
     } else if (upload) uploadFailed(jobId, recording, r.id, saved.title, upload.steamGame, end);
   });
@@ -934,13 +940,13 @@ async function isKept(recording: string, id: string): Promise<boolean> {
 
 type FailedEnd = Extract<JobEnd, { kind: "failed" }>;
 /** Without the fields that `jobFailed` fills in. */
-type NewFailedJob = FailedJob extends infer J ? (J extends FailedJob ? Omit<J, "message" | "endedAt"> : never) : never;
+type NewFailedJob = FailedJob extends infer J ? (J extends FailedJob ? Omit<J, "message" | "details" | "endedAt"> : never) : never;
 
-/** Keeps `job` as failed and says so, with Retry. `what` could not be done. */
-function jobFailed(job: NewFailedJob, end: FailedEnd, what: string) {
-  const { message } = end.error;
-  useHighlights.setState((s) => ({ failedJobs: [...s.failedJobs, { ...job, message, endedAt: Date.now() }] }));
-  toast.jobFailed(job.jobId, new Error(`${what}: ${message}`), () => void retryFailed(job.jobId));
+/** Keeps `job` as failed and says so, with Retry. */
+function jobFailed(job: NewFailedJob, end: FailedEnd) {
+  const { message, details } = jobError(end);
+  useHighlights.setState((s) => ({ failedJobs: [...s.failedJobs, { ...job, message, details, endedAt: Date.now() }] }));
+  toast.jobFailed(job.jobId, new Failure(couldNot(deedOfFailed(job), job.title, message), details), () => void retryFailed(job.jobId));
 }
 
 /**
@@ -996,7 +1002,7 @@ export function cancelHighlightJob(jobId: string) {
 
 /** Keeps the failed upload of record `id`, with Retry of the upload. */
 function uploadFailed(jobId: string, recording: string, id: string, title: string, gameName: string, end: FailedEnd) {
-  jobFailed({ kind: "upload", jobId, recording, id, title, gameName }, end, `Could not upload “${title}” to Fireshare`);
+  jobFailed({ kind: "upload", jobId, recording, id, title, gameName }, end);
 }
 
 /**
@@ -1207,7 +1213,7 @@ export async function endGagNaming(gag: Gag, title: string | null) {
   useHighlights.setState({ namingGagId: null });
   const trimmed = title?.trim();
   if (!recording || !trimmed || trimmed === gag.title) return;
-  const saving = decide(recording, commands.renameGag(recording, gag.id, trimmed));
+  const saving = decide(recording, commands.renameGag(recording, gag.id, trimmed), saysNot(`rename “${gag.title}”`));
   savingName = saving;
   await saving;
   if (savingName === saving) savingName = null;
@@ -1218,7 +1224,7 @@ export async function startGag(record: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
   await savingName;
-  const gag = await decide(recording, commands.startGag(recording, record.id));
+  const gag = await decide(recording, commands.startGag(recording, record.id), saysNot(`start a running gag with “${record.title}”`));
   if (!gag || useHighlights.getState().id !== recording) return;
   selectGag(gag);
   nameGag(gag);
@@ -1229,7 +1235,7 @@ export async function takeOutOfGag(gag: Gag, record: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
   await savingName;
-  await decide(recording, commands.removeGagMember(recording, gag.id, record.id));
+  await decide(recording, commands.removeGagMember(recording, gag.id, record.id), saysNot(`take “${record.title}” out of “${gag.title}”`));
 }
 
 /** Adds `record`, which is in no running gag, to `gag`. */
@@ -1237,7 +1243,7 @@ export async function addToGag(gag: Gag, record: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
   await savingName;
-  await decide(recording, commands.addGagMember(recording, gag.id, record.id));
+  await decide(recording, commands.addGagMember(recording, gag.id, record.id), saysNot(`add “${record.title}” to “${gag.title}”`));
 }
 
 /**
@@ -1316,8 +1322,7 @@ function runGagJob(recording: string, gag: Gag, make: boolean, upload: Highlight
     useHighlights.setState((s) => ({ gagJobs: s.gagJobs.filter((j) => j.jobId !== jobId) }));
     await refresh(recording);
     if (end.kind === "failed") {
-      const what = end.phase === "export" ? "make the video of" : "upload the video of";
-      jobFailed({ kind: "gag", jobId, recording, gagId: gag.id, title: gag.title, make, upload }, end, `Could not ${what} “${gag.title}”`);
+      jobFailed({ kind: "gag", jobId, recording, gagId: gag.id, title: gag.title, make, upload }, end);
     } else if (end.kind === "done" && end.upload) void refreshReviewStates();
   });
 }

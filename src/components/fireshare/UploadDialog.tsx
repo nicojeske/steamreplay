@@ -2,6 +2,7 @@ import { useRef, useState, type FocusEvent, type FormEvent, type KeyboardEvent }
 import { CloudUpload, RefreshCw } from "lucide-react";
 import { commands, type Segment } from "../../bindings";
 import { cutsLabel, joinedLength } from "../../lib/cuts";
+import { sentence } from "../../lib/failure";
 import { formatTimecode } from "../../lib/format";
 import { unwrap } from "../../lib/ipc";
 import { isTyping } from "../../lib/shortcuts";
@@ -122,7 +123,7 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
     >
       {options.status === "error" && (
         <Callout tone="danger">
-          {options.message}{" "}
+          Could not load games and people: {sentence(options.message)}{" "}
           <button type="button" className="link-button" onFocus={() => setAt("settings")} onClick={openSettings}>
             Settings
           </button>

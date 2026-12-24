@@ -110,7 +110,7 @@ async fn jpeg(id: &str, path: Result<std::path::PathBuf, AppError>) -> Response<
         Ok(p) => p,
         Err(AppError::NotFound(m)) => return error(StatusCode::NOT_FOUND, m),
         Err(e) => {
-            log::info!("image of {id}: {e}");
+            log::info!("image of {id}: {}", e.full());
             return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
         }
     };
@@ -184,7 +184,7 @@ pub async fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Cow<
         Err(AppError::NotFound(m)) => return error(StatusCode::NOT_FOUND, m),
         Err(AppError::Cancelled) => return error(StatusCode::SERVICE_UNAVAILABLE, "cancelled".to_owned()),
         Err(e) => {
-            log::warn!("preview segment {s} of {id}: {e}");
+            log::warn!("preview segment {s} of {id}: {}", e.full());
             return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
         }
     };

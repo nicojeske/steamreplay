@@ -557,7 +557,7 @@ async fn start_time(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken
     cmd.args(["-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0"]).arg(file);
     let out = ffmpeg::run(cmd, None, None, cancel).await?;
     let text = String::from_utf8_lossy(&out);
-    text.trim().parse().map_err(|_| AppError::Ffmpeg(format!("no start time for {}: {text}", file.display())))
+    text.trim().parse().map_err(|_| AppError::Ffmpeg(format!("no start time for {}: {text}", file.display()).into()))
 }
 
 /// The length of `file` in seconds, as ffprobe reads it from the container.
@@ -570,7 +570,7 @@ pub async fn file_duration(paths: &FfmpegPaths, file: &Path, cancel: &Cancellati
         .parse()
         .ok()
         .filter(|d: &f64| *d > 0.0)
-        .ok_or_else(|| AppError::Ffmpeg(format!("no duration for {}: {text}", file.display())))
+        .ok_or_else(|| AppError::Ffmpeg(format!("no duration for {}: {text}", file.display()).into()))
 }
 
 /// The average frame rate of the video of `file`, rounded to a whole number of frames per second.
@@ -583,7 +583,7 @@ async fn file_fps(paths: &FfmpegPaths, file: &Path, cancel: &CancellationToken) 
     let (num, den) = text.trim().split_once('/').unwrap_or((text.trim(), "1"));
     match (num.parse::<f64>(), den.parse::<f64>()) {
         (Ok(n), Ok(d)) if n > 0.0 && d > 0.0 => Ok((n / d).round().max(1.0) as u32),
-        _ => Err(AppError::Ffmpeg(format!("no frame rate for {}: {text}", file.display()))),
+        _ => Err(AppError::Ffmpeg(format!("no frame rate for {}: {text}", file.display()).into())),
     }
 }
 
@@ -664,7 +664,7 @@ async fn encode_with_fallback(
         Ok(()) => Ok((choice.encoder.clone(), false)),
         Err(e @ AppError::Ffmpeg(_)) if choice.is_hardware() => {
             let Some(sw) = fallback else { return Err(e) };
-            log::warn!("{} failed, retrying with {}: {e}", choice.encoder, sw.encoder);
+            log::warn!("{} failed, retrying with {}: {}", choice.encoder, sw.encoder, e.full());
             let _ = tokio::fs::remove_file(part).await;
             progress(0.0);
             encode(paths, sw, args(sw)?, duration_s, progress, cancel).await?;

@@ -20,27 +20,29 @@ pub enum ClipOf {
 
 /// The file of the clip or video `of` of `recording`, whose footage Steam may have deleted by now. An unknown
 /// id and a file that is gone are [`AppError::NotFound`]; a record that isn't kept and a gag without a
-/// video, which have no file, are [`AppError::Conflict`]. All but the unknown id name it by its title.
+/// video, which have no file, are [`AppError::Conflict`]. An error says only the reason, as the caller knows the title.
 /// A video that is out of date is found like any other.
 pub fn find(data_dir: &Path, recording: &str, of: &ClipOf) -> AppResult<PathBuf> {
     let file = highlights::load(data_dir, recording)?;
-    let (path, what, title) = match of {
+    let path = match of {
         ClipOf::Highlight(id) => {
-            let record = file.records.iter().find(|r| &r.id == id).ok_or_else(|| {
-                AppError::NotFound(format!("highlight {id} of {recording} is not on record (any more)"))
-            })?;
+            let record = file
+                .records
+                .iter()
+                .find(|r| &r.id == id)
+                .ok_or_else(|| AppError::NotFound("It is not on record any more".into()))?;
             if record.status != Status::Kept {
-                return Err(AppError::Conflict(format!("“{}” is not kept, so it has no clip", record.title)));
+                return Err(AppError::Conflict("It is not kept, so it has no clip".into()));
             }
-            (record.clip.as_deref().map(|clip| highlights::named_clip(data_dir, clip)), "clip", &record.title)
+            record.clip.as_deref().map(|clip| highlights::named_clip(data_dir, clip))
         }
         ClipOf::Gag(id) => {
             let gag = gag_video::find_gag(&file, recording, id)?;
             let video = highlights::gag_video_path(data_dir, recording, gag)
-                .ok_or_else(|| AppError::Conflict(format!("“{}” has no video yet", gag.title)))?;
-            (Some(video), "video", &gag.title)
+                .ok_or_else(|| AppError::Conflict("It has no video yet".into()))?;
+            Some(video)
         }
     };
     path.filter(|p| p.is_file())
-        .ok_or_else(|| AppError::NotFound(format!("The {what} of “{title}” is gone or its drive is not connected")))
+        .ok_or_else(|| AppError::NotFound("The file is gone, or its drive is not connected".into()))
 }

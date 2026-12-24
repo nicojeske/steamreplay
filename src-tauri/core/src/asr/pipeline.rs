@@ -424,7 +424,7 @@ pub async fn transcribe(
         job.cancel();
     }
     drop(tx);
-    let done = compute.await.map_err(|e| AppError::Io(format!("transcription task: {e}")))?;
+    let done = compute.await.map_err(|e| AppError::Io(format!("transcription task: {e}").into()))?;
     if cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }

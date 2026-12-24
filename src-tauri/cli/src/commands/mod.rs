@@ -54,7 +54,7 @@ pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, AppError> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|e| AppError::Io(format!("could not start the async runtime: {e}")))
+        .map_err(|e| AppError::Io(format!("could not start the async runtime: {e}").into()))
 }
 
 /// `--threads`, or the default. Zero is a `usage` error.

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppErrorKind } from "../bindings";
 import { IpcError } from "./ipc";
 import { createNameSaver } from "./speakerNames";
 
@@ -12,7 +13,7 @@ const fakeServer = () => {
   return { send, calls, sent };
 };
 
-const down = () => new IpcError({ kind: "unavailable", message: "Cannot reach the server." });
+const down = (kind: AppErrorKind = "unreachable") => new IpcError({ kind, message: "Cannot reach the server." });
 const refused = () => new IpcError({ kind: "fireshare", message: "Person not found." });
 const tick = () => vi.advanceTimersByTimeAsync(0);
 const minute = 60_000;
@@ -35,14 +36,14 @@ describe("createNameSaver", () => {
     expect(saver.state()).toEqual({ status: "saved", error: null });
   });
 
-  it("keeps a name and sends it again by itself, but not the ones stored already", async () => {
+  it.each(["unreachable", "serverError"] as const)("keeps a name that failed as %s and sends it again by itself, but not the ones stored already", async (kind) => {
     const { send, calls, sent } = fakeServer();
     const saver = createNameSaver({ send });
     saver.edit({ a: 1, b: 2 });
     await tick();
     calls[0].resolve();
     await tick();
-    calls[1].reject(down());
+    calls[1].reject(down(kind));
     await tick();
     expect(saver.state()).toEqual({ status: "error", error: "Cannot reach the server." });
     await vi.advanceTimersByTimeAsync(2_000);

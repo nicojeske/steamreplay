@@ -67,6 +67,14 @@ describe("the joined list of jobs", () => {
     expect(list).toMatchObject({ active: [], running: 0, waiting: 0, failed: 2 });
   });
 
+  it("says what a failed highlight or gag video could not do, without its name", () => {
+    const said = (over: Partial<FailedJob>) => join({ failed: [failure(over)] }).finished[0].failure?.message;
+    expect(said({ kind: "upload" })).toBe("Could not upload: refused.");
+    expect(said({ kind: "approve" })).toBe("Could not save the clip: refused.");
+    expect(said({ kind: "gag", make: true })).toBe("Could not make the video: refused.");
+    expect(said({ kind: "gag", make: false })).toBe("Could not upload the video: refused.");
+  });
+
   it("calls an export without a name by its range and game, and an upload of an unknown clip by its file", () => {
     const unnamed = queued("", { kind: "queued" });
     const list = join({

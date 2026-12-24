@@ -36,7 +36,7 @@ export async function runJob(
 }
 
 function appError(e: unknown): AppError {
-  return e instanceof IpcError ? { kind: e.kind, message: e.message } : { kind: "io", message: errorMessage(e) };
+  return e instanceof IpcError ? { kind: e.kind, message: e.message, details: e.details } : { kind: "io", message: errorMessage(e) };
 }
 
 /** The error of a failed job, for toasts and messages. */

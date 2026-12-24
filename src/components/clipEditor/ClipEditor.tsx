@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CaptionsOff, CircleAlert, ExternalLink, RotateCcw, Sparkles, VideoOff, X } from "lucide-react";
 import type { SessionSummary } from "../../bindings";
 import { acceptAll, buildTurns, speakerLabels, suggestionFor } from "../../lib/correctionModel";
+import { sentence } from "../../lib/failure";
 import { tracksHeightFit } from "../../lib/laneGeometry";
 import { recordingName } from "../../lib/library";
 import type { QueueEntry } from "../../lib/reviewState";
@@ -10,6 +11,7 @@ import { closeClipEditor, useClipEditor } from "../../state/clipEditor";
 import { openInFireshare } from "../../state/reviewQueue";
 import { useUi } from "../../state/ui";
 import { useFit } from "../../state/windowFit";
+import { CopyError } from "../CopyError";
 import { Panel } from "../frame/Panel";
 import { Button, IconButton } from "../ui/Button";
 import { Callout, EmptyState, Spinner } from "../ui/misc";
@@ -145,6 +147,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
               <p className="muted load-error" title={source.message}>
                 {source.message}
               </p>
+              <CopyError message={source.message} details={source.details} />
               <OpenInFireshare entry={entry} />
             </EmptyState>
           ) : (
@@ -311,12 +314,13 @@ function WithoutTranscript({ entry, ed }: { entry: QueueEntry; ed: ClipReviewEdi
     case "loadFailed":
       return (
         <EmptyState icon={<CircleAlert size={26} className="danger" />} title="Could not load the transcript">
-          <p className="muted load-error" title={ed.loadError ?? undefined}>
-            {ed.loadError}
+          <p className="muted load-error" title={ed.loadError?.message}>
+            {ed.loadError?.message}
           </p>
           <Button icon={<RotateCcw size={14} />} onClick={ed.retryLoad}>
             Retry
           </Button>
+          {ed.loadError && <CopyError {...ed.loadError} />}
         </EmptyState>
       );
     default:
@@ -331,7 +335,7 @@ function WithoutTranscript({ entry, ed }: { entry: QueueEntry; ed: ClipReviewEdi
 /** What went wrong with saving or the review, above the transcript. */
 function Notices({ ed }: { ed: ClipReviewEditor }) {
   // After a reset there is nothing left to save; the notice says so.
-  const unsaved = ed.save.error !== null && ed.save.status !== "reset";
+  const unsaved = ed.save.error !== null && ed.save.status !== "reset" ? sentence(`Not saved: ${ed.save.error}`) : null;
   if (!ed.notice && !unsaved && !ed.reviewError) return null;
   return (
     <div className="clip-notices">
@@ -345,16 +349,21 @@ function Notices({ ed }: { ed: ClipReviewEditor }) {
       )}
       {unsaved && (
         <Callout tone="danger">
-          {/* Fireshare's message can hold a long address; the whole text is in the tooltip. */}
-          <span className="clip-save-error" title={ed.save.error ?? undefined}>
-            Not saved: {ed.save.error}
+          {/* What Fireshare wrote in a refusal can be long; the whole text is in the tooltip. */}
+          <span className="clip-save-error" title={unsaved}>
+            {unsaved}
           </span>
           <button type="button" className="link-button" disabled={ed.save.status === "saving"} onClick={ed.retry}>
             Retry
-          </button>
+          </button>{" "}
+          <CopyError message={unsaved} details={ed.save.details} />
         </Callout>
       )}
-      {ed.reviewError && <Callout tone="danger">{ed.reviewError}</Callout>}
+      {ed.reviewError && (
+        <Callout tone="danger">
+          {ed.reviewError.message} <CopyError {...ed.reviewError} />
+        </Callout>
+      )}
     </div>
   );
 }

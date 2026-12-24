@@ -87,7 +87,9 @@ pub fn test_client(base: &str) -> Client {
 /// The message of an error from Fireshare, whichever of its kinds.
 pub fn message(e: AppError) -> String {
     match e {
-        AppError::Fireshare(m) | AppError::Unavailable(m) | AppError::TokenRejected(m) => m,
+        AppError::Fireshare(m) | AppError::Unreachable(m) | AppError::ServerError(m) | AppError::TokenRejected(m) => {
+            m.text
+        }
         other => panic!("not a Fireshare error: {other:?}"),
     }
 }

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult, Message};
 
 /// Plays the video `path` in the system's video player, which runs on without the app. Blocks: call
 /// it off the main thread.
@@ -17,7 +17,7 @@ pub fn play(path: &Path) -> AppResult<()> {
             tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
         }
     };
-    opened.map_err(|e| AppError::Io(format!("Could not open the video player: {e}")))
+    opened.map_err(|e| AppError::Io(Message::new("The video player did not open", e)))
 }
 
 /// Starts the first of `launchers` that is installed and doesn't fail at once. Not through the

@@ -399,12 +399,16 @@ export const CROSSFADE_S = 0.3 as const;
 export const ORIGINAL_OPTS = {"codec":"hevc","crop16x9":false,"fps":null,"maxHeight":null,"target":{"kind":"crf","q":22}} as const;
 
 /* Types */
+/**  `details` is left out when there are none. */
 export type AppError = {
 	kind: AppErrorKind,
+	/**  The sentence for the person. */
 	message: string,
+	/**  Technical details, for Copy. */
+	details?: string | null,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unavailable" | "tokenRejected" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unreachable" | "serverError" | "tokenRejected" | "cancelled";
 
 /**
  *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,

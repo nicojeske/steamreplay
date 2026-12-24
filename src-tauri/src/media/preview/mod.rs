@@ -411,7 +411,7 @@ impl PreviewSession {
             match &result {
                 Err(AppError::Cancelled) | Err(AppError::NotFound(_)) => {}
                 Err(e) => {
-                    log::warn!("preview segment {s} with {backend:?} failed, using software: {e}");
+                    log::warn!("preview segment {s} with {backend:?} failed, using software: {}", e.full());
                     if self.hw_failures.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_HW_FAILURES {
                         log::warn!("switching the preview of {} to software", self.id);
                         self.set_backend(Backend::Software);

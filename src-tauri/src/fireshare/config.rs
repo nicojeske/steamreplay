@@ -78,7 +78,7 @@ pub async fn connect_wait(app: &AppHandle, cancel: &CancellationToken) -> AppRes
     if let Ok(old) = self::client(app)
         && let Err(e) = old.revoke().await
     {
-        log::warn!("could not revoke the previous Fireshare token: {e}");
+        log::warn!("could not revoke the previous Fireshare token: {}", e.full());
     }
     write(app, URL_KEY, Some(pending.base.clone()))?;
     write(app, TOKEN_KEY, Some(connected.secret))?;
@@ -91,7 +91,7 @@ pub async fn disconnect(app: &AppHandle) -> AppResult<FireshareConfig> {
     if let Ok(client) = self::client(app)
         && let Err(e) = client.revoke().await
     {
-        log::warn!("could not revoke the Fireshare token: {e}");
+        log::warn!("could not revoke the Fireshare token: {}", e.full());
     }
     write::<String>(app, TOKEN_KEY, None)?;
     Ok(get(app))

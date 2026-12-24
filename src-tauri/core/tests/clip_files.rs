@@ -62,14 +62,14 @@ fn a_kept_highlight_is_found_by_its_id() {
 }
 
 #[test]
-fn a_highlight_whose_clip_is_gone_is_named() {
+fn a_highlight_whose_clip_is_gone_says_so() {
     let dir = tempfile::tempdir().unwrap();
     gathered(dir.path());
     keep_h1(dir.path());
     std::fs::remove_file(clips(dir.path()).join("1__bg__clip_1.h1.mp4")).unwrap();
     let err = highlight(dir.path(), "h1").unwrap_err();
     assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
-    assert_eq!(err.to_string(), "The clip of “Überlebt” is gone or its drive is not connected");
+    assert_eq!(err.to_string(), "The file is gone, or its drive is not connected");
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn an_un_approved_highlight_is_no_longer_kept_rather_than_gone() {
     let unapproved = highlights::unapprove(dir.path(), ID, "h1").unwrap();
     let err = highlight(dir.path(), "h1").unwrap_err();
     assert!(matches!(err, AppError::Conflict(_)), "{err:?}");
-    assert_eq!(err.to_string(), "“Überlebt” is not kept, so it has no clip");
+    assert_eq!(err.to_string(), "It is not kept, so it has no clip");
 
     highlights::undo_unapprove(dir.path(), ID, &unapproved).unwrap();
     assert!(highlight(dir.path(), "h1").unwrap().is_file());
@@ -101,7 +101,7 @@ fn a_gags_video_is_found_also_when_it_is_out_of_date() {
     gathered(dir.path());
     let err = gag(dir.path(), "g1").unwrap_err();
     assert!(matches!(err, AppError::Conflict(_)), "{err:?}");
-    assert_eq!(err.to_string(), "“Der Hut” has no video yet");
+    assert_eq!(err.to_string(), "It has no video yet");
 
     let video = clips(dir.path()).join("1__bg__clip_1.g1.mp4");
     std::fs::create_dir_all(clips(dir.path())).unwrap();
@@ -114,5 +114,5 @@ fn a_gags_video_is_found_also_when_it_is_out_of_date() {
     std::fs::remove_file(&video).unwrap();
     let err = gag(dir.path(), "g1").unwrap_err();
     assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
-    assert_eq!(err.to_string(), "The video of “Der Hut” is gone or its drive is not connected");
+    assert_eq!(err.to_string(), "The file is gone, or its drive is not connected");
 }
