@@ -591,6 +591,16 @@ pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult
     blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
 }
 
+/// Starts a running gag with record `highlight` of `recording` as its only member and its title as
+/// the name. A record that is gone is `notFound`; one already in a gag is `conflict`.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_gag(recording: String, highlight: String) -> AppResult<highlights::Gag> {
+    let dir = app_dirs::data_dir()?;
+    let now = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+    blocking(move || highlights::start_gag(&dir, &recording, &highlight, &now)).await
+}
+
 /// Renames running gag `gag` of `recording`. A gag that is gone is `notFound`; an empty title is `conflict`.
 #[tauri::command]
 #[specta::specta]
