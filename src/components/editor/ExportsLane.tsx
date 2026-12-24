@@ -6,6 +6,7 @@ import { fillConnectors, segmentBoxes } from "../../lib/laneGeometry";
 import { onThemeChange } from "../../state/ui";
 import { useView } from "../../state/view";
 import { MarkDetails } from "./MarkDetails";
+import { useCoversHover } from "./timelineHover";
 
 const HEIGHT = 23;
 /** A mark's box: this far from the lane's top and bottom, and its outline inset by half the line width. */
@@ -127,6 +128,8 @@ export function ExportsLane({ marks, sessionId, gameName }: { marks: readonly La
 
   // Read the mark again from the current list: the reload after an upload replaces the clip.
   const current = open ? (marks.find((m) => markKey(m) === open.key) ?? null) : null;
+
+  useCoversHover(!!current);
 
   return (
     <Popover.Root open={!!current} onOpenChange={(o) => !o && setOpen(null)}>

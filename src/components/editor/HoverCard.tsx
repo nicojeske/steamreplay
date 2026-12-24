@@ -13,7 +13,7 @@ const EDGE_GAP = 4;
  * what lies under it. The tip's first line stands beside the time, the others below.
  */
 export function HoverCard({ id, segS }: { id: string; segS: number }) {
-  const hover = useTimelineHover((s) => s.hover);
+  const hover = useTimelineHover((s) => (s.covered ? null : s.hover));
   const frame = useHoverFrame(id, hover?.t ?? null, segS);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => () => setTimelineHover(null), []);
