@@ -1,5 +1,5 @@
 import type { ExportPreset, ExportedClip_Serialize as ExportedClip, Segment } from "../bindings";
-import type { Job } from "../state/exports";
+import type { ExportSpec, Job } from "../state/exports";
 import { outerBounds } from "./suggestions";
 
 /** Marks are drawn at least this wide, so a short clip stays visible and clickable at any zoom. */
@@ -29,6 +29,16 @@ export type PendingMark = MarkRange & {
   preset: ExportPreset;
 };
 
+/**
+ * What `job` asked for while its clip of recording `id` is still to be cut (queued, or running its
+ * export), else `null`. An export-then-upload job in its upload phase has finished cutting.
+ */
+export function stillCutting(job: Job, id: string): ExportSpec | null {
+  const { export: asked, status } = job;
+  if (asked?.sessionId !== id) return null;
+  return status.kind === "queued" || (status.kind === "running" && status.phase === "export") ? asked : null;
+}
+
 /** What the Exports lane draws. */
 export type LaneMark = FinishedMark | PendingMark;
 
@@ -47,18 +57,17 @@ export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: read
   }));
   const pending: LaneMark[] = [];
   for (const j of jobs) {
-    if (!j.export || j.export.sessionId !== id) continue;
-    if (j.status.kind !== "queued" && j.status.kind !== "running") continue;
-    // An export-then-upload job in its upload phase has finished cutting: its clip is logged, so it is a finished mark.
-    if (j.status.kind === "running" && j.status.phase === "upload") continue;
+    // A job past its cut is logged, so it is a finished mark.
+    const asked = stillCutting(j, id);
+    if (!asked) continue;
     pending.push({
       kind: "pending",
       jobId: j.jobId,
-      ...outerBounds(j.export),
-      segments: j.export.segments,
+      ...outerBounds(asked),
+      segments: asked.segments,
       fraction: j.status.kind === "running" ? j.status.fraction : 0,
-      name: j.export.name,
-      preset: j.export.preset,
+      name: asked.name,
+      preset: asked.preset,
     });
   }
   return [...finished, ...pending];

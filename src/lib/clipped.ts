@@ -1,6 +1,7 @@
 import type { ExportedClip_Serialize as ExportedClip, HighlightRecord, Segment } from "../bindings";
 import type { Job } from "../state/exports";
 import type { InFlight } from "../state/highlights";
+import { stillCutting } from "./exportMarks";
 import { fileName } from "./format";
 import { joined, outerBounds } from "./suggestions";
 
@@ -21,10 +22,18 @@ export type RecordingClip = { name: string; segments: readonly Segment[] };
 
 const inProgress = (name: string) => `${name} (in progress)`;
 
+/** The file an export job has written, or `undefined` while it has none. */
+function writtenFile({ status }: Job): string | undefined {
+  if (status.kind === "done") return status.result?.path;
+  if (status.kind === "running") return status.file;
+  return status.kind === "failed" ? (status.path ?? undefined) : undefined;
+}
+
 /**
  * Every clip of recording `id`, for `clippedBy`: its kept highlights and logged clips, and the
- * approvals and exports whose clip is still being made. From its upload phase on, the record or the
- * logged clip stands for a job.
+ * approvals and exports whose clip is still being made. An approval counts until `records` has its
+ * record as kept, an export that has written its file until `logged` has that file, so that no clip
+ * drops out while they are read again.
  */
 export function recordingClips(id: string, { records, approvals, logged, jobs }: ClipSources): RecordingClip[] {
   const kept = records.filter((r) => r.recording === id && r.status === "kept");
@@ -32,14 +41,20 @@ export function recordingClips(id: string, { records, approvals, logged, jobs }:
     ...kept.map((r) => ({ name: r.title, segments: r.segments })),
     ...logged.map((c) => ({ name: c.name ?? fileName(c.path), segments: c.segments })),
   ];
-  for (const { recording, id: record, phase, saved, undone } of approvals) {
-    if (recording !== id || phase !== "saving" || !saved || undone || kept.some((r) => r.id === record)) continue;
+  for (const { recording, id: record, saved, undone } of approvals) {
+    // An upload of a highlight saves nothing.
+    if (recording !== id || !saved || undone || kept.some((r) => r.id === record)) continue;
     clips.push({ name: inProgress(saved.title), segments: saved.segments });
   }
-  for (const { export: asked, status } of jobs) {
-    if (asked?.sessionId !== id) continue;
-    if (status.kind !== "queued" && !(status.kind === "running" && status.phase === "export")) continue;
-    clips.push({ name: inProgress(asked.name ?? "Export"), segments: asked.segments });
+  for (const job of jobs) {
+    const cutting = stillCutting(job, id);
+    if (cutting) {
+      clips.push({ name: inProgress(cutting.name ?? "Export"), segments: cutting.segments });
+      continue;
+    }
+    const file = writtenFile(job);
+    if (job.export?.sessionId !== id || !file || logged.some((c) => c.path === file)) continue;
+    clips.push({ name: job.export.name ?? fileName(file), segments: job.export.segments });
   }
   return clips;
 }
