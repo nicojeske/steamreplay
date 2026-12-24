@@ -1,14 +1,12 @@
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Copy, FolderOpen, Play } from "lucide-react";
 import type { ClipOf } from "../bindings";
 import { copyClip, playClip, showClipInFolder } from "../state/clipFiles";
-import { copyFile } from "../state/exports";
-import { toast } from "../state/toasts";
+import { copyFile, showInFolder } from "../state/exports";
 import { IconButton } from "./ui/Button";
 
 /** "Show in folder" and "Copy file" for the exported clip called `name`. */
 export function PathActions({ path, name }: { path: string; name: string }) {
-  return <FileButtons onShow={() => void revealItemInDir(path).catch(toast.error)} onCopy={() => void copyFile(path, name)} />;
+  return <FileButtons onShow={() => void showInFolder(path, name)} onCopy={() => void copyFile(path, name)} />;
 }
 
 /** "Play", "Show in folder" and "Copy file" for the clip of the kept highlight or the video of the gag called `title`. */

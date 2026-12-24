@@ -332,3 +332,23 @@ describe("a title typed in the approve picker", () => {
     expect(kept("x")).toBeUndefined();
   });
 });
+
+describe("a decision that is refused", () => {
+  const refused = () => Promise.resolve({ status: "error", error: { kind: "conflict", message: "It is kept now" } });
+  const errors = () => useToasts.getState().toasts.filter((t) => t.kind === "error").map((t) => t.text);
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("says what could not be done with which suggestion, also for its Undo", async () => {
+    mocks.ignoreHighlight.mockImplementationOnce(refused);
+    mocks.restoreHighlight.mockImplementation(refused);
+    select("a");
+    ignoreSelected();
+    await flush();
+    ignoreSelected();
+    await flush();
+    useToasts.getState().toasts[1].actions![0].run();
+    await flush();
+    const { title } = byId("a");
+    expect(errors()).toEqual([`Could not ignore “${title}”: It is kept now.`, `Could not bring “${title}” back: It is kept now.`]);
+  });
+});

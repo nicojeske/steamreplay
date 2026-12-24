@@ -20,5 +20,8 @@ export function couldNot(deed: Deed, name: string | null, reason: string): strin
 /** `e` told as "Could not <what>: <why>.", with its technical details. */
 export const failedTo = (what: string, e: unknown) => new Failure(sentence(`Could not ${what}: ${errorMessage(e)}`), errorDetails(e));
 
+/** The same without the reason, for an error that is only the system's own text: that goes to the details. */
+export const failedBySystem = (what: string, e: unknown) => new Failure(`Could not ${what}.`, errorMessage(e));
+
 /** What Copy puts on the clipboard. */
 export const withDetails = (text: string, details: string | undefined) => (details ? `${text}\n\n${details}` : text);

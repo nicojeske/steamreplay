@@ -26,18 +26,14 @@ pub fn find(data_dir: &Path, recording: &str, of: &ClipOf) -> AppResult<PathBuf>
     let file = highlights::load(data_dir, recording)?;
     let path = match of {
         ClipOf::Highlight(id) => {
-            let record = file
-                .records
-                .iter()
-                .find(|r| &r.id == id)
-                .ok_or_else(|| AppError::NotFound("It is not on record any more".into()))?;
+            let record = file.records.iter().find(|r| &r.id == id).ok_or_else(highlights::record_gone)?;
             if record.status != Status::Kept {
                 return Err(AppError::Conflict("It is not kept, so it has no clip".into()));
             }
             record.clip.as_deref().map(|clip| highlights::named_clip(data_dir, clip))
         }
         ClipOf::Gag(id) => {
-            let gag = gag_video::find_gag(&file, recording, id)?;
+            let gag = gag_video::find_gag(&file, id)?;
             let video = highlights::gag_video_path(data_dir, recording, gag)
                 .ok_or_else(|| AppError::Conflict("It has no video yet".into()))?;
             Some(video)

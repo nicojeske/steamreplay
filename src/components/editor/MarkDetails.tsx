@@ -1,12 +1,11 @@
-import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { CloudUpload, Copy, ExternalLink, FolderOpen, Link, X } from "lucide-react";
 import { joinedLength } from "../../lib/cuts";
 import { markProgress, type LaneMark } from "../../lib/exportMarks";
 import { presetLabel } from "../../lib/exportPresets";
 import { formatBytes, formatRelativeDate } from "../../lib/format";
-import { copyFile, copyLink, requestUpload, useExports } from "../../state/exports";
+import { copyFile, requestUpload, showInFolder, useExports } from "../../state/exports";
 import { defaultTitle, isConfigured, useFireshare } from "../../state/fireshare";
-import { toast } from "../../state/toasts";
+import { copyLink, openLink } from "../../state/links";
 import { ReviewChip } from "../fireshare/ReviewChip";
 import { Button } from "../ui/Button";
 
@@ -44,7 +43,7 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
             </div>
           )}
           <div className="mark-actions">
-            <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => void revealItemInDir(clip.path).catch(toast.error)}>
+            <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => void showInFolder(clip.path, mark.name)}>
               Show in folder
             </Button>
             <Button size="sm" icon={<Copy size={14} />} onClick={() => void copyFile(clip.path, mark.name)}>
@@ -55,7 +54,7 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
                 <Button size="sm" icon={<Link size={14} />} onClick={() => void copyLink(url)}>
                   Copy link
                 </Button>
-                <Button size="sm" icon={<ExternalLink size={14} />} onClick={() => void openUrl(url).catch(toast.error)}>
+                <Button size="sm" icon={<ExternalLink size={14} />} onClick={() => void openLink(url)}>
                   Open
                 </Button>
               </>

@@ -40,11 +40,8 @@ fn kept_members<'a>(file: &'a HighlightsFile, gag: &Gag) -> Vec<&'a HighlightRec
     kept
 }
 
-pub(crate) fn find_gag<'a>(file: &'a HighlightsFile, recording: &str, id: &str) -> AppResult<&'a Gag> {
-    file.gags
-        .iter()
-        .find(|g| g.id == id)
-        .ok_or_else(|| AppError::NotFound(format!("running gag {id} of {recording} is not on record (any more)")))
+pub(crate) fn find_gag<'a>(file: &'a HighlightsFile, id: &str) -> AppResult<&'a Gag> {
+    file.gags.iter().find(|g| g.id == id).ok_or_else(highlights::gag_gone)
 }
 
 /// What the video of gag `gag` of `recording` is made from. The gag needs at least 2 kept
@@ -52,19 +49,15 @@ pub(crate) fn find_gag<'a>(file: &'a HighlightsFile, recording: &str, id: &str) 
 /// with [`AppError::NotFound`] naming that member, so no partial video is made.
 pub fn plan(data_dir: &Path, recording: &str, gag: &str) -> AppResult<Plan> {
     let file = highlights::load(data_dir, recording)?;
-    let found = find_gag(&file, recording, gag)?;
+    let found = find_gag(&file, gag)?;
     let kept = kept_members(&file, found);
     if kept.len() < 2 {
-        return Err(AppError::Conflict(format!(
-            "“{}” has {} kept member(s); a video needs at least 2",
-            found.title,
-            kept.len()
-        )));
+        return Err(AppError::Conflict("It needs at least 2 kept members".into()));
     }
     let mut clips = Vec::with_capacity(kept.len());
     for member in &kept {
         let clip = member.clip.as_deref().map(PathBuf::from).filter(|c| c.is_file()).ok_or_else(|| {
-            AppError::NotFound(format!("the clip of “{}” ({}) is missing; no video was made", member.title, member.id))
+            AppError::NotFound(format!("The clip of “{}” is gone, or its drive is not connected", member.title))
         })?;
         clips.push(clip);
     }
@@ -80,10 +73,10 @@ pub fn plan(data_dir: &Path, recording: &str, gag: &str) -> AppResult<Plan> {
 /// file must exist ([`AppError::Conflict`] otherwise: make it first).
 pub fn upload_details(data_dir: &Path, recording: &str, gag: &str) -> AppResult<UploadDetails> {
     let file = highlights::load(data_dir, recording)?;
-    let found = find_gag(&file, recording, gag)?;
+    let found = find_gag(&file, gag)?;
     let video = match highlights::gag_video_path(data_dir, recording, found) {
         Some(video) if video.is_file() => video,
-        _ => return Err(AppError::Conflict(format!("“{}” has no video yet; make it first", found.title))),
+        _ => return Err(AppError::Conflict("It has no video yet".into())),
     };
     let mut people: Vec<String> = Vec::new();
     for person in kept_members(&file, found).into_iter().flat_map(|r| &r.people) {

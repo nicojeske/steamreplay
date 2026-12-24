@@ -76,6 +76,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::copy_file,
             commands::play_clip,
             commands::show_clip_in_folder,
+            commands::show_in_folder,
             commands::copy_clip,
             commands::get_cache_sizes,
             commands::clear_caches,

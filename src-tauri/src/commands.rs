@@ -28,7 +28,7 @@ use crate::media::{MediaState, clip_export, review_clip, thumbs};
 use crate::open_file;
 use steamreplay_core::app as app_dirs;
 use steamreplay_core::clip_files::{self, ClipOf};
-use steamreplay_core::error::{AppError, AppResult, Message};
+use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights;
 use steamreplay_core::ledger::{self, ExportedClip, RecentEntry, UploadedClip};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
@@ -854,7 +854,7 @@ async fn clip_deps(
 #[specta::specta]
 pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::Unapproved> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
+    logged(blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await)
 }
 
 /// Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
@@ -867,7 +867,7 @@ pub async fn undo_unapprove_highlight(
     unapproved: highlights::Unapproved,
 ) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
-    publishing.undo_unapprove(&dir, &recording, unapproved).await
+    logged(publishing.undo_unapprove(&dir, &recording, unapproved).await)
 }
 
 /// Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered.
@@ -1390,7 +1390,7 @@ pub async fn remove_recent_export(path: PathBuf) -> AppResult<()> {
 #[tauri::command]
 #[specta::specta]
 pub async fn copy_file(app: AppHandle, path: PathBuf) -> AppResult<()> {
-    blocking(move || app.state::<FileClipboard>().copy_file(&path)).await
+    logged(blocking(move || app.state::<FileClipboard>().copy_file(&path)).await)
 }
 
 /// Runs `then` on the file of the kept highlight or gag video `of` of `recording`. An error says only the reason: the app
@@ -1415,11 +1415,14 @@ pub async fn play_clip(recording: String, of: ClipOf) -> AppResult<()> {
 #[tauri::command]
 #[specta::specta]
 pub async fn show_clip_in_folder(recording: String, of: ClipOf) -> AppResult<()> {
-    with_clip(recording, of, |path| {
-        tauri_plugin_opener::reveal_item_in_dir(path)
-            .map_err(|e| AppError::Io(Message::new("The file manager did not open", e.to_string())))
-    })
-    .await
+    with_clip(recording, of, open_file::show_in_folder).await
+}
+
+/// Shows an exported clip in the system's file manager. An error says only the reason.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_in_folder(path: PathBuf) -> AppResult<()> {
+    logged(blocking(move || open_file::show_in_folder(&path)).await)
 }
 
 /// Puts the file of a kept highlight's clip or a gag's video on the system's clipboard. If it is gone,

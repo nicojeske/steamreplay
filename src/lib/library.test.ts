@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SessionSummary, StatusCounts } from "../bindings";
 import { formatRelativeDate } from "./format";
 import { isShortAndIdle, matchesSearch, pendingKeptText, recordingName } from "./library";
@@ -113,6 +113,23 @@ describe("matchesSearch", () => {
     expect(found("8:21")).toBe(false);
     expect(found("19:05")).toBe(true);
     expect(found("9:05")).toBe(false);
+  });
+
+  it("finds a time with the am or pm that a card has", () => {
+    const at = (time: string, query: string) => {
+      const clock = vi.spyOn(Date.prototype, "toLocaleTimeString").mockReturnValue(time);
+      try {
+        return found(query);
+      } finally {
+        clock.mockRestore();
+      }
+    };
+    // Some systems put a narrow space before it.
+    for (const card of ["07:05 PM", "07:05\u202fPM"])
+      for (const q of ["7:05 pm", "07:05 PM", "7:05pm", "goblin dec 21, 07:05 PM", "7:05 pm yesterday"]) expect(at(card, q), q).toBe(true);
+    expect(at("07:05 PM", "7:05 am")).toBe(false);
+    expect(at("07:05 PM", "dec 21 pm")).toBe(false); // no time without a colon
+    expect(at("19:05", "19:05")).toBe(true);
   });
 
   it("finds a game by its whole app id", () => {

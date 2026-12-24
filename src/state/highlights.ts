@@ -643,13 +643,12 @@ async function refresh(recording: string) {
 
 /**
  * Runs a decision on `recording`'s file, then reads the file again whatever came of it. A failure
- * (a record gone or changed on disk, an unreadable file) is shown as `onError` says, by default
- * as an error toast. The record as written when the decision went through, else null.
+ * (a record gone or changed on disk, an unreadable file) is shown as `onError` says. The record as written when the decision went through, else null.
  */
 async function decide<T>(
   recording: string,
   command: Promise<Result<T>>,
-  onError: (e: unknown) => void = (e) => toast.error(e),
+  onError: (e: unknown) => void,
 ): Promise<T | null> {
   try {
     return await unwrap(command);
@@ -679,6 +678,7 @@ export function ignoreSelected(): boolean {
     const ignored = await decide(
       recording,
       commands.ignoreHighlight(recording, r.id),
+      saysNot(`ignore “${r.title}”`),
     );
     decisionInFlight = false;
     if (!ignored) return;
@@ -703,6 +703,7 @@ async function restore(
   const restored = await decide(
     recording,
     commands.restoreHighlight(recording, r.id, putBack),
+    saysNot(`bring “${r.title}” back`),
   );
   if (restored) forgetEdits(recording, r.id);
   if (restored && useHighlights.getState().id === recording)
@@ -730,6 +731,7 @@ async function undoApprove(
   const restored = await decide(
     recording,
     commands.undoHighlightApprove(recording, r.id, before),
+    saysNot(`undo approving “${title}”`),
   );
   forgetEdits(recording, r.id);
   // Its upload may have failed; with the approve undone there is nothing to retry.
@@ -962,7 +964,7 @@ export async function retryFailed(jobId: string) {
   try {
     listing = await unwrap(commands.getHighlights(job.recording));
   } catch (e) {
-    toast.error(e);
+    toast.error(failedTo(`retry “${job.title}”`, e));
     return;
   }
   // Cleared or run again while the file was read.
@@ -1065,6 +1067,7 @@ export async function unapprove(r: HighlightRecord) {
   const unapproved = await decide(
     recording,
     commands.unapproveHighlight(recording, r.id),
+    saysNot(`un-approve “${r.title}”`),
   );
   if (!unapproved) return;
   const { record, setAside } = unapproved;
@@ -1088,10 +1091,11 @@ function offerUndoUnapprove(recording: string, unapproved: Unapproved, file: str
 /** Undo of an un-approve: the record is kept again with its clip, unless it changed since. After another failure Undo is offered again. */
 async function undoUnapprove(recording: string, unapproved: Unapproved, file: string) {
   const kept = await decide(recording, commands.undoUnapproveHighlight(recording, unapproved), (e) => {
+    const failure = failedTo(`undo un-approving “${unapproved.record.title}”`, e);
     if (e instanceof IpcError && (e.kind === "conflict" || e.kind === "notFound")) {
-      toast.error(e);
+      toast.error(failure);
       discardSetAside(file);
-    } else offerUndoUnapprove(recording, unapproved, file, (undo) => toast.error(e, undo));
+    } else offerUndoUnapprove(recording, unapproved, file, (undo) => toast.error(failure, undo));
   });
   if (kept) forgetEdits(recording, kept.id);
 }
@@ -1255,7 +1259,7 @@ export async function ignoreRestOfGag(gag: Gag) {
   if (!recording) return;
   await savingName;
   const before = idsAsListed();
-  const ignored = await decide(recording, commands.ignoreRestOfGag(recording, gag.id));
+  const ignored = await decide(recording, commands.ignoreRestOfGag(recording, gag.id), saysNot(`ignore the rest of “${gag.title}”`));
   if (!ignored) return;
   if (ignored.length === 0) {
     toast.info(`Nothing pending left in “${gag.title}”`);
@@ -1266,7 +1270,7 @@ export async function ignoreRestOfGag(gag: Gag) {
       label: "Undo",
       run: () =>
         void (async () => {
-          for (const r of ignored) await decide(recording, commands.restoreHighlight(recording, r.id, null));
+          for (const r of ignored) await decide(recording, commands.restoreHighlight(recording, r.id, null), saysNot(`bring “${r.title}” back`));
         })(),
     },
   ]);
@@ -1284,12 +1288,12 @@ export async function deleteGag(clicked: Gag) {
   let failed = false;
   await decide(recording, commands.deleteGag(recording, gag.id), (e) => {
     failed = true;
-    toast.error(e);
+    saysNot(`delete the running gag “${gag.title}”`)(e);
   });
   if (failed) return;
   if (useHighlights.getState().selectedGagId === gag.id) useHighlights.setState({ selectedGagId: null });
   toast.success(`Deleted running gag “${gag.title}”`, [
-    { label: "Undo", run: () => void decide(recording, commands.restoreGag(recording, gag)) },
+    { label: "Undo", run: () => void decide(recording, commands.restoreGag(recording, gag), saysNot(`bring the running gag “${gag.title}” back`)) },
   ]);
 }
 

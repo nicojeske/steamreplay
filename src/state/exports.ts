@@ -1,6 +1,4 @@
 import { create } from "zustand";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   commands,
   type ExportJobRequest,
@@ -135,15 +133,6 @@ type ExportsState = {
 /** The export of this job failed, so there is no file yet and running it again is safe. */
 const exportFailed = (j: Job) => j.status.kind === "failed" && j.status.path === null && j.export !== null;
 
-export async function copyLink(url: string) {
-  try {
-    await writeText(url);
-    toast.info("Link copied");
-  } catch (e) {
-    toast.error(e);
-  }
-}
-
 /** Puts the file itself on the clipboard, for pasting it into a chat or a file manager. `name`: what the clip is called there. */
 export async function copyFile(path: string, name: string) {
   try {
@@ -151,6 +140,15 @@ export async function copyFile(path: string, name: string) {
     toast.info("Clip copied");
   } catch (e) {
     toast.error(failedTo(`copy “${name}”`, e));
+  }
+}
+
+/** Shows the exported clip in the system's file manager. */
+export async function showInFolder(path: string, name: string) {
+  try {
+    await unwrap(commands.showInFolder(path));
+  } catch (e) {
+    toast.error(failedTo(`show “${name}” in its folder`, e));
   }
 }
 
@@ -239,7 +237,7 @@ function toastSameExport(spec: ExportSpec, existing: ExportedClip | null, again:
   const anyway = { label: "Export again", run: again };
   if (!existing) return toast.info(`${spec.name ?? "This clip"} is already being exported`, [anyway]);
   toast.info(`Already exported as ${fileName(existing.path)}`, [
-    { label: "Show in folder", run: () => void revealItemInDir(existing.path).catch(toast.error) },
+    { label: "Show in folder", run: () => void showInFolder(existing.path, clipName({ logged: existing })) },
     anyway,
   ]);
 }

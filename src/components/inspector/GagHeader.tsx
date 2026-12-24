@@ -1,5 +1,4 @@
 import { useEffect, useRef } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronDown, ExternalLink, Film, Pencil, Trash2, Upload } from "lucide-react";
 import { formatPercent, formatTimecode } from "../../lib/format";
 import type { Gag } from "../../bindings";
@@ -17,7 +16,7 @@ import {
   useHighlights,
 } from "../../state/highlights";
 import { isConfigured, useFireshare } from "../../state/fireshare";
-import { toast } from "../../state/toasts";
+import { openLink } from "../../state/links";
 import { ClipActions } from "../PathActions";
 import { Button, IconButton } from "../ui/Button";
 
@@ -153,7 +152,7 @@ export function GagHeader({
               size="sm"
               variant="ghost"
               icon={<ExternalLink size={14} />}
-              onClick={() => void openUrl(upload.url).catch(toast.error)}
+              onClick={() => void openLink(upload.url)}
               title="Open the video in Fireshare"
             >
               Open

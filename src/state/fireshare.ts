@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { create } from "zustand";
 import { commands, type AppError, type ConnectInfo, type FireshareConfig, type FireshareOptions, type Game, type TokenCheck, type UploadMeta } from "../bindings";
 import type { ClipRange } from "../lib/approvePeople";
@@ -6,6 +5,7 @@ import { sentence } from "../lib/failure";
 import { errorDetails, errorMessage, Failure, IpcError, unwrap, type Result } from "../lib/ipc";
 import type { JobEnd } from "../lib/jobs";
 import { useSettingsDialog } from "./settingsDialog";
+import { openLink } from "./links";
 import { toast } from "./toasts";
 
 /** What the upload dialog is opened for. */
@@ -144,7 +144,7 @@ export const useFireshare = create<FireshareState>((set, get) => ({
       if (mine !== connectTry) return false;
       set({ connecting: info });
       // Not awaited: Cancel needs the wait to be running.
-      void openUrl(info.verificationUrl).catch(toast.error);
+      void openLink(info.verificationUrl);
       const user = await unwrap(commands.fireshareConnectWait(CONNECT_JOB));
       const connected = await unwrap(commands.getFireshareConfig());
       if (mine !== connectTry) return false;

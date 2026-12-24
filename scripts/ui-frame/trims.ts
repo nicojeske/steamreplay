@@ -5,9 +5,11 @@ import type { Part } from "../ui-check-frame.ts";
 import { close, seek } from "../ui-cutting.ts";
 import { type Page, RECORDING_ID, check, until, combo, CTRL, SHIFT } from "../ui-driver.ts";
 import {
+  button,
   cutOffControls,
   highlightRow,
   highlightRowByTitle,
+  inSight,
   panelSize,
   recording,
   recordingIsReady,
@@ -90,6 +92,20 @@ async function steps(page: Page) {
   await undo();
   await trimmedTo(20, 30, true);
   console.log("ok  Original range is one step, which Ctrl+Z takes back");
+
+  await undo();
+  await undo();
+  await undo();
+  await trimmedTo(18, 26, false);
+  await page.click(button("Unfold the panel"));
+  await page.click(highlightRow(TITLE));
+  await until("the row to be in sight", () => inSight(page, rowButton(TITLE, "Approve")));
+  await seek(page, 20);
+  await page.key("i");
+  await trimmedTo(20, 26, true);
+  await page.screenshot("low panel");
+  await until("Approve to stay in sight below Original range", () => inSight(page, rowButton(TITLE, "Approve")));
+  console.log("ok  above the unfolded Export, a trimmed row scrolls along, so that its buttons stay in sight");
 }
 
 export default { steps } satisfies Part;

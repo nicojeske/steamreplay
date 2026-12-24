@@ -236,6 +236,28 @@ describe("editing a running gag", () => {
     expect(mocks.restoreGag).toHaveBeenCalledWith("rec", g1);
   });
 
+  it("says what could not be done with which gag, also for the Undos", async () => {
+    const refused = (message: string) => Promise.resolve({ status: "error", error: { kind: "conflict", message } });
+    mocks.deleteGag.mockReturnValueOnce(refused("The running gag is not on record any more")).mockReturnValue(ok(null));
+    mocks.ignoreRestOfGag.mockReturnValueOnce(refused("The running gag is not on record any more")).mockReturnValue(ok([records[0]]));
+    mocks.restoreGag.mockReturnValue(refused("“h1” is in “Neu” now"));
+    mocks.restoreHighlight.mockReturnValue(refused("It is kept now"));
+    await deleteGag(g1);
+    await ignoreRestOfGag(g1);
+    await deleteGag(g1);
+    press("Deleted running gag", "Undo");
+    await flush();
+    await ignoreRestOfGag(g1);
+    press("Ignored 1", "Undo");
+    await flush();
+    expect(useToasts.getState().toasts.filter((t) => t.kind === "error").map((t) => t.text)).toEqual([
+      "Could not delete the running gag “Claw”: The running gag is not on record any more.",
+      "Could not ignore the rest of “Claw”: The running gag is not on record any more.",
+      "Could not bring the running gag “Claw” back: “h1” is in “Neu” now.",
+      "Could not bring “h1” back: It is kept now.",
+    ]);
+  });
+
   it("acts on the recording it was started on when another one opened meanwhile", async () => {
     mocks.deleteGag.mockReturnValue(ok(null));
     mocks.restoreGag.mockReturnValue(ok(g1));

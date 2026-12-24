@@ -26,9 +26,12 @@ function searchableDate(d: Date, now: Date): string {
   return fold([formatRelativeDay(d, now), ...words, `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`].join(" | "));
 }
 
+/** Joins "8:21 pm" to one word, so that am and pm are part of the time. */
+const joinAmPm = (text: string) => text.replace(/(:\d\d)\s+([ap]m)(?!\p{L})/giu, "$1$2");
+
 /** The start time of `d`: as the card shows it and on a 24-hour clock, with and without a leading zero. */
 function searchableTime(d: Date): string {
-  const card = formatClockTime(d);
+  const card = joinAmPm(formatClockTime(d));
   const clock = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
   return fold([card, card.replace(/^0/, ""), clock, clock.padStart(5, "0")].join(" | "));
 }
@@ -46,7 +49,8 @@ function isIn(word: string, text: string): boolean {
 /**
  * The library's search: every word of `query` is in the game's name or in the date the recording
  * started, or `query` is the app id. A word with a colon is looked for in the start time instead
- * of the date, so that "21" does not find every recording begun at 8:21.
+ * of the date, so that "21" does not find every recording begun at 8:21. An "am" or "pm" after it
+ * belongs to it.
  */
 export function matchesSearch(s: SessionSummary, query: string, now = new Date()): boolean {
   if (query.trim() === s.appId) return true;
@@ -55,7 +59,7 @@ export function matchesSearch(s: SessionSummary, query: string, now = new Date()
   const known = !Number.isNaN(d.getTime());
   const date = known ? searchableDate(d, now) : "";
   const time = known ? searchableTime(d) : "";
-  return fold(query)
+  return joinAmPm(fold(query))
     .split(/\s+/)
     .map((word) => word.replace(/,+$/, ""))
     .every((word) => name.includes(word) || isIn(word, word.includes(":") ? time : date));

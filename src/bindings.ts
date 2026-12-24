@@ -306,6 +306,8 @@ export const commands = {
 	playClip: (recording: string, of: ClipOf) => typedError<null, AppError>(__TAURI_INVOKE("play_clip", { recording, of })),
 	/**  Shows a kept highlight's clip or a gag's video in the system's file manager. */
 	showClipInFolder: (recording: string, of: ClipOf) => typedError<null, AppError>(__TAURI_INVOKE("show_clip_in_folder", { recording, of })),
+	/**  Shows an exported clip in the system's file manager. An error says only the reason. */
+	showInFolder: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("show_in_folder", { path })),
 	/**
 	 *  Puts the file of a kept highlight's clip or a gag's video on the system's clipboard. If it is gone,
 	 *  the clipboard stays as it was.

@@ -93,6 +93,21 @@ export const dialogBox = (page: Page) => boxOf(page, '[role="dialog"]');
 /** Where the toasts stand in the window. */
 export const toastsBox = (page: Page) => boxOf(page, ".toasts");
 
+/** Watches the toasts from now on, every frame. The function it returns says how many frames had some, and how wide their scrollbar was at most. */
+export async function watchToastScrollbar(page: Page) {
+  await page.js(
+    `const seen = window.toastFrames = { frames: 0, scrollbar: 0 };
+     const look = () => {
+       if (window.toastFrames !== seen) return;
+       const stack = document.querySelector(".toasts");
+       if (stack?.childElementCount) { seen.frames++; seen.scrollbar = Math.max(seen.scrollbar, stack.offsetWidth - stack.clientWidth); }
+       requestAnimationFrame(look);
+     };
+     requestAnimationFrame(look)`,
+  );
+  return () => page.js<{ frames: number; scrollbar: number }>(`const seen = window.toastFrames; window.toastFrames = undefined; return seen`);
+}
+
 /** The keyboard is in the open dialog or sheet. */
 export const focusInDialog = (page: Page) => page.js<boolean>(`return document.activeElement?.closest('[role="dialog"]') != null`);
 
@@ -170,6 +185,20 @@ export const coveredControls = (page: Page, name: string) =>
       return [r.left + 3, r.left + r.width / 2, r.right - 3].some((x) => !c.contains(document.elementFromPoint(x, y)));
     }).map((c) => c.getAttribute("aria-label") ?? c.textContent)`,
     name,
+  );
+
+/** Whether all of what `xpath` finds is in sight, and not scrolled out of its panel. */
+export const inSight = (page: Page, xpath: string) =>
+  page.js<boolean>(
+    `const e = document.evaluate(arguments[0], document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+     const r = e?.getBoundingClientRect();
+     if (!r?.height) return false;
+     for (let p = e.parentElement; p; p = p.parentElement) {
+       const box = p.getBoundingClientRect();
+       if (getComputedStyle(p).overflowY !== "visible" && (r.top < box.top - 1 || r.bottom > box.bottom + 1)) return false;
+     }
+     return true`,
+    xpath,
   );
 
 /** How far the content of the panel `name` can scroll, in pixels: 0 when all of it fits. */

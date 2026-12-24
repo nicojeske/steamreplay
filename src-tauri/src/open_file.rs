@@ -1,4 +1,4 @@
-//! Opens a file in the program the system has set for it.
+//! Opens a file in the program the system has set for it, or shows it in the file manager.
 
 use std::path::Path;
 
@@ -18,6 +18,15 @@ pub fn play(path: &Path) -> AppResult<()> {
         }
     };
     opened.map_err(|e| AppError::Io(Message::new("The video player did not open", e)))
+}
+
+/// Shows the file `path` in the system's file manager. Blocks, as [`play`] does.
+pub fn show_in_folder(path: &Path) -> AppResult<()> {
+    if !path.is_file() {
+        return Err(AppError::NotFound("The file is gone, or its drive is not connected".into()));
+    }
+    tauri_plugin_opener::reveal_item_in_dir(path)
+        .map_err(|e| AppError::Io(Message::new("The file manager did not open", e.to_string())))
 }
 
 /// Starts the first of `launchers` that is installed and doesn't fail at once. Not through the
@@ -76,6 +85,14 @@ mod tests {
         launch(vec![Command::new("no-such-launcher"), sh("exit 3"), touch("second"), touch("third")]).unwrap();
         assert!(opened("second").exists());
         assert!(!opened("third").exists(), "the file would open twice");
+    }
+
+    /// The file manager is not even asked, so this opens nothing on the dev's desktop.
+    #[test]
+    fn a_file_that_is_gone_can_not_be_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = show_in_folder(&dir.path().join("Ace.mp4")).unwrap_err();
+        assert_eq!(err.full(), "The file is gone, or its drive is not connected");
     }
 
     #[test]

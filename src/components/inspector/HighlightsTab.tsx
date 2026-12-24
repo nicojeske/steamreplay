@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, ExternalLink, Merge, RotateCcw, Sparkles, Upload, X } from "lucide-react";
 import type { Gag, HighlightRecord, Segment, SessionDetail } from "../../bindings";
 import { formatPercent, formatTimecode } from "../../lib/format";
@@ -16,6 +15,7 @@ import {
   restoreSegments,
   retryHighlights,
   inFlightOf,
+  isChanged,
   addToGag,
   selectHighlight,
   selectSegment,
@@ -31,7 +31,7 @@ import {
   useShownSegments,
 } from "../../state/highlights";
 import { isConfigured, useFireshare } from "../../state/fireshare";
-import { toast } from "../../state/toasts";
+import { openLink } from "../../state/links";
 import { useUi, type HighlightsSort } from "../../state/ui";
 import { useView } from "../../state/view";
 import { ReviewChip } from "../fireshare/ReviewChip";
@@ -77,8 +77,8 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   );
   const collapsed = useHighlights((s) => s.collapsedGags);
 
-  // The selected row stays in sight: on every selection, when a decision or the sort moves it, and when the closed column opens.
-  // So does a gag header, which gets its buttons when it is selected.
+  // The selected row stays in sight: on every selection, when a decision or the sort moves it, when an edit adds "Original range" to it,
+  // and when the closed column opens. So does a gag header, which gets its buttons when it is selected and more with its video.
   const listRef = useRef<HTMLUListElement>(null);
   const selectedId = useHighlights((s) => s.selectedId);
   const selectedGagId = useHighlights((s) => s.selectedGagId);
@@ -87,12 +87,17 @@ export function HighlightsTab({ detail }: { detail: SessionDetail }) {
   const layout = listedRecords(rows)
     .map((r) => `${r.id} ${r.status}`)
     .join();
+  const selectedChanged = useHighlights(() => {
+    const r = selectedRecord();
+    return r !== undefined && isChanged(r);
+  });
+  const selectedGagVideo = listing?.gags.find((g) => g.id === selectedGagId)?.video;
   useEffect(() => {
     listRef.current?.querySelector("li.highlight.selected:not(.gag-header)")?.scrollIntoView({ block: "nearest" });
-  }, [selectedId, selectionCount, layout, columnOpen]);
+  }, [selectedId, selectionCount, layout, columnOpen, selectedChanged]);
   useEffect(() => {
     if (selectedGagId !== null) listRef.current?.querySelector("li.gag-header.selected")?.scrollIntoView({ block: "nearest" });
-  }, [selectedGagId]);
+  }, [selectedGagId, selectedGagVideo]);
 
   if (!state || state.kind === "loading") return <Loading />;
   if (state.kind === "error") {
@@ -314,7 +319,7 @@ function HighlightRow({ r, gameName, member, gags = [] }: { r: HighlightRecord; 
               size="sm"
               variant="ghost"
               icon={<ExternalLink size={14} />}
-              onClick={() => void openUrl(link).catch(toast.error)}
+              onClick={() => void openLink(link)}
               title="Open it in Fireshare"
             >
               Open
