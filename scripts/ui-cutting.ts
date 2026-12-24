@@ -60,8 +60,8 @@ export function checkClip(clip: string, segments: Segment[]) {
   for (const [i, s] of segments.entries()) {
     // The middle of the segment, away from the crossfades.
     const into = (s.endS - s.startS) / 2;
-    // Of the frames around it and those further off, one next to it is the most alike. A join
-    // rounds to whole frames, so behind one it can be the second next.
+    // Of the frames around it and those further off, one next to it is the most alike. Seeking
+    // rounds to a frame in both files, and so does a join: behind one it can be the second next.
     const near = i === 0 ? 1 : 2;
     const offsets = [-30, -15, -6, -2, -1, 0, 1, 2, 6, 15, 30];
     const alike = offsets.map((frames) => likeness(clip, start + into, s.startS + into + frames / 30));
