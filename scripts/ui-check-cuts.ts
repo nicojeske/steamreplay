@@ -26,9 +26,17 @@ async function cuts(page: Page) {
   const segmentCount = async (n: number) => until(`${n} segments in the row`, async () => (await ranges()).split("+").length === n);
   const selected = async () => (await selectedHighlightRow(page))?.title ?? "";
 
+  // The row can be clicked before the preview is open, which takes seconds on a loaded machine. Held
+  // back here (Tauri sends its commands with `fetch`), so that it happens on every run.
+  await page.js(`const send = window.fetch;
+    window.fetch = async (url, ...rest) => {
+      if (String(url).includes("get_preview_info")) await new Promise((r) => setTimeout(r, 3000));
+      return send(url, ...rest);
+    };`);
   await page.click(recording(RECORDING_ID));
   await page.click(tab("Highlights"));
   await page.click(highlightRow(TITLE));
+  check("the preview is still opening at the click", (await page.js<string>(`return document.body.textContent`)).includes("Preparing preview"));
   await until("the suggestion to play", async () => (await playheadSeconds(page)) > 18.2);
 
   const a = await seek(page, 20);

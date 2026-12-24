@@ -1,18 +1,26 @@
 // What the checks of cutting share (`ui-check-cuts.ts`, `ui-check-export-cuts.ts`): seeking, key
-// combinations, and comparing a joined clip with the recording it was cut from.
+// combinations, the export log, and comparing a joined clip with the recording it was cut from.
 
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CROSSFADE_S } from "../src/bindings.ts";
-import { type Page, RECORDING_ID, check, runDir, until } from "./ui-driver.ts";
+import { type Page, RECORDING_ID, check, dataDir, runDir, until } from "./ui-driver.ts";
 import { playheadSeconds, videoStandsStill, waveformPoint } from "./ui-finders.ts";
 
 export type Segment = { startS: number; endS: number };
+type Logged = { path: string; inS: number; outS: number; segments: Segment[]; fireshareUrl?: string };
 export const [CTRL, SHIFT, ESC, ENTER] = ["\uE009", "\uE008", "\uE00C", "\uE007"];
 
 export const close = (a: number, b: number, tolerance: number) => Math.abs(a - b) <= tolerance;
 /** How long `segments` are when they are joined with crossfades. */
 export const joinedS = (segments: Segment[]) => segments.reduce((sum, s) => sum + s.endS - s.startS, 0) - (segments.length - 1) * CROSSFADE_S;
+
+/** The recording's export log as it is on disk now. */
+export function ledger(): Logged[] {
+  const file = join(dataDir, "exports", `${RECORDING_ID.replaceAll("/", "__")}.exports.json`);
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { clips: Logged[] }).clips : [];
+}
 
 /** Clicks the timeline (which shows the whole minute) at `t` seconds, pausing first; the time it went to. */
 export async function seek(page: Page, t: number) {

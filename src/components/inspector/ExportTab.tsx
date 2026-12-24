@@ -1,33 +1,19 @@
-import { useEffect, useRef, useState } from "react";
-import { open } from "@tauri-apps/plugin-dialog";
-import { Collapsible, RadioGroup } from "radix-ui";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Collapsible } from "radix-ui";
 import { Brackets, ChevronDown, CloudUpload, FolderOpen, Scissors } from "lucide-react";
-import {
-  commands,
-  type ExportPreset,
-  type EncodeOpts,
-  type ExportFolder,
-  type SessionDetail,
-  type StreamInfo,
-  type VideoCodec,
-} from "../../bindings";
-import { unwrap } from "../../lib/ipc";
-import { cutsLabel, joinedLength } from "../../lib/cuts";
-import { fileName, formatDuration, formatTimecode } from "../../lib/format";
-import { CODEC_LABELS, MIN_VIDEO_KBPS, PRESETS, PRESET_ORDER, isWiderThan16x9, maxLengthS, presetLabel, videoKbps } from "../../lib/exportPresets";
-import { shortcutKeys, useShortcut } from "../../lib/shortcuts";
-import { useSelectionSegments } from "../../state/cutting";
-import { useExports, type NewExport } from "../../state/exports";
-import { defaultTitle } from "../../state/fireshare";
-import { openPanel } from "../../state/panels";
-import { toast } from "../../state/toasts";
-import { useView } from "../../state/view";
+import type { EncodeOpts, ExportFolder, ExportPreset, SessionDetail, StreamInfo, VideoCodec } from "../../bindings";
+import { cutsLabel } from "../../lib/cuts";
+import { CODEC_LABELS, PRESET_ORDER, isWiderThan16x9, maxLengthS, presetLabel } from "../../lib/exportPresets";
+import { formatDuration, formatTimecode } from "../../lib/format";
+import { shortcutKeys } from "../../lib/shortcuts";
+import { useConnectedServer } from "../../state/fireshare";
 import { RecordingJobs } from "../exports/RecordingJobs";
 import { Button, IconButton } from "../ui/Button";
 import { Callout, Kbd } from "../ui/misc";
 import { Slider } from "../ui/Slider";
+import { Tip } from "../ui/Tooltip";
+import type { ExportForm } from "./useExportForm";
 
-const NAME_DEBOUNCE_MS = 150;
 const HEIGHTS = [1440, 1080, 720];
 const FRAME_RATES = [60, 30];
 const CRF_MIN = 16;
@@ -48,310 +34,156 @@ const FOLDER_TEXT: Record<Exclude<ExportFolder, "ready">, string> = {
   relative: "Enter the folder's full path.",
 };
 
-/** Selection summary, preset, output path, the Export button and this session's exports. */
-export function ExportTab({ detail }: { detail: SessionDetail }) {
-  const id = detail.summary.id;
-  const video = detail.mpd?.video ?? null;
-  const segments = useSelectionSegments();
-  const settingsSeq = useView((s) => s.settingsSeq);
-  const [preset, setPreset] = useState<ExportPreset>("original");
-  const [opts, setOpts] = useState<EncodeOpts>(PRESETS.original.opts);
-  const [prefsLoaded, setPrefsLoaded] = useState(false);
-  const [codecs, setCodecs] = useState<VideoCodec[] | null>(null);
-  /** The clip name; empty gives the default name, shown as the placeholder. */
-  const [name, setName] = useState("");
-  const [placeholder, setPlaceholder] = useState("");
-  const [dir, setDir] = useState("");
-  /** The user typed or browsed a folder; stop replacing it with the default. */
-  const [dirEdited, setDirEdited] = useState(false);
-  /** Why the last export didn't start: the typed folder, as it was checked. */
-  const [folderProblem, setFolderProblem] = useState<{ dir: string; state: Exclude<ExportFolder, "ready"> } | null>(null);
-  const folderCallout = useRef<HTMLDivElement>(null);
-  const exportClip = useExports((s) => s.exportClip);
-  const uploadExport = useExports((s) => s.exportAndUpload);
-
-  // The last used preset and options (again when the settings dialog may have changed them).
-  useEffect(() => {
-    let active = true;
-    unwrap(commands.getExportPrefs())
-      .then((p) => {
-        if (!active) return;
-        setPreset(p.preset);
-        setOpts(p.preset === "custom" ? p.opts : PRESETS[p.preset].opts);
-      })
-      .catch(() => {})
-      .finally(() => active && setPrefsLoaded(true));
-    return () => {
-      active = false;
-    };
-  }, [settingsSeq]);
+/** The export form as label/value rows, which scroll, above its buttons, which don't. */
+export function ExportTab({ detail, form }: { detail: SessionDetail; form: ExportForm }) {
+  const { segments, opts, preset, dir, folderState, canExport, reasonSeq } = form;
+  const selection = useRef<HTMLDivElement>(null);
+  const notices = useRef<HTMLDivElement>(null);
+  const reason = segments ? notices : selection;
 
   useEffect(() => {
-    if (!prefsLoaded) return;
-    unwrap(commands.setExportPrefs({ preset, opts })).catch((e: unknown) =>
-      console.warn("could not store the export settings", e),
-    );
-  }, [prefsLoaded, preset, opts]);
-
-  // Codecs this ffmpeg and GPU can encode (it may detect the GPU).
-  const wantCodecs = codecs === null;
-  useEffect(() => {
-    if (!wantCodecs) return;
-    let active = true;
-    unwrap(commands.getExportCapabilities(id))
-      .then((c) => active && setCodecs(c))
-      .catch((e: unknown) => {
-        if (active) setCodecs([]);
-        toast.error(e);
-      });
-    return () => {
-      active = false;
-    };
-  }, [id, wantCodecs]);
-
-  useEffect(() => {
-    if (dirEdited) return;
-    let active = true;
-    unwrap(commands.defaultExportDir(id))
-      .then((d) => active && setDir(d))
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [id, dirEdited, settingsSeq]);
-
-  const startS = segments && segments[0].startS;
-  // The default file name follows the selection.
-  useEffect(() => {
-    if (startS === null) return;
-    let active = true;
-    const timer = window.setTimeout(() => {
-      unwrap(commands.defaultExportPath(id, startS))
-        .then((p) => active && setPlaceholder(fileName(p).replace(/\.mp4$/i, "")))
-        .catch(() => {});
-    }, NAME_DEBOUNCE_MS);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [id, startS]);
-
-  const hasSelection = segments !== null;
-  const durS = segments ? joinedLength(segments) : 0;
-  const kbps = opts.target.kind === "maxSizeMb" ? videoKbps(opts.target.mb, durS) : null;
-  const tooLong = hasSelection && kbps !== null && kbps < MIN_VIDEO_KBPS;
-  const codecMissing = codecs !== null && !codecs.includes(opts.codec);
-  const canExport = hasSelection && !tooLong && !codecMissing;
-
-  const choosePreset = (p: ExportPreset) => {
-    setPreset(p);
-    if (p !== "custom") setOpts(PRESETS[p].opts);
-  };
-  /** Any change in "Advanced" makes the options custom. */
-  const editOpts = (patch: Partial<EncodeOpts>) => {
-    setOpts((o) => ({ ...o, ...patch }));
-    setPreset("custom");
-  };
-
-  const browse = async () => {
-    try {
-      const chosen = await open({ directory: true, defaultPath: dir || undefined, title: "Choose the folder for this clip" });
-      if (typeof chosen === "string") {
-        setDir(chosen);
-        setDirEdited(true);
-      }
-    } catch (e) {
-      toast.error(e);
-    }
-  };
-
-  /** The job for the current selection and settings, or `null` if it cannot export. */
-  const jobFor = (): NewExport | null => {
-    if (!segments || !canExport) return null;
-    const clipName = name.trim() || null;
-    const folder = dirEdited && dir.trim() ? dir.trim() : null;
-    const game = detail.summary.gameName;
-    const title = clipName ?? defaultTitle(game, new Date(new Date(detail.summary.startedAt).getTime() + segments[0].startS * 1000));
-    return {
-      gameName: game,
-      export: { sessionId: id, segments, name: clipName, dir: folder, opts, preset },
-      upload: null,
-      defaultTitle: title,
-      label: presetLabel(preset),
-    };
-  };
-
-  /**
-   * Whether the job's folder is there. The default one is made by the export itself; a typed one
-   * that isn't there is said in the tab, and nothing is exported.
-   */
-  const folderReady = async (job: NewExport) => {
-    const folder = job.export.dir;
-    if (!folder) return true;
-    try {
-      const state = await unwrap(commands.checkExportDir(folder));
-      setFolderProblem(state === "ready" ? null : { dir: folder, state });
-      if (state === "ready") return true;
-      openPanel("export");
-    } catch (e) {
-      toast.error(e);
-    }
-    return false;
-  };
-
-  /** The next clip gets its own name; one typed meanwhile stays. */
-  const clearName = (used: string | null) => setName((n) => ((n.trim() || null) === used ? "" : n));
-
-  const startExport = async () => {
-    const job = jobFor();
-    if (!job || !(await folderReady(job))) return;
-    await exportClip(job, () => clearName(job.export.name));
-  };
-
-  const exportAndUpload = async () => {
-    const job = jobFor();
-    if (!job || !(await folderReady(job))) return;
-    await uploadExport(job, () => clearName(job.export.name));
-  };
-
-  useShortcut("export", () => {
-    if (canExport) void startExport();
-    // Show why it cannot export.
-    else openPanel("export");
-  });
-
-  /** The problem of the folder in the field now; typing another one hides it. */
-  const folderState = folderProblem && dirEdited && folderProblem.dir === dir.trim() ? folderProblem.state : null;
-
-  const chooseDefaultFolder = () => {
-    setDirEdited(false);
-    setFolderProblem(null);
-  };
-
-  const createFolder = async (folder: string) => {
-    try {
-      await unwrap(commands.createExportDir(folder));
-      // Only this folder's notice: another one may have come up while it was made.
-      setFolderProblem((p) => (p?.dir === folder ? null : p));
-    } catch (e) {
-      toast.error(e);
-    }
-  };
-
-  // Its buttons are the way on, and it opens below the fold.
-  useEffect(() => folderCallout.current?.scrollIntoView({ block: "nearest" }), [folderProblem]);
+    if (reasonSeq > 0) reason.current?.scrollIntoView({ block: "nearest" });
+    // Only when asked: a selection made later must not scroll the form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reasonSeq]);
 
   return (
     <div className="export-tab">
-      <section className="card selection-card">
-        <div className="card-label">Selection</div>
-        {segments ? (
-          <>
-            <div className="selection-big num">
-              {formatTimecode(segments[0].startS, 1)} <span className="faint">→</span> {formatTimecode(segments[segments.length - 1].endS, 1)}
+      <div className="export-form">
+        <div className="export-rows">
+          <div className="export-row export-selection" ref={selection}>
+            <span>Selection</span>
+            {segments ? (
+              <span className="num">
+                <span className="export-range">
+                  {formatTimecode(segments[0].startS, 1)} → {formatTimecode(segments[segments.length - 1].endS, 1)}
+                </span>
+                {" · "}
+                {form.durS.toFixed(1)} s{segments.length > 1 && <> · {cutsLabel(segments)}</>}
+                {opts.target.kind === "maxSizeMb" && !form.tooLong && <> · ≤ {opts.target.mb} MB</>}
+              </span>
+            ) : (
+              <span className="export-hint">
+                None. Press <Kbd>{shortcutKeys("setIn")}</Kbd> and <Kbd>{shortcutKeys("setOut")}</Kbd>, Shift+drag on the timeline, or use{" "}
+                <Brackets size={12} aria-hidden /> Select on a moment.
+              </span>
+            )}
+          </div>
+          <SelectRow label="Preset" value={preset} title={PRESET_TEXT[preset]} onChange={(v) => form.choosePreset(v as ExportPreset)}>
+            {PRESET_ORDER.map((p) => (
+              <option key={p} value={p}>
+                {presetLabel(p)}
+              </option>
+            ))}
+          </SelectRow>
+          <label className="export-row">
+            <span>Name</span>
+            <input
+              className="input"
+              value={form.name}
+              maxLength={MAX_NAME_CHARS}
+              placeholder={form.placeholder || "Clip name"}
+              title="The file name and the Fireshare title"
+              aria-label="Clip name"
+              onChange={(e) => form.setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && canExport) form.exportClip();
+              }}
+            />
+          </label>
+          <div className="export-row">
+            <span>Folder</span>
+            <div className="path-row">
+              <input
+                className="input"
+                value={dir}
+                placeholder="Export folder"
+                spellCheck={false}
+                aria-label="Export folder"
+                title={dir}
+                onChange={(e) => form.typeFolder(e.target.value)}
+                onBlur={form.leaveFolder}
+              />
+              <IconButton label="Choose folder…" variant="secondary" icon={<FolderOpen size={15} />} onClick={() => void form.browse()} />
             </div>
-            <div className="muted num">
-              {durS.toFixed(1)} s
-              {segments.length > 1 && <> · {cutsLabel(segments)}</>}
-              {opts.target.kind === "maxSizeMb" && !tooLong && <> · ≤ {opts.target.mb} MB</>}
-            </div>
-          </>
-        ) : (
-          <p className="muted">
-            Press <Kbd>I</Kbd> and <Kbd>O</Kbd> at the playhead, Shift+drag on the timeline, or use <Brackets size={12} /> Select on a
-            moment. <Kbd>{shortcutKeys("cut")}</Kbd> cuts a part out of the selection.
-          </p>
-        )}
-      </section>
-
-      <section className="export-section">
-        <div className="section-label">Preset</div>
-        <RadioGroup.Root className="preset-cards" value={preset} onValueChange={(v) => choosePreset(v as ExportPreset)} aria-label="Preset">
-          {PRESET_ORDER.map((p) => (
-            <RadioGroup.Item key={p} value={p} className="preset-card">
-              <span className="preset-name">{presetLabel(p)}</span>
-              <span className="preset-text faint">{PRESET_TEXT[p]}</span>
-            </RadioGroup.Item>
-          ))}
-        </RadioGroup.Root>
-        <AdvancedOptions opts={opts} codecs={codecs} video={video} onChange={editOpts} open={preset === "custom"} />
-      </section>
-
-      <section className="export-section">
-        <div className="section-label">Name</div>
-        <input
-          className="input"
-          value={name}
-          maxLength={MAX_NAME_CHARS}
-          placeholder={placeholder || "Clip name"}
-          aria-label="Clip name"
-          onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && canExport) void startExport();
-          }}
-        />
-        <p className="hint muted">The file name and the Fireshare title.</p>
-      </section>
-
-      <section className="export-section">
-        <div className="section-label">Folder</div>
-        <div className="path-row">
-          <input
-            className="input"
-            value={dir}
-            placeholder="Export folder"
-            spellCheck={false}
-            aria-label="Export folder"
-            onChange={(e) => {
-              setDir(e.target.value);
-              setDirEdited(true);
-            }}
-            title={dir}
-            // Empty means the default folder, so show which one that is.
-            onBlur={() => {
-              if (!dir.trim()) setDirEdited(false);
-            }}
-          />
-          <IconButton label="Choose folder…" variant="secondary" icon={<FolderOpen size={16} />} onClick={() => void browse()} />
+          </div>
         </div>
-        {folderState && (
-          <div ref={folderCallout}>
+        <AdvancedOptions opts={opts} codecs={form.codecs} video={detail.mpd?.video ?? null} onChange={form.editOpts} open={preset === "custom"} />
+
+        <div className="export-notices" ref={notices}>
+          {folderState && (
             <Callout tone="warn">
               {FOLDER_TEXT[folderState]}
               <div className="row">
                 {folderState === "missing" && (
-                  <Button size="sm" onClick={() => void createFolder(dir.trim())}>
+                  <Button size="sm" onClick={() => void form.createFolder(dir.trim())}>
                     Create it
                   </Button>
                 )}
-                <Button size="sm" onClick={chooseDefaultFolder}>
+                <Button size="sm" onClick={form.chooseDefaultFolder}>
                   Use the default folder
                 </Button>
               </div>
             </Callout>
-          </div>
-        )}
-      </section>
+          )}
+          {form.tooLong && opts.target.kind === "maxSizeMb" && (
+            <Callout tone="warn">
+              At most {formatDuration(maxLengthS(opts.target.mb))} fits in {opts.target.mb} MB. Shorten the selection.
+            </Callout>
+          )}
+          {form.codecMissing && <Callout tone="warn">This ffmpeg cannot encode {CODEC_LABELS[opts.codec]}; choose another codec.</Callout>}
+        </div>
 
-      {hasSelection && tooLong && opts.target.kind === "maxSizeMb" && (
-        <Callout tone="warn">
-          At most {formatDuration(maxLengthS(opts.target.mb))} fits in {opts.target.mb} MB. Shorten the selection.
-        </Callout>
-      )}
-      {codecMissing && <Callout tone="warn">This ffmpeg cannot encode {CODEC_LABELS[opts.codec]}; choose another codec.</Callout>}
-
-      <div className="export-actions">
-        <Button variant="primary" className="export-button" icon={<Scissors size={14} />} onClick={() => void startExport()} disabled={!canExport}>
-          Export clip
-          <Kbd>{shortcutKeys("export")}</Kbd>
-        </Button>
-        <Button className="export-button" icon={<CloudUpload size={14} />} onClick={() => void exportAndUpload()} disabled={!canExport}>
-          Export & upload to Fireshare
-        </Button>
+        <RecordingJobs id={detail.summary.id} />
       </div>
-
-      <RecordingJobs id={id} />
+      <ExportButtons form={form} />
     </div>
+  );
+}
+
+/** The main button first. The upload is the main one while Fireshare is connected. */
+function ExportButtons({ form }: { form: ExportForm }) {
+  const connected = useConnectedServer() !== null;
+  return (
+    <div className="export-actions">
+      <MainExportButton form={form} />
+      {connected ? (
+        <Tip label="Export the clip without uploading it">
+          <Button size="lg" icon={<Scissors size={15} />} onClick={form.exportClip} disabled={!form.canExport}>
+            Export clip
+          </Button>
+        </Tip>
+      ) : (
+        <Tip label="Export & upload to Fireshare">
+          <Button size="lg" icon={<CloudUpload size={15} />} onClick={form.exportAndUpload} disabled={!form.canExport}>
+            Export & upload
+          </Button>
+        </Tip>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What Ctrl+E does, as a button. `inTitle`: the small one in the folded panel's title line. That one
+ * can always be pressed, as pressing it is the way to see why it can't export.
+ */
+export function MainExportButton({ form, inTitle = false }: { form: ExportForm; inTitle?: boolean }) {
+  const connected = useConnectedServer() !== null;
+  const Icon = connected ? CloudUpload : Scissors;
+  return (
+    <Tip label={connected ? "Export & upload to Fireshare" : "Export the selection"} shortcut="export">
+      <Button
+        variant="primary"
+        size={inTitle ? "sm" : "lg"}
+        icon={!inTitle && <Icon size={15} />}
+        onClick={form.exportMain}
+        disabled={!inTitle && !form.canExport}
+      >
+        {connected ? "Export & upload" : "Export clip"}
+        {!inTitle && <Kbd>{shortcutKeys("export")}</Kbd>}
+      </Button>
+    </Tip>
   );
 }
 
@@ -376,62 +208,46 @@ function AdvancedOptions({
       <Collapsible.Trigger className="link-button">
         Advanced <ChevronDown size={13} className="chevron" aria-hidden />
       </Collapsible.Trigger>
-      <Collapsible.Content className="form-grid">
-        <label>
-          <span>Codec</span>
-          <select className="select" value={opts.codec} onChange={(e) => onChange({ codec: e.target.value as VideoCodec })}>
-            {offered.map((c) => (
-              <option key={c} value={c}>
-                {CODEC_LABELS[c]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>Height</span>
-          <select
-            className="select"
-            value={opts.maxHeight ?? ""}
-            onChange={(e) => onChange({ maxHeight: e.target.value ? Number(e.target.value) : null })}
-          >
-            <option value="">Source{sourceH ? ` (${sourceH}p)` : ""}</option>
-            {HEIGHTS.map((h) => (
-              <option key={h} value={h} disabled={sourceH !== null && h >= sourceH}>
-                {h}p
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>Frame rate</span>
-          <select className="select" value={opts.fps ?? ""} onChange={(e) => onChange({ fps: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">Source</option>
-            {FRAME_RATES.map((f) => (
-              <option key={f} value={f}>
-                {f} fps
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <span>Target</span>
-          <select
-            className="select"
-            value={opts.target.kind}
-            onChange={(e) => onChange({ target: e.target.value === "crf" ? { kind: "crf", q: 22 } : { kind: "maxSizeMb", mb: 10 } })}
-          >
-            <option value="crf">Quality</option>
-            <option value="maxSizeMb">Max size</option>
-          </select>
-        </label>
+      <Collapsible.Content className="export-rows">
+        <SelectRow label="Codec" value={opts.codec} onChange={(v) => onChange({ codec: v as VideoCodec })}>
+          {offered.map((c) => (
+            <option key={c} value={c}>
+              {CODEC_LABELS[c]}
+            </option>
+          ))}
+        </SelectRow>
+        <SelectRow label="Height" value={opts.maxHeight ?? ""} onChange={(v) => onChange({ maxHeight: v ? Number(v) : null })}>
+          <option value="">Source{sourceH ? ` (${sourceH}p)` : ""}</option>
+          {HEIGHTS.map((h) => (
+            <option key={h} value={h} disabled={sourceH !== null && h >= sourceH}>
+              {h}p
+            </option>
+          ))}
+        </SelectRow>
+        <SelectRow label="Frame rate" value={opts.fps ?? ""} onChange={(v) => onChange({ fps: v ? Number(v) : null })}>
+          <option value="">Source</option>
+          {FRAME_RATES.map((f) => (
+            <option key={f} value={f}>
+              {f} fps
+            </option>
+          ))}
+        </SelectRow>
+        <SelectRow
+          label="Target"
+          value={opts.target.kind}
+          onChange={(v) => onChange({ target: v === "crf" ? { kind: "crf", q: 22 } : { kind: "maxSizeMb", mb: 10 } })}
+        >
+          <option value="crf">Quality</option>
+          <option value="maxSizeMb">Max size</option>
+        </SelectRow>
         {opts.target.kind === "crf" ? (
-          <div className="span-2" title="Lower is better quality and a bigger file">
-            <span>Quality {opts.target.q}</span>
+          <div className="export-row" title="Lower is better quality and a bigger file">
+            <span className="num">Quality {opts.target.q}</span>
             <Slider label="Quality" value={opts.target.q} min={CRF_MIN} max={CRF_MAX} onChange={(q) => onChange({ target: { kind: "crf", q } })} />
           </div>
         ) : (
-          <label>
-            <span>Max size (MB)</span>
+          <label className="export-row">
+            <span>Max MB</span>
             <input
               className="input"
               type="number"
@@ -442,12 +258,37 @@ function AdvancedOptions({
           </label>
         )}
         {isWiderThan16x9(video?.width, video?.height) && (
-          <label className="check span-2">
-            <input type="checkbox" checked={opts.crop16x9} onChange={(e) => onChange({ crop16x9: e.target.checked })} />
-            <span>Crop to 16:9 (centre)</span>
+          <label className="export-row">
+            <span>Crop</span>
+            <span className="export-check">
+              <input type="checkbox" checked={opts.crop16x9} onChange={(e) => onChange({ crop16x9: e.target.checked })} />
+              To 16:9 (centre)
+            </span>
           </label>
         )}
       </Collapsible.Content>
     </Collapsible.Root>
+  );
+}
+
+type SelectRowProps = { label: string; value: string | number; title?: string; onChange: (value: string) => void; children: ReactNode };
+
+function SelectRow({ label, value, title, onChange, children }: SelectRowProps) {
+  return (
+    <label className="export-row">
+      <span>{label}</span>
+      <select
+        className="select"
+        value={value}
+        title={title}
+        onChange={(e) => {
+          onChange(e.target.value);
+          // Picked with the mouse: the next key is a shortcut again, not a letter to pick by.
+          if (!e.currentTarget.matches(":focus-visible")) e.currentTarget.blur();
+        }}
+      >
+        {children}
+      </select>
+    </label>
   );
 }

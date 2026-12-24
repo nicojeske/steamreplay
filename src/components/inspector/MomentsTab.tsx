@@ -11,7 +11,7 @@ import { goToMarker, goToMoment, momentInTime, selectMoment, useView } from "../
 import { Button, IconButton } from "../ui/Button";
 import { Segmented } from "../ui/Segmented";
 import { Tip } from "../ui/Tooltip";
-import { EmptyState, ProgressBar } from "../ui/misc";
+import { EmptyState } from "../ui/misc";
 import type { Analysis } from "../editor/useAnalysis";
 import { Detection } from "./Detection";
 
@@ -61,8 +61,7 @@ function LaughBanner({ analysis }: { analysis: Analysis }) {
     return (
       <div className="laugh-banner">
         <Laugh size={15} className="faint" aria-hidden />
-        <span>Finding laughs{laugh.fraction !== null && ` ${Math.round(laugh.fraction * 100)} %`}… showing loud moments until then.</span>
-        <ProgressBar value={laugh.fraction} label="Laughter analysis progress" />
+        <span className="truncate">Loud moments until laughs are found</span>
       </div>
     );
   }
@@ -81,6 +80,7 @@ function LaughBanner({ analysis }: { analysis: Analysis }) {
   }
   return null;
 }
+
 const SORTS: { value: MomentsSort; label: string }[] = [
   { value: "rank", label: "Rank" },
   { value: "time", label: "Time" },
