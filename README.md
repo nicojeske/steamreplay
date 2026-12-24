@@ -3,9 +3,9 @@
 Finds the good moments in your **Steam Game Recording** background recordings and exports them as MP4 clips.
 
 - A library of Steam's background recordings and saved clips, with thumbnails, search and game groups.
-- An editor-style workspace: a large video preview with volume control, the audio waveform with Steam's markers across the bottom (hover it to see the video at that point), and the moments where people laugh ranked in a side panel (found by a small audio model that runs offline, M15; the loud parts are the fallback). Detection can be tuned per game.
-- Set in and out points and export exactly that range: it is re-encoded to H.264, HEVC or AV1 and cut on the frames you chose, at original quality or with a size preset such as Discord. Press `C` at the start and the end of a dull stretch to cut it out; the clip joins what is left with short crossfades. Exports run in the background while you keep browsing.
-- Keyboard-driven (`?` lists every shortcut), with dark and light themes.
+- An editor-style workspace: a large video preview with a timeline below it that has a track each for highlights, moments, your exports and Steam's markers (hover it to see the video at that point). The moments where people laugh are ranked in a side panel (found by a small audio model that runs offline; the loud parts are the fallback). Detection can be tuned per game. Every panel can be resized or hidden.
+- Set in and out points and export exactly that range: it is re-encoded to H.264, HEVC or AV1 and cut on the frames you chose, at original quality or with a size preset such as Discord. Press `C` at the start and the end of a dull stretch to cut it out; the clip joins what is left with short crossfades. Exports and uploads run in the background while you keep browsing; the Jobs panel shows how far they are.
+- Keyboard-driven (`?` lists every shortcut), with dark and light themes. The ground behind the panels takes its colours from the open recording.
 
 Everything runs locally. SteamReplay only reads Steam's folders and never changes them.
 
@@ -25,7 +25,7 @@ If you installed an older test build from a CI artifact, uninstall it first (*Se
 Antivirus software may scan the bundled `ffmpeg.exe` the first time it runs. That only makes the first analysis slower.
 
 ### Updates
-SteamReplay checks for a new version a few seconds after it starts. When there is one, it offers **Install and restart**. If an export is running, the update waits until it is done. You can also check by hand in *Settings → About*, where the installed version is shown too.
+SteamReplay checks for a new version a few seconds after it starts. When there is one, it offers **Install and restart**. If an export or upload is running, the update waits until it is done. You can also check by hand in *Settings → About*, where the installed version is shown too.
 
 ## Install on Linux
 
