@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Trash2 } from "lucide-react";
 import type { JobList as Jobs } from "../../lib/jobList";
 import { useConnectedServer } from "../../state/fireshare";
@@ -11,7 +12,7 @@ import { JobRow } from "./JobRow";
 import { ReviewList } from "./ReviewList";
 
 /** What the app makes or sends and, while Fireshare is connected, the clips waiting for a review. */
-export function JobsPanel({ height }: { height?: number }) {
+export function JobsPanel({ height, actions, className }: { height?: number; actions?: ReactNode; className?: string }) {
   const jobs = useJobList();
   useLoadRecentExports();
   const connected = useConnectedServer() !== null;
@@ -23,6 +24,8 @@ export function JobsPanel({ height }: { height?: number }) {
     <Panel
       label="Jobs"
       height={height}
+      actions={actions}
+      className={className}
       tabs={{ value: connected ? tab : "jobs", onChange: (jobsTab) => useUi.getState().set({ jobsTab }), items }}
     />
   );

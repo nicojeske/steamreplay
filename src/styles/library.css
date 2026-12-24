@@ -78,6 +78,9 @@
 .card-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .card-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 500; }
 .card-meta { display: flex; gap: 10px; color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* One line: what doesn't fit wraps out of sight, the size first. */
+.card-facts { flex-wrap: wrap; height: 18px; overflow: hidden; }
+.card-size { order: 1; }
 .skeleton { pointer-events: none; }
 .skeleton .thumb,
 .skeleton-lines span { animation: pulse 1.4s ease-in-out infinite; }

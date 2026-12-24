@@ -101,6 +101,28 @@ export const panelSize = (page: Page, name: string) =>
     name,
   );
 
+/** Where a panel stands in the window, by its name. */
+export const panelBox = (page: Page, name: string) => boxOf(page, `section[aria-label="${name}"]`);
+
+/** The video's area, without its controls. */
+export const videoBox = (page: Page) => boxOf(page, ".video-frame");
+
+/**
+ * The controls that the panel or the line they stand in cuts off at its left or right end, or that
+ * leave the window there. Not what lies on the tracks, which show a part of the time.
+ */
+export const cutOffControls = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll("button, select, input")].filter((c) => {
+    const r = c.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || c.closest(".track-lane")) return false;
+    if (r.left < 0 || r.right > innerWidth) return true;
+    for (let p = c.parentElement; p; p = p.parentElement) {
+      const box = p.getBoundingClientRect();
+      if (getComputedStyle(p).overflowX !== "visible" && (r.left < box.left - 1 || r.right > box.right + 1)) return true;
+    }
+    return false;
+  }).map((c) => c.getAttribute("aria-label") ?? c.textContent)`);
+
 /** The active tabs of the panels at the right that are in sight, for example "Highlights" and "Export". */
 export const activeTabs = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll('.column-right [role="tab"][aria-selected="true"]')].filter((t) => t.offsetParent).map((t) => t.firstChild.textContent)`);
@@ -416,6 +438,9 @@ export const clipTracks = (page: Page) =>
   page.js<{ name: string; height: number }[]>(`return [...document.querySelectorAll('section[aria-label="Speaker tracks"] .track')].map((t) => ({
     name: t.getAttribute("aria-label"),
     height: Math.round(t.getBoundingClientRect().height) }))`);
+
+/** The buttons that accept a suggestion, as they read: "Ben? 79%". */
+export const speakerSuggestionTexts = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll(".speaker-accept")].map((b) => b.innerText.replace(/\\s+/g, " ").trim())`);
 
 /** True while some of those tracks are out of sight. */
 export const clipTracksScroll = (page: Page) =>

@@ -79,9 +79,9 @@ function showList(sessions: readonly SessionSummary[]) {
   else void read(id, { sessions });
 }
 
-/** Opens recording `id`, also after it failed to. Nothing if it is open or opening already. */
+/** Opens recording `id`, also after it failed to. Nothing if it is open or opening already. A Library that floats over the rest closes. */
 export async function openRecording(id: string): Promise<void> {
-  useUi.getState().set({ lastSessionId: id });
+  useUi.getState().set({ lastSessionId: id, floating: null });
   const { selectedId, recording } = useRecordings.getState();
   if (selectedId === id && recording?.kind !== "failed") return;
   await read(id);

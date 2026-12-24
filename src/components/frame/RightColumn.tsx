@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
-import { LIMITS, useUi } from "../../state/ui";
+import { dragColumn, LIMITS } from "../../lib/windowFit";
+import { useUi } from "../../state/ui";
+import { useFit } from "../../state/windowFit";
 import { Splitter } from "../ui/Splitter";
 
 /**
@@ -9,9 +11,7 @@ import { Splitter } from "../ui/Splitter";
  */
 export function RightColumn({ top, bottom }: { top: ReactNode; bottom: ReactNode }) {
   const open = useUi((s) => s.rightOpen);
-  const width = useUi((s) => s.rightWidth);
-  const folded = useUi((s) => s.exportFolded);
-  const exportHeight = useUi((s) => s.exportHeight);
+  const fit = useFit();
   const set = useUi((s) => s.set);
   return (
     <>
@@ -20,26 +20,26 @@ export function RightColumn({ top, bottom }: { top: ReactNode; bottom: ReactNode
           axis="x"
           invert
           label="Resize the right column"
-          value={width}
+          value={fit.right}
           min={LIMITS.rightWidth[0]}
-          max={LIMITS.rightWidth[1]}
-          onChange={(rightWidth) => set({ rightWidth })}
+          max={fit.rightMax}
+          onChange={(width) => set(dragColumn(fit, "right", width, useUi.getState()))}
         />
       )}
-      <div className="column column-right" style={{ width }} hidden={!open}>
+      <div className="column column-right" style={{ width: fit.right }} hidden={!open}>
         {top && (
           <>
             {top}
-            {folded ? (
+            {fit.exportFolded ? (
               <div className="panel-gap" />
             ) : (
               <Splitter
                 axis="y"
                 invert
                 label="Resize Export"
-                value={exportHeight}
+                value={fit.exportHeight}
                 min={LIMITS.exportHeight[0]}
-                max={Math.min(LIMITS.exportHeight[1], Math.round(window.innerHeight * 0.6))}
+                max={fit.exportMax}
                 onChange={(v) => set({ exportHeight: v })}
               />
             )}

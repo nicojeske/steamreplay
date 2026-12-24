@@ -1,5 +1,6 @@
-import { openPanel } from "../../state/panels";
+import { openPanel, toggleExportFold } from "../../state/panels";
 import { useUi, type BottomTab, type TopTab } from "../../state/ui";
+import { useFit } from "../../state/windowFit";
 import { Loading } from "../ui/states";
 import { Panel, type PanelTab } from "./Panel";
 import { RecordingFrame } from "./RecordingFrame";
@@ -40,13 +41,12 @@ function Top() {
 
 function Bottom() {
   const value = useUi((s) => s.bottomTab);
-  const folded = useUi((s) => s.exportFolded);
-  const height = useUi((s) => s.exportHeight);
+  const { exportFolded: folded, exportHeight: height } = useFit();
   return (
     <Panel<BottomTab>
       label="Export and Info"
       height={height}
-      fold={{ folded, onToggle: () => useUi.getState().set({ exportFolded: !folded }) }}
+      fold={{ folded, onToggle: toggleExportFold }}
       tabs={{ value, onChange: openPanel, items: [tab("export", "Export"), tab("info", "Info")] }}
     />
   );

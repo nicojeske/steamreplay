@@ -190,10 +190,10 @@ function SessionCard({
         <span className="card-title">
           <span className="truncate">{formatRelativeDate(s.startedAt)}</span>
         </span>
-        <span className="card-meta">
+        <span className="card-meta card-facts">
           <span title="Length">{formatDuration(s.durationS)}</span>
           {s.markerCount > 0 && <span title="Markers">◆ {s.markerCount}</span>}
-          <span title="Size on disk">{formatBytes(s.sizeBytes)}</span>
+          <span className="card-size" title="Size on disk">{formatBytes(s.sizeBytes)}</span>
           {s.kind === "clip" && <Badge tone="clip">Clip</Badge>}
           {empty && <Badge tone="warn">Empty</Badge>}
         </span>

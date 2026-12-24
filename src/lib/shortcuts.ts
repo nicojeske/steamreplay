@@ -178,6 +178,11 @@ export function dialogOpen(): boolean {
   return [...open].some((dialog) => !dialog.hasAttribute(BESIDE_APP));
 }
 
+/** True while something is open that the next Esc closes: a dialog, a popover, a menu or a `Sheet`. */
+export function layerOpen(): boolean {
+  return document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"]') !== null;
+}
+
 const ACTIVATE = [" ", "Enter"];
 const ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
 

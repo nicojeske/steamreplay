@@ -12,11 +12,11 @@
 :root[data-glow] .panel:not(.player-panel) { background: color-mix(in srgb, var(--surface-1) var(--panel-share), transparent); }
 /* What covers other things in such a panel is solid, and looks like the panel: ground and all. */
 :root[data-glow] .track-head { background: none; }
-:root[data-glow] :is(.game-header, .track-steps) {
+:root[data-glow] :is(.game-header, .track-steps, .panel.is-floating) {
   --panel: color-mix(in srgb, var(--surface-1) var(--panel-share), transparent);
   background: linear-gradient(var(--panel), var(--panel)), var(--glow) 0 0 / 100vw 100vh fixed;
 }
-.workspace { display: flex; flex: 1; min-height: 0; }
+.workspace { position: relative; display: flex; flex: 1; min-height: 0; }
 
 /* --- rails ------------------------------------------------------------------------------------- */
 
@@ -52,12 +52,11 @@
 
 /* --- columns ----------------------------------------------------------------------------------- */
 
-/* The columns at the sides give way before the middle gets too narrow for the player. */
+/* How wide those at the sides are is worked out for the window's size (lib/windowFit.ts). */
 .column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .column[hidden] { display: none; }
-.column-left { flex: 0 1 auto; min-width: 220px; }
-.column-right { flex: 0 1 auto; min-width: 300px; }
-.column-middle { flex: 1 0 360px; }
+:is(.column-left, .column-right) { flex: none; }
+.column-middle { flex: 1; }
 /* No rail and no column beside it: the panels keep their distance from the window's edge. */
 .workspace > :last-child:not(.rail) { margin-right: var(--gap); }
 
@@ -79,6 +78,10 @@
 .column-left > .panel:first-child:not(:last-child) { min-height: 120px; }
 .column-right > .panel:first-child:not(:last-child) { min-height: 160px; }
 .column-middle > .player-panel { min-height: 180px; }
+
+/* A panel of the left column where that has no room: over the rest, beside the rail. */
+.floating { position: absolute; z-index: 20; top: 0; bottom: 0; left: 42px; display: flex; width: 300px; }
+.panel.is-floating { border: 1px solid var(--border-strong); box-shadow: var(--shadow-pop); }
 
 .panel-head {
   display: flex;
