@@ -18,7 +18,7 @@ import {
   type Doc,
   type Session,
 } from "../../lib/correctionModel";
-import { errorMessage, IpcError, unwrap } from "../../lib/ipc";
+import { errorMessage, unwrap } from "../../lib/ipc";
 import { joinStates } from "../../lib/saver";
 import { createNameSaver, type NameSaver } from "../../lib/speakerNames";
 import { setClipEdits } from "../../state/clipEditor";
@@ -35,8 +35,6 @@ const finishTyping = () => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 };
 
-/** Fireshare's message for a refusal (missing edit rights, unknown clip), else what went wrong. */
-const messageOf = (e: unknown) => (e instanceof IpcError ? e.message : errorMessage(e));
 
 /**
  * Editor state for one clip on Fireshare: loads its Clip Context and the Persons, keeps the session
@@ -141,7 +139,7 @@ export function useClipReview(videoId: string) {
         sessionRef.current = null;
         setSession(null);
         setSave({ status: "idle", error: null, correctionId: null });
-        setLoadError(messageOf(e));
+        setLoadError(errorMessage(e));
       },
     );
   }, [videoId]);
@@ -241,7 +239,7 @@ export function useClipReview(videoId: string) {
       }
       await call();
     } catch (e) {
-      if (alive.current) setReviewError({ message: messageOf(e), unsaved: false });
+      if (alive.current) setReviewError({ message: errorMessage(e), unsaved: false });
     } finally {
       if (alive.current) setReviewBusy(false);
       void refreshReviewStates();

@@ -84,9 +84,9 @@ async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &U
         upload.url,
         started.elapsed()
     );
-    let (data_dir, path, url) = (ctx.data_dir.clone(), path.to_owned(), upload.url.clone());
+    let (data_dir, path, url, title) = (ctx.data_dir.clone(), path.to_owned(), upload.url.clone(), meta.title.clone());
     update_ledger("could not store the share link in the Clip ledger", move || {
-        ledger::attach_link(&data_dir, &path, recording.as_deref(), &url)
+        ledger::attach_link(&data_dir, &path, recording.as_deref(), &url, title.as_deref())
     })
     .await;
     Ok(upload)
@@ -114,6 +114,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         size_bytes: *size_bytes,
         finished_at: chrono::Local::now().to_rfc3339(),
         fireshare_url: None,
+        upload_title: None,
         removed_from_recent: false,
     };
     let data_dir = ctx.data_dir.clone();
@@ -248,6 +249,18 @@ mod tests {
         assert_eq!(ledger::clips_of(data.path(), RECORDING).unwrap()[0].fireshare_url, Some(upload.url));
         let events = events.lock().unwrap();
         assert!(events.iter().all(|e| matches!(e, JobEvent::Running { phase: JobPhase::Upload, .. })), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn an_upload_the_server_already_had_stores_the_title_given() {
+        let data = tempfile::tempdir().unwrap();
+        let (base, _) = mock(vec![(200, r#"{"exists":true,"video_id":"abc","url":"/w/abc"}"#)]).await;
+        let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        let end = run(&ctx, job(Some(export(Stub::Writes(b"already there"), data.path())), meta())).await;
+        let JobEvent::Done { upload: Some(upload), .. } = end else { panic!("{end:?}") };
+        assert!(upload.duplicate);
+        let logged = &ledger::clips_of(data.path(), RECORDING).unwrap()[0];
+        assert_eq!((logged.upload_title.as_deref(), logged.name.as_deref()), (Some("Ace"), Some("ace")));
     }
 
     #[tokio::test]

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Gap, Marker, Spike } from "../../bindings";
 import { clippedText } from "../../lib/clipped";
 import { formatTimecode } from "../../lib/format";
+import { markerName } from "../../lib/markers";
 import { segmentBoxes, tickStep } from "../../lib/laneGeometry";
 import { useHoverFrame } from "../../lib/hoverFrames";
 import type { WaveformTiles } from "../../lib/waveform";
@@ -427,7 +428,7 @@ export function Timeline({ id, tiles, spikes, clipped, markers, gaps, segS }: Pr
       const pxS = (viewEndS - viewStartS) / w;
       const m = props.current.markers.find((mk) => Math.abs(mk.videoTimeS - t) <= 5 * pxS);
       if (m) {
-        text = `${m.kind}${m.title ? `: ${m.title}` : ""} · ${formatTimecode(m.videoTimeS, 1)}`;
+        text = `${markerName(m)} · ${formatTimecode(m.videoTimeS, 1)}`;
       } else {
         const i = props.current.spikes.findIndex((s) => t >= s.startS && t <= s.endS);
         if (i >= 0) {

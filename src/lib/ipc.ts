@@ -18,7 +18,6 @@ export async function unwrap<T>(result: Promise<Result<T>>): Promise<T> {
 }
 
 export function errorMessage(e: unknown): string {
-  if (e instanceof IpcError) return `${e.kind}: ${e.message}`;
   if (e instanceof Error) return e.message;
   return String(e);
 }

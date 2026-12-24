@@ -3,6 +3,7 @@ import { AudioWaveform, Brackets, Check, Flag, Laugh, Play, RotateCcw, TriangleA
 import type { Marker, SessionDetail, Spike } from "../../bindings";
 import { clippedText } from "../../lib/clipped";
 import { formatTimecode } from "../../lib/format";
+import { markerName } from "../../lib/markers";
 import { useShortcut } from "../../lib/shortcuts";
 import { useClippedMoments } from "../../state/clippedMoments";
 import { useUi, type MomentsFilter, type MomentsSort } from "../../state/ui";
@@ -42,12 +43,6 @@ function activate(run: () => void) {
     },
   };
 }
-
-const MARKER_LABELS: Record<string, string> = {
-  usermarker: "Marker",
-  error: "Recording error",
-  achievement: "Achievement",
-};
 
 type Item = { kind: "loud"; rank: number; spike: Spike } | { kind: "marker"; index: number; marker: Marker };
 
@@ -234,8 +229,8 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
                 ) : (
                   <Flag size={15} className="moment-icon" aria-hidden />
                 )}
-                <span className="moment-title truncate" title={it.marker.title || undefined}>
-                  {it.marker.title || MARKER_LABELS[it.marker.kind] || it.marker.kind}
+                <span className="moment-title truncate" title={markerName(it.marker)}>
+                  {markerName(it.marker)}
                 </span>
                 <span className="moment-time num">{formatTimecode(it.marker.videoTimeS)}</span>
                 <span className="moment-actions">

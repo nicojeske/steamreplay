@@ -641,6 +641,8 @@ export type ExportedClip_Deserialize = {
 	finishedAt: string,
 	/**  The share link once the clip was uploaded to Fireshare. */
 	fireshareUrl?: string | null,
+	/**  The title given on upload, kept beside `name`: an export is compared with the clips by name. */
+	uploadTitle?: string | null,
 	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
 	removedFromRecent?: boolean,
 };
@@ -673,6 +675,8 @@ export type ExportedClip_Serialize = {
 	finishedAt: string,
 	/**  The share link once the clip was uploaded to Fireshare. */
 	fireshareUrl?: string | null,
+	/**  The title given on upload, kept beside `name`: an export is compared with the clips by name. */
+	uploadTitle?: string | null,
 	/**  Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports lane. */
 	removedFromRecent: boolean,
 };
@@ -1258,7 +1262,7 @@ export type UploadedClip = {
 	kind: UploadKind,
 	/**  The recording id the clip was cut from. */
 	recording: string,
-	/**  The highlight's title, or the export's name (its file name when it has none). */
+	/**  The highlight's title, or the export's upload title, else its name, else its file name. */
 	title: string,
 	/**  The local clip file; `None` for a highlight that was un-approved (its clip is deleted). */
 	clipPath: string | null,

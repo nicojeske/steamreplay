@@ -29,6 +29,7 @@ fn clip(file: &str, in_s: f64) -> ExportedClip {
         size_bytes: 1_234_567,
         finished_at: "2026-12-12T20:15:00+01:00".to_owned(),
         fireshare_url: Some("https://fireshare.example/w/abc".to_owned()),
+        upload_title: None,
         removed_from_recent: false,
     }
 }
@@ -178,7 +179,7 @@ fn a_link_attached_to_a_known_recording_shows_in_its_list_and_leaves_other_clips
     let (a, b) = (unlinked("a.mp4", 1.0), unlinked("b.mp4", 2.0));
     ledger::record(dir.path(), BG, &a).unwrap();
     ledger::record(dir.path(), BG, &b).unwrap();
-    ledger::attach_link(dir.path(), Path::new("b.mp4"), Some(BG), "https://fireshare.example/w/xyz").unwrap();
+    ledger::attach_link(dir.path(), Path::new("b.mp4"), Some(BG), "https://fireshare.example/w/xyz", None).unwrap();
     let b_linked = ExportedClip { fireshare_url: Some("https://fireshare.example/w/xyz".to_owned()), ..b };
     assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [a, b_linked]);
 }
@@ -190,7 +191,7 @@ fn a_link_attached_without_a_recording_finds_the_clip_in_its_own_logs() {
     let in_clip = unlinked("b.mp4", 2.0);
     ledger::record(dir.path(), BG, &in_bg).unwrap();
     ledger::record(dir.path(), CLIP, &in_clip).unwrap();
-    ledger::attach_link(dir.path(), Path::new("b.mp4"), None, "https://x/w/1").unwrap();
+    ledger::attach_link(dir.path(), Path::new("b.mp4"), None, "https://x/w/1", None).unwrap();
     assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [in_bg]);
     let linked = ExportedClip { fireshare_url: Some("https://x/w/1".to_owned()), ..in_clip };
     assert_eq!(ledger::clips_of(dir.path(), CLIP).unwrap(), [linked]);
@@ -199,14 +200,59 @@ fn a_link_attached_without_a_recording_finds_the_clip_in_its_own_logs() {
 #[test]
 fn a_link_for_an_unknown_path_is_a_no_op_with_or_without_a_recording() {
     let dir = tempfile::tempdir().unwrap();
-    ledger::attach_link(dir.path(), Path::new("nope.mp4"), Some(BG), "https://x").unwrap();
-    ledger::attach_link(dir.path(), Path::new("nope.mp4"), None, "https://x").unwrap();
+    ledger::attach_link(dir.path(), Path::new("nope.mp4"), Some(BG), "https://x", None).unwrap();
+    ledger::attach_link(dir.path(), Path::new("nope.mp4"), None, "https://x", None).unwrap();
     assert!(!ledger::log_path(dir.path(), BG).exists());
     let a = unlinked("a.mp4", 1.0);
     ledger::record(dir.path(), BG, &a).unwrap();
-    ledger::attach_link(dir.path(), Path::new("nope.mp4"), Some(BG), "https://x").unwrap();
-    ledger::attach_link(dir.path(), Path::new("nope.mp4"), None, "https://x").unwrap();
+    ledger::attach_link(dir.path(), Path::new("nope.mp4"), Some(BG), "https://x", None).unwrap();
+    ledger::attach_link(dir.path(), Path::new("nope.mp4"), None, "https://x", None).unwrap();
     assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [a]);
+}
+
+#[test]
+fn a_title_given_on_upload_is_stored_with_the_link_and_leaves_the_name_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = unlinked("a.mp4", 1.0);
+    ledger::record(dir.path(), BG, &a).unwrap();
+    ledger::attach_link(dir.path(), Path::new("a.mp4"), Some(BG), "https://x/w/1", Some("  The big one ")).unwrap();
+    let linked = ExportedClip {
+        fireshare_url: Some("https://x/w/1".to_owned()),
+        upload_title: Some("The big one".to_owned()),
+        ..a
+    };
+    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [linked]);
+    assert_eq!(ledger::uploaded(dir.path()).unwrap()[0].title, "The big one");
+}
+
+#[test]
+fn an_upload_with_a_blank_title_keeps_the_title_the_clip_has() {
+    let dir = tempfile::tempdir().unwrap();
+    ledger::record(dir.path(), BG, &unlinked("a.mp4", 1.0)).unwrap();
+    let attach = |title| ledger::attach_link(dir.path(), Path::new("a.mp4"), Some(BG), "https://x/w/1", title).unwrap();
+    attach(Some(" "));
+    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap()[0].upload_title, None);
+    attach(Some("First"));
+    attach(None);
+    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap()[0].upload_title.as_deref(), Some("First"));
+}
+
+#[test]
+fn a_log_without_upload_titles_reads_and_keeps_its_version() {
+    let dir = tempfile::tempdir().unwrap();
+    // As v0.12.0 wrote it.
+    let before = json!({"version": 1, "clips": [{
+        "path": "old.mp4", "name": "Ace", "gameName": "Deep Rock", "inS": 5.0, "outS": 9.5, "mode": "precise",
+        "sizeBytes": 77, "finishedAt": "2026-12-20T18:00:00+01:00", "fireshareUrl": "https://x/w/1",
+    }]});
+    let log = write_log(dir.path(), BG, &before.to_string());
+    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap()[0].upload_title, None);
+    assert_eq!(ledger::uploaded(dir.path()).unwrap()[0].title, "Ace");
+
+    ledger::record(dir.path(), BG, &unlinked("new.mp4", 20.0)).unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(log).unwrap()).unwrap();
+    assert_eq!(stored["version"], 1);
+    assert!(stored["clips"][0].get("uploadTitle").is_none(), "{stored}");
 }
 
 // --- Recent exports ---------------------------------------------------------------------------
@@ -326,13 +372,13 @@ fn a_corrupt_or_newer_log_is_an_error_and_stays_as_it_is() {
         let results = [
             ledger::clips_of(dir.path(), BG).map(drop),
             ledger::record(dir.path(), BG, &clip("a.mp4", 1.0)),
-            ledger::attach_link(dir.path(), Path::new("a.mp4"), Some(BG), "https://x"),
+            ledger::attach_link(dir.path(), Path::new("a.mp4"), Some(BG), "https://x", None),
         ];
         for r in results {
             assert!(matches!(r, Err(AppError::Parse(_))), "{r:?}");
         }
         // Searching all logs for a clip skips the one it can't read.
-        ledger::attach_link(dir.path(), Path::new("a.mp4"), None, "https://x").unwrap();
+        ledger::attach_link(dir.path(), Path::new("a.mp4"), None, "https://x", None).unwrap();
         ledger::remove_from_recent(dir.path(), Path::new("a.mp4")).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
     }
@@ -518,6 +564,7 @@ fn the_import_adds_an_entry_whose_clip_is_missing_from_its_log() {
             size_bytes: 77,
             finished_at: "2026-11-01T18:00:00+01:00".to_owned(),
             fireshare_url: Some("https://x/w/1".to_owned()),
+            upload_title: None,
             removed_from_recent: false,
         }]
     );
