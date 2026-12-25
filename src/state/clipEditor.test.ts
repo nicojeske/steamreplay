@@ -12,6 +12,7 @@ const entry = (videoId: string): QueueEntry => ({
   game: null,
   duration: null,
   edited: false,
+  reviewing: [],
   recording: "rec",
   clipPath: null,
   place: 0,

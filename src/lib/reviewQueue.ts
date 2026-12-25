@@ -18,6 +18,8 @@ export type QueueEntry = {
   duration: number | null;
   /** Awaiting review with a saved Correction: started, not finished. */
   edited: boolean;
+  /** Who else has it open for review, as of the last read. Empty also if Fireshare didn't say. */
+  reviewing: readonly string[];
   /** The recording it was cut from, for a clip uploaded from this PC. */
   recording: string | null;
   /** Its file on this PC; `null`: there is none. */
@@ -72,17 +74,31 @@ export function reviewQueue(source: QueueSource): ReviewQueue {
 /**
  * "Next clip" after `current`: the one below it in the list, or below where it stood if it isn't
  * listed any more, and from the top again after the last. Never `current` itself, which may still be
- * listed after its review. `null`: no other clip is left.
+ * listed after its review, and none that others have open. `null`: no such clip is left.
  */
 export function nextClip(queue: ReviewQueue, current: QueueEntry): QueueEntry | null {
   const all = queue.groups.flatMap((g) => g.entries);
   const at = all.findIndex((e) => e.videoId === current.videoId);
   const below = at >= 0 ? at + 1 : all.findIndex((e) => isBelow(e, current));
   const order = below < 0 ? all : [...all.slice(below), ...all.slice(0, below)];
-  return order.find((e) => e.videoId !== current.videoId) ?? null;
+  return order.find((e) => e.videoId !== current.videoId && !isTaken(e)) ?? null;
+}
+
+const isTaken = (e: QueueEntry) => e.reviewing.length > 0;
+
+/** Why there is no `nextClip`: clips are left besides `current`, but others have all of them open. */
+export function othersHaveTheRest(queue: ReviewQueue, current: QueueEntry): boolean {
+  const rest = queue.groups.flatMap((g) => g.entries).filter((e) => e.videoId !== current.videoId);
+  return rest.length > 0 && rest.every(isTaken);
 }
 
 const isBelow = (e: QueueEntry, other: QueueEntry) => (e.own === other.own ? e.place > other.place : other.own);
+
+/** "Tim is reviewing", "Tim and Ana are reviewing": who has a clip open. At least one name. */
+export function areReviewing(names: readonly string[]): string {
+  const [last, ...before] = [...names].reverse();
+  return before.length > 0 ? `${before.reverse().join(", ")} and ${last} are reviewing` : `${last} is reviewing`;
+}
 
 /** The upload from this PC behind a share link of the server `server`, as an editor entry; `null` for any other link. */
 export function entryOfUrl(queue: ReviewQueue, url: string, server: string | null): QueueEntry | null {
@@ -100,6 +116,7 @@ const waitingEntry = (clip: QueuedClip, upload: QueueEntry | undefined): QueueEn
   game: clip.game,
   duration: clip.duration,
   edited: clip.hasCorrection,
+  reviewing: clip.reviewing,
   recording: upload?.recording ?? null,
   clipPath: upload?.clipPath ?? null,
   place: (clip.heldAt && Date.parse(clip.heldAt)) || 0,
@@ -125,6 +142,7 @@ function uploadEntries({ uploads, server, states }: QueueSource): Map<string, Qu
       game: null,
       duration: null,
       edited: chipOf(states.get(videoId))?.edited ?? false,
+      reviewing: [],
       recording: u.recording,
       clipPath: u.exists ? u.clipPath : null,
       place: earlier?.place ?? place,

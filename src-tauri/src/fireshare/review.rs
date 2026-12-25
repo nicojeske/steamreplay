@@ -2,6 +2,8 @@
 //! Correction (save, revert), the Review state and the Speakers with their Persons. All routes
 //! are `/api/clips/…` with the API token.
 
+use std::time::Duration;
+
 use reqwest::RequestBuilder;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
@@ -16,6 +18,9 @@ use steamreplay_core::error::{AppError, AppResult, ChangedBy};
 
 /// The most video ids the batch review-state route takes in one request.
 const REVIEW_BATCH: usize = 500;
+
+/// How long a report of an open clip may take: opening the clip waits for the answer.
+const REPORT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The `code` of Fireshare's refusal of a save that extends a Correction that is gone.
 const CORRECTION_RESET: &str = "correction_reset";
@@ -312,6 +317,19 @@ struct RawQueued {
     own: bool,
     held_at: Option<String>,
     saved_at: Option<String>,
+    #[serde(default)]
+    reviewing: Vec<RawMention>,
+}
+
+/// The answer to a report of an open clip.
+#[derive(Deserialize)]
+struct ReviewingReply {
+    reviewing: Vec<RawMention>,
+}
+
+/// One name for each account, also for one that has none to show.
+fn mention_names(mentions: Vec<RawMention>) -> Vec<String> {
+    mentions.into_iter().map(|m| mention_name(Some(m)).unwrap_or_else(|| "Someone".into())).collect()
 }
 
 impl RawQueued {
@@ -326,6 +344,7 @@ impl RawQueued {
             duration: self.duration,
             held_at: self.held_at,
             has_correction: self.saved_at.is_some(),
+            reviewing: mention_names(self.reviewing),
         }
     }
 }
@@ -438,6 +457,23 @@ impl Client {
         Ok(self.clip_json::<RawReview>(req).await?.into())
     }
 
+    /// Reports that this account has the clip open, which counts for 2 minutes; the names of the others who
+    /// have it open now. With `only_if_free`, nothing is reported if there are any. Only for a server whose
+    /// [`Client::review_states`] says `token_queue`, as is [`Client::leave_reviewing`].
+    pub async fn report_reviewing(&self, video_id: &str, only_if_free: bool) -> AppResult<Vec<String>> {
+        let req = self
+            .clip_request(reqwest::Method::PUT, video_id, "/reviewing")?
+            .timeout(REPORT_TIMEOUT)
+            .json(&serde_json::json!({ "only_if_free": only_if_free }));
+        Ok(mention_names(self.clip_json::<ReviewingReply>(req).await?.reviewing))
+    }
+
+    /// Withdraws this account's report, if there is one, also one made on another PC.
+    pub async fn leave_reviewing(&self, video_id: &str) -> AppResult<()> {
+        let req = self.clip_request(reqwest::Method::DELETE, video_id, "/reviewing")?.timeout(REPORT_TIMEOUT);
+        self.clip_send(req).await.map(|_| ())
+    }
+
     /// The clip's Speakers as Fireshare names them now, and every Person to pick from.
     pub async fn speakers(&self, video_id: &str) -> AppResult<SpeakerList> {
         let raw =
@@ -473,7 +509,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::super::CorrectionWord;
-    use super::super::test_server::{message, mock, test_client};
+    use super::super::test_server::{HOLD, message, mock, test_client};
     use super::*;
 
     #[tokio::test]
@@ -545,7 +581,9 @@ mod tests {
             r#"[{"video_id": "aa", "title": "Clutch", "game": "Deadlock", "duration": 31.5, "own": false,
                  "uploader": {"username": "tim", "display_name": "Tim", "name": null, "avatar_url": null},
                  "held_at": "2026-12-01T10:00:00.123456+00:00", "saved_by": {"username": "nico"},
-                 "saved_at": "2026-12-01T11:00:00+00:00", "reviewing": []},
+                 "saved_at": "2026-12-01T11:00:00+00:00",
+                 "reviewing": [{"username": "ana", "display_name": "Ana", "name": "ana", "avatar_url": null},
+                               {"username": "ben", "display_name": null, "name": null, "avatar_url": null}]},
                 {"video_id": "bb", "title": null, "game": null, "duration": null, "own": true, "uploader": null,
                  "held_at": "2026-12-02T10:00:00+00:00", "saved_by": null, "saved_at": null, "reviewing": []}]"#,
         )])
@@ -565,6 +603,7 @@ mod tests {
                     duration: Some(31.5),
                     held_at: Some("2026-12-01T10:00:00.123456+00:00".into()),
                     has_correction: true,
+                    reviewing: vec!["Ana".into(), "ben".into()],
                 },
                 QueuedClip {
                     video_id: "bb".into(),
@@ -576,6 +615,7 @@ mod tests {
                     duration: None,
                     held_at: Some("2026-12-02T10:00:00+00:00".into()),
                     has_correction: false,
+                    reviewing: vec![],
                 },
             ]
         );
@@ -587,6 +627,35 @@ mod tests {
         let client = test_client(&base);
         assert!(matches!(client.review_queue().await.unwrap_err(), AppError::TokenRejected(_)));
         assert!(matches!(client.review_queue().await.unwrap_err(), AppError::ServerError(_)));
+    }
+
+    #[tokio::test]
+    async fn reports_a_clip_as_open_and_names_the_others() {
+        let (base, seen) = mock(vec![
+            (200, r#"{"reported": false, "reviewing": [{"username": "tim", "display_name": "Tim", "name": null, "avatar_url": null}]}"#),
+            (200, r#"{"reported": true, "reviewing": []}"#),
+            (204, ""),
+        ])
+        .await;
+        let client = test_client(&base);
+        assert_eq!(client.report_reviewing("ab12", true).await.unwrap(), ["Tim"]);
+        assert_eq!(client.report_reviewing("ab12", false).await.unwrap(), [""; 0]);
+        client.leave_reviewing("ab12").await.unwrap();
+        let (line, body) = request(&seen, 0);
+        assert!(line.starts_with("PUT /api/clips/ab12/reviewing "), "{line}");
+        assert_eq!(body, r#"{"only_if_free":true}"#);
+        assert_eq!(request(&seen, 1).1, r#"{"only_if_free":false}"#);
+        assert!(request(&seen, 2).0.starts_with("DELETE /api/clips/ab12/reviewing "));
+    }
+
+    /// Opening a clip waits for the answer.
+    #[tokio::test]
+    async fn a_report_without_an_answer_is_given_up_soon() {
+        let (base, _) = mock(vec![(HOLD, "")]).await;
+        let started = std::time::Instant::now();
+        let e = test_client(&base).report_reviewing("ab12", true).await.unwrap_err();
+        assert!(matches!(e, AppError::Unreachable(_)));
+        assert!(started.elapsed() < std::time::Duration::from_secs(8));
     }
 
     #[tokio::test]
