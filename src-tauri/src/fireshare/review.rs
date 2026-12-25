@@ -10,9 +10,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::client::{Answer, Client, ServerMessage, share_url};
 use super::{
-    CorrectionBase, is_video_id,     ClipContext, ClipReview, ClipReviewState, ClipStep, ClipTranscript, CorrectionMeta, CorrectionSave, Laughter,
-    NamedSpeaker, Person, QueuedClip, ReviewState, ReviewStates, SavedCorrection, SpeakerList, SpeakerStatus,
-    StepStatus, TranscriptSpeaker, TranscriptWord,
+    ClipContext, ClipReview, ClipReviewState, ClipStep, ClipTranscript, CorrectionBase, CorrectionMeta, CorrectionSave,
+    Laughter, NamedSpeaker, Person, QueuedClip, ReviewState, ReviewStates, SavedCorrection, SpeakerList, SpeakerStatus,
+    StepStatus, TranscriptSpeaker, TranscriptWord, is_video_id,
 };
 use steamreplay_core::error::{AppError, AppResult, ChangedBy};
 
@@ -971,7 +971,8 @@ mod tests {
         let e = client.save_correction("ab12", &save).await.unwrap_err();
         let tim = ChangedBy { name: Some("Tim".into()), by_you: false, at: Some("2026-12-01T11:00:00Z".into()) };
         assert!(matches!(&e, AppError::CorrectionOutdated(c) if *c == tim), "{e:?}");
-        let e = client.revert_correction("ab12", Some(&CorrectionBase { id: "c9".into(), revision: 4 })).await.unwrap_err();
+        let e =
+            client.revert_correction("ab12", Some(&CorrectionBase { id: "c9".into(), revision: 4 })).await.unwrap_err();
         let you = ChangedBy { name: None, by_you: true, at: None };
         assert!(matches!(&e, AppError::CorrectionOutdated(c) if *c == you), "{e:?}");
     }

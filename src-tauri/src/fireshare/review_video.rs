@@ -345,8 +345,7 @@ mod tests {
             std::fs::create_dir_all(folder.video().parent().unwrap()).unwrap();
             std::fs::write(folder.video().with_extension(PART), "0123456789").unwrap();
             std::fs::write(folder.video().with_extension(ETAG), V1).unwrap();
-            let complete =
-                format!("HTTP/1.1 416 X\r\n{etag}Content-Range: bytes */10\r\nContent-Length: 0\r\n\r\n");
+            let complete = format!("HTTP/1.1 416 X\r\n{etag}Content-Range: bytes */10\r\nContent-Length: 0\r\n\r\n");
             let (base, seen) = serve_raw(vec![(complete, After::Close)]).await;
             folder.download(&base).await.unwrap();
             assert_eq!(folder.finished().as_deref(), Some("0123456789"));
