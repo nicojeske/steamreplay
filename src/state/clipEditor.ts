@@ -25,6 +25,9 @@ type Store = {
   entry: QueueEntry | null;
   /** Counts what `openClipEditor` opened, the clip already open included; the editor takes the focus each time. */
   openings: number;
+  /** How many of the open clip's words are selected, and whether they can be edited now: what a letter does depends on it (`shortcuts.ts`). */
+  selectedWords: number;
+  editable: boolean;
   /** `null` until the open clip's transcript is loaded. */
   edits: ClipEdits | null;
   /** The question "Keep editing or Discard?" is shown; `answerLeave` answers it. */
@@ -35,7 +38,7 @@ type Store = {
   taken: { title: string; names: readonly string[] } | null;
 };
 
-export const useClipEditor = create<Store>(() => ({ entry: null, openings: 0, edits: null, asking: false, opening: null, taken: null }));
+export const useClipEditor = create<Store>(() => ({ entry: null, openings: 0, selectedWords: 0, editable: false, edits: null, asking: false, opening: null, taken: null }));
 
 /** How long leaving waits for the last save before it asks (ms). */
 const SLOW_SAVE_MS = 2_000;

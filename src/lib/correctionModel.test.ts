@@ -61,6 +61,7 @@ import {
   turnBoundaries,
   undo,
   unsureWord,
+  wordNear,
   wordRange,
   wouldClash,
   type Clash,
@@ -331,6 +332,22 @@ describe("currentWordIds", () => {
     expect(currentWordIds(doc.words, 1.9)).toEqual(["w1"]);
     expect(currentWordIds(doc.words, 2.1)).toEqual([]);
     expect(currentWordIds(doc.words, 3.2)).toEqual(["w2"]);
+  });
+});
+
+describe("wordNear (Z without a selection)", () => {
+  const w = (id: string, speaker: string, start: number, end: number) => ({ id, speaker, start, end, text: id }) as Word;
+  const words = [w("a", "s0", 1, 2), w("b", "s0", 2, 3), w("c", "s1", 2.5, 2.8), w("d", "s0", 6, 7)];
+  const near = (t: number) => wordNear(words, t)?.id;
+
+  it("is the word at the playhead, the later one where two touch or overlap", () => {
+    expect([near(1.5), near(2), near(2.6), near(2.9)]).toEqual(["a", "b", "c", "b"]);
+  });
+  it("is the nearest one in silence, before the first word and after the last", () => {
+    expect([near(4), near(5), near(0), near(60)]).toEqual(["b", "d", "a", "d"]);
+  });
+  it("is none without words", () => {
+    expect(wordNear([], 1)).toBeNull();
   });
 });
 

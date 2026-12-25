@@ -17,7 +17,7 @@ import { NEW_SPEAKER, speakerColor } from "./speakers";
 import type { ClipSelection } from "./useClipSelection";
 import { useTrackGestures, type TrackEdits } from "./useTrackGestures";
 import { WordBlock } from "./WordBlock";
-import { WordField, type FieldStep } from "./WordField";
+import { WordField, type EditedWord, type FieldStep } from "./WordField";
 
 const SPEAKER_HEAD_W = 250;
 const NARROW_SPEAKER_HEAD_W = 200;
@@ -39,7 +39,7 @@ const NEW_SPEAKER_COLOR = "var(--speaker-new)";
  * of Speaker `label`: drawn (`draw`) or inserted after word `after` by the right-click menu (`insert`).
  */
 export type LaneField =
-  | { kind: "word"; id: string }
+  | ({ kind: "word" } & EditedWord)
   | { kind: "draw"; label: string; start: number; end: number }
   | { kind: "insert"; label: string; start: number; end: number; after: string };
 
@@ -318,6 +318,7 @@ export function SpeakerTracks({
                 <WordField
                   key={field.kind === "word" ? field.id : `${field.kind}:${field.label}:${field.start}`}
                   text={fieldBlock.text}
+                  typed={field.kind === "word" ? field.typed : undefined}
                   onDone={onFieldDone}
                   label="Edit word on its track"
                   className="sl-field-input"

@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { Tooltip } from "radix-ui";
-import { shortcutKeys, type ShortcutId } from "../../lib/shortcuts";
-import { Kbd } from "./misc";
+import type { ShortcutId } from "../../lib/shortcuts";
+import { ShortcutKbd } from "./misc";
 
 type Props = {
   label: ReactNode;
@@ -19,7 +19,7 @@ export function Tip({ label, shortcut, side = "top", children }: Props) {
       <Tooltip.Portal>
         <Tooltip.Content className="tooltip" side={side} sideOffset={6} collisionPadding={8}>
           {label}
-          {shortcut && <Kbd>{shortcutKeys(shortcut)}</Kbd>}
+          {shortcut && <ShortcutKbd id={shortcut} />}
         </Tooltip.Content>
       </Tooltip.Portal>
     </Tooltip.Root>

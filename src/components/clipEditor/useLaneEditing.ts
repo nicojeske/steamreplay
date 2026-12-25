@@ -136,11 +136,11 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
     [apply, onClash],
   );
 
-  // The lane's floating text field: on a word (double-click, Enter), or on a word being drawn or
+  // The lane's floating text field: on a word (double-click, Enter, a letter), or on a word being drawn or
   // inserted after another, which only enters the doc when its text is saved: one left empty changes
   // nothing, and draw or insert plus typing are one undo step.
   const [field, setField] = useState<LaneField | null>(null);
-  const editWordOnLane = useCallback((id: string) => setField({ kind: "word", id }), []);
+  const editWordOnLane = useCallback((id: string, typed?: string) => setField({ kind: "word", id, typed }), []);
   const onDraw = useCallback((label: string, start: number, end: number) => setField({ kind: "draw", label, start, end }), []);
   const onFieldDone = useCallback(
     (text: string | null, step: FieldStep) => {
