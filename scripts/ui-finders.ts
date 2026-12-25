@@ -562,11 +562,11 @@ export const jobsTabs = (page: Page) =>
     return t.getAttribute("aria-selected") === "true" ? "[" + text + "]" : text;
   })`);
 
-/** The groups of To review from top to bottom, each clip as its row reads: "Clutch 0:32 tim · Portal edited". */
+/** The groups of To review from top to bottom, each clip as its row reads: "Clutch 0:32 tim · Portal edited Ana is reviewing". */
 export const reviewGroups = (page: Page) =>
   page.js<[string, string[]][]>(`const text = (e) => e?.textContent.trim() ?? "";
     return [...document.querySelectorAll('section[aria-label="Jobs"] .jobs > section')].map((g) => [g.getAttribute("aria-label"),
-      [...g.querySelectorAll("li")].map((li) => [".truncate", ".review-length", ".review-about > .truncate", ".review-about em"].map((s) => text(li.querySelector(s))).filter(Boolean).join(" "))])`);
+      [...g.querySelectorAll("li")].map((li) => [".truncate", ".review-length", ".review-about > .truncate", ".review-about em", ".review-taken"].map((s) => text(li.querySelector(s))).filter(Boolean).join(" "))])`);
 
 /**
  * A clip of To review, by its title, in the group "My clips", "From others" or "Transcription failed" (from a Fireshare
@@ -577,6 +577,9 @@ export const reviewEntry = (title: string, group = "My clips") =>
 
 /** That clip while it is marked as the open one. */
 export const openReviewEntry = (title: string, group?: string) => `${reviewEntry(title, group)}[@aria-current="true"]`;
+
+/** That clip while its row says `saying`. */
+export const reviewEntrySaying = (title: string, saying: string, group?: string) => `${reviewEntry(title, group)}[contains(.,"${saying}")]`;
 
 /** What a clip whose transcription failed offers. */
 export const reviewInFireshare = (title: string) => `${reviewEntry(title, "Transcription failed")}//button[@aria-label="Open in Fireshare"]`;

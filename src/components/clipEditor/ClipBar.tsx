@@ -1,11 +1,12 @@
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, Check, CheckCheck, ExternalLink, MoreHorizontal, Redo2, RotateCcw, SkipForward, Undo2 } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, ExternalLink, MoreHorizontal, Redo2, RotateCcw, SkipForward, Undo2, Users } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { nextClip, type QueueEntry } from "../../lib/reviewQueue";
+import { areReviewing, nextClip, othersHaveTheRest, type QueueEntry } from "../../lib/reviewQueue";
 import { shortcutKeys } from "../../lib/shortcuts";
-import { openClipEditor } from "../../state/clipEditor";
+import { openNextClip, useClipEditor } from "../../state/clipEditor";
 import { whyNotReviewable } from "../../state/clipTranscript";
 import { openInFireshare } from "../../state/reviewQueue";
+import { useReviewing } from "../../state/reviewing";
 import { useReviewQueue } from "../../state/reviewStates";
 import { Button, IconButton } from "../ui/Button";
 import { Kbd, Spinner } from "../ui/misc";
@@ -36,6 +37,7 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
   // This clip counts until it is reviewed, also before the list is read again.
   const listed = queue.groups.some((g) => g.entries.some((e) => e.videoId === entry.videoId));
   const left = queue.count - (reviewed && listed ? 1 : 0);
+  const others = useReviewing((s) => s.others);
   const from = entry.own ? ["Clip", cutFrom] : [entry.uploader ? `Clip by ${entry.uploader}` : "Clip"];
   return (
     <section className="panel clip-bar" aria-label="Clip">
@@ -48,7 +50,12 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
         <strong className="truncate" title={entry.title}>
           {entry.title}
         </strong>
-        <span className="muted truncate">{[...from, left > 0 ? `${left} left to review` : "nothing left to review"].filter(Boolean).join(" · ")}</span>
+        <span className="muted truncate">
+          {others.length > 0 && <span className="warn" title={`${areReviewing(others)} it, too`}>
+              {areReviewing(others)} it, too ·{" "}
+            </span>}
+          {[...from, left > 0 ? `${left} left to review` : "nothing left to review"].filter(Boolean).join(" · ")}
+        </span>
       </div>
       <State ed={ed} reviewed={reviewed} unsure={unsure} />
       <span className="toolbar-sep" />
@@ -56,7 +63,7 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
       <IconButton label="Redo" shortcut="redoEdit" size="sm" tooltipSide="bottom" icon={<Redo2 size={15} />} disabled={!ed.canRedo} onClick={ed.redo} />
       <More entry={entry} ed={ed} reviewed={reviewed} onRevert={onRevert} />
       {reviewed ? (
-        <NextClip next={nextClip(queue, entry)} busy={ed.reviewBusy} />
+        <NextClip next={nextClip(queue, entry)} othersHaveRest={othersHaveTheRest(queue, entry)} busy={ed.reviewBusy} />
       ) : (
         whyNotReviewable(ed.transcript) === null && (
           <Button
@@ -133,8 +140,16 @@ function More({ entry, ed, reviewed, onRevert }: Pick<Props, "entry" | "ed" | "r
   );
 }
 
-/** The main button of a reviewed clip: opens the next one of To review, if one is left. */
-function NextClip({ next, busy }: { next: QueueEntry | null; busy: boolean }) {
+/** The main button of a reviewed clip: opens the next one of To review nobody else has open, if one is left. */
+function NextClip({ next, othersHaveRest, busy }: { next: QueueEntry | null; othersHaveRest: boolean; busy: boolean }) {
+  const opening = useClipEditor((s) => s.opening !== null);
+  if (othersHaveRest) {
+    return (
+      <Button key="taken" size="sm" icon={<Users size={14} />} disabled title="Someone else has each of the clips left to review open">
+        Others have the rest
+      </Button>
+    );
+  }
   if (!next) {
     return (
       <Button key="done" size="sm" icon={<CheckCheck size={14} />} disabled>
@@ -144,7 +159,7 @@ function NextClip({ next, busy }: { next: QueueEntry | null; busy: boolean }) {
   }
   // Its own key, so it does not take over the focus of the button before it.
   return (
-    <Button key="next" size="sm" variant="primary" icon={<SkipForward size={14} />} disabled={busy} title={next.title} onClick={() => void openClipEditor(next)}>
+    <Button key="next" size="sm" variant="primary" icon={<SkipForward size={14} />} disabled={busy} aria-busy={opening} title={next.title} onClick={() => void openNextClip()}>
       Next clip
     </Button>
   );

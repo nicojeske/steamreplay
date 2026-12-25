@@ -37,6 +37,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(clipBarButton("Next clip"));
   await see("the next clip", clipBar(SECOND));
   check("the review states were read", fireshare.requestsTo("POST /api/clips/review-states").length > 0);
+  check("no clip was reported as open", fireshare.requests.every((r) => !r.path.endsWith("/reviewing")));
   check("the queue was never asked for", fireshare.requestsTo("GET /api/clips/awaiting-review").length === 0);
 }
 

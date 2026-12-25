@@ -13,6 +13,7 @@ import { useReviewStatesLoading } from "./state/reviewStates";
 import { closeClipEditor, useClipEditor } from "./state/clipEditor";
 import { ClipEditor } from "./components/clipEditor/ClipEditor";
 import { LeaveQuestion } from "./components/clipEditor/LeaveQuestion";
+import { TakenQuestion } from "./components/clipEditor/TakenQuestion";
 import { ClippedQuestion } from "./components/exports/ClippedQuestion";
 import { Editor } from "./components/editor/Editor";
 import { LeftColumn } from "./components/frame/LeftColumn";
@@ -122,6 +123,7 @@ export default function App() {
         />
         <UploadDialog />
         <LeaveQuestion />
+        <TakenQuestion />
         <ClippedQuestion />
         <ShortcutsOverlay
           open={shortcutsOpen}

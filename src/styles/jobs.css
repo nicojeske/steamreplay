@@ -63,5 +63,9 @@ button.review-row { padding-block: 4px; padding-right: 6px; }
 .review-main { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 18px; }
 .review-about { display: flex; gap: 6px; color: var(--muted); font-size: var(--text-xs); line-height: 16px; }
 .review-about > .truncate { flex: 0 1 auto; }
+.review-taken { display: flex; align-items: center; gap: 4px; font-size: var(--text-xs); line-height: 16px; }
+.review-taken > svg { flex-shrink: 0; }
+/* Fireshare is asked who has it; usually that takes no time. */
+.review-row[aria-busy="true"] > svg { animation: pulse 1s ease-in-out 0.3s infinite; }
 .review-about em { flex-shrink: 0; color: var(--warn); font-style: normal; }
 .review-length { align-self: flex-start; flex-shrink: 0; color: var(--muted); font-size: var(--text-xs); line-height: 18px; }

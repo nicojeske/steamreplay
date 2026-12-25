@@ -65,7 +65,7 @@ fireshare.answer("GET /api/clips/*/context", { delayMs: 3000 }, { times: 1 });  
 await withApp(steps, { fireshare });
 ```
 
-- It has every route SteamReplay calls and keeps state: an uploaded clip is there afterwards, with a sample transcript awaiting review. `uploadedClip` changes that, for example to a clip still transcribing. A clip in the start data with another `uploader` is someone else's, and `tokenQueue: false` makes it a Fireshare from before v1.19, without the list of all clips awaiting review.
+- It has every route SteamReplay calls and keeps state: an uploaded clip is there afterwards, with a sample transcript awaiting review. `uploadedClip` changes that, for example to a clip still transcribing. A clip in the start data with another `uploader` is someone else's, and `tokenQueue: false` makes it a Fireshare from before v1.19, without the list of all clips awaiting review. Names in a clip's `reviewing` are other people who have it open now, until the check takes them out; `reportedAt` has the clips the app reported as open.
 - `answer(route, …)` replaces a route's answer (status, body, headers), delays it or drops the connection, for good, `times` times, or until the function it returns is called. It throws for a route the mock doesn't have; a new route goes into `ROUTES` first. It also takes a function of the request.
 - `fireshare.requests`, `requestsTo(route)`, `uploads` and `clips` show what arrived and what the server now holds.
 - Upload errors: the app retries 5xx and dropped connections for 13 s before it shows them. Use a 4xx to see an error at once.

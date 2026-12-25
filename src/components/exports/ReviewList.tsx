@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, type ReactNode } from "react";
-import { CircleAlert, ExternalLink, ListChecks } from "lucide-react";
+import { CircleAlert, ExternalLink, ListChecks, Users } from "lucide-react";
 import { formatDuration } from "../../lib/format";
-import type { QueueEntry } from "../../lib/reviewQueue";
+import { areReviewing, type QueueEntry } from "../../lib/reviewQueue";
 import { useClipEditor } from "../../state/clipEditor";
 import { openInFireshare, openQueueEntry } from "../../state/reviewQueue";
 import { keepPolling, refreshReviewStates, useReviewQueue, useReviewStates } from "../../state/reviewStates";
@@ -14,6 +14,7 @@ export function ReviewList() {
   const error = useReviewStates((s) => s.error);
   const loaded = useReviewStates((s) => s.loaded);
   const openId = useClipEditor((s) => s.entry?.videoId);
+  const openingId = useClipEditor((s) => s.opening);
   // Others work on the same list: it is read when it opens, and again and again while it shows.
   useEffect(() => {
     void refreshReviewStates();
@@ -27,7 +28,7 @@ export function ReviewList() {
       {groups.map(({ title, entries }) => (
         <Group key={title} title={title}>
           {entries.map((e) => (
-            <WaitingClip key={e.videoId} entry={e} open={e.videoId === openId} />
+            <WaitingClip key={e.videoId} entry={e} open={e.videoId === openId} opening={e.videoId === openingId} />
           ))}
         </Group>
       ))}
@@ -51,24 +52,27 @@ const Group = ({ title, children }: { title: string; children: ReactNode }) => (
   </section>
 );
 
-type RowProps = { entry: QueueEntry; open: boolean };
+type RowProps = { entry: QueueEntry; open: boolean; opening?: boolean };
 
 const look = (open: boolean) => `review-row ${open ? "selected" : ""}`;
 
 /** Each read makes new entries, most of them with the same in them. */
-const sameRow = (a: RowProps, b: RowProps) => a.open === b.open && (Object.keys(a.entry) as (keyof QueueEntry)[]).every((k) => a.entry[k] === b.entry[k]);
+const sameRow = (a: RowProps, b: RowProps) =>
+  a.open === b.open && a.opening === b.opening && (Object.keys(a.entry) as (keyof QueueEntry)[]).every((k) => same(a.entry[k], b.entry[k]));
+const same = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && a.join("\n") === b.join("\n"));
 
 /** A click opens it. There can be hundreds, so only those that changed are drawn again. */
-const WaitingClip = memo(function WaitingClip({ entry: { title, uploader, game, duration, edited }, entry, open }: RowProps) {
+const WaitingClip = memo(function WaitingClip({ entry: { title, uploader, game, duration, edited, reviewing }, entry, open, opening }: RowProps) {
   const row = useRef<HTMLLIElement>(null);
   // Next clip may open one further down.
   useEffect(() => {
     if (open) row.current?.scrollIntoView({ block: "nearest" });
   }, [open]);
   const about = [uploader, game].filter(Boolean).join(" · ");
+  const taken = reviewing.length > 0 && areReviewing(reviewing);
   return (
     <li ref={row} aria-current={open || undefined}>
-      <button type="button" className={look(open)} title={[title, about, edited && "Corrections were already saved"].filter(Boolean).join("\n")} onClick={() => openQueueEntry(entry)}>
+      <button type="button" className={look(open)} aria-busy={opening} title={[title, about, edited && "Corrections were already saved", taken].filter(Boolean).join("\n")} onClick={() => openQueueEntry(entry)}>
         <ListChecks size={14} aria-hidden />
         <span className="review-main">
           <span className="truncate">{title}</span>
@@ -76,6 +80,12 @@ const WaitingClip = memo(function WaitingClip({ entry: { title, uploader, game, 
             <span className="review-about">
               <span className="truncate">{about}</span>
               {edited && <em>edited</em>}
+            </span>
+          )}
+          {taken && (
+            <span className="review-taken">
+              <Users size={12} aria-hidden />
+              <span className="truncate">{taken}</span>
             </span>
           )}
         </span>
