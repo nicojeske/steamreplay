@@ -8,8 +8,8 @@ export type ClipEdits = {
   stored: boolean;
   /** Why the last save failed, until one succeeds. */
   error: string | null;
-  /** The Correction was reset on Fireshare, which cost the last edit; the editor says so. */
-  reset: boolean;
+  /** Fireshare refused a save, as the clip was changed or its Correction reset, which cost the last edit; the editor says so. */
+  lost: boolean;
   /** Takes the text in an open word field as an edit. */
   finishTyping: () => void;
   /** Sends what is not stored yet. */
@@ -41,8 +41,8 @@ let decide: ((leave: boolean) => void) | null = null;
  * Every way out of the open clip asks here first: closing it, opening another clip or a recording,
  * quitting, installing an update. True once the clip may be left: at once if everything is stored,
  * else after the last edit was stored or discarded. False: stay, because the person wants to keep
- * editing, because a reset cost the last edit, or because a newer wish to leave took over. Open and close clips with `openClipEditor` and
- * `closeClipEditor`, which call this.
+ * editing, because a refused save cost the last edit, or because a newer wish to leave took over. Open
+ * and close clips with `openClipEditor` and `closeClipEditor`, which call this.
  */
 export function leaveClip(): Promise<boolean> {
   decide?.(false);
@@ -75,7 +75,7 @@ export function answerLeave(discard: boolean) {
 export function setClipEdits(edits: ClipEdits | null) {
   useClipEditor.setState({ edits });
   if (!decide) return;
-  if (edits?.reset) decide(false);
+  if (edits?.lost) decide(false);
   else if (!edits || edits.stored) decide(true);
   else if (edits.error !== null) useClipEditor.setState({ asking: true });
 }

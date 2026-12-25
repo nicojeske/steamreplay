@@ -18,7 +18,7 @@ const entry = (videoId: string): QueueEntry => ({
 });
 
 /** The open editor's edits: all stored unless said otherwise. */
-const edits = (patch: Partial<ClipEdits> = {}): ClipEdits => ({ stored: true, error: null, reset: false, finishTyping: vi.fn(), flush: vi.fn(), discard: vi.fn(), ...patch });
+const edits = (patch: Partial<ClipEdits> = {}): ClipEdits => ({ stored: true, error: null, lost: false, finishTyping: vi.fn(), flush: vi.fn(), discard: vi.fn(), ...patch });
 const failed = (patch: Partial<ClipEdits> = {}) => edits({ stored: false, error: "Cannot reach the server.", ...patch });
 
 const shown = () => useClipEditor.getState().entry?.videoId;
@@ -135,10 +135,10 @@ describe("leaving the clip editor", () => {
     expect(open.discard).not.toHaveBeenCalled();
   });
 
-  it("stays when the Correction was reset meanwhile, so the notice is seen", async () => {
+  it("stays when the save was refused meanwhile, so the notice is seen", async () => {
     setClipEdits(edits({ stored: false }));
     const leaving = closeClipEditor();
-    setClipEdits(edits({ reset: true }));
+    setClipEdits(edits({ lost: true }));
     expect(await leaving).toBe(false);
     expect(shown()).toBe("aa");
   });
