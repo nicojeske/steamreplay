@@ -221,7 +221,8 @@ export const wordLabelTop = (line: WordLabelBox["line"], block: { top: number; h
 /**
  * The labels of the words that don't fit their blocks, by word id. A label is centred on its block, or
  * as near to that as the lane's ends and the label before it allow, on the line where it is moved less
- * (above, if both are the same). One that would no longer touch its block is left out. Each Speaker's
+ * (above, if both are the same). One that would no longer touch its block, or would reach past the
+ * clip's end, is left out. Each Speaker's
  * labels are apart from the others'. Takes all words of the clip, so that a pan changes nothing.
  */
 export function placeWordLabels(
@@ -242,7 +243,8 @@ export function placeWordLabels(
     const [above, below] = [Math.max(ideal, from.above), Math.max(ideal, from.below)];
     const line = above <= below ? "above" : "below";
     const left = Math.min(above, below);
-    if (left > x + Math.max(blockWidth, MIN_WORD_PX) - WORD_LABEL_TOUCH) continue;
+    // Pushed past its block, or past the clip's end, where the lane cuts it off. The other line is no better.
+    if (left > x + Math.max(blockWidth, MIN_WORD_PX) - WORD_LABEL_TOUCH || left + width > duration * pxPerSecond + 0.001) continue;
     free.set(w.speaker, { ...from, [line]: left + width + WORD_LABEL_GAP });
     wordLabels.set(w.id, { line, left, width });
   }

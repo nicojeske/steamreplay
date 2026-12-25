@@ -282,6 +282,16 @@ describe("placeWordLabels", () => {
   it("stays on the lane at either end of the clip", () => {
     expect(placed([["first", 0, 0.1], ["last", 1.9, 2]], 2)).toEqual(["first above 0–54", "last above 156–200"]);
   });
+  it("gives none to a word whose label would be pushed past the clip's end on both lines", () => {
+    expect(placed([["chicken", 1.5, 1.55], ["chicken2", 1.7, 1.75], ["yes", 1.98, 2]], 2)).toEqual(["chicken above 115.5–189.5", "chicken2 below 116–200"]);
+  });
+  it("takes the line that has room inside the clip", () => {
+    // Above ends at 191.5 and leaves no room before 200; below is free.
+    expect(placed([["chicken", 1.5, 1.55], ["yes", 1.98, 2]], 2)).toEqual(["chicken above 115.5–189.5", "yes below 166–200"]);
+  });
+  it("gives none to a word longer than the whole clip", () => {
+    expect(placed([["Fireshare", 0, 0.5]], 0.5)).toEqual([]);
+  });
 });
 
 describe("wheelIntent", () => {
