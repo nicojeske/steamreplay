@@ -110,6 +110,16 @@
 .sl-block.moving { z-index: 3; }
 .sl-block.moving { cursor: grabbing; }
 .sl-block.blocked { outline: 2px solid var(--danger); outline-offset: -1px; }
+/* The text of a word whose block is too narrow for it. Over the turn boundaries, whose lines cross the rows. */
+.sl-label {
+  position: absolute; z-index: 4; padding: 0 2px; border-radius: 2px; cursor: grab;
+  color: var(--text); font-weight: 500; line-height: 14px; white-space: nowrap;
+}
+.sl-label.unsure { box-shadow: inset 0 -2px var(--warn-fill); }
+.sl-label.selected { background: color-mix(in srgb, var(--selection) 35%, var(--surface-1)); }
+.sl-label.current { background: var(--playhead); color: var(--surface-1); }
+.sl-label.selected.current { outline: 2px solid var(--selection); }
+.sl-label.moving { z-index: 5; cursor: grabbing; }
 /* A word being drawn (and under its field until its text is saved). */
 .sl-draft { position: absolute; z-index: 3; box-sizing: border-box; border: 1px dashed var(--text); border-radius: 3px; opacity: 0.6; pointer-events: none; }
 /* A Shift+drag selection rectangle. */
@@ -120,7 +130,9 @@
   min-width: 12ch; height: 22px; padding: 0 6px; border: 1px solid var(--selection); border-radius: 4px;
   background: var(--surface-3); color: var(--text); font: inherit; font-size: var(--text-xs); box-shadow: var(--shadow-pop);
 }
-.sl-block-text { display: block; padding-inline: min(6px, 33%); overflow: hidden; font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
+/* As `wordFits`: 3 px on each side, of which a dashed border takes 1. */
+.sl-block.added .sl-block-text { padding-inline: 2px; }
+.sl-block-text { display: block; padding-inline: 3px; overflow: hidden; font-size: var(--text-xs); white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
 .sl-handle { position: absolute; top: 0; bottom: 0; z-index: 1; width: min(6px, 33%); cursor: ew-resize; }
 .sl-handle.start { left: 0; }
 .sl-handle.end { right: 0; }

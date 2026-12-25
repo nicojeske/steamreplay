@@ -690,18 +690,33 @@ export const speakerSuggestionTexts = (page: Page) => page.js<string[]>(`return 
 export const clipTracksScroll = (page: Page) =>
   page.js<boolean>(`const s = document.querySelector('section[aria-label="Speaker tracks"] .tracks-scroll'); return s.scrollHeight > s.clientHeight`);
 
-export type ClipWord = { text: string; speaker: string; showsText: boolean; selected: boolean; x: number; y: number; width: number };
+/** The text above or below a word's block that is too narrow for it: its middle, how far it starts from the block (`offset`), and how its background and line look. */
+export type WordLabel = { text: string; above: boolean; x: number; y: number; left: number; right: number; offset: number; background: string; line: string };
+export type ClipWord = { text: string; speaker: string; showsText: boolean; label: WordLabel | null; selected: boolean; x: number; y: number; width: number };
 
 /** The words on the Speakers' tracks in time order, with the point near the lower edge of each. */
 export const clipWords = (page: Page) =>
   page.js<ClipWord[]>(`const tracks = [...document.querySelectorAll('section[aria-label="Speaker tracks"] .track')];
-    return [...document.querySelectorAll("[data-word]:not([data-handle])")].map((w) => {
+    const labelOf = (label, block) => {
+      if (!label) return null;
+      const [b, css] = [label.getBoundingClientRect(), getComputedStyle(label)];
+      return { text: label.innerText.trim(), above: b.bottom <= block.top, x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2),
+        left: b.left, right: b.right, offset: b.left - block.left, background: css.backgroundColor, line: css.boxShadow };
+    };
+    return [...document.querySelectorAll(".sl-block")].map((w) => {
+      const label = document.querySelector('.sl-label[data-word="' + w.dataset.word + '"]');
       const r = w.getBoundingClientRect();
       const y = Math.round(r.bottom - 3);
-      return { text: w.innerText.trim() || w.title.replace(/ \\(.*$/, ""), showsText: w.innerText.trim() !== "", selected: w.classList.contains("selected"),
+      return { text: w.innerText.trim() || w.title.replace(/ \\(.*$/, ""), showsText: w.innerText.trim() !== "", label: labelOf(label, r), selected: w.classList.contains("selected"),
         speaker: tracks.find((t) => { const b = t.getBoundingClientRect(); return y >= b.top && y < b.bottom; })?.getAttribute("aria-label") ?? "",
         x: Math.round(r.left + r.width / 2), y, width: r.width };
     })`);
+
+/** Whether the selected word, and the field on the tracks if it is open, are wholly in sight and not scrolled away. */
+export const selectedWordInSight = (page: Page) =>
+  page.js<boolean>(`const seen = document.querySelector('section[aria-label="Speaker tracks"] .tracks-scroll').getBoundingClientRect();
+    const shown = [...document.querySelectorAll(".sl-block.selected, .sl-field-input")].map((e) => e.getBoundingClientRect());
+    return shown.length > 0 && shown.every((r) => r.top >= seen.top && r.bottom <= seen.bottom)`);
 
 /** Whether the field that corrects a word on its track is open and has the keyboard. */
 export const wordField = (page: Page) => page.js<boolean>(`return document.activeElement?.getAttribute("aria-label") === "Edit word on its track"`);

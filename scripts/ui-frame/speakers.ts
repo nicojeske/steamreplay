@@ -84,7 +84,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(reviewChip(FIRST));
   await see("the transcript", transcript("chicken"));
   await tracksAre("Ana, Speaker 2, Speaker 3, Add Speaker, Audio, Laughter");
-  check("a Speaker's track is 34 px high", (await clipTracks(page)).slice(0, 3).every((t) => t.height === 34));
+  check("a Speaker's track is 58 px high", (await clipTracks(page)).slice(0, 3).every((t) => t.height === 58));
   check("the panel is as high as its tracks", !(await clipTracksScroll(page)));
 
   check(`zoomed out, turns show their text: ${(await clipTurnTexts(page)).join(" / ")}`, (await clipTurnTexts(page))[0].startsWith("who let the chicken into"));

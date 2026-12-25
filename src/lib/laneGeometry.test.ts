@@ -11,6 +11,7 @@ import {
   segmentBoxes,
   MAX_PX_PER_SECOND,
   panBy,
+  placeLabels,
   pxToTime,
   revealView,
   rowAtY,
@@ -21,6 +22,7 @@ import {
   tracksHeightFit,
   turnsShowText,
   wheelIntent,
+  wordFits,
   wordsInRect,
   zoneAt,
   zoomAround,
@@ -147,9 +149,8 @@ describe("time and pixels", () => {
 
 describe("limitsFor", () => {
   it("lets a Clip lane zoom in to MAX_PX_PER_SECOND (Fireshare)", () => {
-    expect(MAX_PX_PER_SECOND).toBeGreaterThanOrEqual(200);
-    expect(MAX_PX_PER_SECOND).toBeLessThanOrEqual(600);
-    expect(limitsFor(100, 1500)).toEqual({ duration: 100, minSpan: 1500 / MAX_PX_PER_SECOND });
+    expect(MAX_PX_PER_SECOND).toBe(1200);
+    expect(limitsFor(100, 1500)).toEqual({ duration: 100, minSpan: 1.25 });
   });
   it("still has a smallest span before the track is measured", () => {
     expect(limitsFor(100, 0).minSpan).toBeGreaterThan(0);
@@ -186,18 +187,18 @@ describe("ticksBetween", () => {
 });
 
 describe("speakerRows", () => {
-  it("stacks one 34 px row per Speaker, then the row that adds one", () => {
+  it("stacks one 58 px row per Speaker, then the row that adds one", () => {
     const rows = speakerRows(3);
-    expect([0, 1, 2].map(rows.rowTop)).toEqual([0, 34, 68]);
-    expect(rows.rowsEnd).toBe(102);
-    expect(rows.height).toBe(102 + 26);
+    expect([0, 1, 2].map(rows.rowTop)).toEqual([0, 58, 116]);
+    expect(rows.rowsEnd).toBe(174);
+    expect(rows.height).toBe(174 + 26);
   });
 });
 
 describe("rowAtY", () => {
   const rows = speakerRows(2);
   it("gives the Speaker row under y (Fireshare)", () => {
-    expect([0, 33, 34, rows.rowsEnd - 1].map((y) => rowAtY(rows, y))).toEqual([0, 0, 1, 1]);
+    expect([0, 57, 58, rows.rowsEnd - 1].map((y) => rowAtY(rows, y))).toEqual([0, 0, 1, 1]);
   });
   it("gives the first row above the rows (Fireshare)", () => {
     expect(rowAtY(rows, -15)).toBe(0);
@@ -211,11 +212,11 @@ describe("rowAtY", () => {
 describe("tracksHeightFit", () => {
   const all = { speakers: 2, audio: true };
   it("grows by a row per Speaker", () => {
-    expect(tracksHeightFit({ ...all, speakers: 3 }, 2000) - tracksHeightFit(all, 2000)).toBe(34);
+    expect(tracksHeightFit({ ...all, speakers: 3 }, 2000) - tracksHeightFit(all, 2000)).toBe(58);
   });
   it("leaves out Audio without a file, and every row and Add Speaker without a transcript", () => {
     expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, audio: false }, 2000)).toBe(40);
-    expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, speakers: null }, 2000)).toBe(2 * 34 + 26);
+    expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, speakers: null }, 2000)).toBe(2 * 58 + 26);
   });
   it("is capped at 60 % of the editor (Fireshare)", () => {
     expect(tracksHeightFit({ speakers: 14, audio: true }, 800)).toBe(480);
@@ -226,6 +227,60 @@ describe("turnsShowText", () => {
   it("shows turns as text below 75 px per second, where a word has no room for its own", () => {
     expect(turnsShowText(74.9)).toBe(true);
     expect(turnsShowText(75)).toBe(false);
+  });
+});
+
+/** 10 px a letter. */
+const measure = (text: string) => text.length * 10;
+
+describe("wordFits", () => {
+  it("takes the whole text with 3 px on each side", () => {
+    expect(wordFits("chicken", 76, measure)).toBe(true);
+    expect(wordFits("chicken", 75.9, measure)).toBe(false);
+    expect(wordFits("a", 16, measure)).toBe(true);
+  });
+});
+
+describe("placeLabels", () => {
+  // 100 px per second. A label is its text and 2 px on each side, and the next on its line comes 2 px after it.
+  const placed = (words: [text: string, start: number, end: number, speaker?: string][], duration = 60) =>
+    [...placeLabels(words.map(([text, start, end, speaker = "a"]) => ({ id: text, text, start, end, speaker })), { pxPerSecond: 100, duration }, measure)].map(
+      ([id, { line, left, width }]) => `${id} ${line} ${left}–${left + width}`,
+    );
+
+  it("centres a label above its block", () => {
+    expect(placed([["word", 1, 1.2]])).toEqual(["word above 88–132"]);
+  });
+  it("gives none to a word that fits its block", () => {
+    expect(placed([["word", 1, 1.5]])).toEqual([]);
+  });
+  it("alternates between the lines where the words are close", () => {
+    expect(placed([["one", 1, 1.2], ["two", 1.2, 1.4], ["six", 1.4, 1.6], ["ten", 1.6, 1.8]])).toEqual([
+      "one above 93–127",
+      "two below 113–147",
+      "six above 133–167",
+      "ten below 153–187",
+    ]);
+  });
+  it("moves a label where it is moved less, and it still touches its block", () => {
+    // Above ends at 129, below at 141.
+    expect(placed([["one", 1, 1.2], ["two", 1.14, 1.34], ["six", 1.2, 1.4]])).toEqual(["one above 93–127", "two below 107–141", "six above 129–163"]);
+  });
+  it("gives none to a word whose label would be moved past its block, and goes on with the next", () => {
+    expect(placed([["chicken", 1, 1.05], ["Fireshare", 1.05, 1.1], ["no", 1.1, 1.15], ["yes", 1.6, 1.8]])).toEqual([
+      "chicken above 65.5–139.5",
+      "Fireshare below 60.5–154.5",
+      "yes above 153–187",
+    ]);
+  });
+  it("places by start, whatever the order of the words", () => {
+    expect(placed([["two", 1.2, 1.4], ["one", 1, 1.2]])).toEqual(["one above 93–127", "two below 113–147"]);
+  });
+  it("keeps two Speakers in Crosstalk apart", () => {
+    expect(placed([["one", 1, 1.2, "a"], ["two", 1.05, 1.25, "b"]])).toEqual(["one above 93–127", "two above 98–132"]);
+  });
+  it("stays on the lane at either end of the clip", () => {
+    expect(placed([["first", 0, 0.1], ["last", 1.9, 2]], 2)).toEqual(["first above 0–54", "last above 156–200"]);
   });
 });
 
@@ -264,7 +319,7 @@ describe("zoneAt", () => {
   it("tells the Speaker rows from everything else, where only time counts", () => {
     const rows = speakerRows(2);
     expect(zoneAt(rows, -1)).toBe("time");
-    expect([0, 33, 34, 67].map((y) => zoneAt(rows, y))).toEqual(["row", "row", "row", "row"]);
+    expect([0, 57, 58, 115].map((y) => zoneAt(rows, y))).toEqual(["row", "row", "row", "row"]);
     expect(zoneAt(rows, rows.rowsEnd)).toBe("time");
     expect(zoneAt(rows, rows.height + 10)).toBe("time");
   });
@@ -281,13 +336,13 @@ describe("wordsInRect (a Shift+drag rectangle)", () => {
   ];
   const ids = (r: { a: number; b: number; y0: number; y1: number }) => wordsInRect(words, labels, l, r).sort();
   it("takes the blocks the rectangle touches in time and rows", () => {
-    expect(ids({ a: 0.9, b: 2.1, y0: 2, y1: 60 })).toEqual(["a", "b", "c"]);
+    expect(ids({ a: 0.9, b: 2.1, y0: 2, y1: 84 })).toEqual(["a", "b", "c"]);
   });
   it("takes only the rows it spans", () => {
-    expect(ids({ a: 0, b: 6, y0: 40, y1: 50 })).toEqual(["c", "d"]);
+    expect(ids({ a: 0, b: 6, y0: 64, y1: 74 })).toEqual(["c", "d"]);
   });
   it("counts a touching edge and takes the rectangle in any corner order", () => {
-    expect(ids({ a: 1, b: 0.9, y0: 45, y1: 20 })).toEqual(["a", "c"]);
+    expect(ids({ a: 1, b: 0.9, y0: 69, y1: 20 })).toEqual(["a", "c"]);
   });
   it("selects nothing from a rectangle above the rows, or words of no row", () => {
     expect(ids({ a: 0, b: 9, y0: -20, y1: -5 })).toEqual([]);

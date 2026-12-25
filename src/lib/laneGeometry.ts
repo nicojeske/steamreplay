@@ -73,7 +73,7 @@ export const timeToPx = (view: LaneView, width: number, t: number) => ((t - view
 export const pxToTime = (view: LaneView, width: number, px: number) => view.start + (px / width) * spanOf(view);
 
 /** The Clip lane zooms in no further than this. */
-export const MAX_PX_PER_SECOND = 300;
+export const MAX_PX_PER_SECOND = 1200;
 /** The Clip lane's smallest span before its track has a width. */
 const MIN_CLIP_SPAN_S = 1;
 
@@ -141,8 +141,13 @@ export function wheelIntent(e: WheelLike): WheelIntent {
 
 // --- the clip editor's tracks from top to bottom, in px ------------------------------------------
 
-/** A Speaker's track, with the line below it. */
-export const ROW_H = 34;
+/** A Speaker's track, with the line below it: its word blocks, and a line for labels above and below them. */
+export const ROW_H = 58;
+/** A word block and where it starts in its row. */
+export const WORD_H = 23;
+export const WORD_TOP = 17;
+/** A word's label, 1 px away from its block. */
+export const LABEL_H = 14;
 /** The row under the last Speaker that adds one, by its button or by dropping words on it. */
 export const ADD_H = 26;
 export const WAVE_H = 40;
@@ -190,6 +195,59 @@ const WORDS_MIN_PX_PER_SECOND = 75;
 
 /** Whether a turn shows its text as a whole, with its words as a thin strip below, instead of a text in each word. */
 export const turnsShowText = (pxPerSecond: number) => pxPerSecond < WORDS_MIN_PX_PER_SECOND;
+
+/** Room on each side of a word's text in its block. */
+const WORD_PAD = 3;
+/** Room on each side of the text in a label (as `.sl-label`), and between two labels on a line. */
+const LABEL_PAD = 2;
+const LABEL_GAP = 2;
+/** The narrowest a block is drawn, and how much of a block its label still touches, px. */
+const MIN_WORD_PX = 2;
+const LABEL_TOUCH = 1;
+
+/** How wide a text is in the tracks' font, px. */
+export type TextMeasure = (text: string) => number;
+
+/** Whether the whole `text` of a word goes into its block, `width` px wide. Otherwise it gets a label. */
+export const wordFits = (text: string, width: number, measure: TextMeasure) => measure(text) + 2 * WORD_PAD <= width;
+
+/** A word's label: on the line above or below the blocks, `left` px from the start of the clip. */
+export type WordLabelBox = { line: "above" | "below"; left: number; width: number };
+
+/** Where a label's top is, seen from its block's. */
+export const labelTop = (line: WordLabelBox["line"], block: { top: number; height: number }) =>
+  line === "above" ? block.top - LABEL_H - 1 : block.top + block.height + 1;
+
+/**
+ * The labels of the words that don't fit their blocks, by word id. A label is centred on its block, or
+ * as near to that as the lane's ends and the label before it allow, on the line where it is moved less
+ * (above, if both are the same). One that would no longer touch its block is left out. Each Speaker's
+ * labels are apart from the others'. Takes all words of the clip, so that a pan changes nothing.
+ */
+export function placeLabels(
+  words: readonly { id: string; text: string; speaker: string; start: number; end: number }[],
+  { pxPerSecond, duration }: { pxPerSecond: number; duration: number },
+  measure: TextMeasure,
+): Map<string, WordLabelBox> {
+  const labels = new Map<string, WordLabelBox>();
+  /** Where each Speaker's next label can start, on either line. */
+  const free = new Map<string, { above: number; below: number }>();
+  for (const w of [...words].sort((a, b) => a.start - b.start)) {
+    const x = w.start * pxPerSecond;
+    const blockWidth = (w.end - w.start) * pxPerSecond;
+    if (wordFits(w.text, blockWidth, measure)) continue;
+    const width = measure(w.text) + 2 * LABEL_PAD;
+    const ideal = Math.max(0, Math.min(x + blockWidth / 2 - width / 2, duration * pxPerSecond - width));
+    const from = free.get(w.speaker) ?? { above: 0, below: 0 };
+    const [above, below] = [Math.max(ideal, from.above), Math.max(ideal, from.below)];
+    const line = above <= below ? "above" : "below";
+    const left = Math.min(above, below);
+    if (left > x + Math.max(blockWidth, MIN_WORD_PX) - LABEL_TOUCH) continue;
+    free.set(w.speaker, { ...from, [line]: left + width + LABEL_GAP });
+    labels.set(w.id, { line, left, width });
+  }
+  return labels;
+}
 
 /**
  * Ids of the word blocks a Shift+drag rectangle touches: `a`..`b` seconds and `y0`..`y1` px,
