@@ -70,7 +70,7 @@ type Def = {
 
 const DEFS = [
   { id: "clipPlayPause", keys: "Space", action: "Play / pause the clip", group: "Clip editor", match: inClipEditor(plain(" ")) },
-  { id: "typeOverWord", keys: "Any letter", action: "With one word selected: type over its text, on its track or in the transcript. The letters below need Alt then; Alt always works", group: "Clip editor", match: (e) => typesOverWord(useClipEditor.getState()) && anyLetter(e) },
+  { id: "typeOverWord", keys: "Any letter", action: "With one word selected: type over its text, on its track or in the transcript. M, J, K, N, R, F and Z need Alt then", group: "Clip editor", match: (e) => typesOverWord(useClipEditor.getState()) && anyLetter(e) },
   { id: "clipMute", action: "Mute / unmute", ...clipLetter("M") },
   { id: "nextUnsure", action: "Next unsure word: select it and seek to just before it", ...clipLetter("J") },
   { id: "prevUnsure", action: "Previous unsure word", ...clipLetter("K") },

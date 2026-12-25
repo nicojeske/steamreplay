@@ -40,7 +40,8 @@ export function WordField({ text, typed, onDone, label = "Edit word", className 
       className={className}
       defaultValue={typed ?? text}
       aria-label={label}
-      style={{ width: `${Math.max(4, text.length + 2)}ch`, ...style }}
+      // A new word can be longer than the one it replaces.
+      style={{ width: `${Math.max(typed === undefined ? 4 : 12, text.length + 2)}ch`, ...style }}
       onFocus={(e) => {
         const field = e.currentTarget;
         if (typed === undefined) field.select();

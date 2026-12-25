@@ -157,12 +157,13 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
           if (added) onRange(wordRange({ id, start: f.start, end: f.end }));
         }
       }
+      // Selected as well: what is typed after Enter is about the word edited last.
       if (to) {
         setField({ kind: "word", id: to.id });
-        seekClip(to.start);
+        onSelectWord(to);
       }
     },
-    [field, doc, words, apply, duration, onRange],
+    [field, doc, words, apply, duration, onRange, onSelectWord],
   );
 
   return { onClash, onEdit, onInsertLine, onDeleteLine, moveIds, onMoveTurn, onRetime, onMoveWords, deleteSelection, onBoundary, field, setField, editWordOnLane, onDraw, onFieldDone };
