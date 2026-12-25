@@ -364,6 +364,11 @@ export const commands = {
 	 *  answers `supported: false` and no clips, which is no error.
 	 */
 	fireshareReviewStates: (videoIds: string[]) => typedError<ReviewStates, AppError>(__TAURI_INVOKE("fireshare_review_states", { videoIds })),
+	/**
+	 *  Every clip on Fireshare that waits for a review by this account, longest waiting first. Only for a
+	 *  Fireshare whose review states say `tokenQueue`.
+	 */
+	fireshareReviewQueue: () => typedError<QueuedClip[], AppError>(__TAURI_INVOKE("fireshare_review_queue")),
 	/**  What the clip editor needs of a clip's Clip Context on Fireshare. */
 	fireshareClipContext: (videoId: string) => typedError<ClipContext, AppError>(__TAURI_INVOKE("fireshare_clip_context", { videoId })),
 	/**
@@ -1067,6 +1072,24 @@ export type Quality =
 /**  Average bitrate chosen so the file stays below `mb` megabytes. */
 { kind: "maxSizeMb"; mb: number };
 
+/**  A clip awaiting review, whoever uploaded it. */
+export type QueuedClip = {
+	videoId: string,
+	/**  `<server>/w/<video id>`. */
+	url: string,
+	title: string | null,
+	/**  Who uploaded it (display name). */
+	uploader: string | null,
+	/**  Uploaded through the connected account. */
+	own: boolean,
+	game: string | null,
+	/**  Seconds, uncut. */
+	duration: number | null,
+	/**  Since when it waits. */
+	heldAt: string | null,
+	hasCorrection: boolean,
+};
+
 /**
  *  A logged Clip and whether its file is there: an entry of Recent exports, and what a new export
  *  is compared with.
@@ -1102,10 +1125,12 @@ export type ReviewState = "awaiting_review" | "reviewed" | "skipped";
 
 /**
  *  The review states of a batch of clips. `supported: false`: the connected Fireshare has no
- *  review support, so `clips` is empty and that is no error.
+ *  review support, so `clips` is empty and that is no error. `token_queue`: it lets an API token read
+ *  the clips awaiting review.
  */
 export type ReviewStates = {
 	supported: boolean,
+	tokenQueue: boolean,
 	clips: ClipReviewState[],
 };
 
