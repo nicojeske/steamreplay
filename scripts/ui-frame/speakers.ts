@@ -84,7 +84,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(reviewChip(FIRST));
   await see("the transcript", transcript("chicken"));
   await tracksAre("Ana, Speaker 2, Speaker 3, Add Speaker, Audio, Laughter");
-  check("a Speaker's track is 34 px high", (await clipTracks(page)).slice(0, 3).every((t) => t.height === 34));
+  check("a Speaker's track is 58 px high", (await clipTracks(page)).slice(0, 3).every((t) => t.height === 58));
   check("the panel is as high as its tracks", !(await clipTracksScroll(page)));
 
   check(`zoomed out, turns show their text: ${(await clipTurnTexts(page)).join(" / ")}`, (await clipTurnTexts(page))[0].startsWith("who let the chicken into"));
@@ -95,8 +95,11 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.screenshot("zoomed out");
 
   const add = await trackPoint(page, "Add Speaker", 5, LENGTH_S);
-  await pointer(to(await theWord("arena")), down, to(add));
+  const from = await theWord("arena");
+  await pointer(to(from), down, to({ x: from.x + 10, y: from.y }));
   check(`while dragging, the row says: ${await addSpeakerHint(page)}`, (await addSpeakerHint(page)) === "Drop here for a new Speaker");
+  await pointer(to(add));
+  check("over it, the hint makes room for the word", (await addSpeakerHint(page)) === "");
   await page.screenshot("onto Add Speaker");
   await pointer(up);
   await tracksAre("Ana, Speaker 2, Speaker 3, Speaker 4, Add Speaker, Audio, Laughter");

@@ -10,7 +10,7 @@ import { useView } from "../../state/view";
 import { Block } from "./Block";
 import { MarkDetails } from "./MarkDetails";
 import { useCoversHover } from "./timelineHover";
-import { useTextWidths } from "./useTextWidths";
+import { useTextWidths } from "../tracks/textWidth";
 
 type Props = { marks: readonly LaneMark[]; sessionId: string; gameName: string; view: LaneView; width: number };
 

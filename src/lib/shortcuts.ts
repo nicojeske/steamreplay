@@ -31,20 +31,53 @@ const onHighlights = (m: Match): Match => (e) => useUi.getState().topTab === "hi
 /** Keys that only count while the clip editor is open; listed before the same keys of the recording editor. */
 const inClipEditor = (m: Match): Match => (e) => useClipEditor.getState().entry !== null && m(e);
 
+/** AltGr, which types a character, wherever it doesn't already arrive as Ctrl+Alt. */
+const altGr = (e: KeyboardEvent) => e.getModifierState("AltGraph");
+
+/** Exactly one word is selected in the clip editor and can be edited: letters are its text then, not shortcuts. */
+const typesOverWord = ({ entry, selectedWords, editable }: { entry: unknown; selectedWords: number; editable: boolean }) =>
+  entry !== null && selectedWords === 1 && editable;
+
+/** A single letter of any alphabet, Shift allowed. */
+const anyLetter: Match = (e) => !mods(e) && /^\p{L}$/u.test(e.key);
+
+/**
+ * A letter shortcut of the clip editor. With Alt it always works. Without, the letter types over the one
+ * selected word (`typeOverWord`, which stands before these), so it only gets here while there is none.
+ */
+const clipLetter = (letter: string) => ({
+  keys: `${letter} / Alt+${letter}`,
+  letter,
+  group: "Clip editor" as const,
+  match: inClipEditor((e) => !e.ctrlKey && !e.metaKey && !e.shiftKey && !altGr(e) && e.key.toUpperCase() === letter),
+});
+
 /** A digit 1–9 without Ctrl/Alt/Cmd; Shift allowed, as layouts like AZERTY need it for digits. */
 const digit: Match = (e) => !mods(e) && /^[1-9]$/.test(e.key);
 
 /** Never matches: a shortcut listed for the `?` overlay whose keys a widget handles itself. */
 const widgetKeys: Match = () => false;
 
+type Def = {
+  id: string;
+  keys: string;
+  action: string;
+  group: ShortcutGroup;
+  match: Match;
+  /** A letter that needs Alt while one word is selected (`clipLetter`). */
+  letter?: string;
+};
+
 const DEFS = [
   { id: "clipPlayPause", keys: "Space", action: "Play / pause the clip", group: "Clip editor", match: inClipEditor(plain(" ")) },
-  { id: "clipMute", keys: "M", action: "Mute / unmute", group: "Clip editor", match: inClipEditor(plain("m")) },
-  { id: "nextUnsure", keys: "J", action: "Next unsure word: select it and seek to just before it", group: "Clip editor", match: inClipEditor(plain("j")) },
-  { id: "prevUnsure", keys: "K", action: "Previous unsure word", group: "Clip editor", match: inClipEditor(plain("k")) },
+  { id: "typeOverWord", keys: "Any letter", action: "With one word selected: type over its text, on its track or in the transcript", group: "Clip editor", match: (e) => typesOverWord(useClipEditor.getState()) && anyLetter(e) },
+  { id: "clipMute", action: "Mute / unmute", ...clipLetter("M") },
+  { id: "nextUnsure", action: "Next unsure word: select it and seek to just before it", ...clipLetter("J") },
+  { id: "prevUnsure", action: "Previous unsure word", ...clipLetter("K") },
   { id: "moveToSpeaker", keys: "1–9", action: "Move the selected words to Speaker n", group: "Clip editor", match: inClipEditor(digit) },
-  { id: "splitSpeaker", keys: "N", action: "Split the selected words into a new Speaker", group: "Clip editor", match: inClipEditor(plain("n")) },
-  { id: "markReviewed", keys: "R", action: "Mark reviewed", group: "Clip editor", match: inClipEditor(plain("r")) },
+  { id: "splitSpeaker", action: "Split the selected words into a new Speaker", ...clipLetter("N") },
+  { id: "markReviewed", action: "Mark reviewed", ...clipLetter("R") },
+  { id: "nextClip", keys: "Ctrl+Enter", action: "Next clip, once this one is reviewed", group: "Clip editor", match: inClipEditor(ctrl("enter")) },
   { id: "undoEdit", keys: "Ctrl+Z", action: "Undo the last edit of this session (saved like any edit)", group: "Clip editor", match: inClipEditor(ctrl("z")) },
   { id: "redoEdit", keys: "Ctrl+Shift+Z / Ctrl+Y", action: "Redo the edit an undo took back (saved like any edit)", group: "Clip editor", match: inClipEditor(redoKeys) },
   { id: "nudgeWords", keys: "Alt+← / Alt+→", action: "Nudge the selected words 10 ms (with Shift 50 ms); a run of nudges is one undo step", group: "Clip editor", match: inClipEditor(altArrow(false)) },
@@ -54,7 +87,8 @@ const DEFS = [
   { id: "clipEscape", keys: "Esc", action: "Clear the selection; with none, close the editor", group: "Clip editor", match: inClipEditor(plain("escape")) },
   { id: "clipZoom", keys: "+ / −", action: "Zoom the tracks in / out", group: "Clip editor", match: widgetKeys },
   { id: "clipFit", keys: "0", action: "Show the whole Clip", group: "Clip editor", match: widgetKeys },
-  { id: "clipFollow", keys: "F", action: "Follow the playhead on / off", group: "Clip editor", match: widgetKeys },
+  { id: "clipZoomWords", action: "Zoom to the selected words, else to the word at the playhead; again: back to the view before", ...clipLetter("Z") },
+  { id: "clipFollow", action: "Follow the playhead on / off", ...clipLetter("F") },
   { id: "laneWheel", keys: "Wheel / Shift+wheel", action: "Zoom the tracks around the pointer / pan them", group: "Clip editor", match: widgetKeys },
   { id: "laneDraw", keys: "Drag on a Speaker's track", action: "Draw a word for that Speaker, then type it (a short drag only seeks)", group: "Clip editor", match: widgetKeys },
   { id: "laneDrag", keys: "Drag a word", action: "Move it in time and to another Speaker (onto Add Speaker: a new one); a selection moves together", group: "Clip editor", match: widgetKeys },
@@ -106,12 +140,18 @@ const DEFS = [
   { id: "library", keys: "Ctrl+B", action: "Show / hide the Library", group: "General", match: ctrl("b") },
   { id: "settings", keys: "Ctrl+,", action: "Settings", group: "General", match: ctrl(",") },
   { id: "shortcuts", keys: "?", action: "Keyboard shortcuts", group: "General", match: symbol("?") },
-] as const satisfies readonly { id: string; keys: string; action: string; group: ShortcutGroup; match: Match }[];
+] as const satisfies readonly Def[];
 
 export type ShortcutId = (typeof DEFS)[number]["id"];
 
+/** The letters of `clipLetter`, as a sentence says them: "M, J and K". */
+const clipLetters = (DEFS as readonly Def[]).flatMap((d) => d.letter ?? []);
+const lettersThatNeedAlt = `${clipLetters.slice(0, -1).join(", ")} and ${clipLetters[clipLetters.length - 1]}`;
+
 /** Every shortcut, for the `?` overlay and the tooltips. The handlers register with `useShortcut`. */
-export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS;
+export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS.map((d) =>
+  d.id === "typeOverWord" ? { ...d, action: `${d.action}. ${lettersThatNeedAlt} need Alt then` } : d,
+);
 
 const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
 
@@ -161,9 +201,17 @@ export function shortcutFor(e: KeyboardEvent): ShortcutId | undefined {
   return DEFS.find((d) => d.match(e))?.id;
 }
 
-export function shortcutKeys(id: ShortcutId): string {
-  return DEFS.find((d) => d.id === id)?.keys ?? "";
-}
+const keysOf = (id: ShortcutId, needAlt: boolean): string => {
+  const def: Def | undefined = DEFS.find((d) => d.id === id);
+  if (!def?.letter) return def?.keys ?? "";
+  return needAlt ? `Alt+${def.letter}` : def.letter;
+};
+
+/** The keys for `id` that work right now: a letter of the clip editor needs Alt while one word is selected. */
+export const shortcutKeys = (id: ShortcutId): string => keysOf(id, typesOverWord(useClipEditor.getState()));
+
+/** `shortcutKeys` for a component that stays on screen while the selection changes. */
+export const useShortcutKeys = (id: ShortcutId): string => keysOf(id, useClipEditor(typesOverWord));
 
 /** True while the user types into a form field, so shortcuts stay out of the way. */
 export function isTyping(target: EventTarget | null): boolean {
@@ -201,13 +249,13 @@ let pointing = false;
 /**
  * Keys a focused widget handles itself: a focused slider owns the arrows, a button focused with
  * the keyboard owns Space. A tab that was just clicked does not, so Space still plays.
- * Enter is a button's or link's only if it was reached with the keyboard.
- * A card or list row (`data-row`) owns Enter alone, however it got the focus.
+ * Enter is a button's or link's only if it was reached with the keyboard, and never with Ctrl.
+ * A card or list row (`data-row`) owns Enter alone, however it got the focus; not Ctrl+Enter.
  */
-function widgetOwns(target: EventTarget | null, key: string): boolean {
+export function widgetOwns(target: EventTarget | null, { key, ctrlKey, metaKey }: KeyboardEvent): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  if (isRow(target)) return key === "Enter";
-  if (key === "Enter" && target === clicked) return false;
+  if (isRow(target)) return key === "Enter" && !ctrlKey && !metaKey;
+  if (key === "Enter" && (target === clicked || ctrlKey || metaKey)) return false;
   const role = target.getAttribute("role");
   if (role === "slider" || role === "separator") return ARROWS.includes(key);
   if (!target.matches(":focus-visible")) return false;
@@ -230,7 +278,7 @@ function onKeyDown(e: KeyboardEvent) {
   // On a card or row, Space never scrolls its list, also while there is nothing to play.
   if (e.key === " " && isRow(e.target)) e.preventDefault();
   const id = shortcutFor(e);
-  if (!id || widgetOwns(e.target, e.key)) return;
+  if (!id || widgetOwns(e.target, e)) return;
   const list = handlers.get(id);
   const handler = list?.[list.length - 1];
   if (!handler || handler(e) === false) return;

@@ -5,8 +5,7 @@ import { formatTimecode } from "../../lib/format";
 import { IconButton } from "../ui/Button";
 import { Tip } from "../ui/Tooltip";
 import { Volume } from "../ui/Volume";
-import { laneSeek } from "./laneView";
-import { bindClipVideo, cycleRate, toggleClip, useClipPlayback } from "./playback";
+import { bindClipVideo, cycleRate, toggleClip, useClipPlayback, videoSeeked } from "./playback";
 import { videoAreaRef } from "../../state/videoArea";
 
 /**
@@ -77,8 +76,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
     };
     const onSeeking = () => watch.pause();
     const onSeeked = () => {
-      useClipPlayback.setState({ t: el.currentTime });
-      laneSeek(el.currentTime);
+      videoSeeked(el.currentTime);
       if (!el.paused) mark();
     };
     const onMeta = () => {

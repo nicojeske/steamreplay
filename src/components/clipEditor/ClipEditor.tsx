@@ -34,6 +34,7 @@ import { useClipSelection } from "./useClipSelection";
 import { useClipShortcuts } from "./useClipShortcuts";
 import { useLaneEditing } from "./useLaneEditing";
 import { useLaneMenu } from "./useLaneMenu";
+import type { EditedWord } from "./WordField";
 
 /** How long a short message ("No more unsure words that way") shows. */
 const FLASH_MS = 2200;
@@ -102,7 +103,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   const { apply } = ed;
   const { onClash } = editing;
   /** The word whose field is open in the transcript. */
-  const [transcriptField, setTranscriptField] = useState<string | null>(null);
+  const [transcriptField, setTranscriptField] = useState<EditedWord | null>(null);
   const laneMenu = useLaneMenu({ doc, words, labels, nameOf, editable, duration, setFlash, selection, editing });
 
   // The tracks' own height, apart from the recording timeline's: until the user drags it, every track
@@ -128,7 +129,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
     editable,
     close,
     duration,
-    editWord: selection.inTranscript ? setTranscriptField : editing.editWordOnLane,
+    editWord: selection.inTranscript ? (id, typed) => setTranscriptField({ id, typed }) : editing.editWordOnLane,
     deleteSelection: editing.deleteSelection,
   });
 
@@ -219,11 +220,10 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
                   labels={labels}
                   editable={editable}
                   onSelectTurn={selection.onSelectTurn}
-                  onSelectWord={(w) => selection.onSelectWord(w, true)}
+                  onSelectWord={(w, byKey) => selection.onSelectWord(w, true, byKey)}
                   editing={transcriptField}
                   setEditing={setTranscriptField}
                   onMoveTurn={editing.onMoveTurn}
-                  onSeek={seekClip}
                   onEdit={editing.onEdit}
                   clipEnd={duration}
                   onInsertLine={editing.onInsertLine}

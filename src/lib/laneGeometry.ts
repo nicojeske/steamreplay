@@ -73,7 +73,7 @@ export const timeToPx = (view: LaneView, width: number, t: number) => ((t - view
 export const pxToTime = (view: LaneView, width: number, px: number) => view.start + (px / width) * spanOf(view);
 
 /** The Clip lane zooms in no further than this. */
-export const MAX_PX_PER_SECOND = 300;
+export const MAX_PX_PER_SECOND = 1200;
 /** The Clip lane's smallest span before its track has a width. */
 const MIN_CLIP_SPAN_S = 1;
 
@@ -141,16 +141,33 @@ export function wheelIntent(e: WheelLike): WheelIntent {
 
 // --- the clip editor's tracks from top to bottom, in px ------------------------------------------
 
-/** A Speaker's track, with the line below it. */
-export const ROW_H = 34;
+/** A Speaker's track, with the line below it: its word blocks, and a line for labels above and below them. */
+export const ROW_H = 58;
+/** A word block and where it starts in its row. */
+export const WORD_H = 23;
+export const WORD_TOP = 17;
+/** A word's label, 1 px away from its block. */
+export const WORD_LABEL_H = 14;
 /** The row under the last Speaker that adds one, by its button or by dropping words on it. */
 export const ADD_H = 26;
 export const WAVE_H = 40;
 export const LAUGH_H = 20;
+
 /** The ruler over every timeline's tracks. */
 export const RULER_H = 24;
 /** The strip of the whole recording or clip below them. */
 export const STRIP_H = 24;
+/**
+ * The heights of the Add Speaker row, the Audio track and the `spare` room under the tracks. While words
+ * are dragged onto Add Speaker (`ontoNew`) it is a Speaker's row, with room for their labels. The Audio
+ * track, or without one the spare room, gives up as much, so that the tracks don't get taller: a scrollbar
+ * would narrow the lanes under the pointer.
+ */
+export function addRowHeights(ontoNew: boolean, audio: boolean): { add: number; wave: number; spare: number } {
+  const grown = ontoNew ? ROW_H - ADD_H : 0;
+  return { add: ADD_H + grown, wave: audio ? WAVE_H - grown : 0, spare: audio ? 0 : ROW_H - ADD_H - grown };
+}
+
 /** What stands in place around the tracks: toolbar, ruler and the strip with its line. */
 const FIXED_H = 32 + RULER_H + STRIP_H + 1;
 /** Until the user drags the divider, the tracks take at most this share of the editor. */
@@ -181,7 +198,8 @@ export const zoneAt = (rows: SpeakerRows, y: number): LaneZone => (y >= 0 && y <
 
 /** The panel's height before the user drags the divider: every track fits, up to 60 % of the editor. `speakers` is `null` without a transcript. */
 export function tracksHeightFit({ speakers, audio }: { speakers: number | null; audio: boolean }, editorHeight: number): number {
-  const tracks = (speakers === null ? 0 : speakerRows(speakers).height) + (audio ? WAVE_H : 0) + LAUGH_H;
+  const rows = speakers === null ? 0 : speakerRows(speakers).height + addRowHeights(false, audio).spare;
+  const tracks = rows + (audio ? WAVE_H : 0) + LAUGH_H;
   return Math.min(FIXED_H + tracks, Math.floor(editorHeight * FIT_SHARE));
 }
 
@@ -190,6 +208,71 @@ const WORDS_MIN_PX_PER_SECOND = 75;
 
 /** Whether a turn shows its text as a whole, with its words as a thin strip below, instead of a text in each word. */
 export const turnsShowText = (pxPerSecond: number) => pxPerSecond < WORDS_MIN_PX_PER_SECOND;
+
+/** Room on each side of a word's text in its block. */
+const WORD_PAD = 3;
+/** Room on each side of the text in a label (as `.sl-word-label`), and between two labels on a line. */
+const WORD_LABEL_PAD = 2;
+const WORD_LABEL_GAP = 2;
+/** The narrowest a block is drawn, and how much of a block its label still touches, px. */
+const MIN_WORD_PX = 2;
+const WORD_LABEL_TOUCH = 1;
+
+/** How wide a text is in the tracks' font, px. */
+export type TextMeasure = (text: string) => number;
+
+/** Whether the whole `text` of a word goes into its block, `width` px wide. Otherwise it gets a label. */
+export const wordFits = (text: string, width: number, measure: TextMeasure) => measure(text) + 2 * WORD_PAD <= width;
+
+/**
+ * What stands in a word's block, `width` px wide: the word, or while an edge is dragged (`retiming`) the live
+ * times; `null`: nothing fits. Times that don't fit leave the word, so that no text is ever cut.
+ */
+export function wordBlockText(word: { text: string; start: number; end: number }, width: number, measure: TextMeasure, retiming: boolean): string | null {
+  const times = `${word.start.toFixed(2)}–${word.end.toFixed(2)}`;
+  if (retiming && wordFits(times, width, measure)) return times;
+  return wordFits(word.text, width, measure) ? word.text : null;
+}
+
+/** A word's label: on the line above or below the blocks, `left` px from the start of the clip. */
+export type WordLabelBox = { line: "above" | "below"; left: number; width: number };
+
+/** Where a label's top is, seen from its block's. */
+export const wordLabelTop = (line: WordLabelBox["line"], block: { top: number; height: number }) =>
+  line === "above" ? block.top - WORD_LABEL_H - 1 : block.top + block.height + 1;
+
+/**
+ * The labels of the words that don't fit their blocks, by word id. A label is centred on its block, or
+ * as near to that as the lane's ends and the label before it allow, on the line where it is moved less
+ * (above, if both are the same). One that would no longer touch its block, or would reach past the
+ * clip's end, is left out. Each Speaker's
+ * labels are apart from the others'. Takes all words of the clip, so that a pan changes nothing.
+ */
+export function placeWordLabels(
+  words: readonly { id: string; text: string; speaker: string; start: number; end: number }[],
+  { pxPerSecond, duration }: { pxPerSecond: number; duration: number },
+  measure: TextMeasure,
+): Map<string, WordLabelBox> {
+  const wordLabels = new Map<string, WordLabelBox>();
+  /** Where each Speaker's next label can start, on either line. */
+  const free = new Map<string, { above: number; below: number }>();
+  for (const w of [...words].sort((a, b) => a.start - b.start)) {
+    const x = w.start * pxPerSecond;
+    const blockWidth = (w.end - w.start) * pxPerSecond;
+    if (wordFits(w.text, blockWidth, measure)) continue;
+    const width = measure(w.text) + 2 * WORD_LABEL_PAD;
+    const ideal = Math.max(0, Math.min(x + blockWidth / 2 - width / 2, duration * pxPerSecond - width));
+    const from = free.get(w.speaker) ?? { above: 0, below: 0 };
+    const [above, below] = [Math.max(ideal, from.above), Math.max(ideal, from.below)];
+    const line = above <= below ? "above" : "below";
+    const left = Math.min(above, below);
+    // Pushed past its block, or past the clip's end, where the lane cuts it off. The other line is no better.
+    if (left > x + Math.max(blockWidth, MIN_WORD_PX) - WORD_LABEL_TOUCH || left + width > duration * pxPerSecond + 0.001) continue;
+    free.set(w.speaker, { ...from, [line]: left + width + WORD_LABEL_GAP });
+    wordLabels.set(w.id, { line, left, width });
+  }
+  return wordLabels;
+}
 
 /**
  * Ids of the word blocks a Shift+drag rectangle touches: `a`..`b` seconds and `y0`..`y1` px,
@@ -259,18 +342,20 @@ export function menuEntries(args: {
   nameOf: (label: string) => string;
   editable: boolean;
   blocked: (label: string | null) => boolean;
+  /** The key that moves the words to a new Speaker right now. */
+  splitKey: string;
 }): MenuEntry[] {
-  const { target, count, labels, nameOf, editable, blocked } = args;
+  const { target, count, labels, nameOf, editable, blocked, splitKey } = args;
   if (target === "empty") return [{ id: "add", label: "Add word here", key: "Drag", disabled: !editable }];
   const one = count === 1;
   const speakers: MenuItem[] = [
     ...labels.map((l, i) => ({ id: l, label: nameOf(l), key: i < 9 ? String(i + 1) : "", speaker: l as string | null })),
-    { id: "new", label: "New Speaker", key: "N", speaker: null },
+    { id: "new", label: "New Speaker", key: splitKey, speaker: null },
   ].map((it) => ({ ...it, disabled: !editable || blocked(it.speaker) }));
   return [
     { id: "edit", label: "Edit text", key: "Enter", disabled: !editable || !one },
     { id: "delete", label: "Delete", key: "Del", disabled: !editable },
-    { id: "move", label: "Move to Speaker", key: "1–9 / N", disabled: !editable, submenu: speakers },
+    { id: "move", label: "Move to Speaker", key: `1–9 / ${splitKey}`, disabled: !editable, submenu: speakers },
     { id: "insert", label: "Insert word after", key: "", disabled: !editable || !one },
     { id: "play", label: "Play these words", key: "", disabled: false },
   ];

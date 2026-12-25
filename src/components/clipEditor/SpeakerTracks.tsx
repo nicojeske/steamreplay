@@ -3,30 +3,46 @@ import { Laugh, UserRoundPlus } from "lucide-react";
 import type { Laughter } from "../../bindings";
 import { addSpeaker, planGroupMove, planRetime, turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
 import { formatTimecode } from "../../lib/format";
-import { ADD_H, LAUGH_H, pxToTime, ROW_H, spanOf, speakerRows, timeToPx, turnsShowText, WAVE_H, type LaneView, type WheelIntent } from "../../lib/laneGeometry";
+import {
+  addRowHeights,
+  wordLabelTop,
+  LAUGH_H,
+  placeWordLabels,
+  pxToTime,
+  ROW_H,
+  spanOf,
+  speakerRows,
+  timeToPx,
+  turnsShowText,
+  WORD_H,
+  WORD_TOP,
+  wordBlockText,
+  type LaneView,
+  type WheelIntent,
+} from "../../lib/laneGeometry";
 import type { WaveformTiles } from "../../lib/waveform";
 import { PlayheadLine, Ticks } from "../tracks/marks";
+import { useTextMeasure } from "../tracks/textWidth";
 import { Track } from "../tracks/Track";
 import { TrackFrame } from "../tracks/TrackFrame";
 import { TrackStrip } from "../tracks/TrackStrip";
 import { Wave } from "../tracks/Wave";
-import { laneFollowTick, lanePlaying, panLane, resetLane, revealInLane, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
+import { laneFollowTick, lanePlaying, panLane, resetLane, revealHiddenWord, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
 import { useClipPlayback, useCurrentWordIds } from "./playback";
 import { SpeakerHeader, type SpeakerHeaderProps } from "./SpeakerHeader";
 import { NEW_SPEAKER, speakerColor } from "./speakers";
 import type { ClipSelection } from "./useClipSelection";
 import { useTrackGestures, type TrackEdits } from "./useTrackGestures";
 import { WordBlock } from "./WordBlock";
-import { WordField, type FieldStep } from "./WordField";
+import { WordField, type EditedWord, type FieldStep } from "./WordField";
+import { WordLabel } from "./WordLabel";
 
 const SPEAKER_HEAD_W = 250;
 const NARROW_SPEAKER_HEAD_W = 200;
-/** A block sits this far in from its row's top and bottom, px. */
-const BLOCK_INSET = 5;
 /** Room kept for the floating field at the lanes' right end, px. */
 const FIELD_W = 180;
-/** A block at least this wide shows its text; a narrower one has a tooltip. */
-const WORD_TEXT_PX = 28;
+/** The field starts this far above its row, px: 24 px above the block. */
+const FIELD_RISE = 24 - WORD_TOP;
 /** A turn at least this wide shows its text. */
 const TURN_TEXT_PX = 26;
 /** The shortest a turn is drawn, seconds. */
@@ -39,7 +55,7 @@ const NEW_SPEAKER_COLOR = "var(--speaker-new)";
  * of Speaker `label`: drawn (`draw`) or inserted after word `after` by the right-click menu (`insert`).
  */
 export type LaneField =
-  | { kind: "word"; id: string }
+  | ({ kind: "word" } & EditedWord)
   | { kind: "draw"; label: string; start: number; end: number }
   | { kind: "insert"; label: string; start: number; end: number; after: string };
 
@@ -68,7 +84,8 @@ type Props = TrackEdits & {
 /**
  * The clip as named tracks: one per Speaker, with its turns and its words as blocks, then Add
  * Speaker, Audio, Laughter (read-only) and a strip of the whole clip. Zoomed out, a turn shows its
- * text and its words are a thin strip below (`turnsShowText`). The pointer is `useTrackGestures`';
+ * text and its words are a thin strip below (`turnsShowText`). Zoomed in, a word too narrow for its
+ * text has a label above or below its block (`placeWordLabels`). The pointer is `useTrackGestures`';
  * what a drag would do shows live. The wheel zooms around the pointer, Shift+wheel, a sideways swipe
  * and the strip pan, and the view follows playback (`laneView.ts`).
  *
@@ -102,7 +119,8 @@ export function SpeakerTracks({
   const drawn = width > 0 && duration > 0 && viewEnd > viewStart;
   const toX = (t: number) => timeToPx(view, width, t);
   const pct = (s: number) => `${(s / duration) * 100}%`;
-  const pxPerSecond = drawn ? width / spanOf(view) : 0;
+  // Rounded, as a pan changes the last digits of the span: the labels are only placed again after a zoom.
+  const pxPerSecond = drawn ? Math.round((width / spanOf(view)) * 1e6) / 1e6 : 0;
   const far = turnsShowText(pxPerSecond);
   const rowOf = (label: string) => labels.indexOf(label);
   const rows = speakerRows(labels.length);
@@ -131,23 +149,30 @@ export function SpeakerTracks({
 
   const boundaries = useMemo(() => turnBoundaries(turns), [turns]);
   const current = new Set(useCurrentWordIds(words));
-  /** While a block is dragged: the spans (and rows) its words would get, or `blocked` with no room. */
-  const live = new Map<string, { start: number; end: number }>((retime ? planRetime(words, retime.id, retime.mode, retime.t, duration) : []).map((c) => [c.id, c]));
-  const liveRow = new Map<string, number>();
-  let blocked = false;
-  if (moving) {
+  /** The words as they are drawn. While a block is dragged: with the times and Speakers they would get, or `blocked` with no room. */
+  const { shown, blocked } = useMemo(() => {
+    if (retime) {
+      const spans = new Map(planRetime(words, retime.id, retime.mode, retime.t, duration).map((c) => [c.id, c]));
+      return { shown: words.map((w) => ({ ...w, ...spans.get(w.id) })), blocked: false };
+    }
+    if (!moving) return { shown: words, blocked: false };
     const label = moving.row === null ? null : (labels[moving.row] ?? NEW_SPEAKER);
     const shift = planGroupMove(words, moving.ids, moving.dt, label, duration);
-    blocked = shift === null;
-    for (const u of words) {
-      if (!moving.ids.includes(u.id)) continue;
-      if (shift !== null) live.set(u.id, { start: u.start + shift, end: u.end + shift });
-      if (moving.row !== null) liveRow.set(u.id, moving.row);
-    }
-  }
+    const move = (w: Word) => ({ ...w, start: w.start + (shift ?? 0), end: w.end + (shift ?? 0), speaker: label ?? w.speaker });
+    return { shown: words.map((w) => (moving.ids.includes(w.id) ? move(w) : w)), blocked: shift === null };
+  }, [words, labels, duration, retime, moving]);
+  const measure = useTextMeasure();
+  const wordLabels = useMemo(
+    () => (far || pxPerSecond === 0 ? new Map<string, never>() : placeWordLabels(shown, { pxPerSecond, duration }, measure)),
+    [far, shown, pxPerSecond, duration, measure],
+  );
   const ontoNew = moving?.row === labels.length;
-  /** Where a block lies in row `r`; Add Speaker is a little lower than a Speaker's row. */
-  const blockBox = (r: number) => ({ top: rows.rowTop(r) + (r < labels.length ? BLOCK_INSET : 2), height: r < labels.length ? ROW_H - 1 - 2 * BLOCK_INSET : ADD_H - 5 });
+  const heights = addRowHeights(ontoNew, audio);
+  /** Where a block lies in row `r`; one past the last is Add Speaker, grown to a row's height then. */
+  const blockBox = (r: number) => ({ top: rows.rowTop(r) + WORD_TOP, height: WORD_H });
+
+  /** The row of a word as it is drawn: one dragged to a new Speaker is on Add Speaker. */
+  const shownRow = (label: string) => (label === NEW_SPEAKER ? labels.length : rowOf(label));
 
   /** The block the floating field belongs to: the word being edited, or the span being drawn (no text yet). */
   const fieldBlock = !field
@@ -156,9 +181,18 @@ export function SpeakerTracks({
       ? (words.find((u) => u.id === field.id) ?? null)
       : { id: "", text: "", start: field.start, end: field.end, speaker: field.label };
   const fieldAt = fieldBlock?.start;
+  const fieldEnd = fieldBlock?.end;
+  const fieldRow = fieldBlock ? rowOf(fieldBlock.speaker) : -1;
   useLayoutEffect(() => {
-    if (fieldAt !== undefined) revealInLane(fieldAt);
-  }, [fieldAt]);
+    if (fieldAt === undefined || fieldEnd === undefined) return;
+    revealHiddenWord({ start: fieldAt, end: fieldEnd });
+    revealRow(rowsRef.current, fieldRow);
+  }, [fieldAt, fieldEnd, fieldRow]);
+  // The one word selected may be on a row that is scrolled out of sight (J and K, or a click in the transcript).
+  // A row that shows in part stays where it is, so that nothing moves under a double-click.
+  const onlySelected = selected.size === 1 ? words.find((w) => selected.has(w.id)) : undefined;
+  const selectedRow = onlySelected ? rowOf(onlySelected.speaker) : -1;
+  useLayoutEffect(() => revealRow(rowsRef.current, selectedRow, true), [onlySelected?.id, selectedRow]);
   /** A word drawn, not saved yet: while dragging, then with its field. */
   const draft = drawing ?? (field && field.kind !== "word" ? field : null);
 
@@ -208,7 +242,7 @@ export function SpeakerTracks({
           ))}
           <Track
             name="Add Speaker"
-            height={ADD_H}
+            height={heights.add}
             className={`speaker-add ${ontoNew ? "is-over" : moving ? "is-ready" : ""}`}
             header={
               <button
@@ -222,9 +256,10 @@ export function SpeakerTracks({
               </button>
             }
           >
-            {moving && <span className="speaker-add-hint">Drop here for a new Speaker</span>}
+            {/* Gone once the words are over the row, where it would run through their labels. */}
+            {moving && !ontoNew && <span className="speaker-add-hint">Drop here for a new Speaker</span>}
           </Track>
-          <div className={`sl-layer ${far ? "is-far" : ""}`} ref={rowsRef} style={{ height: rows.height }}>
+          <div className={`sl-layer ${far ? "is-far" : ""}`} ref={rowsRef} style={{ height: rows.rowsEnd + heights.add }}>
             {drawn && (
               <div className="sl-sheet" style={{ left: toX(0), width: duration * pxPerSecond }}>
                 {turns.map((tu, k) => (
@@ -235,34 +270,53 @@ export function SpeakerTracks({
                     name={nameOf(tu.speaker)}
                     left={pct(tu.start)}
                     width={pct(Math.max(TURN_MIN_S, tu.end - tu.start))}
-                    top={rows.rowTop(rowOf(tu.speaker)) + 2}
+                    top={rows.rowTop(rowOf(tu.speaker))}
                     showText={far && (tu.end - tu.start) * pxPerSecond >= TURN_TEXT_PX && !(moving && tu.words.some((w) => moving.ids.includes(w.id)))}
                   />
                 ))}
-                {words.map((raw) => {
-                  const w = live.get(raw.id) ?? raw;
-                  const row = liveRow.get(raw.id) ?? rowOf(raw.speaker);
-                  const lifted = moving?.ids.includes(raw.id) === true;
-                  const retiming = retime?.id === raw.id;
+                {shown.map((w) => {
+                  const row = shownRow(w.speaker);
+                  const lifted = moving?.ids.includes(w.id) === true;
+                  const retiming = retime?.id === w.id;
                   return (
                     <WordBlock
-                      key={raw.id}
-                      id={raw.id}
-                      text={raw.text}
+                      key={w.id}
+                      id={w.id}
+                      text={w.text}
                       start={w.start}
                       end={w.end}
                       left={(w.start / duration) * 100}
                       width={((w.end - w.start) / duration) * 100}
                       {...blockBox(row)}
-                      showText={(w.end - w.start) * pxPerSecond >= WORD_TEXT_PX && (!far || lifted || retiming)}
+                      inside={!far || lifted || retiming ? wordBlockText(w, (w.end - w.start) * pxPerSecond, measure, retiming) : null}
                       color={row < labels.length ? speakerColor(labels[row]) : NEW_SPEAKER_COLOR}
-                      unsure={raw.unsure}
-                      added={raw.added === true}
-                      selected={selected.has(raw.id)}
-                      current={current.has(raw.id)}
+                      unsure={w.unsure}
+                      added={w.added === true}
+                      selected={selected.has(w.id)}
+                      current={current.has(w.id)}
                       retiming={retiming}
                       moving={lifted}
                       blocked={lifted && blocked}
+                    />
+                  );
+                })}
+                {shown.map((w) => {
+                  const wordLabel = wordLabels.get(w.id);
+                  // The text field has the word being edited; the others keep their place meanwhile.
+                  if (!wordLabel || (field?.kind === "word" && field.id === w.id)) return null;
+                  const middle = (w.start + w.end) / 2;
+                  return (
+                    <WordLabel
+                      key={w.id}
+                      id={w.id}
+                      text={w.text}
+                      middle={(middle / duration) * 100}
+                      offset={Math.round((wordLabel.left - middle * pxPerSecond) * 10) / 10}
+                      top={wordLabelTop(wordLabel.line, blockBox(shownRow(w.speaker)))}
+                      unsure={w.unsure}
+                      selected={selected.has(w.id)}
+                      current={current.has(w.id)}
+                      moving={moving?.ids.includes(w.id) === true}
                     />
                   );
                 })}
@@ -312,12 +366,13 @@ export function SpeakerTracks({
                 onDoubleClick={(e) => e.stopPropagation()}
                 onContextMenu={(e) => e.stopPropagation()}
                 // Above its block; below it in the first row, which has the ruler above.
-                style={{ left: Math.max(0, Math.min(toX(fieldBlock.start), width - FIELD_W)), top: rowOf(fieldBlock.speaker) > 0 ? rows.rowTop(rowOf(fieldBlock.speaker)) - 19 : ROW_H - BLOCK_INSET + 1 }}
+                style={{ left: Math.max(0, Math.min(toX(fieldBlock.start), width - FIELD_W)), top: rowOf(fieldBlock.speaker) > 0 ? rows.rowTop(rowOf(fieldBlock.speaker)) - FIELD_RISE : WORD_TOP + WORD_H + 2 }}
               >
                 {/* A new element per target, so Tab onto the next word starts a fresh field. */}
                 <WordField
                   key={field.kind === "word" ? field.id : `${field.kind}:${field.label}:${field.start}`}
                   text={fieldBlock.text}
+                  typed={field.kind === "word" ? field.typed : undefined}
                   onDone={onFieldDone}
                   label="Edit word on its track"
                   className="sl-field-input"
@@ -328,8 +383,8 @@ export function SpeakerTracks({
         </div>
       )}
       {audio && (
-        <Track name="Audio" height={WAVE_H} className="clip-track">
-          {drawn && waveform && <Wave tiles={waveform} view={view} width={width} height={WAVE_H - 1} />}
+        <Track name="Audio" height={heights.wave} className={`clip-track ${ontoNew ? "is-squeezed" : ""}`}>
+          {drawn && waveform && <Wave tiles={waveform} view={view} width={width} height={heights.wave - 1} />}
         </Track>
       )}
       <Track
@@ -347,8 +402,22 @@ export function SpeakerTracks({
             <div key={k} className="sl-laugh" title="Laughter (not editable)" style={{ left: toX(l.start), width: Math.max(2, toX(l.end) - toX(l.start)) }} />
           ))}
       </Track>
+      {/* What Add Speaker grows into when there is no Audio track to give up room (`addRowHeights`). */}
+      {speakers && heights.spare > 0 && <div className="sl-spare" style={{ height: heights.spare }} />}
     </TrackFrame>
   );
+}
+
+/** Scrolls the tracks as little as it takes to show a Speaker's whole row with a field above it; with `hidden`, only if none of the row shows. */
+function revealRow(layer: HTMLElement | null, row: number, hidden = false) {
+  const scroller = layer?.closest(".tracks-scroll");
+  if (!layer || !scroller || row < 0) return;
+  const seen = scroller.getBoundingClientRect();
+  const top = layer.getBoundingClientRect().top + speakerRows(row).rowsEnd;
+  const bottom = top + ROW_H;
+  if (hidden && bottom > seen.top && top < seen.bottom) return;
+  if (bottom > seen.bottom) scroller.scrollTop += bottom - seen.bottom;
+  else if (top - FIELD_RISE < seen.top) scroller.scrollTop += top - FIELD_RISE - seen.top;
 }
 
 /** The playhead's time, in the ruler's header. */
@@ -368,12 +437,11 @@ type TurnProps = { index: number; turn: Turn; name: string; left: string; width:
 /** A turn: a faint ground behind its words (a click between them selects it), with its text while the words have no room for theirs. */
 const TurnBlock = memo(function TurnBlock({ index, turn, name, left, width, top, showText }: TurnProps) {
   const text = turn.words.map((w) => w.text).join(" ");
-  const box = { left, width, top };
   return (
     <>
-      <div data-turn={index} className="sl-turn" title={`${name} · ${text}`} style={{ ...box, height: ROW_H - 5, background: speakerColor(turn.speaker) }} />
+      <div data-turn={index} className="sl-turn" title={`${name} · ${text}`} style={{ left, width, top: top + 2, height: ROW_H - 5, background: speakerColor(turn.speaker) }} />
       {showText && (
-        <div className="sl-turn-text" style={box}>
+        <div className="sl-turn-text" style={{ left, width, top: top + WORD_TOP - 3 }}>
           {text}
         </div>
       )}

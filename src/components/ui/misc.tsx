@@ -1,8 +1,14 @@
 import type { ReactNode } from "react";
 import { CircleAlert, Info, LoaderCircle, TriangleAlert } from "lucide-react";
+import { useShortcutKeys, type ShortcutId } from "../../lib/shortcuts";
 
 export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="kbd">{children}</kbd>;
+}
+
+/** The key hint of a shortcut: the keys for it that work right now. */
+export function ShortcutKbd({ id }: { id: ShortcutId }) {
+  return <Kbd>{useShortcutKeys(id)}</Kbd>;
 }
 
 export function Badge({ tone, children }: { tone: "clip" | "warn"; children: ReactNode }) {

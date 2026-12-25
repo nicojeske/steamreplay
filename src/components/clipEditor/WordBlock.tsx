@@ -11,14 +11,14 @@ type Props = {
   width: number;
   top: number;
   height: number;
-  /** There is room for the text; without it the block has a tooltip. */
-  showText: boolean;
+  /** What stands in the block (`wordBlockText`); `null`: no room, and the block has a tooltip. */
+  inside: string | null;
   color: string;
   unsure: boolean;
   added: boolean;
   selected: boolean;
   current: boolean;
-  /** Its edge is being dragged: shows the live times instead of the text. */
+  /** Its edge is being dragged. */
   retiming: boolean;
   /** Being dragged with its body: drawn above the others. */
   moving: boolean;
@@ -39,14 +39,14 @@ export const WordBlock = memo(function WordBlock(p: Props) {
     <div
       data-word={p.id}
       className={classes.filter(Boolean).join(" ")}
-      title={p.showText ? undefined : tip}
+      title={p.inside === null ? tip : undefined}
       style={{ left: `${p.left}%`, width: `max(2px, ${p.width}%)`, top: p.top, height: p.height, "--block-color": p.color } as CSSProperties}
     >
       <span data-handle={RETIME.START} data-word={p.id} className="sl-handle start" />
       <span data-handle={RETIME.END} data-word={p.id} className="sl-handle end" />
-      {p.showText && (
+      {p.inside !== null && (
         <span className="sl-block-text" style={{ lineHeight: `${p.height}px` }}>
-          {p.retiming ? `${p.start.toFixed(2)}–${p.end.toFixed(2)}` : p.text}
+          {p.inside}
         </span>
       )}
     </div>
