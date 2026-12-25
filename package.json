@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "proto:words": "scripts/proto-words.sh",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",

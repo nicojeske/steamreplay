@@ -28,6 +28,7 @@ import { ShortcutsOverlay } from "./components/ShortcutsOverlay";
 import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
 import { UpdatePrompt } from "./components/UpdatePrompt";
+import { Switcher } from "./proto/smallWords/Switcher";
 
 export default function App() {
   const sessions = useRecordings((s) => s.sessions);
@@ -111,6 +112,7 @@ export default function App() {
           )}
         </div>
         <StatusBar />
+        <Switcher />
 
         <SettingsDialog
           open={settingsOpen}

@@ -18,11 +18,13 @@ import type { ClipSelection } from "./useClipSelection";
 import { useTrackGestures, type TrackEdits } from "./useTrackGestures";
 import { WordBlock } from "./WordBlock";
 import { WordField, type FieldStep } from "./WordField";
+import { fits, SmallWords } from "../../proto/smallWords/SmallWords";
+import { useSmallWords } from "../../proto/smallWords/state";
 
 const SPEAKER_HEAD_W = 250;
 const NARROW_SPEAKER_HEAD_W = 200;
 /** A block sits this far in from its row's top and bottom, px. */
-const BLOCK_INSET = 5;
+const blockInset = () => (ROW_H - 24) / 2; // PROTOTYPE: was 5
 /** Room kept for the floating field at the lanes' right end, px. */
 const FIELD_W = 180;
 /** A block at least this wide shows its text; a narrower one has a tooltip. */
@@ -93,6 +95,8 @@ export function SpeakerTracks({
   ...edits
 }: Props) {
   const { selected, range } = selection;
+  const way = useSmallWords((s) => s.way);
+  const [hovered, setHovered] = useState<string | null>(null);
   const headWidth = narrow ? NARROW_SPEAKER_HEAD_W : SPEAKER_HEAD_W;
   const rowsRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -147,7 +151,7 @@ export function SpeakerTracks({
   }
   const ontoNew = moving?.row === labels.length;
   /** Where a block lies in row `r`; Add Speaker is a little lower than a Speaker's row. */
-  const blockBox = (r: number) => ({ top: rows.rowTop(r) + (r < labels.length ? BLOCK_INSET : 2), height: r < labels.length ? ROW_H - 1 - 2 * BLOCK_INSET : ADD_H - 5 });
+  const blockBox = (r: number) => ({ top: rows.rowTop(r) + (r < labels.length ? blockInset() : 2), height: r < labels.length ? ROW_H - 1 - 2 * blockInset() : ADD_H - 5 });
 
   /** The block the floating field belongs to: the word being edited, or the span being drawn (no text yet). */
   const fieldBlock = !field
@@ -224,7 +228,9 @@ export function SpeakerTracks({
           >
             {moving && <span className="speaker-add-hint">Drop here for a new Speaker</span>}
           </Track>
-          <div className={`sl-layer ${far ? "is-far" : ""}`} ref={rowsRef} style={{ height: rows.height }}>
+          <div className={`sl-layer sw-${way} ${far ? "is-far" : ""}`} ref={rowsRef}
+            onPointerOver={(e) => setHovered((e.target as Element).closest<HTMLElement>("[data-word]")?.dataset.word ?? null)}
+            onPointerLeave={() => setHovered(null)} style={{ height: rows.height }}>
             {drawn && (
               <div className="sl-sheet" style={{ left: toX(0), width: duration * pxPerSecond }}>
                 {turns.map((tu, k) => (
@@ -236,6 +242,7 @@ export function SpeakerTracks({
                     left={pct(tu.start)}
                     width={pct(Math.max(TURN_MIN_S, tu.end - tu.start))}
                     top={rows.rowTop(rowOf(tu.speaker)) + 2}
+                    height={ROW_H - 5}
                     showText={far && (tu.end - tu.start) * pxPerSecond >= TURN_TEXT_PX && !(moving && tu.words.some((w) => moving.ids.includes(w.id)))}
                   />
                 ))}
@@ -254,7 +261,7 @@ export function SpeakerTracks({
                       left={(w.start / duration) * 100}
                       width={((w.end - w.start) / duration) * 100}
                       {...blockBox(row)}
-                      showText={(w.end - w.start) * pxPerSecond >= WORD_TEXT_PX && (!far || lifted || retiming)}
+                      showText={(way === "A" ? fits(raw.text, (w.end - w.start) * pxPerSecond) || lifted || retiming : (w.end - w.start) * pxPerSecond >= (way === "C" ? 6 : WORD_TEXT_PX)) && (!far || lifted || retiming)}
                       color={row < labels.length ? speakerColor(labels[row]) : NEW_SPEAKER_COLOR}
                       unsure={raw.unsure}
                       added={raw.added === true}
@@ -266,6 +273,17 @@ export function SpeakerTracks({
                     />
                   );
                 })}
+                <SmallWords
+                  words={live.size ? words.map((w) => ({ ...w, ...live.get(w.id) })) : words}
+                  view={view}
+                  pxPerSecond={pxPerSecond}
+                  far={far}
+                  boxOf={(w) => blockBox(liveRow.get(w.id) ?? rowOf(w.speaker))}
+                  current={current}
+                  selected={selected}
+                  hovered={hovered}
+                  editing={field?.kind === "word" ? field.id : null}
+                />
                 {boundaries.map(({ i, a, b, at }) => {
                   const ra = rowOf(a.speaker);
                   const rb = rowOf(b.speaker);
@@ -312,7 +330,7 @@ export function SpeakerTracks({
                 onDoubleClick={(e) => e.stopPropagation()}
                 onContextMenu={(e) => e.stopPropagation()}
                 // Above its block; below it in the first row, which has the ruler above.
-                style={{ left: Math.max(0, Math.min(toX(fieldBlock.start), width - FIELD_W)), top: rowOf(fieldBlock.speaker) > 0 ? rows.rowTop(rowOf(fieldBlock.speaker)) - 19 : ROW_H - BLOCK_INSET + 1 }}
+                style={{ left: Math.max(0, Math.min(toX(fieldBlock.start), width - FIELD_W)), top: rowOf(fieldBlock.speaker) > 0 ? rows.rowTop(rowOf(fieldBlock.speaker)) - 19 : ROW_H - blockInset() + 1 }}
               >
                 {/* A new element per target, so Tab onto the next word starts a fresh field. */}
                 <WordField
@@ -363,15 +381,15 @@ function Playhead({ view, width, duration }: { view: LaneView; width: number; du
   return <PlayheadLine x={timeToPx(view, width, Math.min(Math.max(t, 0), duration))} width={width} />;
 }
 
-type TurnProps = { index: number; turn: Turn; name: string; left: string; width: string; top: number; showText: boolean };
+type TurnProps = { index: number; turn: Turn; name: string; left: string; width: string; top: number; height: number; showText: boolean };
 
 /** A turn: a faint ground behind its words (a click between them selects it), with its text while the words have no room for theirs. */
-const TurnBlock = memo(function TurnBlock({ index, turn, name, left, width, top, showText }: TurnProps) {
+const TurnBlock = memo(function TurnBlock({ index, turn, name, left, width, top, height, showText }: TurnProps) {
   const text = turn.words.map((w) => w.text).join(" ");
   const box = { left, width, top };
   return (
     <>
-      <div data-turn={index} className="sl-turn" title={`${name} · ${text}`} style={{ ...box, height: ROW_H - 5, background: speakerColor(turn.speaker) }} />
+      <div data-turn={index} className="sl-turn" title={`${name} · ${text}`} style={{ ...box, height, background: speakerColor(turn.speaker) }} />
       {showText && (
         <div className="sl-turn-text" style={box}>
           {text}

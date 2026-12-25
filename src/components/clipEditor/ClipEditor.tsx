@@ -34,6 +34,7 @@ import { useClipSelection } from "./useClipSelection";
 import { useClipShortcuts } from "./useClipShortcuts";
 import { useLaneEditing } from "./useLaneEditing";
 import { useLaneMenu } from "./useLaneMenu";
+import { useSmallWords } from "../../proto/smallWords/state";
 
 /** How long a short message ("No more unsure words that way") shows. */
 const FLASH_MS = 2200;
@@ -56,6 +57,7 @@ type Props = {
  * Correction on Fireshare. Keyed by the clip in `App`.
  */
 export function ClipEditor({ entry, sessions, backTo }: Props) {
+  useSmallWords((s) => s.way); // PROTOTYPE: the rows' height changes with it.
   const ed = useClipReview(entry.videoId, entry.url);
   const video = useClipVideo(entry);
   /** The file that plays, whose sound the Audio track shows; `null`: the video isn't on this PC (yet). */

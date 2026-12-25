@@ -73,7 +73,7 @@ export const timeToPx = (view: LaneView, width: number, t: number) => ((t - view
 export const pxToTime = (view: LaneView, width: number, px: number) => view.start + (px / width) * spanOf(view);
 
 /** The Clip lane zooms in no further than this. */
-export const MAX_PX_PER_SECOND = 300;
+export const MAX_PX_PER_SECOND = 1200; // PROTOTYPE: was 300
 /** The Clip lane's smallest span before its track has a width. */
 const MIN_CLIP_SPAN_S = 1;
 
@@ -142,7 +142,9 @@ export function wheelIntent(e: WheelLike): WheelIntent {
 // --- the clip editor's tracks from top to bottom, in px ------------------------------------------
 
 /** A Speaker's track, with the line below it. */
-export const ROW_H = 34;
+export let ROW_H = 34;
+/** PROTOTYPE: the label way has taller rows. */
+export const setRowH = (h: number) => void (ROW_H = h);
 /** The row under the last Speaker that adds one, by its button or by dropping words on it. */
 export const ADD_H = 26;
 export const WAVE_H = 40;
