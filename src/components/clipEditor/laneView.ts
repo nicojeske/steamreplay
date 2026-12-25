@@ -72,11 +72,11 @@ export function scrollLaneTo(start: number) {
 }
 
 /**
- * Z: fits `words` (from the first one's start to the last one's end) into the lane; the next Z goes back to the
+ * Z: fits `span` (from the first word's start to the last one's end) into the lane; the next Z goes back to the
  * view before. If the playhead has moved since and is not in that view, only its zoom comes back, around the
- * playhead. False if there is neither a view to go back to nor a word.
+ * playhead. False if there is neither a view to go back to nor a span.
  */
-export function toggleLaneZoom(words: { start: number; end: number } | null, playhead: number): boolean {
+export function toggleLaneZoom(span: { start: number; end: number } | null, playhead: number): boolean {
   const { before, follow } = get();
   if (before) {
     const view = clampView(before.view, limits());
@@ -84,10 +84,10 @@ export function toggleLaneZoom(words: { start: number; end: number } | null, pla
     useClipLaneView.setState({ follow: follow || before.follow, before: null });
     return true;
   }
-  if (!words) return false;
+  if (!span) return false;
   const view = current();
-  const half = Math.max((words.end - words.start) / WORDS_SHARE, limits().minSpan) / 2;
-  const middle = (words.start + words.end) / 2;
+  const half = Math.max((span.end - span.start) / WORDS_SHARE, limits().minSpan) / 2;
+  const middle = (span.start + span.end) / 2;
   show(clampView({ start: middle - half, end: middle + half }, limits()), true);
   useClipLaneView.setState({ before: { view, follow, playhead } });
   return true;

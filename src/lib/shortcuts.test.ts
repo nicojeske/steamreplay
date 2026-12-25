@@ -191,7 +191,7 @@ describe("the letters in the ? overlay", () => {
 
   it("say the rule before the keys it is about", () => {
     const ids = rows().map((x) => x.id);
-    expect(rows().find((x) => x.id === "typeOverWord")?.action).toContain("need Alt");
+    expect(rows().find((x) => x.id === "typeOverWord")?.action).toContain("M, J, K, N, R, Z and F need Alt then");
     expect(DOES.every((id) => ids.indexOf(id as (typeof ids)[number]) > ids.indexOf("typeOverWord"))).toBe(true);
   });
 

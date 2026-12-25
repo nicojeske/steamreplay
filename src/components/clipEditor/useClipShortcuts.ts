@@ -36,11 +36,13 @@ type Args = {
   deleteSelection: (ids: string[]) => void;
 };
 
+const within = (target: EventTarget | null, selector: string) => target instanceof Element && target.closest(selector) !== null;
+
 /** Enter on a menu entry is always the entry's, even when a word is selected. */
-const inMenu = (target: EventTarget | null) => target instanceof Element && target.closest("[role=menuitem], [role=option]") !== null;
+const onEntry = (target: EventTarget | null) => within(target, "[role=menuitem], [role=option]");
 
 /** A letter in an open menu looks for an entry; it never opens a field below the menu. */
-const menuOpen = (target: EventTarget | null) => target instanceof Element && target.closest("[role=menu]") !== null;
+const inMenu = (target: EventTarget | null) => within(target, "[role=menu]");
 
 /** The clip editor's keys (see `shortcuts.ts`): play, type over a word, zoom to words, unsure words, Speakers, nudges, edit, delete, undo, redo, review, Esc. */
 export function useClipShortcuts(args: Args) {
@@ -100,13 +102,13 @@ export function useClipShortcuts(args: Args) {
   useShortcut(
     "editSelectedWord",
     (e) => {
-      if (selected.size !== 1 || inMenu(e.target)) return false;
+      if (selected.size !== 1 || onEntry(e.target)) return false;
       editWord([...selected][0]);
     },
     editable,
   );
   useShortcut("typeOverWord", (e) => {
-    if (menuOpen(e.target)) return false;
+    if (inMenu(e.target)) return false;
     // A letter still held from the shortcut it just was (J, which selected this word) is not typed.
     if (!e.repeat) editWord([...selected][0], e.key);
   });

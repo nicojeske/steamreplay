@@ -70,7 +70,7 @@ type Def = {
 
 const DEFS = [
   { id: "clipPlayPause", keys: "Space", action: "Play / pause the clip", group: "Clip editor", match: inClipEditor(plain(" ")) },
-  { id: "typeOverWord", keys: "Any letter", action: "With one word selected: type over its text, on its track or in the transcript. M, J, K, N, R, F and Z need Alt then", group: "Clip editor", match: (e) => typesOverWord(useClipEditor.getState()) && anyLetter(e) },
+  { id: "typeOverWord", keys: "Any letter", action: "With one word selected: type over its text, on its track or in the transcript", group: "Clip editor", match: (e) => typesOverWord(useClipEditor.getState()) && anyLetter(e) },
   { id: "clipMute", action: "Mute / unmute", ...clipLetter("M") },
   { id: "nextUnsure", action: "Next unsure word: select it and seek to just before it", ...clipLetter("J") },
   { id: "prevUnsure", action: "Previous unsure word", ...clipLetter("K") },
@@ -144,8 +144,14 @@ const DEFS = [
 
 export type ShortcutId = (typeof DEFS)[number]["id"];
 
+/** The letters of `clipLetter`, as a sentence says them: "M, J and K". */
+const clipLetters = (DEFS as readonly Def[]).flatMap((d) => d.letter ?? []);
+const lettersThatNeedAlt = `${clipLetters.slice(0, -1).join(", ")} and ${clipLetters[clipLetters.length - 1]}`;
+
 /** Every shortcut, for the `?` overlay and the tooltips. The handlers register with `useShortcut`. */
-export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS;
+export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS.map((d) =>
+  d.id === "typeOverWord" ? { ...d, action: `${d.action}. ${lettersThatNeedAlt} need Alt then` } : d,
+);
 
 const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
 

@@ -112,13 +112,14 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await pointer(to(at), down, to({ x: at.x + 30, y: at.y }), to({ x: at.x + 60, y: at.y }));
   const dragged = await theWord("jetzt");
   check(`its label follows a drag: ${dragged.x - x} px`, Math.abs(dragged.x - x - 60) <= 2 && dragged.wordLabel !== null && Math.abs(dragged.wordLabel.x - dragged.x) <= 1);
+  const rowHeight = (await clipTracks(page))[0].height;
   const ben = (await clipTracks(page)).findIndex((t) => t.name === "Ben") - (await clipTracks(page)).findIndex((t) => t.name === "Ana");
-  await pointer(to({ x: at.x + 60, y: at.y + 58 * ben }));
+  await pointer(to({ x: at.x + 60, y: at.y + rowHeight * ben }));
   await page.screenshot("dragging");
   await pointer(to(await trackPoint(page, "Add Speaker", 5, LENGTH_S)));
   check("also onto Add Speaker", (await theWord("jetzt")).wordLabel !== null);
   await page.screenshot("onto Add Speaker");
-  await pointer(to({ x: at.x + 60, y: at.y + 58 * ben }));
+  await pointer(to({ x: at.x + 60, y: at.y + rowHeight * ben }));
   await pointer(up);
   await until("the word on Ben's track", async () => (await theWord("jetzt")).speaker === "Ben");
   check("with its label", (await label("jetzt")).text === "jetzt");
