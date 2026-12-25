@@ -1,16 +1,16 @@
 // Several people in To review: who has which clip open, the question before opening one of those, Next clip
 // passing over them, someone joining the open clip, and what Fireshare hears of the clip open here.
 
-import type { Clip, FireshareMock } from "../fireshare-mock.ts";
+import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, RECORDING_ID, check, until, DELETE, ENTER, ESC } from "../ui-driver.ts";
 import {
   buttonIn,
   clipBar,
   clipBarButton,
+  clipBarButtonWaiting,
   dialog,
-  focusedTitle,
-  highlightRow,
+  focusedText,
   jobsTabs,
   openReviewEntry,
   recording,
@@ -19,7 +19,6 @@ import {
   reviewEntry,
   reviewEntrySaying,
   reviewGroups,
-  selectedHighlightRow,
   shows,
   statusItem,
   tab,
@@ -29,9 +28,8 @@ import {
   seer,
   goner,
 } from "../ui-finders.ts";
+import { approve, clip } from "../ui-review.ts";
 
-const day = (n: number) => new Date(Date.UTC(2026, 11, n));
-const clip = (title: string, uploader: string, since: number, more: Partial<Clip> = {}): Partial<Clip> => ({ title, uploader, heldAt: day(since), duration: 6, game: "Portal", ...more });
 
 const [MINE, TAKEN, FREE, LATER] = ["c1", "c2", "c3", "c4"];
 const OTHERS = "From others";
@@ -70,8 +68,10 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("the question", TIM);
   await page.screenshot("question");
   check("the clip isn't reported yet", reported() === MINE);
-  await page.click(buttonIn("tim is reviewing this clip", "Cancel"));
+  check("the warning starts on Cancel, so a habit press doesn't go past it", (await focusedText(page)) === "Cancel");
+  await page.key(ENTER);
   await gone("the question", TIM);
+  await until("the focus back on the row", async () => (await focusedText(page)).startsWith("Tim's"));
   check("after Cancel the clip open before is still there", await shows(page, openReviewEntry("Mine")));
   check(`and nothing was withdrawn: ${calls().join()}`, calls().every((c) => !c.startsWith("DELETE")) && reported() === MINE);
 
@@ -83,7 +83,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(reviewEntry("Tim's", OTHERS));
   await see("the question about Tim first", TIM);
   check("alone", !(await shows(page, UNSAVED)));
-  await page.key(ENTER);
+  await page.click(buttonIn("tim is reviewing this clip", "Open anyway"));
   await see("then the one about the edit", UNSAVED);
   check("alone, too", !(await shows(page, TIM)));
   await page.click(buttonIn("Your last edit is not saved", "Keep editing"));
@@ -106,7 +106,10 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("Next clip", clipBarButton("Next clip"));
   await gone("the reviewed clip", reviewEntry("Tim's", OTHERS));
   data(FREE).reviewing = ["ana"];
+  fireshare.answer("PUT /api/clips/*/reviewing", { delayMs: 2000 }, { times: 1 });
   await page.click(clipBarButton("Next clip"));
+  await see("that Next clip is waiting for Fireshare", clipBarButtonWaiting("Next clip"));
+  await page.screenshot("next clip waiting");
   await see("the clip after the one just taken", openReviewEntry("Later", OTHERS));
   await see("who took it, in the list", reviewEntrySaying("Free", "ana is reviewing", OTHERS));
   await isReported(LATER);
@@ -139,13 +142,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(recording(RECORDING_ID));
   await until("the recording", () => recordingIsReady(page));
   await page.click(tab("Highlights"));
-  await page.click(highlightRow(HIGHLIGHT));
-  await until("the highlight to be selected", async () => (await selectedHighlightRow(page))?.title.includes(HIGHLIGHT));
-  await page.key("a");
-  await until("the picker", () => focusedTitle(page));
-  await page.key(ENTER);
-  await page.key(ENTER);
-  await see("its upload", highlightRow(HIGHLIGHT, "Awaiting review"));
+  await approve(page, HIGHLIGHT);
   const uploaded = fireshare.uploads[0].videoId;
   data(uploaded).reviewing = ["tim"];
   await page.click(reviewChip(HIGHLIGHT));
@@ -153,6 +150,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.key(ESC);
   await gone("the question", TIM);
   check("Esc cancels: the recording is still open", (await recordingIsReady(page)) && reported() === "");
+  await until("the focus not to be lost", async () => (await focusedText(page)) !== "BODY");
 
   // A failing report is not worth a word. The list has to be read again first: it still says that tim has the clip.
   data(uploaded).reviewing = [];

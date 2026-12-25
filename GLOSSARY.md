@@ -64,6 +64,10 @@ _Avoid_: Category, type, tag
 An MP4 cut from a recording: exported by the user, saved with a highlight, or saved in Steam by the user. A highlight's clip outlives its recording.
 _Avoid_: Highlight, export
 
+**Clip on Fireshare**:
+A video on the Fireshare server, whoever uploaded it and from where: a **Clip** sent from SteamReplay, or one added to the server some other way, which need not be cut from a recording. To review and the clip editor call it a clip. Its Uploader is Fireshare's term.
+_Avoid_: Video (in user-facing text, for the clip itself), upload (for another person's)
+
 **Clipped**:
 Said of a **Moment** or a selection when at least half of its length is in **Clips** of its recording: **Highlights** and exported **Clips**, including ones still being made.
 _Avoid_: Covered, exported, done

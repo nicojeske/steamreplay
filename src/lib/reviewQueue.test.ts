@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClipReviewState, QueuedClip, ReviewState, StepStatus, UploadedClip } from "../bindings";
-import { areReviewing, entryOfUrl, nextClip, othersHaveTheRest, reviewQueue, type QueueSource } from "./reviewQueue";
+import { areReviewing, entryOfUrl, leftToReview, listedEntries, nextClip, othersHaveTheRest, reviewQueue, type QueueSource } from "./reviewQueue";
 
 const SERVER = "https://clips.example.com";
 
@@ -214,5 +214,19 @@ describe("entryOfUrl", () => {
     expect(find(from, "https://other.example/w/aa")).toBeNull();
     expect(find(from, `${SERVER}/w/cc`)).toBeNull();
     expect(entryOfUrl(reviewQueue(source(from)), `${SERVER}/w/aa`, null)).toBeNull();
+  });
+});
+
+describe("leftToReview", () => {
+  const queue = reviewQueue(source({ waiting: [waiting("a1", 1), waiting("a2", 2)] }));
+  const [first] = listedEntries(queue);
+
+  it("counts the open clip until it is reviewed, also while it is still listed", () => {
+    expect(leftToReview(queue, first, false)).toBe(2);
+    expect(leftToReview(queue, first, true)).toBe(1);
+  });
+
+  it("takes nothing off for a reviewed clip the list has dropped", () => {
+    expect(leftToReview(reviewQueue(source({ waiting: [waiting("a2", 2)] })), first, true)).toBe(1);
   });
 });

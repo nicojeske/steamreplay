@@ -11,7 +11,7 @@ export const RESET_NOTICE =
  */
 export function refusalNotice(refusal: IpcError, other: string | null, outcome = "your last edit was not saved", now?: Date): string {
   if (refusal.kind === "correctionReset") return RESET_NOTICE;
-  const { name, byYou, at } = refusal.changed ?? { name: null, byYou: false, at: null };
+  const { name, byYou, at } = refusal.changedBy ?? { name: null, byYou: false, at: null };
   const who = !byYou
     ? `${name ?? "Someone"} changed this clip${at ? ` (${formatRelativeDate(at, now)})` : ""}`
     : other

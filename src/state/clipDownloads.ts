@@ -7,7 +7,7 @@ import { told, type Told } from "../lib/failure";
 import { unwrap } from "../lib/ipc";
 import { nextClip, type QueueEntry } from "../lib/reviewQueue";
 import { useClipEditor } from "./clipEditor";
-import { fireshareCall } from "./fireshare";
+import { fireshareCall, isElsewhere, useFireshare } from "./fireshare";
 import { useReviewQueue, useReviewStates } from "./reviewStates";
 
 /** How far the download of a clip's video is; `file` is where it is once it is whole. */
@@ -38,8 +38,10 @@ const isOnThisPc = (entry: QueueEntry, gone: string | null): entry is QueueEntry
 /** The video of `entry` as it stands. */
 export function clipVideo({ downloads, gone }: Store, entry: QueueEntry, possible: boolean): ClipVideo {
   if (isOnThisPc(entry, gone)) return { kind: "here", file: entry.clipPath };
-  if (!possible) return { kind: "missing" };
-  return downloads.get(entry.videoId) ?? STARTING;
+  const download = downloads.get(entry.videoId);
+  // One that is here plays on, whatever has become of the connection.
+  if (download && (possible || download.kind === "here")) return download;
+  return possible ? STARTING : { kind: "missing" };
 }
 const STARTING: Download = { kind: "downloading", fraction: null };
 
@@ -92,21 +94,23 @@ function update() {
   const ahead = possible && isHere && next && next.clipPath === null ? next.videoId : null;
   const wanted = [mine, ahead];
 
-  const now = JSON.stringify([open?.videoId, ahead]);
+  // Naming a clip lets its download run and keeps its file in the cache.
+  const openName = open && (possible || clipVideo(state, open, possible).kind === "here") ? open.videoId : null;
+  const now = JSON.stringify([openName, ahead]);
   if (now !== needed) {
     needed = now;
     // One call after the other, so that the last one counts.
-    known = known.then(() => commands.needReviewClips(open?.videoId ?? null, ahead)).catch((e: unknown) => console.warn("need clips", e));
+    known = known.then(() => commands.needReviewClips(openName, ahead)).catch((e: unknown) => console.warn("need clips", e));
   }
   for (const id of useClipDownloads.getState().downloads.keys()) {
-    if (wanted.includes(id)) continue;
+    if (wanted.includes(id) || (id === openName && useClipDownloads.getState().downloads.get(id)?.kind === "here")) continue;
     runs.delete(id);
     setDownload(id, null);
   }
-  for (const id of wanted) if (id && !useClipDownloads.getState().downloads.has(id)) void download(id, id === ahead);
+  for (const id of wanted) if (id && !useClipDownloads.getState().downloads.has(id)) void download(id);
 }
 
-async function download(videoId: string, ahead: boolean) {
+async function download(videoId: string) {
   const run = {};
   runs.set(videoId, run);
   /** Not once it was dropped or has ended: progress can arrive after the end. */
@@ -121,9 +125,10 @@ async function download(videoId: string, ahead: boolean) {
   try {
     await known;
     if (runs.get(videoId) !== run) return;
-    const call = commands.downloadReviewClip(videoId, progress);
-    // Nobody asked for the clip ahead, so nothing tells when it fails, the status bar neither.
-    report({ kind: "here", file: await (ahead ? unwrap(call) : fireshareCall(call)) });
+    const reply = await commands.downloadReviewClip(videoId, progress);
+    // Nobody asked for the clip ahead, so nothing tells when it fails, the status bar neither. By now it may be open.
+    const answer = Promise.resolve(reply);
+    report({ kind: "here", file: await (clips.open?.videoId === videoId ? fireshareCall(answer) : unwrap(answer)) });
   } catch (e) {
     if (runs.get(videoId) === run) console.warn(`download of clip ${videoId}`, e);
     report({ kind: "failed", ...told(e) });
@@ -133,7 +138,7 @@ async function download(videoId: string, ahead: boolean) {
 
 /** The open clip's video in the clip editor. How far its download is is left to `useDownloadFraction`, so that not the whole editor follows it. */
 export function useClipVideo(entry: QueueEntry): ClipVideo {
-  const possible = useCanDownload();
+  const possible = useCanDownload(entry);
   return useClipDownloads(
     useShallow((s) => {
       const video = clipVideo(s, entry, possible);
@@ -149,13 +154,20 @@ export const useDownloadFraction = (videoId: string) =>
     return d?.kind === "downloading" ? d.fraction : null;
   });
 
-/** An older Fireshare refuses a token the video as it refuses it the queue, which would look like a bad token. */
-const useCanDownload = () => useReviewStates((s) => s.waiting !== null);
+/**
+ * Whether the video of `entry` can be asked for: of the connected server, and not an older one, which refuses a
+ * token the video as it refuses it the queue, which would look like a bad token.
+ */
+function useCanDownload(entry: QueueEntry | null): boolean {
+  const reads = useReviewStates((s) => s.waiting !== null);
+  const elsewhere = useFireshare((s) => entry !== null && isElsewhere(entry.url, s.config));
+  return reads && !elsewhere;
+}
 
 /** Downloads the video of the open clip, and the one Next clip would open. Mounted once, with the app. */
 export function useClipDownloading() {
   const open = useClipEditor((s) => s.entry);
   const queue = useReviewQueue();
-  const possible = useCanDownload();
+  const possible = useCanDownload(open);
   useEffect(() => needClips(open, open && nextClip(queue, open), possible), [open, queue, possible]);
 }

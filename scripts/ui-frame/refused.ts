@@ -3,21 +3,19 @@
 
 import type { FireshareMock, Word } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { type Page, RECORDING_ID, check, until, DELETE, ENTER } from "../ui-driver.ts";
+import { type Page, RECORDING_ID, check, until, DELETE } from "../ui-driver.ts";
 import {
   button,
   clipBar,
   clipBarButton,
+  clipBarButtonDisabled,
   clipNotice,
   dialogButton,
   dismissNotice,
-  focusedTitle,
-  highlightRow,
   menuItem,
   recording,
   recordingIsReady,
   reviewChip,
-  selectedHighlightRow,
   shows,
   speakerSuggestion,
   tab,
@@ -25,6 +23,7 @@ import {
   transcriptWord,
   seer,
 } from "../ui-finders.ts";
+import { approve } from "../ui-review.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
 const PUT = "PUT /api/clips/*/correction";
@@ -32,21 +31,11 @@ const NAME = "PUT /api/clips/*/speakers/*";
 
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);
-  const approve = async (title: string) => {
-    await page.click(highlightRow(title));
-    await until(`"${title}" to be selected`, async () => (await selectedHighlightRow(page))?.title.includes(title));
-    await page.key("a");
-    await until("the picker", () => focusedTitle(page));
-    await page.key(ENTER);
-    await page.key(ENTER);
-    await see(`"${title}" to await its review`, highlightRow(title, "Awaiting review"));
-  };
-
   await page.click(recording(RECORDING_ID));
   await until("the recording", () => recordingIsReady(page));
   await page.click(tab("Highlights"));
-  await approve(FIRST);
-  await approve(SECOND);
+  await approve(page, FIRST);
+  await approve(page, SECOND);
 
   const idOf = (title: string) => fireshare.uploads.find((u) => u.title === title)!.videoId;
   const clip = (title: string) => fireshare.clips.get(idOf(title))!;
@@ -74,7 +63,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("and says the edit was not saved", clipNotice("The editor loaded that version; your last edit was not saved."));
   await see("their version is loaded", transcript("Dies"));
   check("their work is as they saved it", revision(FIRST) === 1 && words(FIRST) === "Dies war knap Ja Mann");
-  await until("nothing of the old session is left to undo", () => shows(page, `${clipBarButton("Undo")}[@disabled]`));
+  await until("nothing of the old session is left to undo", () => shows(page, clipBarButtonDisabled("Undo")));
   await page.screenshot("refused");
 
   // Editing goes on from their version, and one person's edits and undos are never refused.

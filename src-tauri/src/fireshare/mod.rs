@@ -317,6 +317,19 @@ pub struct CorrectionSave {
     pub untouched: Vec<String>,
 }
 
+/// Whether `id` can be a clip's video id, which goes into URLs and file names.
+pub fn is_video_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The Correction a revert is based on: the one that was loaded, at its revision.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrectionBase {
+    pub id: String,
+    pub revision: u32,
+}
+
 /// A stored Correction save.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]

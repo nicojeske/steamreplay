@@ -56,11 +56,11 @@ type Props = {
  * Correction on Fireshare. Keyed by the clip in `App`.
  */
 export function ClipEditor({ entry, sessions, backTo }: Props) {
-  const ed = useClipReview(entry.videoId);
+  const ed = useClipReview(entry.videoId, entry.url);
   const video = useClipVideo(entry);
   /** The file that plays, whose sound the Audio track shows; `null`: the video isn't on this PC (yet). */
   const file = video.kind === "here" ? video.file : null;
-  const { source, onUnplayable } = useClipSource(file);
+  const { source, onUnplayable } = useClipSource(file, file !== null && file !== entry.clipPath);
   const { waveform, audio: hasAudio } = useClipWaveform(file);
   // The Audio track is there from the start, so that the tracks don't move once the video is.
   const audio = hasAudio || video.kind === "downloading";
@@ -168,7 +168,16 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
               <OpenInFireshare entry={entry} />
             </EmptyState>
           ) : source.kind === "ready" ? (
-            <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
+            <>
+              {source.route.warn && (
+                <div className="clip-player-warning">
+                  <Callout tone="warn">
+                    This player shows this video’s picture or sound wrongly. Set Video preview to “Original video when possible” to watch a copy it can show.
+                  </Callout>
+                </div>
+              )}
+              <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
+            </>
           ) : source.kind === "failed" ? (
             <EmptyState icon={<VideoOff size={28} />} title="Cannot play the clip here">
               <p className="muted load-error" title={source.message}>
@@ -180,7 +189,11 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
           ) : (
             <div className="center-fill clip-stage-opening">
               <Spinner size={22} />
-              {source.proxy && <span>This player cannot show the clip as recorded. Making a copy it can show…</span>}
+              {source.proxy && (
+                <span>
+                  {source.need === "size" ? "This video is too large to play as it is. Making a smaller copy…" : "This player cannot show the clip as recorded. Making a copy it can show…"}
+                </span>
+              )}
             </div>
           )}
         </Panel>

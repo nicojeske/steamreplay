@@ -1,13 +1,12 @@
 // To review with everyone's clips: the two groups with their rows and order, Next clip through both,
 // and a list that can't be read.
 
-import type { Clip, FireshareMock } from "../fireshare-mock.ts";
+import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, until } from "../ui-driver.ts";
-import { clipBar, clipBarButton, jobsTabs, jobsText, openReviewEntry, reviewEntry, reviewGroups, shows, tab, transcript, seer, goner } from "../ui-finders.ts";
+import { clipBar, clipBarButton, jobsButton, jobsTabs, jobsText, openReviewEntry, reviewEntry, reviewGroups, shows, tab, transcript, seer, goner } from "../ui-finders.ts";
+import { clip, day } from "../ui-review.ts";
 
-const day = (n: number) => new Date(Date.UTC(2026, 11, n));
-const clip = (title: string, uploader: string, since: number, more: Partial<Clip> = {}): Partial<Clip> => ({ title, uploader, heldAt: day(since), duration: 6, game: "Portal", ...more });
 const corrected = { meta: { id: "c0", revision: 1, created_at: day(5).toISOString(), saved_by: { username: "ana" }, saved_at: day(5).toISOString() }, transcript: { language: "de", speakers: [], words: [] } };
 
 const QUEUE = "GET /api/clips/awaiting-review";
@@ -58,7 +57,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   check("the earlier list stays", await shows(page, reviewEntry("Mine, old")));
   await page.screenshot("not read");
   down();
-  await page.click(`//section[@aria-label="Jobs"]//button[normalize-space(.)="Retry"]`);
+  await page.click(jobsButton("Retry"));
   await until("the error to go", async () => !(await jobsText(page)).includes("could not be read"));
   check("Retry reads the list again", await shows(page, reviewEntry("Mine, old")));
 }

@@ -58,8 +58,10 @@ static PENDING: std::sync::Mutex<Option<connect::Pending>> = std::sync::Mutex::n
 /// `verification_url` in the browser; [`connect_wait`] then collects the token.
 pub async fn connect_start(app: &AppHandle, url: &str) -> AppResult<ConnectInfo> {
     let url = client::normalize_url(url)?;
-    write(app, URL_KEY, Some(url.clone()))?;
-    let pending = connect::start(&url, &connect::client_name()).await?;
+    let started = connect::start(&url, &connect::client_name()).await;
+    // Stored also if the start failed. Only now, so that until the app hears of it, its calls go to the server before.
+    write(app, URL_KEY, Some(url))?;
+    let pending = started?;
     let info = ConnectInfo { user_code: pending.user_code.clone(), verification_url: pending.verification_url.clone() };
     *PENDING.lock().expect("connect lock") = Some(pending);
     Ok(info)

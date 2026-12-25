@@ -5,6 +5,7 @@ vi.mock("../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class { onmessage = () => {}; } }));
 
 import type { QueueEntry } from "../lib/reviewQueue";
+import { useFireshare } from "./fireshare";
 import { clipFileGone, clipVideo, needClips, retryDownload, useClipDownloads } from "./clipDownloads";
 
 const entry = (videoId: string, clipPath: string | null = null): QueueEntry => ({
@@ -25,7 +26,7 @@ const [A, B, C] = [entry("aa"), entry("bb"), entry("cc")];
 const HERE = entry("dd", "/clips/d.mp4");
 
 /** The downloads asked for so far, and what ends or moves each. */
-type Asked = { id: string; done: () => void; fail: (message: string) => void; progress: (fraction: number) => void };
+type Asked = { id: string; done: () => void; fail: (message: string, kind?: string) => void; progress: (fraction: number) => void };
 let asked: Asked[] = [];
 /** The video ids of `asked`. */
 const ids = () => asked.map((a) => a.id);
@@ -43,7 +44,7 @@ beforeEach(async () => {
         asked.push({
           id,
           done: () => resolve({ status: "ok", data: `/cache/${id}.mp4` }),
-          fail: (message) => resolve({ status: "error", error: { kind: "fireshare", message } }),
+          fail: (message, kind = "fireshare") => resolve({ status: "error", error: { kind, message } }),
           progress: (fraction) => channel.onmessage({ fraction }),
         }),
       ),
@@ -168,6 +169,46 @@ describe("the videos of the clip editor", () => {
     expect(shown(HERE)).toEqual({ kind: "here", file: "/cache/dd.mp4" });
     clipFileGone("/cache/dd.mp4");
     expect(shown(HERE)).toMatchObject({ kind: "failed" });
+  });
+
+  it("tells the status how the open clip's download ended, also one that began ahead", async () => {
+    useFireshare.setState({ trouble: null });
+    needClips(HERE, B, true);
+    await flush();
+    needClips(B, null, true);
+    asked[0].fail("No answer from Fireshare", "unreachable");
+    await flush();
+    expect(useFireshare.getState().trouble).toBe("unreachable");
+  });
+
+  it("tells the status nothing about a clip nobody has opened", async () => {
+    useFireshare.setState({ trouble: null });
+    needClips(HERE, B, true);
+    await flush();
+    asked[0].fail("No answer from Fireshare", "unreachable");
+    await flush();
+    expect(useFireshare.getState().trouble).toBeNull();
+  });
+
+  it("stops the open clip's download once this Fireshare can't be asked about it, and lets the cache have it", async () => {
+    needClips(A, B, true);
+    await flush();
+    needClips(A, B, false);
+    await flush();
+    expect(mocks.needReviewClips).toHaveBeenLastCalledWith(null, null);
+    expect(clipVideo(useClipDownloads.getState(), A, false)).toEqual({ kind: "missing" });
+    expect(ids()).toEqual(["aa"]);
+  });
+
+  it("goes on playing a video that is here already, and keeps it", async () => {
+    needClips(A, B, true);
+    await flush();
+    asked[0].done();
+    await flush();
+    needClips(A, B, false);
+    await flush();
+    expect(clipVideo(useClipDownloads.getState(), A, false)).toEqual({ kind: "here", file: "/cache/aa.mp4" });
+    expect(mocks.needReviewClips).toHaveBeenLastCalledWith("aa", null);
   });
 
   it("downloads nothing from a Fireshare that can't send it", async () => {

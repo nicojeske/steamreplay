@@ -378,10 +378,13 @@ export const commands = {
 	 */
 	fireshareSaveCorrection: (videoId: string, save: CorrectionSave) => typedError<SavedCorrection, AppError>(__TAURI_INVOKE("fireshare_save_correction", { videoId, save })),
 	/**
-	 *  Revert to Scribe: deletes the clip's Correction and its reviewed mark. `correction_id` and
-	 *  `revision` say what was loaded, as for a save: a clip changed since is refused as outdated.
+	 *  Revert to Scribe: deletes the clip's Correction and its reviewed mark. `base` says
+	 *  what was loaded, as for a save: a clip changed since is refused as outdated.
 	 */
-	fireshareRevertCorrection: (videoId: string, correctionId: string | null, revision: number | null) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId, correctionId, revision })),
+	fireshareRevertCorrection: (videoId: string, base: {
+	id: string,
+	revision: number,
+} | null) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId, base })),
 	/**  Marks a clip reviewed (`true`) or removes the mark; the clip's new review section. */
 	fireshareSetReviewed: (videoId: string, reviewed: boolean) => typedError<ClipReview, AppError>(__TAURI_INVOKE("fireshare_set_reviewed", { videoId, reviewed })),
 	/**
@@ -423,6 +426,16 @@ export const commands = {
 	 *  encoder, longer in software). Same number scheme as `open_review_clip`.
 	 */
 	openReviewClipProxy: (path: string) => typedError<number, AppError>(__TAURI_INVOKE("open_review_clip_proxy", { path })),
+	/**
+	 *  Why the clip editor plays the proxy of a downloaded video although the player would raise no error for
+	 *  it. `None` also for any other file, and without ffmpeg or if it can't be probed: then there is no proxy to
+	 *  make, or the player says what is wrong.
+	 */
+	checkReviewVideo: (path: string) => typedError<
+/**  Its video or sound shows wrongly: a green picture, or silence. */
+"format" | 
+/**  It is too large for the webview, which holds the whole file in memory. */
+"size" | null, AppError>(__TAURI_INVOKE("check_review_video", { path })),
 };
 
 /* Constants */
@@ -431,7 +444,10 @@ export const CROSSFADE_S = 0.3 as const;
 export const ORIGINAL_OPTS = {"codec":"hevc","crop16x9":false,"fps":null,"maxHeight":null,"target":{"kind":"crf","q":22}} as const;
 
 /* Types */
-/**  `details` is left out when there are none. */
+/**
+ *  `details` is left out when there are none. `Serialize` is only for the field's `rename`: the error
+ *  writes itself.
+ */
 export type AppError = {
 	kind: AppErrorKind,
 	/**  The sentence for the person. */
@@ -439,7 +455,7 @@ export type AppError = {
 	/**  Technical details, for Copy. */
 	details?: string | null,
 	/**  Who changed the clip, with the `correctionOutdated` kind. */
-	changed?: ChangedBy | null,
+	changedBy?: ChangedBy | null,
 };
 
 export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "correctionOutdated" | "unreachable" | "serverError" | "tokenRejected" | "cancelled";
@@ -553,6 +569,19 @@ export type ClipTranscript = {
 export type ConnectInfo = {
 	userCode: string,
 	verificationUrl: string,
+};
+
+/**  Why the editor plays the proxy of a file although the player would raise no error for the file itself. */
+export type CopyReason = 
+/**  Its video or sound shows wrongly: a green picture, or silence. */
+"format" | 
+/**  It is too large for the webview, which holds the whole file in memory. */
+"size";
+
+/**  The Correction a revert is based on: the one that was loaded, at its revision. */
+export type CorrectionBase = {
+	id: string,
+	revision: number,
 };
 
 /**  A clip's Correction: a new id each time one is started. */

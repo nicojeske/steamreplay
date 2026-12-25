@@ -4,6 +4,7 @@ import type { ClipRange } from "../lib/approvePeople";
 import { told } from "../lib/failure";
 import { Failure, IpcError, unwrap, type Result, mayWorkLater } from "../lib/ipc";
 import type { JobEnd } from "../lib/jobs";
+import { videoIdOf } from "../lib/reviewState";
 import { useSettingsDialog } from "./settingsDialog";
 import { openLink } from "./links";
 import { toast } from "./toasts";
@@ -39,6 +40,8 @@ type FireshareState = {
   /** Games and tags of the server, cached for the session. */
   options: FireshareOptions | null;
   request: UploadRequest | null;
+  /** Counts the connections; what an earlier one said or was asked says nothing about the one now. */
+  connection: number;
   /** For the settings; empty again once they are closed. */
   check: Check;
   /** Connecting through the browser: contacting the server, then waiting for the approval of this code. */
@@ -68,14 +71,23 @@ export const connectedServer = (c: FireshareConfig | null): string | null => (is
 
 export const useConnectedServer = () => useFireshare((s) => connectedServer(s.config));
 
+/** Whether Fireshare is connected to another server than the one of the clip at `url`, its share link. */
+export const isElsewhere = (url: string, config: FireshareConfig | null): boolean => {
+  const server = connectedServer(config);
+  return server !== null && videoIdOf(url, server) === null;
+};
+
+/** `call` about the clip at `url`, unless Fireshare is connected to another server by now: that one is not to be asked. */
+export async function askingItsServer<T>(url: string, call: () => Promise<T>): Promise<T> {
+  if (isElsewhere(url, useFireshare.getState().config)) throw new Failure("Fireshare is connected to another server than this clip's");
+  return call();
+}
+
 /** How Fireshare is doing. Connected: a server and a token are stored, and the last call didn't say otherwise. */
 export type FireshareStatus = "connected" | "notConnected" | Trouble;
 
 export const fireshareStatus = ({ config, trouble }: Pick<FireshareState, "config" | "trouble">): FireshareStatus =>
   isConfigured(config) ? (trouble ?? "connected") : "notConnected";
-
-/** Counts the connections; a call made on an earlier one says nothing about the one now. */
-let connection = 0;
 
 /** The wait for the browser in Rust, one at a time. */
 const CONNECT_JOB = "fireshare-connect";
@@ -91,6 +103,7 @@ export const useFireshare = create<FireshareState>((set, get) => ({
   trouble: null,
   options: null,
   request: null,
+  connection: 0,
   check: null,
   connecting: null,
   settingsSeq: 0,
@@ -98,16 +111,12 @@ export const useFireshare = create<FireshareState>((set, get) => ({
     const config = await unwrap(commands.getFireshareConfig());
     const before = get().config;
     if (config.url === before?.url && config.hasToken === before.hasToken) set({ config });
-    else {
-      connection++;
-      set({ config, trouble: null });
-    }
+    else set({ config, trouble: null, connection: get().connection + 1 });
     return config;
   },
   // A new server or token may offer other games and tags.
   setConfig: (config) => {
-    connection++;
-    set({ config, trouble: null, options: null });
+    set({ config, trouble: null, options: null, connection: get().connection + 1 });
     newCheck(null);
   },
   loadOptions: async (force) => {
@@ -141,6 +150,8 @@ export const useFireshare = create<FireshareState>((set, get) => ({
     try {
       if (earlier) await unwrap(commands.cancelJob(CONNECT_JOB));
       const info = await startConnect(url);
+      // The URL is stored from now on, and what is asked goes there: nothing about an open clip must.
+      await get().loadConfig();
       if (mine !== connectTry) return false;
       set({ connecting: info });
       // Not awaited: Cancel needs the wait to be running.
@@ -198,9 +209,9 @@ function troubleOf(kind: AppError["kind"]): Trouble | null | undefined {
 
 /** For a call that starts now: notes what its end says about the connection, unless that is another one by then. */
 function noteEnd() {
-  const startedOn = connection;
+  const startedOn = useFireshare.getState().connection;
   return (trouble: Trouble | null | undefined) => {
-    if (trouble !== undefined && startedOn === connection) useFireshare.setState({ trouble });
+    if (trouble !== undefined && startedOn === useFireshare.getState().connection) useFireshare.setState({ trouble });
   };
 }
 

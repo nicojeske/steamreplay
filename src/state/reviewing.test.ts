@@ -114,6 +114,24 @@ describe("the open clip", () => {
     expect([...mine]).toEqual(["bb"]);
   });
 
+  it("loses the names, and is not reported to the next server, once Fireshare is connected elsewhere", async () => {
+    others.set("aa", ["Tim"]);
+    void open("aa");
+    await settle();
+    answerTaken(true);
+    await settle();
+    await vi.advanceTimersByTimeAsync(RENEW_MS);
+    expect(useReviewing.getState().others).toEqual(["Tim"]);
+    calls = [];
+    useFireshare.getState().setConfig({ url: "https://other.example", hasToken: true });
+    expect(useReviewing.getState().others).toEqual([]);
+    await refreshReviewStates();
+    await vi.advanceTimersByTimeAsync(RENEW_MS);
+    await closeClipEditor();
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
   it("is withdrawn before the app quits, which waits for that, but not for long", async () => {
     await open("aa");
     expect(await leaveToQuit()).toBe(true);
@@ -128,6 +146,43 @@ describe("the open clip", () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(quit).toHaveBeenCalledWith(true);
     await vi.advanceTimersByTimeAsync(2_000);
+  });
+
+  /** Quitting, held up by a leave report that is answered when the returned `answer` is called. */
+  async function quitting() {
+    await open("aa");
+    let answer = () => {};
+    const normal = mocks.fireshareLeaveReviewing.getMockImplementation()!;
+    mocks.fireshareLeaveReviewing.mockImplementationOnce(async (id: string) => {
+      await new Promise<void>((r) => (answer = r));
+      return normal(id);
+    });
+    const quit = leaveToQuit();
+    await settle();
+    return { quit, answer: () => answer() };
+  }
+
+  it("asks about an edit made while quitting waits for Fireshare, and reports the clip again if it stays", async () => {
+    const { quit, answer } = await quitting();
+    unsaved();
+    answer();
+    await settle();
+    expect(leaveAsked()).toBe(true);
+    answerLeave(false);
+    expect(await quit).toBe(false);
+    await settle();
+    expect([...mine]).toEqual(["aa"]);
+  });
+
+  it("withdraws a clip opened while quitting waits for Fireshare", async () => {
+    const { quit, answer } = await quitting();
+    const opened = open("bb");
+    await settle();
+    answer();
+    await opened;
+    expect(await quit).toBe(true);
+    await settle();
+    expect([...mine]).toEqual([]);
   });
 
   it("stays reported when the person stays with an unsaved edit instead of quitting", async () => {

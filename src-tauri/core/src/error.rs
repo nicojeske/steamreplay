@@ -138,8 +138,9 @@ pub enum AppErrorKind {
 
 /// What an error serialises to. A module of its own, as the bindings take the type's name.
 mod payload {
-    /// `details` is left out when there are none.
-    #[derive(specta::Type)]
+    /// `details` is left out when there are none. `Serialize` is only for the field's `rename`: the error
+    /// writes itself.
+    #[derive(specta::Type, serde::Serialize)]
     pub struct AppError {
         pub kind: super::AppErrorKind,
         /// The sentence for the person.
@@ -149,7 +150,8 @@ mod payload {
         pub details: Option<String>,
         /// Who changed the clip, with the `correctionOutdated` kind.
         #[specta(optional)]
-        pub changed: Option<super::ChangedBy>,
+        #[serde(rename = "changedBy")]
+        pub changed_by: Option<super::ChangedBy>,
     }
 }
 
@@ -236,11 +238,11 @@ impl AppError {
             Self::TokenRejected(_) => AppErrorKind::TokenRejected,
             Self::Cancelled => AppErrorKind::Cancelled,
         };
-        let changed = match self {
-            Self::CorrectionOutdated(changed) => Some(changed.clone()),
+        let changed_by = match self {
+            Self::CorrectionOutdated(changed_by) => Some(changed_by.clone()),
             _ => None,
         };
-        payload::AppError { kind, message: self.to_string(), details: self.details().map(str::to_owned), changed }
+        payload::AppError { kind, message: self.to_string(), details: self.details().map(str::to_owned), changed_by }
     }
 }
 
@@ -251,16 +253,16 @@ impl Serialize for AppError {
         if self.details().is_some() {
             log::warn!("{}", self.full());
         }
-        let payload::AppError { kind, message, details, changed } = self.payload();
-        let fields = 2 + usize::from(details.is_some()) + usize::from(changed.is_some());
+        let payload::AppError { kind, message, details, changed_by } = self.payload();
+        let fields = 2 + usize::from(details.is_some()) + usize::from(changed_by.is_some());
         let mut out = serializer.serialize_struct("AppError", fields)?;
         out.serialize_field("kind", &kind)?;
         out.serialize_field("message", &message)?;
         if let Some(details) = details {
             out.serialize_field("details", &details)?;
         }
-        if let Some(changed) = changed {
-            out.serialize_field("changed", &changed)?;
+        if let Some(changed_by) = changed_by {
+            out.serialize_field("changedBy", &changed_by)?;
         }
         out.end()
     }
@@ -310,7 +312,7 @@ mod tests {
             serde_json::json!({
                 "kind": "correctionOutdated",
                 "message": "The clip was changed since you loaded it.",
-                "changed": { "name": "Tim", "byYou": false, "at": null }
+                "changedBy": { "name": "Tim", "byYou": false, "at": null }
             })
         );
     }

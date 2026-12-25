@@ -212,3 +212,46 @@ describe("the clips awaiting review", () => {
     expect(mocks.fireshareReviewStates).toHaveBeenLastCalledWith(["aa"]);
   });
 });
+
+describe("whether the list of clips awaiting review was read", () => {
+  const states = (tokenQueue: boolean) => ok({ supported: true, tokenQueue, clips: [] });
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mocks.listUploadedClips.mockReturnValue(ok([]));
+  });
+
+  it("is not until an answer came, and stays so when a later read of the list fails", async () => {
+    mocks.fireshareReviewStates.mockReturnValue(states(true));
+    mocks.fireshareReviewQueue.mockReturnValueOnce(refused("No")).mockReturnValueOnce(ok([queued("aa")])).mockReturnValueOnce(refused("No"));
+    await refreshReviewStates();
+    expect(useReviewStates.getState().listRead).toBe(false);
+    await refreshReviewStates();
+    expect(useReviewStates.getState().listRead).toBe(true);
+    await refreshReviewStates();
+    expect(useReviewStates.getState()).toMatchObject({ listRead: true, waiting: [queued("aa")] });
+  });
+
+  it("is from an older Fireshare's states", async () => {
+    mocks.fireshareReviewStates.mockReturnValue(states(false));
+    await refreshReviewStates();
+    expect(useReviewStates.getState().listRead).toBe(true);
+  });
+
+  it("is not once disconnected", async () => {
+    mocks.fireshareReviewStates.mockReturnValue(states(false));
+    await refreshReviewStates();
+    useFireshare.getState().setConfig({ url: SERVER, hasToken: false });
+    await refreshReviewStates();
+    expect(useReviewStates.getState().listRead).toBe(false);
+  });
+
+  it("starts again after connecting anew, also to the same server", async () => {
+    mocks.fireshareReviewStates.mockReturnValue(states(true));
+    mocks.fireshareReviewQueue.mockReturnValueOnce(ok([queued("aa")])).mockReturnValueOnce(refused("No"));
+    await refreshReviewStates();
+    // Another account.
+    useFireshare.getState().setConfig({ url: SERVER, hasToken: true });
+    await refreshReviewStates();
+    expect(useReviewStates.getState()).toMatchObject({ listRead: false, waiting: [] });
+  });
+});
