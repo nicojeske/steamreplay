@@ -123,12 +123,35 @@ pub struct ClipReviewState {
 }
 
 /// The review states of a batch of clips. `supported: false`: the connected Fireshare has no
-/// review support, so `clips` is empty and that is no error.
+/// review support, so `clips` is empty and that is no error. `token_queue`: it lets an API token read
+/// the clips awaiting review.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewStates {
     pub supported: bool,
+    pub token_queue: bool,
     pub clips: Vec<ClipReviewState>,
+}
+
+/// A clip awaiting review, whoever uploaded it.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedClip {
+    pub video_id: String,
+    /// `<server>/w/<video id>`.
+    pub url: String,
+    pub title: Option<String>,
+    /// Who uploaded it (display name).
+    pub uploader: Option<String>,
+    /// Uploaded through the connected account.
+    pub own: bool,
+    pub game: Option<String>,
+    /// Seconds, uncut.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub duration: Option<f64>,
+    /// Since when it waits.
+    pub held_at: Option<String>,
+    pub has_correction: bool,
 }
 
 /// How Fireshare names a Speaker of a Clip transcript: a confirmed Person, a suggested one (not

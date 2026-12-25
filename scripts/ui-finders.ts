@@ -562,15 +562,24 @@ export const jobsTabs = (page: Page) =>
     return t.getAttribute("aria-selected") === "true" ? "[" + text + "]" : text;
   })`);
 
-/** A clip of To review, by its title, in the group "Awaiting review" or "Transcription failed"; a click opens it. */
-export const reviewEntry = (title: string, group = "Awaiting review") =>
+/** The groups of To review from top to bottom, each clip as its row reads: "Clutch 0:32 tim · Portal edited". */
+export const reviewGroups = (page: Page) =>
+  page.js<[string, string[]][]>(`const text = (e) => e?.textContent.trim() ?? "";
+    return [...document.querySelectorAll('section[aria-label="Jobs"] .jobs > section')].map((g) => [g.getAttribute("aria-label"),
+      [...g.querySelectorAll("li")].map((li) => [".truncate", ".review-length", ".review-about > .truncate", ".review-about em"].map((s) => text(li.querySelector(s))).filter(Boolean).join(" "))])`);
+
+/**
+ * A clip of To review, by its title, in the group "My clips", "From others" or "Transcription failed" (from a Fireshare
+ * without the queue "Awaiting review" instead of the first two); a click opens it.
+ */
+export const reviewEntry = (title: string, group = "My clips") =>
   `//section[@aria-label="Jobs"]//section[@aria-label="${group}"]//li[contains(.,"${title}")]`;
 
 /** That clip while it is marked as the open one. */
-export const openReviewEntry = (title: string) => `${reviewEntry(title)}[@aria-current="true"]`;
+export const openReviewEntry = (title: string, group?: string) => `${reviewEntry(title, group)}[@aria-current="true"]`;
 
-/** What a clip that can't be reviewed here offers. */
-export const reviewInFireshare = (title: string, group?: string) => `${reviewEntry(title, group)}//button[@aria-label="Open in Fireshare"]`;
+/** What a clip whose transcription failed offers. */
+export const reviewInFireshare = (title: string) => `${reviewEntry(title, "Transcription failed")}//button[@aria-label="Open in Fireshare"]`;
 
 /** What the number on the Jobs icon counts, "1 failed" for example; `null` without one. */
 export const jobsBadge = (page: Page) =>
@@ -617,6 +626,9 @@ export const clipMessage = (saying: string) => `//section[@aria-label="Speaker t
 
 /** The clip's player, once it shows `saying`. */
 export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][contains(.,"${saying}")]`;
+
+/** What the player offers for a clip whose video isn't on this PC. */
+export const watchInFireshare = `${clipPlayer("isn't on this PC")}//button[normalize-space(.)="Open in Fireshare"]`;
 
 /** A word of that transcript. */
 export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(concat(" ",@class," ")," transcript-word ")][normalize-space(.)="${text}"]`;

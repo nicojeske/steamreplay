@@ -1,13 +1,12 @@
 import { DropdownMenu } from "radix-ui";
 import { ArrowLeft, Check, CheckCheck, ExternalLink, MoreHorizontal, Redo2, RotateCcw, SkipForward, Undo2 } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { nextToReview, type QueueEntry } from "../../lib/reviewState";
+import { nextClip, type QueueEntry } from "../../lib/reviewQueue";
 import { shortcutKeys } from "../../lib/shortcuts";
 import { openClipEditor } from "../../state/clipEditor";
 import { whyNotReviewable } from "../../state/clipTranscript";
-import { useConnectedServer } from "../../state/fireshare";
 import { openInFireshare } from "../../state/reviewQueue";
-import { useReviewQueue, useReviewStates } from "../../state/reviewStates";
+import { useReviewQueue } from "../../state/reviewStates";
 import { Button, IconButton } from "../ui/Button";
 import { Kbd, Spinner } from "../ui/misc";
 import { Tip } from "../ui/Tooltip";
@@ -33,8 +32,11 @@ type Props = {
 
 /** What counts for the clip as a whole: the way back, what it is, how its review stands, undo, and Mark reviewed. */
 export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, onRevert }: Props) {
-  // This clip counts until it is reviewed, also before its state is read again.
-  const left = useReviewQueue().awaiting.filter((e) => !reviewed || e.videoId !== entry.videoId).length;
+  const queue = useReviewQueue();
+  // This clip counts until it is reviewed, also before the list is read again.
+  const listed = queue.groups.some((g) => g.entries.some((e) => e.videoId === entry.videoId));
+  const left = queue.count - (reviewed && listed ? 1 : 0);
+  const from = entry.own ? ["Clip", cutFrom] : [entry.uploader ? `Clip by ${entry.uploader}` : "Clip"];
   return (
     <section className="panel clip-bar" aria-label="Clip">
       <Tip label={back ? `Back to ${back}` : "Close the clip"} shortcut="clipEscape" side="bottom">
@@ -46,7 +48,7 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
         <strong className="truncate" title={entry.title}>
           {entry.title}
         </strong>
-        <span className="muted truncate">{["Clip", cutFrom, left > 0 ? `${left} left to review` : "nothing left to review"].filter(Boolean).join(" · ")}</span>
+        <span className="muted truncate">{[...from, left > 0 ? `${left} left to review` : "nothing left to review"].filter(Boolean).join(" · ")}</span>
       </div>
       <State ed={ed} reviewed={reviewed} unsure={unsure} />
       <span className="toolbar-sep" />
@@ -54,7 +56,7 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
       <IconButton label="Redo" shortcut="redoEdit" size="sm" tooltipSide="bottom" icon={<Redo2 size={15} />} disabled={!ed.canRedo} onClick={ed.redo} />
       <More entry={entry} ed={ed} reviewed={reviewed} onRevert={onRevert} />
       {reviewed ? (
-        <NextClip videoId={entry.videoId} left={left} busy={ed.reviewBusy} />
+        <NextClip next={nextClip(queue, entry)} busy={ed.reviewBusy} />
       ) : (
         whyNotReviewable(ed.transcript) === null && (
           <Button
@@ -131,16 +133,12 @@ function More({ entry, ed, reviewed, onRevert }: Pick<Props, "entry" | "ed" | "r
   );
 }
 
-/** The main button of a reviewed clip: opens the next one of To review, if one is left whose file is here. */
-function NextClip({ videoId, left, busy }: { videoId: string; left: number; busy: boolean }) {
-  const server = useConnectedServer();
-  const uploads = useReviewStates((s) => s.uploads);
-  const states = useReviewStates((s) => s.states);
-  const next = nextToReview(uploads, states, server, videoId);
+/** The main button of a reviewed clip: opens the next one of To review, if one is left. */
+function NextClip({ next, busy }: { next: QueueEntry | null; busy: boolean }) {
   if (!next) {
     return (
-      <Button key="done" size="sm" icon={<CheckCheck size={14} />} title={left > 0 ? "The files of the clips left are gone; review those in Fireshare" : undefined} disabled>
-        {left > 0 ? "No next clip" : "All reviewed"}
+      <Button key="done" size="sm" icon={<CheckCheck size={14} />} disabled>
+        All reviewed
       </Button>
     );
   }

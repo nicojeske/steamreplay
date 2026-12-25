@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { QueueEntry } from "../lib/reviewState";
+import type { QueueEntry } from "../lib/reviewQueue";
 import { shortcutFor, shortcutScreen, shortcutSections } from "../lib/shortcuts";
 import { answerLeave, openClipEditor, setClipEdits, useClipEditor, type ClipEdits } from "./clipEditor";
 import { openJobs, openPanel, shownPanels, toggleExportFold, toggleLeftPanel, toggleRightPanel } from "./panels";

@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { QueueEntry } from "../lib/reviewState";
+import type { QueueEntry } from "../lib/reviewQueue";
 import { answerLeave, closeClipEditor, leaveClip, openClipEditor, setClipEdits, useClipEditor, type ClipEdits } from "./clipEditor";
 import { useUi } from "./ui";
 
 const entry = (videoId: string): QueueEntry => ({
-  kind: "export",
-  recording: "rec",
-  title: videoId,
-  clipPath: null,
-  exists: false,
-  url: `https://clips.example.com/w/${videoId}`,
   videoId,
+  url: `https://clips.example.com/w/${videoId}`,
+  title: videoId,
+  uploader: null,
+  own: true,
+  game: null,
+  duration: null,
+  edited: false,
+  recording: "rec",
+  clipPath: null,
+  place: 0,
 });
 
 /** The open editor's edits: all stored unless said otherwise. */

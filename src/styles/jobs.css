@@ -48,7 +48,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 28px;
+  min-height: 28px;
   padding: 0 2px 0 6px;
   border: 0;
   border-radius: var(--radius);
@@ -59,3 +59,9 @@ button.review-row { cursor: pointer; }
 .review-row > svg { flex-shrink: 0; color: var(--muted); }
 .review-row > svg.danger { color: var(--danger); }
 .review-row > .truncate { flex: 1; }
+button.review-row { padding-block: 4px; padding-right: 6px; }
+.review-main { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 18px; }
+.review-about { display: flex; gap: 6px; color: var(--muted); font-size: var(--text-xs); line-height: 16px; }
+.review-about > .truncate { flex: 0 1 auto; }
+.review-about em { flex-shrink: 0; color: var(--warn); font-style: normal; }
+.review-length { align-self: flex-start; flex-shrink: 0; color: var(--muted); font-size: var(--text-xs); line-height: 18px; }
