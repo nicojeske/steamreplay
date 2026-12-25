@@ -690,15 +690,16 @@ export const speakerSuggestionTexts = (page: Page) => page.js<string[]>(`return 
 export const clipTracksScroll = (page: Page) =>
   page.js<boolean>(`const s = document.querySelector('section[aria-label="Speaker tracks"] .tracks-scroll'); return s.scrollHeight > s.clientHeight`);
 
-export type ClipWord = { text: string; speaker: string; showsText: boolean; selected: boolean; x: number; y: number; width: number };
+export type ClipWord = { text: string; speaker: string; showsText: boolean; /** What stands above or below it, without room inside. */ label: string | null; selected: boolean; x: number; y: number; width: number };
 
 /** The words on the Speakers' tracks in time order, with the point near the lower edge of each. */
 export const clipWords = (page: Page) =>
   page.js<ClipWord[]>(`const tracks = [...document.querySelectorAll('section[aria-label="Speaker tracks"] .track')];
-    return [...document.querySelectorAll("[data-word]:not([data-handle])")].map((w) => {
+    return [...document.querySelectorAll(".sl-block")].map((w) => {
+      const label = document.querySelector('.sl-label[data-word="' + w.dataset.word + '"]');
       const r = w.getBoundingClientRect();
       const y = Math.round(r.bottom - 3);
-      return { text: w.innerText.trim() || w.title.replace(/ \\(.*$/, ""), showsText: w.innerText.trim() !== "", selected: w.classList.contains("selected"),
+      return { text: w.innerText.trim() || w.title.replace(/ \\(.*$/, ""), showsText: w.innerText.trim() !== "", label: label && label.innerText.trim(), selected: w.classList.contains("selected"),
         speaker: tracks.find((t) => { const b = t.getBoundingClientRect(); return y >= b.top && y < b.bottom; })?.getAttribute("aria-label") ?? "",
         x: Math.round(r.left + r.width / 2), y, width: r.width };
     })`);

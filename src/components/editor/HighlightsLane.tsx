@@ -9,7 +9,7 @@ import { outerBounds } from "../../lib/suggestions";
 import { selectHighlight, selectSegment, shownSegments, useHighlights, useShownSegmentChanges } from "../../state/highlights";
 import { KIND_ICON, kindColour, kindFill } from "../ui/kinds";
 import { Block } from "./Block";
-import { useTextWidths } from "./useTextWidths";
+import { useTextWidths } from "../tracks/textWidth";
 
 const NO_GAGS: readonly Gag[] = [];
 
