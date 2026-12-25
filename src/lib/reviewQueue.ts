@@ -77,18 +77,30 @@ export function reviewQueue(source: QueueSource): ReviewQueue {
  * listed after its review, and none that others have open. `null`: no such clip is left.
  */
 export function nextClip(queue: ReviewQueue, current: QueueEntry): QueueEntry | null {
-  const all = queue.groups.flatMap((g) => g.entries);
+  const all = listedEntries(queue);
   const at = all.findIndex((e) => e.videoId === current.videoId);
   const below = at >= 0 ? at + 1 : all.findIndex((e) => isBelow(e, current));
   const order = below < 0 ? all : [...all.slice(below), ...all.slice(0, below)];
   return order.find((e) => e.videoId !== current.videoId && !isTaken(e)) ?? null;
 }
 
+/** The clips awaiting review, from top to bottom. */
+export const listedEntries = (queue: ReviewQueue): QueueEntry[] => queue.groups.flatMap((g) => g.entries);
+
+/** How many are left to review, `current` among them until it is `reviewed`, also before the list is read again. */
+export function leftToReview(queue: ReviewQueue, current: QueueEntry, reviewed: boolean): number {
+  const listed = reviewed && listedEntries(queue).some((e) => e.videoId === current.videoId);
+  return queue.count - (listed ? 1 : 0);
+}
+
+/** Whether two lists of names, as of who has a clip open, say the same. */
+export const sameNames = (a: readonly string[], b: readonly string[]) => a.join("\n") === b.join("\n");
+
 const isTaken = (e: QueueEntry) => e.reviewing.length > 0;
 
 /** Why there is no `nextClip`: clips are left besides `current`, but others have all of them open. */
 export function othersHaveTheRest(queue: ReviewQueue, current: QueueEntry): boolean {
-  const rest = queue.groups.flatMap((g) => g.entries).filter((e) => e.videoId !== current.videoId);
+  const rest = listedEntries(queue).filter((e) => e.videoId !== current.videoId);
   return rest.length > 0 && rest.every(isTaken);
 }
 

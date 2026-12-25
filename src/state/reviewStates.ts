@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { commands, type ClipReviewState } from "../bindings";
 import { errorMessage, unwrap } from "../lib/ipc";
-import { entryOfUrl, reviewQueue, type QueueEntry, type QueueSource, type ReviewQueue } from "../lib/reviewQueue";
+import { entryOfUrl, reviewQueue, sameNames, type QueueEntry, type QueueSource, type ReviewQueue } from "../lib/reviewQueue";
 import { chipOf, shouldPoll, videoIdOf, type Chip } from "../lib/reviewState";
 import { useExports } from "./exports";
 import { connectedServer, fireshareCall, useConnectedServer, useFireshare } from "./fireshare";
@@ -119,9 +119,8 @@ async function readWaiting(onError: (message: string) => void) {
 
 /** Notes who else has a listed clip open now: a report of the clip says so before the list is read again. */
 export function noteReviewing(videoId: string, reviewing: string[]) {
-  const same = (names: readonly string[]) => names.join("\n") === reviewing.join("\n");
   const { waiting } = useReviewStates.getState();
-  if (!waiting?.some((c) => c.videoId === videoId && !same(c.reviewing))) return;
+  if (!waiting?.some((c) => c.videoId === videoId && !sameNames(c.reviewing, reviewing))) return;
   useReviewStates.setState({ waiting: waiting.map((c) => (c.videoId === videoId ? { ...c, reviewing } : c)) });
 }
 

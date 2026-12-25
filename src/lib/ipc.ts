@@ -14,11 +14,11 @@ export class Failure extends Error {
 export class IpcError extends Failure {
   readonly kind: AppError["kind"];
   /** Who changed the clip, with the `correctionOutdated` kind. */
-  readonly changed: ChangedBy | undefined;
+  readonly changedBy: ChangedBy | undefined;
   constructor(err: AppError) {
     super(err.message, err.details);
     this.kind = err.kind;
-    this.changed = err.changed ?? undefined;
+    this.changedBy = err.changedBy ?? undefined;
   }
 }
 

@@ -5,7 +5,7 @@ import { IpcError } from "./ipc";
 import { refusalNotice, RESET_NOTICE } from "./refusal";
 
 const outdated = (changed: Partial<ChangedBy>) =>
-  new IpcError({ kind: "correctionOutdated", message: "The clip was changed since you loaded it.", changed: { name: "Tim", byYou: false, at: null, ...changed } });
+  new IpcError({ kind: "correctionOutdated", message: "The clip was changed since you loaded it.", changedBy: { name: "Tim", byYou: false, at: null, ...changed } });
 const NOW = new Date(2026, 11, 20, 22, 0);
 const AT = new Date(2026, 11, 20, 21, 5).toISOString();
 

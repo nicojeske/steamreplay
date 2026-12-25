@@ -1,7 +1,7 @@
 // Several people in To review: who has which clip open, the question before opening one of those, Next clip
 // passing over them, someone joining the open clip, and what Fireshare hears of the clip open here.
 
-import type { Clip, FireshareMock } from "../fireshare-mock.ts";
+import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, RECORDING_ID, check, until, DELETE, ENTER, ESC } from "../ui-driver.ts";
 import {
@@ -11,8 +11,6 @@ import {
   clipBarButtonWaiting,
   dialog,
   focusedText,
-  focusedTitle,
-  highlightRow,
   jobsTabs,
   openReviewEntry,
   recording,
@@ -21,7 +19,6 @@ import {
   reviewEntry,
   reviewEntrySaying,
   reviewGroups,
-  selectedHighlightRow,
   shows,
   statusItem,
   tab,
@@ -31,9 +28,8 @@ import {
   seer,
   goner,
 } from "../ui-finders.ts";
+import { approve, clip } from "../ui-review.ts";
 
-const day = (n: number) => new Date(Date.UTC(2026, 11, n));
-const clip = (title: string, uploader: string, since: number, more: Partial<Clip> = {}): Partial<Clip> => ({ title, uploader, heldAt: day(since), duration: 6, game: "Portal", ...more });
 
 const [MINE, TAKEN, FREE, LATER] = ["c1", "c2", "c3", "c4"];
 const OTHERS = "From others";
@@ -146,13 +142,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(recording(RECORDING_ID));
   await until("the recording", () => recordingIsReady(page));
   await page.click(tab("Highlights"));
-  await page.click(highlightRow(HIGHLIGHT));
-  await until("the highlight to be selected", async () => (await selectedHighlightRow(page))?.title.includes(HIGHLIGHT));
-  await page.key("a");
-  await until("the picker", () => focusedTitle(page));
-  await page.key(ENTER);
-  await page.key(ENTER);
-  await see("its upload", highlightRow(HIGHLIGHT, "Awaiting review"));
+  await approve(page, HIGHLIGHT);
   const uploaded = fireshare.uploads[0].videoId;
   data(uploaded).reviewing = ["tim"];
   await page.click(reviewChip(HIGHLIGHT));

@@ -1587,17 +1587,16 @@ pub async fn fireshare_save_correction(
     fireshare_client(&app)?.save_correction(&video_id, &save).await
 }
 
-/// Revert to Scribe: deletes the clip's Correction and its reviewed mark. `correction_id` and
-/// `revision` say what was loaded, as for a save: a clip changed since is refused as outdated.
+/// Revert to Scribe: deletes the clip's Correction and its reviewed mark. `base` says
+/// what was loaded, as for a save: a clip changed since is refused as outdated.
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_revert_correction(
     app: AppHandle,
     video_id: String,
-    correction_id: Option<String>,
-    revision: Option<u32>,
+    base: Option<fireshare::CorrectionBase>,
 ) -> AppResult<()> {
-    fireshare_client(&app)?.revert_correction(&video_id, correction_id.as_deref(), revision).await
+    fireshare_client(&app)?.revert_correction(&video_id, base.as_ref()).await
 }
 
 /// A clip's Speakers as Fireshare names them now, and every Person to pick from.

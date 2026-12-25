@@ -72,7 +72,7 @@ export function useClipReview(videoId: string, url: string) {
   /** A Correction save was asked for since the last load. */
   const started = useRef(false);
   /** Somebody else into whose Correction a name of this account was written since the last load. */
-  const otherSaver = useRef<string | null>(null);
+  const otherSavedBy = useRef<string | null>(null);
   const alive = useRef(true);
   /** Counts loads; an answer to an older one is dropped. */
   const loadSeq = useRef(0);
@@ -86,7 +86,7 @@ export function useClipReview(videoId: string, url: string) {
 
   /** Fireshare refused a save or a revert: says why and loads the clip as it is now. */
   const reloadAfter = useCallback((refusal: IpcError, outcome?: string) => {
-    setNotice(refusalNotice(refusal, otherSaver.current, outcome));
+    setNotice(refusalNotice(refusal, otherSavedBy.current, outcome));
     reload.current();
     // The refused version goes: nothing typed into it may land in the one that is loaded.
     finishTyping();
@@ -110,7 +110,7 @@ export function useClipReview(videoId: string, url: string) {
       (c) => {
         if (!current()) return;
         started.current = false;
-        otherSaver.current = null;
+        otherSavedBy.current = null;
         // An old Correction in which one Speaker overlaps itself is trimmed, so saving it is not
         // refused. The trim is no undo step and is stored only with the first edit.
         const s = c.transcript ? startSession(trimSelfOverlaps(fromTranscript(c.transcript))) : null;
@@ -124,7 +124,7 @@ export function useClipReview(videoId: string, url: string) {
             const named = await ask(url, () => commands.fireshareSetSpeakerPerson(videoId, label, personId));
             if (!current()) return;
             // The first one counts: a later name is written over our own.
-            otherSaver.current ??= named.previousSavedBy;
+            otherSavedBy.current ??= named.previousSavedBy;
             reopen();
           },
           sendCorrection: async (save) => {
@@ -299,8 +299,10 @@ export function useClipReview(videoId: string, url: string) {
         s?.correction.hold();
         s?.names.hold();
         const base = s?.correction.base();
+        // A Fireshare that keeps no revisions is told none.
+        const revision = base?.revision;
         try {
-          await ask(url, () => commands.fireshareRevertCorrection(videoId, base?.id ?? null, base?.revision ?? null));
+          await ask(url, () => commands.fireshareRevertCorrection(videoId, revision == null ? null : { id: base!.id, revision }));
         } catch (e) {
           if (e instanceof IpcError && e.kind === "correctionOutdated") {
             if (alive.current) reloadAfter(e, "nothing was reverted");

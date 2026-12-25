@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use tokio_util::sync::CancellationToken;
 
+use crate::fireshare::is_video_id;
 use steamreplay_core::media::pyramid::cache_stem;
 
 /// The folder in the preview cache.
@@ -28,8 +29,7 @@ impl Downloads {
 
     /// Where the video of a clip on `server` goes; `None` if `video_id` can't be one.
     pub fn path(&self, server: &str, video_id: &str) -> Option<PathBuf> {
-        let hex = !video_id.is_empty() && video_id.bytes().all(|b| b.is_ascii_hexdigit());
-        hex.then(|| self.dir.join(format!("{video_id}-{}.mp4", &cache_stem(server)[..8])))
+        is_video_id(video_id).then(|| self.dir.join(format!("{video_id}-{}.mp4", &cache_stem(server)[..8])))
     }
 
     /// The clips needed from now on, in place of the ones before. Downloads of any others stop.

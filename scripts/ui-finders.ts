@@ -555,6 +555,9 @@ export const jobRow = (title: string, ...saying: string[]) =>
 /** A button in that row, by its name. */
 export const jobButton = (title: string, name: string) => `${jobRow(title)}//button[@aria-label="${name}"]`;
 
+/** A button of the Jobs panel by what it says, such as "Retry". */
+export const jobsButton = (name: string) => `//section[@aria-label="Jobs"]//button[normalize-space(.)="${name}"]`;
+
 /** All of the Jobs panel's open tab. */
 export const jobsText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Jobs"] .jobs').innerText`);
 
@@ -638,6 +641,9 @@ export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][c
 export const watchInFireshare = `${clipPlayer("isn't on this PC")}//button[normalize-space(.)="Open in Fireshare"]`;
 
 /** What the player offers after a failed download. */
+export const clipBarButtonDisabled = (name: string) => `${clipBarButton(name)}[@disabled]`;
+/** Anything on the page that says `saying`. */
+export const anywhere = (saying: string) => `//*[contains(.,"${saying}")]`;
 /** The clip bar's button `name` while it waits for something: busy, with a spinner. */
 export const clipBarButtonWaiting = (name: string) => `${clipBarButton(name)}[@aria-busy="true" and .//*[contains(@class,"spinner")]]`;
 export const failedDownloadButton = (name: "Retry" | "Open in Fireshare") => `${clipPlayer("Could not download the video")}//button[normalize-space(.)="${name}"]`;

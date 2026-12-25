@@ -7,6 +7,7 @@ import { type FireshareMock, sampleVideo } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, openedLinks, until, DELETE } from "../ui-driver.ts";
 import {
+  anywhere,
   buttonIn,
   clipBar,
   clipBarButton,
@@ -25,10 +26,10 @@ import {
   transcript,
   transcriptWord,
 } from "../ui-finders.ts";
+import { day } from "../ui-review.ts";
 
 const OTHERS = "From others";
 const VIDEO = "GET /api/clips/*/review-video";
-const day = (n: number) => new Date(Date.UTC(2026, 11, n));
 /** Longest waiting first. */
 const [FIRST, SECOND, THIRD, FOURTH, FIFTH] = ["b1", "b2", "b3", "b4", "b5"];
 const ANA = dialog("ana is reviewing this clip");
@@ -76,7 +77,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   check("it was downloaded once", asked(SECOND).length === 1);
   await until("the third clip's video to be fetched ahead", () => asked(THIRD).length === 1);
   await see("the transcript", transcript("knap"));
-  check("that it broke off shows nowhere", !(await shows(page, `//*[contains(.,"broke off")]`)));
+  check("that it broke off shows nowhere", !(await shows(page, anywhere("broke off"))));
 
   breaksOff();
   const refuses = fireshare.answer(VIDEO, { status: 403, body: { error: "Not today." } });

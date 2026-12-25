@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, type ReactNode } from "react";
 import { CircleAlert, ExternalLink, FileX, ListChecks, Users } from "lucide-react";
 import { formatDuration } from "../../lib/format";
-import { areReviewing, type QueueEntry } from "../../lib/reviewQueue";
+import { areReviewing, sameNames, type QueueEntry } from "../../lib/reviewQueue";
 import { useClipEditor } from "../../state/clipEditor";
 import { openInFireshare, openQueueEntry } from "../../state/reviewQueue";
 import { keepPolling, refreshReviewStates, useReviewQueue, useReviewStates } from "../../state/reviewStates";
@@ -61,7 +61,7 @@ const look = (open: boolean) => `review-row ${open ? "selected" : ""}`;
 /** Each read makes new entries, most of them with the same in them. */
 const sameRow = (a: RowProps, b: RowProps) =>
   a.open === b.open && a.opening === b.opening && a.fileGone === b.fileGone && (Object.keys(a.entry) as (keyof QueueEntry)[]).every((k) => same(a.entry[k], b.entry[k]));
-const same = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && a.join("\n") === b.join("\n"));
+const same = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && sameNames(a as string[], b as string[]));
 
 /** A click opens it. There can be hundreds, so only those that changed are drawn again. */
 const WaitingClip = memo(function WaitingClip({ entry: { title, uploader, game, duration, edited, reviewing }, entry, open, opening, fileGone }: RowProps) {

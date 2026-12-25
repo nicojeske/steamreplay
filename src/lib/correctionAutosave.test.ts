@@ -133,7 +133,7 @@ describe("createAutosaver", () => {
 
   describe.each([
     ["was reset", new IpcError({ kind: "correctionReset", message: "The correction was reset." })],
-    ["is outdated", new IpcError({ kind: "correctionOutdated", message: "Changed.", changed: { name: "Tim", byYou: false, at: null } })],
+    ["is outdated", new IpcError({ kind: "correctionOutdated", message: "Changed.", changedBy: { name: "Tim", byYou: false, at: null } })],
   ])("when the Correction %s", (_, refusal) => {
     it("reports the refusal once and sends nothing more", async () => {
       const { send, calls } = fakeServer();

@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::client::{Answer, Client, ServerMessage, share_url};
 use super::{
-    ClipContext, ClipReview, ClipReviewState, ClipStep, ClipTranscript, CorrectionMeta, CorrectionSave, Laughter,
+    CorrectionBase, is_video_id,     ClipContext, ClipReview, ClipReviewState, ClipStep, ClipTranscript, CorrectionMeta, CorrectionSave, Laughter,
     NamedSpeaker, Person, QueuedClip, ReviewState, ReviewStates, SavedCorrection, SpeakerList, SpeakerStatus,
     StepStatus, TranscriptSpeaker, TranscriptWord,
 };
@@ -395,7 +395,7 @@ impl Client {
         video_id: &str,
         rest: &str,
     ) -> AppResult<RequestBuilder> {
-        if video_id.is_empty() || !video_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !is_video_id(video_id) {
             return Err(AppError::Fireshare(format!("`{video_id}` is no Fireshare video id").into()));
         }
         Ok(self.http.request(method, format!("{}/api/clips/{video_id}{rest}", self.base)).bearer_auth(&self.token))
@@ -436,21 +436,15 @@ impl Client {
         Ok(SavedCorrection { correction: saved.correction.into(), kept_persons: saved.kept_persons })
     }
 
-    /// Revert to Scribe: deletes the clip's Correction (and its reviewed mark). With `revision`, the
-    /// one of the Correction `extends` that was loaded, it is refused as outdated if the clip was
-    /// changed since.
-    pub async fn revert_correction(
-        &self,
-        video_id: &str,
-        extends: Option<&str>,
-        revision: Option<u32>,
-    ) -> AppResult<()> {
+    /// Revert to Scribe: deletes the clip's Correction (and its reviewed mark). With `base`, the Correction
+    /// that was loaded, it is refused as outdated if the clip was changed since.
+    pub async fn revert_correction(&self, video_id: &str, base: Option<&CorrectionBase>) -> AppResult<()> {
         let mut rest = String::from("/correction");
-        if let (Some(extends), Some(revision)) = (extends, revision) {
-            if !extends.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                return Err(AppError::Fireshare(format!("`{extends}` is no Correction id").into()));
+        if let Some(CorrectionBase { id, revision }) = base {
+            if !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return Err(AppError::Fireshare(format!("`{id}` is no Correction id").into()));
             }
-            rest = format!("{rest}?extends={extends}&revision={revision}");
+            rest = format!("{rest}?extends={id}&revision={revision}");
         }
         self.clip_send(self.clip_request(reqwest::Method::DELETE, video_id, &rest)?).await.map(|_| ())
     }
@@ -977,7 +971,7 @@ mod tests {
         let e = client.save_correction("ab12", &save).await.unwrap_err();
         let tim = ChangedBy { name: Some("Tim".into()), by_you: false, at: Some("2026-12-01T11:00:00Z".into()) };
         assert!(matches!(&e, AppError::CorrectionOutdated(c) if *c == tim), "{e:?}");
-        let e = client.revert_correction("ab12", Some("c9"), Some(4)).await.unwrap_err();
+        let e = client.revert_correction("ab12", Some(&CorrectionBase { id: "c9".into(), revision: 4 })).await.unwrap_err();
         let you = ChangedBy { name: None, by_you: true, at: None };
         assert!(matches!(&e, AppError::CorrectionOutdated(c) if *c == you), "{e:?}");
     }
@@ -1013,7 +1007,7 @@ mod tests {
         let errors = [
             client.clip_context("ab12").await.unwrap_err(),
             client.save_correction("ab12", &save_body(Some("c1"))).await.unwrap_err(),
-            client.revert_correction("ab12", None, None).await.unwrap_err(),
+            client.revert_correction("ab12", None).await.unwrap_err(),
             client.set_reviewed("ab12", true).await.unwrap_err(),
         ];
         for e in errors {
@@ -1049,8 +1043,8 @@ mod tests {
     async fn reverts_to_scribe() {
         let (base, seen) = mock(vec![(204, ""), (204, "")]).await;
         let client = test_client(&base);
-        client.revert_correction("ab12", Some("c9"), Some(4)).await.unwrap();
-        client.revert_correction("ab12", Some("c9"), None).await.unwrap();
+        client.revert_correction("ab12", Some(&CorrectionBase { id: "c9".into(), revision: 4 })).await.unwrap();
+        client.revert_correction("ab12", None).await.unwrap();
         let line = request(&seen, 0).0;
         assert!(line.starts_with("DELETE /api/clips/ab12/correction?extends=c9&revision=4 "), "{line}");
         let line = request(&seen, 1).0;
@@ -1250,7 +1244,7 @@ mod tests {
         assert_eq!(client.set_reviewed(&video, false).await.unwrap().state, Some(ReviewState::AwaitingReview));
         client.set_reviewed(&video, true).await.unwrap();
 
-        client.revert_correction(&video, None, None).await.unwrap();
+        client.revert_correction(&video, None).await.unwrap();
         let reverted = client.clip_context(&video).await.unwrap();
         assert_eq!(reverted.transcript.unwrap(), scribe, "Revert to Scribe brings Scribe's transcript back");
         assert_eq!(reverted.review.state, Some(ReviewState::AwaitingReview));
@@ -1327,7 +1321,7 @@ mod tests {
         assert_eq!(speaker(&t, "speaker_2").person_id, None);
         assert_eq!(t.correction.map(|c| c.id), Some(started.id));
 
-        client.revert_correction(&video, None, None).await.unwrap();
+        client.revert_correction(&video, None).await.unwrap();
         client.set_speaker_person(&video, "speaker_1", None).await.unwrap();
         let e = client.set_speaker_person(&video, "speaker_1", Some(u32::MAX)).await.unwrap_err();
         assert_eq!(message(e), "Person not found.");

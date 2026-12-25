@@ -9,10 +9,10 @@ import type { Part } from "../ui-check-frame.ts";
 import type { FireshareMock } from "../fireshare-mock.ts";
 import { type Page, check, until } from "../ui-driver.ts";
 import { clipPlayer, clipVideoHeight, clipVideoShows, openReviewEntry, reviewEntry, seer, shows, tab } from "../ui-finders.ts";
+import { day } from "../ui-review.ts";
 
 const OTHERS = "From others";
 const WARNING = "This player shows this video’s picture or sound wrongly";
-const day = (n: number) => new Date(Date.UTC(2026, 11, n));
 
 /** A short 180p video with these ffmpeg arguments for its picture and sound, in a container of `format`. */
 function video(codecs: string, format = "mp4"): Buffer {

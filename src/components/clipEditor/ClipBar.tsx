@@ -1,7 +1,7 @@
 import { DropdownMenu } from "radix-ui";
 import { ArrowLeft, Check, CheckCheck, ExternalLink, MoreHorizontal, Redo2, RotateCcw, SkipForward, Undo2, Users } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { areReviewing, nextClip, othersHaveTheRest, type QueueEntry } from "../../lib/reviewQueue";
+import { areReviewing, leftToReview, nextClip, othersHaveTheRest, type QueueEntry } from "../../lib/reviewQueue";
 import { shortcutKeys } from "../../lib/shortcuts";
 import { openNextClip, useClipEditor } from "../../state/clipEditor";
 import { whyNotReviewable } from "../../state/clipTranscript";
@@ -35,9 +35,7 @@ type Props = {
 /** What counts for the clip as a whole: the way back, what it is, how its review stands, undo, and Mark reviewed. */
 export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, onRevert }: Props) {
   const queue = useReviewQueue();
-  // This clip counts until it is reviewed, also before the list is read again.
-  const listed = queue.groups.some((g) => g.entries.some((e) => e.videoId === entry.videoId));
-  const left = queue.count - (reviewed && listed ? 1 : 0);
+  const left = leftToReview(queue, entry, reviewed);
   // How many are left is only known from a list that was read, and it is the list of this clip's server.
   const listRead = useReviewStates((s) => s.listRead);
   const elsewhere = useFireshare((s) => isElsewhere(entry.url, s.config));
