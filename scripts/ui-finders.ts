@@ -390,6 +390,9 @@ export const selectedHighlightRow = async (page: Page) => (await highlightRows(p
 export const focusedTitle = (page: Page) =>
   page.js<string | null>(`const a = document.activeElement; return a?.getAttribute("aria-label") === "Highlight title" ? a.value : null`);
 
+/** The text of what has the focus, or its tag if it has none; "BODY" once the focus is lost. */
+export const focusedText = (page: Page) => page.js<string>(`const a = document.activeElement; return (a !== document.body && a.innerText.trim()) || a.tagName`);
+
 // --- Player and selection ---
 
 export const playSelectionButton = button("Play the selection");
@@ -579,6 +582,7 @@ export const reviewEntry = (title: string, group = "My clips") =>
 export const openReviewEntry = (title: string, group?: string) => `${reviewEntry(title, group)}[@aria-current="true"]`;
 
 /** That clip while its row says `saying`. */
+export const reviewEntryTitled = (title: string, saying: string, group?: string) => `${reviewEntry(title, group)}//button[contains(@title,"${saying}")]`;
 export const reviewEntrySaying = (title: string, saying: string, group?: string) => `${reviewEntry(title, group)}[contains(.,"${saying}")]`;
 
 /** What a clip whose transcription failed offers. */
@@ -634,6 +638,8 @@ export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][c
 export const watchInFireshare = `${clipPlayer("isn't on this PC")}//button[normalize-space(.)="Open in Fireshare"]`;
 
 /** What the player offers after a failed download. */
+/** The clip bar's button `name` while it waits for something: busy, with a spinner. */
+export const clipBarButtonWaiting = (name: string) => `${clipBarButton(name)}[@aria-busy="true" and .//*[contains(@class,"spinner")]]`;
 export const failedDownloadButton = (name: "Retry" | "Open in Fireshare") => `${clipPlayer("Could not download the video")}//button[normalize-space(.)="${name}"]`;
 
 /** Whether the clip's video can be played: its picture is there. */

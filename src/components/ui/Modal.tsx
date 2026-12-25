@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import { IconButton } from "./Button";
@@ -12,6 +12,8 @@ type Props = {
   children: ReactNode;
   /** Takes the focus on opening instead of the dialog itself. */
   initialFocus?: RefObject<HTMLElement | null>;
+  /** Asked on closing: the focus goes back to where it was on opening. A dialog without a trigger of its own drops it. */
+  returnFocus?: () => boolean;
   /** A click on the dark layer doesn't close it either, only Esc and its buttons do. */
   keepOnOutsideClick?: boolean;
 };
@@ -26,7 +28,8 @@ const leavesOpen = (target: EventTarget | null) => target instanceof Element && 
  * A modal dialog, centred below the top bar, which still moves and closes the window. Esc and, unless
  * `keepOnOutsideClick`, a click on the dark layer close it.
  */
-export function Modal({ open, onClose, title, description, className, children, initialFocus, keepOnOutsideClick }: Props) {
+export function Modal({ open, onClose, title, description, className, children, initialFocus, returnFocus, keepOnOutsideClick }: Props) {
+  const focusedBefore = useRef<Element | null>(null);
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
@@ -40,7 +43,14 @@ export function Modal({ open, onClose, title, description, className, children, 
           // Focus the dialog itself, not the close button (its tooltip would pop up at once).
           onOpenAutoFocus={(e) => {
             e.preventDefault();
+            focusedBefore.current = document.activeElement;
             (initialFocus?.current ?? (e.currentTarget as HTMLElement)).focus();
+          }}
+          onCloseAutoFocus={(e) => {
+            const to = focusedBefore.current;
+            if (!returnFocus?.() || !(to instanceof HTMLElement)) return;
+            e.preventDefault();
+            to.focus();
           }}
         >
           <DialogHeader title={title} description={description} />

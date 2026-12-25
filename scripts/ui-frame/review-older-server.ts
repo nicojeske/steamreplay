@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, RECORDING_ID, check, storedRecords, until, ENTER, ESC } from "../ui-driver.ts";
-import { clipBar, clipBarButton, focusedTitle, highlightRow, jobsTabs, recording, recordingIsReady, reviewEntry, reviewGroups, selectedHighlightRow, tab, transcript, watchInFireshare, seer, goner } from "../ui-finders.ts";
+import { clipBar, clipBarButton, focusedTitle, highlightRow, jobsTabs, recording, recordingIsReady, reviewEntry, reviewEntryTitled, reviewGroups, selectedHighlightRow, tab, transcript, watchInFireshare, seer, goner } from "../ui-finders.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
 const GROUP = "Awaiting review";
@@ -44,6 +44,10 @@ async function steps(page: Page, fireshare: FireshareMock) {
   rmSync(file);
   await page.click(reviewEntry(SECOND, GROUP));
   await see("what to do with a clip whose file is gone", watchInFireshare);
+  await page.click(tab("Jobs"));
+  await page.click(tab("To review"));
+  await see("its row saying so", reviewEntryTitled(SECOND, "The file is gone or its drive is not connected", GROUP));
+  await page.screenshot("file gone");
   check("the review states were read", fireshare.requestsTo("POST /api/clips/review-states").length > 0);
   check("no video was asked for", fireshare.requestsTo("GET /api/clips/*/review-video").length === 0);
   check("no clip was reported as open", fireshare.requests.every((r) => !r.path.endsWith("/reviewing")));

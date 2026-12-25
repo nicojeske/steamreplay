@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, type ReactNode } from "react";
-import { CircleAlert, ExternalLink, ListChecks, Users } from "lucide-react";
+import { CircleAlert, ExternalLink, FileX, ListChecks, Users } from "lucide-react";
 import { formatDuration } from "../../lib/format";
 import { areReviewing, type QueueEntry } from "../../lib/reviewQueue";
 import { useClipEditor } from "../../state/clipEditor";
@@ -13,6 +13,8 @@ export function ReviewList() {
   const { groups, failed } = useReviewQueue();
   const error = useReviewStates((s) => s.error);
   const loaded = useReviewStates((s) => s.loaded);
+  // An older Fireshare's list is this PC's uploads; with its queue a file that isn't here is the usual case.
+  const older = useReviewStates((s) => s.waiting === null);
   const openId = useClipEditor((s) => s.entry?.videoId);
   const openingId = useClipEditor((s) => s.opening);
   // Others work on the same list: it is read when it opens, and again and again while it shows.
@@ -28,7 +30,7 @@ export function ReviewList() {
       {groups.map(({ title, entries }) => (
         <Group key={title} title={title}>
           {entries.map((e) => (
-            <WaitingClip key={e.videoId} entry={e} open={e.videoId === openId} opening={e.videoId === openingId} />
+            <WaitingClip key={e.videoId} entry={e} open={e.videoId === openId} opening={e.videoId === openingId} fileGone={older && e.clipPath === null} />
           ))}
         </Group>
       ))}
@@ -52,17 +54,17 @@ const Group = ({ title, children }: { title: string; children: ReactNode }) => (
   </section>
 );
 
-type RowProps = { entry: QueueEntry; open: boolean; opening?: boolean };
+type RowProps = { entry: QueueEntry; open: boolean; opening?: boolean; fileGone?: boolean };
 
 const look = (open: boolean) => `review-row ${open ? "selected" : ""}`;
 
 /** Each read makes new entries, most of them with the same in them. */
 const sameRow = (a: RowProps, b: RowProps) =>
-  a.open === b.open && a.opening === b.opening && (Object.keys(a.entry) as (keyof QueueEntry)[]).every((k) => same(a.entry[k], b.entry[k]));
+  a.open === b.open && a.opening === b.opening && a.fileGone === b.fileGone && (Object.keys(a.entry) as (keyof QueueEntry)[]).every((k) => same(a.entry[k], b.entry[k]));
 const same = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && a.join("\n") === b.join("\n"));
 
 /** A click opens it. There can be hundreds, so only those that changed are drawn again. */
-const WaitingClip = memo(function WaitingClip({ entry: { title, uploader, game, duration, edited, reviewing }, entry, open, opening }: RowProps) {
+const WaitingClip = memo(function WaitingClip({ entry: { title, uploader, game, duration, edited, reviewing }, entry, open, opening, fileGone }: RowProps) {
   const row = useRef<HTMLLIElement>(null);
   // Next clip may open one further down.
   useEffect(() => {
@@ -70,10 +72,11 @@ const WaitingClip = memo(function WaitingClip({ entry: { title, uploader, game, 
   }, [open]);
   const about = [uploader, game].filter(Boolean).join(" · ");
   const taken = reviewing.length > 0 && areReviewing(reviewing);
+  const gone = fileGone && "The file is gone or its drive is not connected";
   return (
     <li ref={row} aria-current={open || undefined}>
-      <button type="button" className={look(open)} aria-busy={opening} title={[title, about, edited && "Corrections were already saved", taken].filter(Boolean).join("\n")} onClick={() => openQueueEntry(entry)}>
-        <ListChecks size={14} aria-hidden />
+      <button type="button" className={look(open)} aria-busy={opening} title={[title, about, edited && "Corrections were already saved", taken, gone].filter(Boolean).join("\n")} onClick={() => openQueueEntry(entry)}>
+        {gone ? <FileX size={14} aria-hidden /> : <ListChecks size={14} aria-hidden />}
         <span className="review-main">
           <span className="truncate">{title}</span>
           {(about || edited) && (
