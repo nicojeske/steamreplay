@@ -17,7 +17,7 @@ import {
   WAVE_H,
   WORD_H,
   WORD_TOP,
-  wordFits,
+  wordBlockText,
   type LaneView,
   type WheelIntent,
 } from "../../lib/laneGeometry";
@@ -286,7 +286,7 @@ export function SpeakerTracks({
                       left={(w.start / duration) * 100}
                       width={((w.end - w.start) / duration) * 100}
                       {...blockBox(row)}
-                      showText={(!far || lifted || retiming) && wordFits(w.text, (w.end - w.start) * pxPerSecond, measure)}
+                      inside={!far || lifted || retiming ? wordBlockText(w, (w.end - w.start) * pxPerSecond, measure, retiming) : null}
                       color={row < labels.length ? speakerColor(labels[row]) : NEW_SPEAKER_COLOR}
                       unsure={w.unsure}
                       added={w.added === true}

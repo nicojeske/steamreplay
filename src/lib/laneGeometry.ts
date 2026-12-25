@@ -211,6 +211,16 @@ export type TextMeasure = (text: string) => number;
 /** Whether the whole `text` of a word goes into its block, `width` px wide. Otherwise it gets a label. */
 export const wordFits = (text: string, width: number, measure: TextMeasure) => measure(text) + 2 * WORD_PAD <= width;
 
+/**
+ * What stands in a word's block, `width` px wide: the word, or while an edge is dragged (`retiming`) the live
+ * times; `null`: nothing fits. Times that don't fit leave the word, so that no text is ever cut.
+ */
+export function wordBlockText(word: { text: string; start: number; end: number }, width: number, measure: TextMeasure, retiming: boolean): string | null {
+  const times = `${word.start.toFixed(2)}–${word.end.toFixed(2)}`;
+  if (retiming && wordFits(times, width, measure)) return times;
+  return wordFits(word.text, width, measure) ? word.text : null;
+}
+
 /** A word's label: on the line above or below the blocks, `left` px from the start of the clip. */
 export type WordLabelBox = { line: "above" | "below"; left: number; width: number };
 

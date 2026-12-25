@@ -23,6 +23,7 @@ import {
   turnsShowText,
   wheelIntent,
   wordFits,
+  wordBlockText,
   wordsInRect,
   zoneAt,
   zoomAround,
@@ -238,6 +239,23 @@ describe("wordFits", () => {
     expect(wordFits("chicken", 76, measure)).toBe(true);
     expect(wordFits("chicken", 75.9, measure)).toBe(false);
     expect(wordFits("a", 16, measure)).toBe(true);
+  });
+});
+
+describe("wordBlockText", () => {
+  const word = { text: "Fireshare", start: 1, end: 1.5 };
+
+  it("is the word if it fits, else nothing", () => {
+    expect(wordBlockText(word, 96, measure, false)).toBe("Fireshare");
+    expect(wordBlockText(word, 95, measure, false)).toBeNull();
+  });
+  it("is the live times while an edge is dragged, if they fit, whether or not the word does", () => {
+    // "1.00–1.50" is 9 letters, so as wide as the word.
+    expect(wordBlockText({ ...word, text: "Donaudampfschiff" }, 96, measure, true)).toBe("1.00–1.50");
+  });
+  it("is the word while the times don't fit and the word does, so never a cut text", () => {
+    expect(wordBlockText({ ...word, text: "so" }, 60, measure, true)).toBe("so");
+    expect(wordBlockText(word, 95, measure, true)).toBeNull();
   });
 });
 
