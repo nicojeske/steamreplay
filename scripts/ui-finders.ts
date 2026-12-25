@@ -646,6 +646,9 @@ export const failedDownloadButton = (name: "Retry" | "Open in Fireshare") => `${
 export const clipVideoShows = (page: Page) =>
   page.js<boolean>(`const v = document.querySelector('section[aria-label="Player"] video'); return v !== null && v.readyState > 1 && v.videoWidth > 0`);
 
+/** The height of the picture the clip editor's player shows, in px; 0 while it shows none. */
+export const clipVideoHeight = (page: Page) => page.js<number>(`return document.querySelector('section[aria-label="Player"] video')?.videoHeight ?? 0`);
+
 /** Whether the Audio track of the clip editor shows a waveform. */
 export const clipWaveformShows = (page: Page) =>
   page.js<boolean>(`const c = document.querySelector('section[aria-label="Speaker tracks"] .track[aria-label="Audio"] canvas');

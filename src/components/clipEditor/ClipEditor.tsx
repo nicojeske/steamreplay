@@ -172,7 +172,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
               {source.route.warn && (
                 <div className="clip-player-warning">
                   <Callout tone="warn">
-                    This player shows this video’s picture or sound wrongly. Set Video preview to “Auto” to watch a copy it can show.
+                    This player shows this video’s picture or sound wrongly. Set Video preview to “Original video when possible” to watch a copy it can show.
                   </Callout>
                 </div>
               )}
