@@ -709,6 +709,18 @@ export const wordField = (page: Page) => page.js<boolean>(`return document.activ
 /** What stands in that field while it has the keyboard, else `null`. */
 export const wordFieldText = async (page: Page) => ((await wordField(page)) ? page.js<string>(`return document.activeElement.value`) : null);
 
+/** The key that Mark reviewed shows; empty while the button isn't there. */
+export const markReviewedKey = (page: Page) =>
+  page.js<string>(`const b = [...document.querySelectorAll('section[aria-label="Clip"] button')].find((b) => b.textContent.startsWith("Mark reviewed")); return b?.querySelector(".kbd").textContent ?? ""`);
+
+/** What stands in the transcript's field for a word while it has the keyboard, else `null`. */
+export const transcriptFieldText = (page: Page) =>
+  page.js<string | null>(`const f = document.activeElement; return f?.getAttribute("aria-label") === "Edit word" && f.closest('[aria-label="Transcript"]') ? f.value : null`);
+
+/** The words of the transcript, in its order; the one whose field is open is missing. */
+export const transcriptWords = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll('[aria-label="Transcript"] .transcript-word')].map((w) => w.textContent.trim())`);
+
 /** The texts of whole turns, which show while the words have no room for theirs. */
 export const clipTurnTexts = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll(".sl-turn-text")].map((t) => t.textContent)`);
 

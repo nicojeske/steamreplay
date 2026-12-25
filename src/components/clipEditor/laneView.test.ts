@@ -10,6 +10,7 @@ import {
   scrollLaneTo,
   setLaneFollow,
   setLaneSize,
+  toggleLaneZoom,
   useClipLaneView,
   zoomLaneAround,
   zoomLaneBy,
@@ -101,5 +102,115 @@ describe("following the playhead", () => {
   it("a seek inside the view leaves it alone", () => {
     laneSeek(45);
     expect(view()).toEqual([40, 60]);
+  });
+});
+
+describe("Z", () => {
+  /** Z with the words from `start` to `end` to fit and the playhead at `playhead`. */
+  const z = (start: number, end: number, playhead = start) => toggleLaneZoom({ start, end }, playhead);
+  beforeEach(() => zoomLaneAround(0.6, 50)); // 20-80
+
+  it("fits the words into the middle third", () => {
+    z(40, 44);
+    expect(view()).toEqual([36, 48]);
+  });
+  it("goes no further in than the lane does, with the words still in the middle", () => {
+    z(50, 50.06);
+    const [s, e] = view();
+    expect(e - s).toBeCloseTo(1000 / MAX_PX_PER_SECOND, 9);
+    expect((s + e) / 2).toBeCloseTo(50.03, 9);
+  });
+  it("shows the whole Clip for words that take more than a third of it", () => {
+    z(10, 60);
+    expect(view()).toEqual([0, 100]);
+  });
+  it("stays inside the Clip for words at its start", () => {
+    z(0, 4);
+    expect(view()).toEqual([0, 12]);
+  });
+  it("zooms out to words that take more than a third", () => {
+    zoomLaneAround(0.1, 50); // 47-53
+    z(49, 52);
+    expect(view()).toEqual([46, 55]);
+  });
+
+  it("again goes back to the view before, whatever is selected by then", () => {
+    z(40, 44);
+    z(41, 42, 40);
+    expect(view()).toEqual([20, 80]);
+  });
+  it("a third time zooms in again", () => {
+    z(40, 44);
+    z(40, 44);
+    z(40, 44);
+    expect(view()).toEqual([36, 48]);
+  });
+  it("goes back to the view before also when the playhead was out of it all along", () => {
+    z(40, 44, 95);
+    z(40, 44, 95);
+    expect(view()).toEqual([20, 80]);
+  });
+  it("goes back to the zoom before with the playhead in view, once playback has moved on", () => {
+    zoomLaneAround(0.5, 40); // 30-60
+    z(40, 44, 40);
+    z(40, 44, 75);
+    expect(view()).toEqual([60, 90]);
+  });
+  it("goes back to the very view before while the playhead is still in it", () => {
+    z(40, 44, 40);
+    z(40, 44, 70);
+    expect(view()).toEqual([20, 80]);
+  });
+  it("goes back without a word to zoom to", () => {
+    z(40, 44);
+    expect(toggleLaneZoom(null, 40)).toBe(true);
+    expect(view()).toEqual([20, 80]);
+  });
+  it("does nothing without a word", () => {
+    expect(toggleLaneZoom(null, 40)).toBe(false);
+    expect(view()).toEqual([20, 80]);
+  });
+
+  it.each([
+    ["a zoom", () => zoomLaneAround(0.9, 42)],
+    ["a zoom by key", () => zoomLaneBy(1.6, 42)],
+    ["a pan", () => panLane(1)],
+    ["a scroll of the strip", () => scrollLaneTo(30)],
+    ["Show the whole Clip", () => fitLane()],
+  ])("%s by hand forgets the view before", (_, byHand) => {
+    z(40, 44);
+    byHand();
+    z(60, 64);
+    expect(view()).toEqual([56, 68]);
+  });
+  it("playback, a seek and a resize don't forget it", () => {
+    z(40, 44);
+    lanePlaying();
+    laneFollowTick(47.5);
+    laneSeek(70);
+    setLaneSize(100, 900);
+    z(40, 44, 70);
+    expect(view()).toEqual([20, 80]);
+  });
+  it("another Clip starts without it", () => {
+    z(40, 44);
+    resetLane();
+    setLaneSize(100, 1000);
+    z(40, 44);
+    expect(view()).toEqual([36, 48]);
+  });
+
+  it("holds the words in view while the Clip plays on, and follows again after going back", () => {
+    lanePlaying();
+    z(40, 44);
+    laneFollowTick(55);
+    expect(view()).toEqual([36, 48]);
+    z(40, 44, 55);
+    expect(follow()).toBe(true);
+  });
+  it("leaves following off if it was off before", () => {
+    z(40, 44);
+    z(40, 44);
+    expect(follow()).toBe(false);
   });
 });

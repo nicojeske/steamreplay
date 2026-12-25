@@ -259,18 +259,20 @@ export function menuEntries(args: {
   nameOf: (label: string) => string;
   editable: boolean;
   blocked: (label: string | null) => boolean;
+  /** The key that moves the words to a new Speaker right now. */
+  splitKey: string;
 }): MenuEntry[] {
-  const { target, count, labels, nameOf, editable, blocked } = args;
+  const { target, count, labels, nameOf, editable, blocked, splitKey } = args;
   if (target === "empty") return [{ id: "add", label: "Add word here", key: "Drag", disabled: !editable }];
   const one = count === 1;
   const speakers: MenuItem[] = [
     ...labels.map((l, i) => ({ id: l, label: nameOf(l), key: i < 9 ? String(i + 1) : "", speaker: l as string | null })),
-    { id: "new", label: "New Speaker", key: "N", speaker: null },
+    { id: "new", label: "New Speaker", key: splitKey, speaker: null },
   ].map((it) => ({ ...it, disabled: !editable || blocked(it.speaker) }));
   return [
     { id: "edit", label: "Edit text", key: "Enter", disabled: !editable || !one },
     { id: "delete", label: "Delete", key: "Del", disabled: !editable },
-    { id: "move", label: "Move to Speaker", key: "1–9 / N", disabled: !editable, submenu: speakers },
+    { id: "move", label: "Move to Speaker", key: `1–9 / ${splitKey}`, disabled: !editable, submenu: speakers },
     { id: "insert", label: "Insert word after", key: "", disabled: !editable || !one },
     { id: "play", label: "Play these words", key: "", disabled: false },
   ];

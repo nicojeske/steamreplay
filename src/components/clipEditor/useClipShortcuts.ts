@@ -1,6 +1,9 @@
-import { moveWords, splitWords, unsureWord, wordRange, type OnClash, type Word } from "../../lib/correctionModel";
+import { useLayoutEffect } from "react";
+import { moveWords, spanOf, splitWords, unsureWord, wordNear, wordRange, type OnClash, type Word } from "../../lib/correctionModel";
 import { useShortcut } from "../../lib/shortcuts";
+import { useClipEditor } from "../../state/clipEditor";
 import { whyNotReviewable } from "../../state/clipTranscript";
+import { toggleLaneZoom } from "./laneView";
 import { nudge } from "./nudge";
 import { seekClip, toggleClip, useClipPlayback } from "./playback";
 import { wordCount } from "./speakers";
@@ -27,8 +30,8 @@ type Args = {
   close: () => void;
   /** The Clip's length: nothing is nudged past it. */
   duration: number;
-  /** Opens the lane's floating field on word `id` (Enter). */
-  editWord: (id: string) => void;
+  /** Opens the field of word `id` where the word was selected (Enter); `typed`: with this letter in place of its text. */
+  editWord: (id: string, typed?: string) => void;
   /** Deletes words `ids` as one undo step and clears the selection (Delete / Backspace). */
   deleteSelection: (ids: string[]) => void;
 };
@@ -36,11 +39,19 @@ type Args = {
 /** Enter on a menu entry is always the entry's, even when a word is selected. */
 const inMenu = (target: EventTarget | null) => target instanceof Element && target.closest("[role=menuitem], [role=option]") !== null;
 
-/** The clip editor's keys (see `shortcuts.ts`): play, unsure words, Speakers, nudges, edit, delete, undo, redo, review, Esc. */
+/** A letter in an open menu looks for an entry; it never opens a field below the menu. */
+const menuOpen = (target: EventTarget | null) => target instanceof Element && target.closest("[role=menu]") !== null;
+
+/** The clip editor's keys (see `shortcuts.ts`): play, type over a word, zoom to words, unsure words, Speakers, nudges, edit, delete, undo, redo, review, Esc. */
 export function useClipShortcuts(args: Args) {
   const { ed, src, words, labels, nameOf, selection, setFlash, onClash, reviewed, editable, close, duration, editWord, deleteSelection } = args;
   const { apply } = ed;
   const { selected, range, onRange: setRange } = selection;
+  // What a letter stands for depends on these. Before the next key arrives, so none goes to the wrong place.
+  useLayoutEffect(() => {
+    useClipEditor.setState({ selectedWords: selected.size, editable });
+    return () => useClipEditor.setState({ selectedWords: 0, editable: false });
+  }, [selected.size, editable]);
   const jump = (dir: 1 | -1) => {
     // Step from the selected word, not only the playhead.
     const now = useClipPlayback.getState().t;
@@ -94,6 +105,17 @@ export function useClipShortcuts(args: Args) {
     },
     editable,
   );
+  useShortcut("typeOverWord", (e) => {
+    if (menuOpen(e.target)) return false;
+    // A letter still held from the shortcut it just was (J, which selected this word) is not typed.
+    if (!e.repeat) editWord([...selected][0], e.key);
+  });
+  useShortcut("clipZoomWords", () => {
+    const { t } = useClipPlayback.getState();
+    const near = selected.size ? null : wordNear(words, t);
+    const zoomTo = selected.size ? spanOf(words.filter((w) => selected.has(w.id))) : near;
+    if (!toggleLaneZoom(zoomTo, t)) setFlash("No words to zoom to");
+  });
   useShortcut(
     "deleteWords",
     () => {

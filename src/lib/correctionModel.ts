@@ -885,6 +885,19 @@ export function currentWordIds(words: readonly Word[], t: number): string[] {
   return sortByStart([...latest.values()].filter((w) => t <= w.end + HIGHLIGHT_GRACE_S)).map((w) => w.id);
 }
 
+/** The word at second `t`, else the one nearest to it; of several (Crosstalk, or one ending where the next starts) the last to start. */
+export function wordNear(words: readonly Word[], t: number): Word | null {
+  let best: Word | null = null;
+  let distance = Infinity;
+  for (const w of words) {
+    const d = Math.max(0, w.start - t, t - w.end);
+    if (d > distance || (best && d === distance && w.start < best.start)) continue;
+    best = w;
+    distance = d;
+  }
+  return best;
+}
+
 /** The next (`dir` 1) or previous (`dir` −1) unsure word from second `from`, for J and K. */
 export function unsureWord(words: readonly Word[], from: number, dir: 1 | -1): Word | null {
   const list = words.filter((w) => w.unsure);
