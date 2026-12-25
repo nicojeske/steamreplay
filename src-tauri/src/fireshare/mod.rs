@@ -6,6 +6,7 @@ pub mod config;
 pub mod connect;
 pub mod hash;
 mod review;
+mod review_video;
 #[cfg(test)]
 pub(crate) mod test_server;
 
