@@ -7,6 +7,7 @@ import {
   button,
   clipBar,
   clipTracksScroll,
+  clipVideoShows,
   cutOffControls,
   dialog,
   focusedTitle,
@@ -148,7 +149,10 @@ async function steps(page: Page) {
   await until("the clip to await its review", () => shows(page, highlightRow(SECOND, "Awaiting review")), 30_000);
   await page.click(reviewChip(SECOND));
   await until("the transcript", () => shows(page, transcript("knap")), 30_000);
-  check(`the clip's video keeps 300: ${(await videoBox(page)).height}`, (await videoBox(page)).height === 300);
+  // The player comes a moment after the transcript.
+  await until("the clip's video", () => clipVideoShows(page), 30_000);
+  const { height } = await videoBox(page);
+  check(`the clip's video keeps 300: ${height}`, height === 300);
   const [wide] = await speakerSuggestionTexts(page);
   await nothingCutOff("in the clip editor at 1100×680");
   await page.screenshot("clip 1100x680");
