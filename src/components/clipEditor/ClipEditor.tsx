@@ -56,7 +56,7 @@ type Props = {
  * Correction on Fireshare. Keyed by the clip in `App`.
  */
 export function ClipEditor({ entry, sessions, backTo }: Props) {
-  const ed = useClipReview(entry.videoId);
+  const ed = useClipReview(entry.videoId, entry.url);
   const video = useClipVideo(entry);
   /** The file that plays, whose sound the Audio track shows; `null`: the video isn't on this PC (yet). */
   const file = video.kind === "here" ? video.file : null;

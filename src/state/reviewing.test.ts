@@ -114,6 +114,24 @@ describe("the open clip", () => {
     expect([...mine]).toEqual(["bb"]);
   });
 
+  it("loses the names, and is not reported to the next server, once Fireshare is connected elsewhere", async () => {
+    others.set("aa", ["Tim"]);
+    void open("aa");
+    await settle();
+    answerTaken(true);
+    await settle();
+    await vi.advanceTimersByTimeAsync(RENEW_MS);
+    expect(useReviewing.getState().others).toEqual(["Tim"]);
+    calls = [];
+    useFireshare.getState().setConfig({ url: "https://other.example", hasToken: true });
+    expect(useReviewing.getState().others).toEqual([]);
+    await refreshReviewStates();
+    await vi.advanceTimersByTimeAsync(RENEW_MS);
+    await closeClipEditor();
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
   it("is withdrawn before the app quits, which waits for that, but not for long", async () => {
     await open("aa");
     expect(await leaveToQuit()).toBe(true);

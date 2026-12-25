@@ -7,6 +7,7 @@ import { commands } from "../bindings";
 import { unwrap } from "../lib/ipc";
 import type { QueueEntry } from "../lib/reviewQueue";
 import { videoIdOf } from "../lib/reviewState";
+import { useFireshare } from "./fireshare";
 import { keepPolling, noteReviewing, useReviewStates } from "./reviewStates";
 
 /** How often the report of the open clip is renewed. Fireshare counts one for 2 minutes. */
@@ -17,6 +18,11 @@ const QUIT_MS = 2_000;
 
 /** Who else has the open clip open, as of the last report. */
 export const useReviewing = create<{ others: readonly string[] }>(() => ({ others: [] }));
+
+// The names one server or account was told go with it.
+useFireshare.subscribe((s, before) => {
+  if (s.connection !== before.connection) useReviewing.setState({ others: [] });
+});
 
 /** Whether the connected Fireshare has the clip and takes reports; one that lets a token read the queue does. */
 export function takesReports({ url }: QueueEntry): boolean {
@@ -115,9 +121,10 @@ export function resumeReporting(entry: QueueEntry) {
 async function renew(entry: QueueEntry) {
   const isOpen = () => open?.entry.videoId === entry.videoId;
   if (!takesReports(entry)) return;
+  const { connection } = useFireshare.getState();
   try {
     const others = await inTurn(entry.videoId, async () => (isOpen() ? report(entry.videoId, false) : null));
-    if (others && isOpen()) useReviewing.setState({ others });
+    if (others && isOpen() && connection === useFireshare.getState().connection) useReviewing.setState({ others });
   } catch (e) {
     console.warn("report the clip", e);
   }

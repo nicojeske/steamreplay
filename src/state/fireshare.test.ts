@@ -14,7 +14,7 @@ const openUrl = vi.hoisted(() => vi.fn());
 vi.mock("../bindings", () => ({ commands: mocks }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
 
-import { checkFireshare, fireshareCall, fireshareJob, fireshareStatus, startConnect, useFireshare } from "./fireshare";
+import { askingItsServer, checkFireshare, fireshareCall, fireshareJob, fireshareStatus, startConnect, useFireshare } from "./fireshare";
 import { useSettingsDialog } from "./settingsDialog";
 import { useToasts } from "./toasts";
 
@@ -273,5 +273,24 @@ describe("connecting", () => {
       await test;
       expect(store().check).toBeNull();
     }
+  });
+});
+
+describe("asking about a clip", () => {
+  const URL_OF = "https://clips.example.com/w/aa";
+  const connected = (url: string, hasToken = true) => useFireshare.setState({ config: { url, hasToken } });
+
+  it("asks the server the clip is from, and lets Rust say that nothing is connected", async () => {
+    for (const [url, hasToken] of [["https://clips.example.com/", true], ["https://other.example", false]] as const) {
+      connected(url, hasToken);
+      expect(await askingItsServer(URL_OF, async () => "answer")).toBe("answer");
+    }
+  });
+
+  it("never asks another server", async () => {
+    connected("https://other.example");
+    const call = vi.fn(async () => "answer");
+    await expect(askingItsServer(URL_OF, call)).rejects.toThrow("another server");
+    expect(call).not.toHaveBeenCalled();
   });
 });

@@ -14,11 +14,24 @@ export const POLL_MS = 30_000;
 type Store = QueueSource & {
   /** The connected Fireshare has been read. Until then an empty list says nothing. */
   loaded: boolean;
+  /** What awaits review is known: a read of it succeeded on this connection. */
+  listRead: boolean;
+  /** The connection this was read on. */
+  connection: number;
   /** Why the last read failed. */
   error: string | null;
 };
 
-export const useReviewStates = create<Store>(() => ({ server: null, waiting: null, states: new Map(), uploads: [], loaded: false, error: null }));
+export const useReviewStates = create<Store>(() => ({
+  server: null,
+  waiting: null,
+  states: new Map(),
+  uploads: [],
+  loaded: false,
+  listRead: false,
+  connection: 0,
+  error: null,
+}));
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Counts reads; an answer that arrives after a newer read started is dropped. */
@@ -36,7 +49,7 @@ export function stopReviewPolling() {
 }
 
 /** Who waits for news, whatever the last states say, and the clip they wait for, if it is one alone. */
-const awaited = new Map<symbol, string | undefined>();
+const awaited = new Map<symbol, { videoId: string; server: string | null } | undefined>();
 
 /**
  * Keeps reading every [`POLL_MS`] until the returned function is called: for the list of To review
@@ -45,7 +58,7 @@ const awaited = new Map<symbol, string | undefined>();
  */
 export function keepPolling(videoId?: string): () => void {
   const me = Symbol();
-  awaited.set(me, videoId);
+  awaited.set(me, videoId === undefined ? undefined : { videoId, server: connectedServer(useFireshare.getState().config) });
   if (timer === null) schedule();
   return () => void awaited.delete(me);
 }
@@ -61,17 +74,23 @@ const pollAgain = (states: ReadonlyMap<string, ClipReviewState>) => awaited.size
 export async function refreshReviewStates(): Promise<void> {
   cancelTimer();
   const seq = ++readSeq;
-  const server = connectedServer(useFireshare.getState().config);
-  // What another server said is no earlier answer of this one.
-  if (useReviewStates.getState().server !== server) useReviewStates.setState({ ...useReviewStates.getInitialState(), server }, true);
-  const found: Store = { ...useReviewStates.getInitialState(), server, loaded: true };
+  const { config, connection } = useFireshare.getState();
+  const server = connectedServer(config);
+  // What another server or account was told is no earlier answer to this one.
+  const last = useReviewStates.getState();
+  if (last.server !== server || last.connection !== connection) useReviewStates.setState({ ...useReviewStates.getInitialState(), server, connection }, true);
+  const before = useReviewStates.getState();
+  const found: Store = { ...useReviewStates.getInitialState(), server, connection, loaded: true };
   try {
     if (server) {
       found.uploads = await unwrap(commands.listUploadedClips());
-      const ids = [...found.uploads.map((u) => videoIdOf(u.url, server)), ...awaited.values()].flatMap((id) => id ?? []);
+      // A clip followed on another server is none of this one's business.
+      const followed = [...awaited.values()].map((a) => (a && a.server === server ? a.videoId : null));
+      const ids = [...found.uploads.map((u) => videoIdOf(u.url, server)), ...followed].flatMap((id) => id ?? []);
       const reply = await fireshareCall(commands.fireshareReviewStates([...new Set(ids)]));
       if (reply.supported) found.states = new Map(reply.clips.map((c) => [c.videoId, c]));
       if (reply.tokenQueue) found.waiting = await readWaiting((e) => (found.error = e));
+      found.listRead = reply.tokenQueue ? found.error === null || before.listRead : reply.supported;
     }
   } catch (e) {
     console.warn("review states", e);
@@ -154,9 +173,10 @@ function chipOfCached(s: ClipReviewState | undefined): Chip | null {
  */
 export function useReviewStatesLoading() {
   const server = useConnectedServer();
+  const connection = useFireshare((s) => s.connection);
   const seq = useExports((s) => s.recentSeq);
   useEffect(() => {
     void refreshReviewStates();
     return stopReviewPolling;
-  }, [server, seq]);
+  }, [server, connection, seq]);
 }

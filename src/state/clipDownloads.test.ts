@@ -190,6 +190,27 @@ describe("the videos of the clip editor", () => {
     expect(useFireshare.getState().trouble).toBeNull();
   });
 
+  it("stops the open clip's download once this Fireshare can't be asked about it, and lets the cache have it", async () => {
+    needClips(A, B, true);
+    await flush();
+    needClips(A, B, false);
+    await flush();
+    expect(mocks.needReviewClips).toHaveBeenLastCalledWith(null, null);
+    expect(clipVideo(useClipDownloads.getState(), A, false)).toEqual({ kind: "missing" });
+    expect(ids()).toEqual(["aa"]);
+  });
+
+  it("goes on playing a video that is here already, and keeps it", async () => {
+    needClips(A, B, true);
+    await flush();
+    asked[0].done();
+    await flush();
+    needClips(A, B, false);
+    await flush();
+    expect(clipVideo(useClipDownloads.getState(), A, false)).toEqual({ kind: "here", file: "/cache/aa.mp4" });
+    expect(mocks.needReviewClips).toHaveBeenLastCalledWith("aa", null);
+  });
+
   it("downloads nothing from a Fireshare that can't send it", async () => {
     needClips(A, B, false);
     await flush();
