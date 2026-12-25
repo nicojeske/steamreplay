@@ -2,7 +2,7 @@ import { DropdownMenu } from "radix-ui";
 import { ArrowLeft, Check, CheckCheck, ExternalLink, MoreHorizontal, Redo2, RotateCcw, SkipForward, Undo2, Users } from "lucide-react";
 import type { ClipReview } from "../../bindings";
 import { areReviewing, leftToReview, nextClip, othersHaveTheRest, type QueueEntry } from "../../lib/reviewQueue";
-import { shortcutKeys } from "../../lib/shortcuts";
+import { useShortcut } from "../../lib/shortcuts";
 import { openNextClip, useClipEditor } from "../../state/clipEditor";
 import { whyNotReviewable } from "../../state/clipTranscript";
 import { isElsewhere, useFireshare } from "../../state/fireshare";
@@ -10,7 +10,7 @@ import { openInFireshare } from "../../state/reviewQueue";
 import { useReviewing } from "../../state/reviewing";
 import { useReviewQueue, useReviewStates } from "../../state/reviewStates";
 import { Button, IconButton } from "../ui/Button";
-import { Kbd, Spinner } from "../ui/misc";
+import { ShortcutKbd, Spinner } from "../ui/misc";
 import { Tip } from "../ui/Tooltip";
 import type { ClipReviewEditor } from "./useClipReview";
 
@@ -42,6 +42,13 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
   const counted = listRead && !elsewhere;
   const others = useReviewing((s) => s.others);
   const joined = others.length > 0 && `${areReviewing(others)} it, too`;
+  const opening = useClipEditor((s) => s.opening !== null);
+  const next = nextClip(queue, entry);
+  const canOpenNext = reviewed && next !== null && !ed.reviewBusy && !opening;
+  // Taken also while there is no Next clip, so it never presses a button that has the focus.
+  useShortcut("nextClip", () => {
+    if (canOpenNext) void openNextClip();
+  });
   const from = entry.own ? ["Clip", cutFrom] : [entry.uploader ? `Clip by ${entry.uploader}` : "Clip"];
   return (
     <section className="panel clip-bar" aria-label="Clip">
@@ -69,7 +76,7 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
       <IconButton label="Redo" shortcut="redoEdit" size="sm" tooltipSide="bottom" icon={<Redo2 size={15} />} disabled={!ed.canRedo} onClick={ed.redo} />
       <More entry={entry} ed={ed} reviewed={reviewed} onRevert={onRevert} />
       {reviewed ? (
-        <NextClip next={nextClip(queue, entry)} othersHaveRest={othersHaveTheRest(queue, entry)} listRead={listRead} busy={ed.reviewBusy} />
+        <NextClip next={next} canOpen={canOpenNext} opening={opening} othersHaveRest={othersHaveTheRest(queue, entry)} listRead={listRead} />
       ) : (
         whyNotReviewable(ed.transcript) === null && (
           <Button
@@ -81,7 +88,7 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
             onClick={() => void ed.setReviewed(true)}
           >
             Mark reviewed
-            <Kbd>{shortcutKeys("markReviewed")}</Kbd>
+            <ShortcutKbd id="markReviewed" />
           </Button>
         )
       )}
@@ -147,8 +154,7 @@ function More({ entry, ed, reviewed, onRevert }: Pick<Props, "entry" | "ed" | "r
 }
 
 /** The main button of a reviewed clip: opens the next one of To review nobody else has open, if one is left. */
-function NextClip({ next, othersHaveRest, listRead, busy }: { next: QueueEntry | null; othersHaveRest: boolean; listRead: boolean; busy: boolean }) {
-  const opening = useClipEditor((s) => s.opening !== null);
+function NextClip({ next, canOpen, opening, othersHaveRest, listRead }: { next: QueueEntry | null; canOpen: boolean; opening: boolean; othersHaveRest: boolean; listRead: boolean }) {
   if (othersHaveRest) {
     return (
       <Button key="taken" size="sm" icon={<Users size={14} />} disabled title="Someone else has each of the clips left to review open">
@@ -170,12 +176,13 @@ function NextClip({ next, othersHaveRest, listRead, busy }: { next: QueueEntry |
       size="sm"
       variant="primary"
       icon={opening ? <Spinner size={14} /> : <SkipForward size={14} />}
-      disabled={busy || opening || !next}
+      disabled={!canOpen}
       aria-busy={opening}
       title={next?.title}
       onClick={() => void openNextClip()}
     >
       Next clip
+      <ShortcutKbd id="nextClip" />
     </Button>
   );
 }

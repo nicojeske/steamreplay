@@ -17,13 +17,13 @@ export function LaneViewButtons() {
   useShortcut("zoomIn", () => zoom(1 / ZOOM_STEP));
   useShortcut("zoomOut", () => zoom(ZOOM_STEP));
   useShortcut("zoomFit", fitLane);
-  useShortcut("follow", toggleFollow);
+  useShortcut("clipFollow", toggleFollow);
   return (
     <>
       <IconButton label="Zoom out" shortcut="zoomOut" size="sm" icon={<ZoomOut size={16} />} onClick={() => zoom(ZOOM_STEP)} />
       <IconButton label="Zoom in" shortcut="zoomIn" size="sm" icon={<ZoomIn size={16} />} onClick={() => zoom(1 / ZOOM_STEP)} />
       <IconButton label="Show the whole Clip" shortcut="zoomFit" size="sm" icon={<Maximize2 size={15} />} onClick={fitLane} />
-      <IconButton label="Follow the playhead" shortcut="follow" size="sm" icon={<Crosshair size={16} />} active={follow} onClick={toggleFollow} />
+      <IconButton label="Follow the playhead" shortcut="clipFollow" size="sm" icon={<Crosshair size={16} />} active={follow} onClick={toggleFollow} />
       <span className="toolbar-sep" />
     </>
   );

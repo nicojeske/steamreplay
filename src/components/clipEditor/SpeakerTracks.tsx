@@ -35,13 +35,15 @@ import { NEW_SPEAKER, speakerColor } from "./speakers";
 import type { ClipSelection } from "./useClipSelection";
 import { useTrackGestures, type TrackEdits } from "./useTrackGestures";
 import { WordBlock } from "./WordBlock";
-import { WordField, type FieldStep } from "./WordField";
+import { WordField, type EditedWord, type FieldStep } from "./WordField";
 import { WordLabel } from "./WordLabel";
 
 const SPEAKER_HEAD_W = 250;
 const NARROW_SPEAKER_HEAD_W = 200;
 /** Room kept for the floating field at the lanes' right end, px. */
 const FIELD_W = 180;
+/** The field starts this far above its row, px: 24 px above the block. */
+const FIELD_RISE = 24 - WORD_TOP;
 /** A turn at least this wide shows its text. */
 const TURN_TEXT_PX = 26;
 /** The shortest a turn is drawn, seconds. */
@@ -54,7 +56,7 @@ const NEW_SPEAKER_COLOR = "var(--speaker-new)";
  * of Speaker `label`: drawn (`draw`) or inserted after word `after` by the right-click menu (`insert`).
  */
 export type LaneField =
-  | { kind: "word"; id: string }
+  | ({ kind: "word" } & EditedWord)
   | { kind: "draw"; label: string; start: number; end: number }
   | { kind: "insert"; label: string; start: number; end: number; after: string };
 
@@ -179,9 +181,17 @@ export function SpeakerTracks({
       ? (words.find((u) => u.id === field.id) ?? null)
       : { id: "", text: "", start: field.start, end: field.end, speaker: field.label };
   const fieldAt = fieldBlock?.start;
+  const fieldRow = fieldBlock ? rowOf(fieldBlock.speaker) : -1;
   useLayoutEffect(() => {
-    if (fieldAt !== undefined) revealInLane(fieldAt);
-  }, [fieldAt]);
+    if (fieldAt === undefined) return;
+    revealInLane(fieldAt);
+    revealRow(rowsRef.current, fieldRow);
+  }, [fieldAt, fieldRow]);
+  // The one word selected may be on a row that is scrolled out of sight (J and K, or a click in the transcript).
+  // A row that shows in part stays where it is, so that nothing moves under a double-click.
+  const onlySelected = selected.size === 1 ? words.find((w) => selected.has(w.id)) : undefined;
+  const selectedRow = onlySelected ? rowOf(onlySelected.speaker) : -1;
+  useLayoutEffect(() => revealRow(rowsRef.current, selectedRow, true), [onlySelected?.id, selectedRow]);
   /** A word drawn, not saved yet: while dragging, then with its field. */
   const draft = drawing ?? (field && field.kind !== "word" ? field : null);
 
@@ -354,12 +364,13 @@ export function SpeakerTracks({
                 onDoubleClick={(e) => e.stopPropagation()}
                 onContextMenu={(e) => e.stopPropagation()}
                 // Above its block; below it in the first row, which has the ruler above.
-                style={{ left: Math.max(0, Math.min(toX(fieldBlock.start), width - FIELD_W)), top: rowOf(fieldBlock.speaker) > 0 ? rows.rowTop(rowOf(fieldBlock.speaker)) + WORD_TOP - 24 : WORD_TOP + WORD_H + 2 }}
+                style={{ left: Math.max(0, Math.min(toX(fieldBlock.start), width - FIELD_W)), top: rowOf(fieldBlock.speaker) > 0 ? rows.rowTop(rowOf(fieldBlock.speaker)) - FIELD_RISE : WORD_TOP + WORD_H + 2 }}
               >
                 {/* A new element per target, so Tab onto the next word starts a fresh field. */}
                 <WordField
                   key={field.kind === "word" ? field.id : `${field.kind}:${field.label}:${field.start}`}
                   text={fieldBlock.text}
+                  typed={field.kind === "word" ? field.typed : undefined}
                   onDone={onFieldDone}
                   label="Edit word on its track"
                   className="sl-field-input"
@@ -391,6 +402,18 @@ export function SpeakerTracks({
       </Track>
     </TrackFrame>
   );
+}
+
+/** Scrolls the tracks as little as it takes to show a Speaker's whole row with a field above it; with `hidden`, only if none of the row shows. */
+function revealRow(layer: HTMLElement | null, row: number, hidden = false) {
+  const scroller = layer?.closest(".tracks-scroll");
+  if (!layer || !scroller || row < 0) return;
+  const seen = scroller.getBoundingClientRect();
+  const top = layer.getBoundingClientRect().top + speakerRows(row).rowsEnd;
+  const bottom = top + ROW_H;
+  if (hidden && bottom > seen.top && top < seen.bottom) return;
+  if (bottom > seen.bottom) scroller.scrollTop += bottom - seen.bottom;
+  else if (top - FIELD_RISE < seen.top) scroller.scrollTop += top - FIELD_RISE - seen.top;
 }
 
 /** The playhead's time, in the ruler's header. */

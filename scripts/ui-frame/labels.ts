@@ -3,8 +3,8 @@
 
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { type Page, check, until, CTRL, ESC, SHIFT, combo } from "../ui-driver.ts";
-import { type WordLabel, clipTracks, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField } from "../ui-finders.ts";
+import { type Page, check, until, ALT, CTRL, ESC, SHIFT, combo } from "../ui-driver.ts";
+import { type WordLabel, clipTracks, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField, wordFieldText } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
 const LENGTH_S = 12;
@@ -125,6 +125,23 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await until("the move to be stored", () => fireshare.clips.get("c1")!.correction?.transcript.words.find((w) => w.text === "jetzt")?.speaker === "speaker_1");
   await combo(page, CTRL, "z");
   await until("undo", async () => (await theWord("jetzt")).speaker === "Ana");
+
+  // Z on a word shorter than a third of the lane at the deepest zoom.
+  await pointer(to(await label("natürlich")), down, up);
+  await selectedIs("natürlich");
+  const wide = (await theWord("natürlich")).width;
+  await combo(page, ALT, "z");
+  await until("Z to stop at 1200 px per second", async () => Math.abs((await theWord("natürlich")).width - 0.04 * 1200) < 0.5);
+  check("the word has its label there", (await theWord("natürlich")).label !== null);
+  await page.key("n");
+  await until("a letter to open the word's field", async () => (await wordFieldText(page)) === "n");
+  check("the word being typed has no label at that zoom", (await theWord("natürlich")).label === null);
+  await page.screenshot("typing at 1200 px per second");
+  await page.key(ESC);
+  await until("the label back", async () => (await theWord("natürlich")).label !== null);
+  await combo(page, ALT, "z");
+  await until("Z to go back", async () => Math.abs((await theWord("natürlich")).width - wide) < 0.1);
+  await pointer(to(await label("jetzt")), down, up);
 
   for (let i = 0; i < 12; i++) await page.key("+");
   await until("the deepest zoom", async () => Math.abs((await theWord("das")).width - 0.12 * 1200) < 0.5);

@@ -712,11 +712,29 @@ export const clipWords = (page: Page) =>
         x: Math.round(r.left + r.width / 2), y, width: r.width };
     })`);
 
+/** Whether the selected word, and the field on the tracks if it is open, are wholly in sight and not scrolled away. */
+export const selectedWordInSight = (page: Page) =>
+  page.js<boolean>(`const seen = document.querySelector('section[aria-label="Speaker tracks"] .tracks-scroll').getBoundingClientRect();
+    const shown = [...document.querySelectorAll(".sl-block.selected, .sl-field-input")].map((e) => e.getBoundingClientRect());
+    return shown.length > 0 && shown.every((r) => r.top >= seen.top && r.bottom <= seen.bottom)`);
+
 /** Whether the field that corrects a word on its track is open and has the keyboard. */
 export const wordField = (page: Page) => page.js<boolean>(`return document.activeElement?.getAttribute("aria-label") === "Edit word on its track"`);
 
 /** What stands in that field while it has the keyboard, else `null`. */
 export const wordFieldText = async (page: Page) => ((await wordField(page)) ? page.js<string>(`return document.activeElement.value`) : null);
+
+/** The key that Mark reviewed shows; empty while the button isn't there. */
+export const markReviewedKey = (page: Page) =>
+  page.js<string>(`const b = [...document.querySelectorAll('section[aria-label="Clip"] button')].find((b) => b.textContent.startsWith("Mark reviewed")); return b?.querySelector(".kbd").textContent ?? ""`);
+
+/** What stands in the transcript's field for a word while it has the keyboard, else `null`. */
+export const transcriptFieldText = (page: Page) =>
+  page.js<string | null>(`const f = document.activeElement; return f?.getAttribute("aria-label") === "Edit word" && f.closest('[aria-label="Transcript"]') ? f.value : null`);
+
+/** The words of the transcript, in its order; the one whose field is open is missing. */
+export const transcriptWords = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll('[aria-label="Transcript"] .transcript-word')].map((w) => w.textContent.trim())`);
 
 /** The texts of whole turns, which show while the words have no room for theirs. */
 export const clipTurnTexts = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll(".sl-turn-text")].map((t) => t.textContent)`);

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { defaultSpan, insertAfterSpan, spanOf, wouldClash, type Doc, type Word } from "../../lib/correctionModel";
 import { menuEntries, type MenuAction, type MenuItem, type MenuTarget } from "../../lib/laneGeometry";
+import { useShortcutKeys } from "../../lib/shortcuts";
 import type { LaneMenu } from "./LaneContextMenu";
 import { playSpan } from "./playback";
 import type { LaneField } from "./SpeakerTracks";
@@ -42,11 +43,12 @@ export function useLaneMenu({ doc, words, labels, nameOf, editable, duration, se
     },
     [selected, onSelectWord],
   );
+  const splitKey = useShortcutKeys("splitSpeaker");
   const menu: LaneMenu | null = useMemo(() => {
     if (!open || !doc) return null;
     const blocked = (label: string | null) => label !== null && wouldClash(doc, open.ids, label);
-    return { x: open.x, y: open.y, entries: menuEntries({ target: open.target, count: open.ids.length, labels, nameOf, editable, blocked }) };
-  }, [open, doc, labels, nameOf, editable]);
+    return { x: open.x, y: open.y, entries: menuEntries({ target: open.target, count: open.ids.length, labels, nameOf, editable, blocked, splitKey }) };
+  }, [open, doc, labels, nameOf, editable, splitKey]);
 
   const noRoom = () => setFlash("No room there for a word");
   const actions: Record<MenuAction, (at: Open, item?: MenuItem) => void> = {

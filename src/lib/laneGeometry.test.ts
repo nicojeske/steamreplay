@@ -379,14 +379,14 @@ describe("menuTargetFor", () => {
 describe("menuEntries", () => {
   const labels = ["a", "b"];
   const nameOf = (l: string) => ({ a: "Ann", b: "Bob" })[l] ?? l;
-  const base = { labels, nameOf, editable: true, blocked: () => false };
+  const base = { labels, nameOf, editable: true, blocked: () => false, splitKey: "Alt+N" };
   const rows = (e: ReturnType<typeof menuEntries>) => e.map((x) => [x.id, x.label, x.key, x.disabled]);
 
   it("lists the five word actions with their keys, all enabled, for one word", () => {
     expect(rows(menuEntries({ ...base, target: "word", count: 1 }))).toEqual([
       ["edit", "Edit text", "Enter", false],
       ["delete", "Delete", "Del", false],
-      ["move", "Move to Speaker", "1–9 / N", false],
+      ["move", "Move to Speaker", "1–9 / Alt+N", false],
       ["insert", "Insert word after", "", false],
       ["play", "Play these words", "", false],
     ]);
@@ -397,12 +397,12 @@ describe("menuEntries", () => {
     expect(e.filter((x) => x.disabled).map((x) => x.id)).toEqual(["edit", "insert"]);
   });
 
-  it("lists every Speaker with its number key, then New Speaker with N", () => {
+  it("lists every Speaker with its number key, then New Speaker with its own", () => {
     const move = menuEntries({ ...base, target: "word", count: 1 }).find((x) => x.id === "move");
     expect(move?.submenu).toEqual([
       { id: "a", label: "Ann", key: "1", speaker: "a", disabled: false },
       { id: "b", label: "Bob", key: "2", speaker: "b", disabled: false },
-      { id: "new", label: "New Speaker", key: "N", speaker: null, disabled: false },
+      { id: "new", label: "New Speaker", key: "Alt+N", speaker: null, disabled: false },
     ]);
   });
 

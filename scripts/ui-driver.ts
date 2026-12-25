@@ -46,7 +46,7 @@ export const KEYS: Readonly<Record<string, string>> = {
   ...{ Home: "\uE011", End: "\uE010", PageUp: "\uE00E", PageDown: "\uE00F" },
   ...{ Left: "\uE012", Up: "\uE013", Right: "\uE014", Down: "\uE015", Ctrl: "\uE009", Shift: "\uE008", Alt: "\uE00A" },
 };
-export const { Ctrl: CTRL, Shift: SHIFT, Esc: ESC, Enter: ENTER, Tab: TAB, Del: DELETE } = KEYS;
+export const { Ctrl: CTRL, Shift: SHIFT, Esc: ESC, Enter: ENTER, Tab: TAB, Del: DELETE, Alt: ALT } = KEYS;
 
 /** The code of a key by its name in `KEYS`, or the character itself. WebDriver's own message for a wrong one names no key. */
 export function keyCode(name: string): string {
@@ -62,6 +62,10 @@ export const combo = (page: Page, ...keys: string[]) =>
     id: "keys",
     actions: [...keys.map((value) => ({ type: "keyDown", value })), ...[...keys].reverse().map((value) => ({ type: "keyUp", value }))],
   });
+
+/** Types `text` in one go, the letters as close together as the engine takes them. */
+export const typeAtOnce = (page: Page, text: string) =>
+  page.perform({ type: "key", id: "keys", actions: [...text].flatMap((value) => [{ type: "keyDown", value }, { type: "keyUp", value }]) });
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

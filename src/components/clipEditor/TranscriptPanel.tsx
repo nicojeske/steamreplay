@@ -7,7 +7,7 @@ import { Button } from "../ui/Button";
 import { useCurrentWordIds } from "./playback";
 import { AddLineBar, AddLineRow } from "./AddLine";
 import { NEW_SPEAKER, speakerColor } from "./speakers";
-import { WordField } from "./WordField";
+import { WordField, type EditedWord } from "./WordField";
 
 type Props = {
   words: readonly Word[];
@@ -18,14 +18,13 @@ type Props = {
   labels: readonly string[];
   editable: boolean;
   onSelectTurn: (turn: Turn) => void;
-  /** A click on a word. */
+  /** A click on a word, or Tab onto it from the field of the one beside it. */
   onSelectWord: (word: Word) => void;
-  /** The word whose text field is open here; a double-click or Enter opens it. */
-  editing: string | null;
-  setEditing: (id: string | null) => void;
+  /** The word whose text field is open here; a double-click, Enter or a letter opens it. */
+  editing: EditedWord | null;
+  setEditing: (word: EditedWord | null) => void;
   /** Moves the turn's words to Speaker `label`, or to a new Speaker with `null`. */
   onMoveTurn: (turn: Turn, label: string | null) => void;
-  onSeek: (t: number) => void;
   /** Enter in a word's field: an empty text deletes the word, extra words are inserted after it. */
   onEdit: (id: string, text: string) => void;
   /** The clip's end: a line added after the last line fills up to it (before the first, from second 0). */
@@ -55,7 +54,6 @@ export function TranscriptPanel({
   editing,
   setEditing,
   onMoveTurn,
-  onSeek,
   onEdit,
   clipEnd,
   onInsertLine,
@@ -160,16 +158,18 @@ export function TranscriptPanel({
                 </div>
                 <div className="transcript-words">
                   {tu.words.map((w) =>
-                    editing === w.id ? (
+                    editing?.id === w.id ? (
                       <WordField
                         key={w.id}
                         text={w.text}
+                        typed={editing.typed}
                         onDone={(text, step) => {
                           // The neighbour is picked before the edit, so words a save inserts are skipped.
                           const to = step ? inPanelOrder[inPanelOrder.indexOf(w) + step] : undefined;
-                          setEditing(to?.id ?? null);
+                          setEditing(to ? { id: to.id } : null);
                           if (text !== null) onEdit(w.id, text);
-                          if (to) onSeek(to.start);
+                          // Selected as well: what is typed after Enter is about the word edited last.
+                          if (to) onSelectWord(to);
                         }}
                       />
                     ) : (
@@ -182,7 +182,7 @@ export function TranscriptPanel({
                           clicked.current = w.id;
                           onSelectWord(w);
                         }}
-                        onDoubleClick={() => editable && setEditing(w.id)}
+                        onDoubleClick={() => editable && setEditing({ id: w.id })}
                       >
                         {w.text}
                       </span>
