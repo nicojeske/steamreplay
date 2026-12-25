@@ -4,7 +4,7 @@
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, until, ALT, CTRL, ESC, SHIFT, combo } from "../ui-driver.ts";
-import { type WordLabel, clipTracks, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField, wordFieldText } from "../ui-finders.ts";
+import { type WordLabel, clipTracks, clipTracksScroll, cutBlockTexts, draggedWordLabels, wordLabelsPastTheEnd, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField, wordFieldText } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
 const LENGTH_S = 12;
@@ -21,7 +21,13 @@ const TRANSCRIPT = {
     { text: "warte", start: 2.3, end: 2.4, speaker: "speaker_1", logprob: -0.1 },
     // Three so short and close that the third has no room for a label.
     ...["eigentlich", "natürlich", "trotzdem"].map((text, i) => ({ text, start: 5 + i * 0.05, end: 5.04 + i * 0.05, speaker: "speaker_1", logprob: -0.1 })),
+    // A block wide enough for the times that show while its edge is dragged, but not for its word.
+    { text: "Donaudampfschifffahrt", start: 6, end: 6.9, speaker: "speaker_1", logprob: -0.1 },
     { text: "ausgeschlafen", start: 8, end: 9.6, speaker: "speaker_1", logprob: -0.1 },
+    // At the clip's end: the last has no room for a label on either line.
+    { text: "chicken", start: 11.8, end: 11.83, speaker: "speaker_1", logprob: -0.1 },
+    { text: "chicken2", start: 11.89, end: 11.92, speaker: "speaker_1", logprob: -0.1 },
+    { text: "yes", start: 11.98, end: 12, speaker: "speaker_1", logprob: -0.1 },
   ],
 };
 
@@ -57,7 +63,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
 
   const words = await clipWords(page);
   const wordLabels = words.flatMap((w) => (w.wordLabel ? [{ ...w.wordLabel, block: w }] : []));
-  check(`every small word has its label: ${wordLabels.map((l) => l.text).join(" ")}`, wordLabels.length === 13 && wordLabels.every((l) => l.text === l.block.text && !l.block.showsText));
+  check(`every small word has its label: ${wordLabels.map((l) => l.text).join(" ")}`, wordLabels.length === 16 && wordLabels.every((l) => l.text === l.block.text && !l.block.showsText));
   // Without text in its block, a word is found by its tooltip.
   check("a word without room for a label has its tooltip", words.some((w) => w.text === "trotzdem" && !w.showsText && !w.wordLabel));
   check("a long word has its text inside", words.some((w) => w.text === "ausgeschlafen" && w.showsText && !w.wordLabel));
@@ -65,7 +71,21 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const overlaps = wordLabels.filter((a) => wordLabels.some((b) => a !== b && a.y === b.y && a.left < b.right && b.left < a.right));
   check("and none covers another", overlaps.length === 0);
   check("they lie above and below", wordLabels.some((l) => l.above) && wordLabels.some((l) => !l.above));
+  const past = await wordLabelsPastTheEnd(page);
+  check(`no label is cut off at the clip's end${past.length ? `: ${past.join(" ")}` : ""}`, past.length === 0);
+  check("a word without room inside the clip has its tooltip", words.some((w) => w.text === "yes" && !w.showsText && !w.wordLabel));
   await page.screenshot("labels");
+
+  const long = await theWord("Donaudampfschifffahrt");
+  const rightEdge = { x: long.x + long.width / 2 - 2, y: long.y };
+  await pointer(to(rightEdge), down, to({ x: rightEdge.x + 3, y: rightEdge.y }), to({ x: rightEdge.x + 6, y: rightEdge.y }));
+  const live = (await clipWords(page)).filter((w) => /^\d+\.\d\d–\d+\.\d\d$/.test(w.text));
+  check(`a retimed edge shows the live times in a block too narrow for its word: ${live.map((w) => w.text).join(" ")}`, live.length === 1 && live[0].wordLabel?.text === "Donaudampfschifffahrt");
+  check("uncut", (await cutBlockTexts(page)).length === 0);
+  await page.screenshot("live times");
+  await pointer(up);
+  await combo(page, CTRL, "z");
+  await until("undo", async () => Math.abs((await theWord("Donaudampfschifffahrt")).width - long.width) < 0.1);
 
   type Places = Record<string, { above: boolean; offset: number }>;
   const places = async (): Promise<Places> => Object.fromEntries((await clipWords(page)).flatMap(({ text, wordLabel: l }) => (l ? [[text, { above: l.above, offset: l.offset }]] : [])));
@@ -126,6 +146,30 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await until("the move to be stored", () => fireshare.clips.get("c1")!.correction?.transcript.words.find((w) => w.text === "jetzt")?.speaker === "speaker_1");
   await combo(page, CTRL, "z");
   await until("undo", async () => (await theWord("jetzt")).speaker === "Ana");
+
+  // Several small words onto Add Speaker.
+  const shift = (type: "keyDown" | "keyUp") => page.perform({ type: "key", id: "keys", actions: [{ type, value: SHIFT }] });
+  await pointer(to(await label("dir")), down, up);
+  await shift("keyDown");
+  for (const text of ["doch", "schon", "gesagt"]) await pointer(to(await label(text)), down, up);
+  await shift("keyUp");
+  await selectedIs("dir doch schon gesagt");
+  const addSpeaker = async () => (await clipTracks(page)).find((t) => t.name === "Add Speaker")!.height;
+  const others = async () => (await clipWords(page)).filter((w) => !w.selected).map((w) => `${w.text} ${w.y}`).join(",");
+  const [rest, low] = [await others(), await addSpeaker()];
+  const scrolled = await clipTracksScroll(page);
+  const from4 = await label("schon");
+  await pointer(to(from4), down, to({ x: from4.x + 10, y: from4.y + 30 }), to(await trackPoint(page, "Add Speaker", 2.7, LENGTH_S)));
+  const over = await draggedWordLabels(page);
+  check(`dragged onto Add Speaker, all four keep a readable label: ${over.count}${over.covering.length ? `, but ${over.covering.join("; ")}` : ""}`, over.count === 4 && over.covering.length === 0);
+  check("the Speakers' rows don't move", (await others()) === rest);
+  check(`Add Speaker is as high as a Speaker's row: ${await addSpeaker()} px`, low === 26 && (await addSpeaker()) === rowHeight);
+  check("and no scrollbar comes", (await clipTracksScroll(page)) === scrolled);
+  await page.screenshot("four words onto Add Speaker");
+  await pointer(to(from4));
+  check("off the row, it is low again", (await addSpeaker()) === low);
+  await pointer(up);
+  await page.key(ESC);
 
   // Z on a word shorter than a third of the lane at the deepest zoom.
   await pointer(to(await label("natürlich")), down, up);

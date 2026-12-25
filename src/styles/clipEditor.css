@@ -83,8 +83,9 @@
 .speaker-add button:focus-visible { outline-offset: -2px; }
 .speaker-add.is-ready > .track-lane { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .speaker-add.is-over > .track-lane { background: color-mix(in srgb, var(--selection) 18%, transparent); box-shadow: inset 0 0 0 1px var(--selection); }
+/* While Add Speaker is grown (`addRowHeights`), there is no room for the name. */
+.clip-track.is-squeezed > .track-head > * { visibility: hidden; }
 .speaker-add-hint { padding-left: 10px; color: var(--muted); line-height: 24px; }
-.is-over .speaker-add-hint { color: var(--text); }
 /* In line with the Speakers' names. */
 .clip-track .track-name { display: flex; align-items: center; gap: 5px; padding-left: 23px; color: var(--muted); font-weight: 400; }
 

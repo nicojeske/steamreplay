@@ -152,6 +152,16 @@ export const WORD_LABEL_H = 14;
 export const ADD_H = 26;
 export const WAVE_H = 40;
 export const LAUGH_H = 20;
+
+/**
+ * The heights of the Add Speaker row and the Audio track. While words are dragged onto Add Speaker
+ * (`ontoNew`) it is a Speaker's row, with room for their labels. Audio gives up as much, so that the
+ * tracks don't get taller: a scrollbar would narrow the lanes under the pointer.
+ */
+export function addRowHeights(ontoNew: boolean): { add: number; wave: number } {
+  const add = ontoNew ? ROW_H : ADD_H;
+  return { add, wave: WAVE_H - (add - ADD_H) };
+}
 /** The ruler over every timeline's tracks. */
 export const RULER_H = 24;
 /** The strip of the whole recording or clip below them. */

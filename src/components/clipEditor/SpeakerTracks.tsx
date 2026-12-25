@@ -4,7 +4,7 @@ import type { Laughter } from "../../bindings";
 import { addSpeaker, planGroupMove, planRetime, turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
 import { formatTimecode } from "../../lib/format";
 import {
-  ADD_H,
+  addRowHeights,
   wordLabelTop,
   LAUGH_H,
   placeWordLabels,
@@ -14,7 +14,6 @@ import {
   speakerRows,
   timeToPx,
   turnsShowText,
-  WAVE_H,
   WORD_H,
   WORD_TOP,
   wordBlockText,
@@ -168,8 +167,9 @@ export function SpeakerTracks({
     [far, shown, pxPerSecond, duration, measure],
   );
   const ontoNew = moving?.row === labels.length;
-  /** Where a block lies in row `r`; Add Speaker is a little lower than a Speaker's row. */
-  const blockBox = (r: number) => ({ top: rows.rowTop(r) + (r < labels.length ? WORD_TOP : 2), height: r < labels.length ? WORD_H : ADD_H - 5 });
+  const heights = addRowHeights(ontoNew);
+  /** Where a block lies in row `r`; one past the last is Add Speaker, grown to a row's height then. */
+  const blockBox = (r: number) => ({ top: rows.rowTop(r) + WORD_TOP, height: WORD_H });
 
   /** The row of a word as it is drawn: one dragged to a new Speaker is on Add Speaker. */
   const shownRow = (label: string) => (label === NEW_SPEAKER ? labels.length : rowOf(label));
@@ -241,7 +241,7 @@ export function SpeakerTracks({
           ))}
           <Track
             name="Add Speaker"
-            height={ADD_H}
+            height={heights.add}
             className={`speaker-add ${ontoNew ? "is-over" : moving ? "is-ready" : ""}`}
             header={
               <button
@@ -255,9 +255,10 @@ export function SpeakerTracks({
               </button>
             }
           >
-            {moving && <span className="speaker-add-hint">Drop here for a new Speaker</span>}
+            {/* Gone once the words are over the row, where it would run through their labels. */}
+            {moving && !ontoNew && <span className="speaker-add-hint">Drop here for a new Speaker</span>}
           </Track>
-          <div className={`sl-layer ${far ? "is-far" : ""}`} ref={rowsRef} style={{ height: rows.height }}>
+          <div className={`sl-layer ${far ? "is-far" : ""}`} ref={rowsRef} style={{ height: rows.rowsEnd + heights.add }}>
             {drawn && (
               <div className="sl-sheet" style={{ left: toX(0), width: duration * pxPerSecond }}>
                 {turns.map((tu, k) => (
@@ -381,8 +382,8 @@ export function SpeakerTracks({
         </div>
       )}
       {audio && (
-        <Track name="Audio" height={WAVE_H} className="clip-track">
-          {drawn && waveform && <Wave tiles={waveform} view={view} width={width} height={WAVE_H - 1} />}
+        <Track name="Audio" height={heights.wave} className={`clip-track ${ontoNew ? "is-squeezed" : ""}`}>
+          {drawn && waveform && <Wave tiles={waveform} view={view} width={width} height={heights.wave - 1} />}
         </Track>
       )}
       <Track

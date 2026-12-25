@@ -716,6 +716,31 @@ export const clipWords = (page: Page) =>
         x: Math.round(r.left + r.width / 2), y, width: r.width };
     })`);
 
+/** The texts in word blocks that are cut off with "…". */
+export const cutBlockTexts = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll(".sl-block-text")].filter((t) => t.scrollWidth > t.clientWidth).map((t) => t.textContent)`);
+
+/** The word labels that reach past the clip's end. */
+export const wordLabelsPastTheEnd = (page: Page) =>
+  page.js<string[]>(`const sheet = document.querySelector(".sl-sheet").getBoundingClientRect();
+    return [...document.querySelectorAll(".sl-word-label")].filter((l) => l.getBoundingClientRect().right > sheet.right + 0.5).map((l) => l.textContent)`);
+
+/** What covers what on the Speakers' rows while words are dragged: each dragged word label, against every other label and block, and Add Speaker's edges. */
+export const draggedWordLabels = (page: Page) =>
+  page.js<{ count: number; covering: string[] }>(`const box = (e) => e.getBoundingClientRect();
+    const all = [...document.querySelectorAll(".sl-word-label, .sl-block")];
+    const dragged = all.filter((e) => e.classList.contains("sl-word-label") && e.classList.contains("moving"));
+    const add = box(document.querySelector('section[aria-label="Speaker tracks"] [aria-label="Add Speaker"]'));
+    const covering = dragged.flatMap((l) => {
+      const a = box(l);
+      const outside = a.top < add.top - 0.5 || a.bottom > add.bottom + 0.5 ? [l.textContent + " leaves Add Speaker"] : [];
+      return outside.concat(all.filter((e) => e !== l && e.dataset.word !== l.dataset.word).filter((e) => {
+        const b = box(e);
+        return a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+      }).map((e) => l.textContent + " covers " + e.textContent));
+    });
+    return { count: dragged.length, covering }`);
+
 /** Whether the selected word, and the field on the tracks if it is open, are wholly in sight and not scrolled away. */
 export const selectedWordInSight = (page: Page) =>
   page.js<boolean>(`const seen = document.querySelector('section[aria-label="Speaker tracks"] .tracks-scroll').getBoundingClientRect();

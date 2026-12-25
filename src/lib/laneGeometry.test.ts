@@ -24,6 +24,14 @@ import {
   wheelIntent,
   wordFits,
   wordBlockText,
+  addRowHeights,
+  ADD_H,
+  ROW_H,
+  WAVE_H,
+  wordLabelTop,
+  WORD_H,
+  WORD_TOP,
+  WORD_LABEL_H,
   wordsInRect,
   zoneAt,
   zoomAround,
@@ -239,6 +247,24 @@ describe("wordFits", () => {
     expect(wordFits("chicken", 76, measure)).toBe(true);
     expect(wordFits("chicken", 75.9, measure)).toBe(false);
     expect(wordFits("a", 16, measure)).toBe(true);
+  });
+});
+
+describe("addRowHeights", () => {
+  it("is the button's row, and the Audio track at its height", () => {
+    expect(addRowHeights(false)).toEqual({ add: ADD_H, wave: WAVE_H });
+  });
+  it("is as high as a Speaker's row while words are over it, so that their labels have room", () => {
+    const { add } = addRowHeights(true);
+    expect(add).toBe(ROW_H);
+    const block = { top: WORD_TOP, height: WORD_H };
+    expect(wordLabelTop("above", block)).toBeGreaterThanOrEqual(0);
+    expect(wordLabelTop("below", block) + WORD_LABEL_H).toBeLessThanOrEqual(add);
+  });
+  it("takes that room from the Audio track, so the tracks keep their height and no scrollbar comes", () => {
+    const [before, over] = [addRowHeights(false), addRowHeights(true)];
+    expect(over.add + over.wave).toBe(before.add + before.wave);
+    expect(over.wave).toBeGreaterThan(0);
   });
 });
 

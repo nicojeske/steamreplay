@@ -95,8 +95,11 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.screenshot("zoomed out");
 
   const add = await trackPoint(page, "Add Speaker", 5, LENGTH_S);
-  await pointer(to(await theWord("arena")), down, to(add));
+  const from = await theWord("arena");
+  await pointer(to(from), down, to({ x: from.x + 10, y: from.y }));
   check(`while dragging, the row says: ${await addSpeakerHint(page)}`, (await addSpeakerHint(page)) === "Drop here for a new Speaker");
+  await pointer(to(add));
+  check("over it, the hint makes room for the word", (await addSpeakerHint(page)) === "");
   await page.screenshot("onto Add Speaker");
   await pointer(up);
   await tracksAre("Ana, Speaker 2, Speaker 3, Speaker 4, Add Speaker, Audio, Laughter");
