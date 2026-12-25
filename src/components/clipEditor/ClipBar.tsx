@@ -38,6 +38,7 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
   const listed = queue.groups.some((g) => g.entries.some((e) => e.videoId === entry.videoId));
   const left = queue.count - (reviewed && listed ? 1 : 0);
   const others = useReviewing((s) => s.others);
+  const joined = others.length > 0 && `${areReviewing(others)} it, too`;
   const from = entry.own ? ["Clip", cutFrom] : [entry.uploader ? `Clip by ${entry.uploader}` : "Clip"];
   return (
     <section className="panel clip-bar" aria-label="Clip">
@@ -51,9 +52,11 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
           {entry.title}
         </strong>
         <span className="muted truncate">
-          {others.length > 0 && <span className="warn" title={`${areReviewing(others)} it, too`}>
-              {areReviewing(others)} it, too ·{" "}
-            </span>}
+          {joined && (
+            <span className="warn" title={joined}>
+              {joined} ·{" "}
+            </span>
+          )}
           {[...from, left > 0 ? `${left} left to review` : "nothing left to review"].filter(Boolean).join(" · ")}
         </span>
       </div>
