@@ -42,7 +42,7 @@ export const personChip = (name: string, ticked?: boolean) =>
 export const toast = (saying: string) => `//*[@role="status" or @role="alert"][contains(.,"${saying}")]`;
 
 /** A button on the toast that says `saying`. */
-export const toastButton = (saying: string, name: string) => `${toast(saying)}//button[normalize-space(.)="${name}"]`;
+export const toastButton = (saying: string, name: string) => `${toast(saying)}//button[@aria-label="${name}" or normalize-space(.)="${name}"]`;
 
 /** The Copy beside an error that says `saying`, in a Jobs row, the settings or the clip editor. */
 export const copyBeside = (saying: string) => `//*[contains(@class,"job-error") or contains(@class,"callout") or contains(@class,"empty-state")][contains(.,"${saying}")]//button[normalize-space(.)="Copy"]`;
@@ -290,6 +290,9 @@ export const rowIconButton = (title: string, name: string) => `${highlightRow(ti
 
 /** The header of a running gag by its title; with `saying`, only while it shows each of these texts. */
 export const gagHeader = (title: string, ...saying: string[]) => `${highlightRow(title, ...saying)}[contains(@class,"gag-header")]`;
+
+/** The same while the gag is the selected row. */
+export const selectedGagHeader = (title: string) => `${gagHeader(title)}[@aria-current="true"]`;
 
 export const gagButton = (title: string, name: string) => `${gagHeader(title)}${button(name)}`;
 
@@ -623,6 +626,14 @@ export const dismissNotice = `//*[contains(@class,"clip-notices")]//button[norma
 export const clipBar = (saying: string) => `//section[@aria-label="Clip"][contains(.,"${saying}")]`;
 
 export const clipBarText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Clip"]').innerText.replace(/\\s+/g, " ")`);
+
+/** Keeps hold of the clip's video element for `keptVideoIsEmptied`, once it has a picture. */
+export const keepClipVideo = (page: Page) =>
+  page.js<boolean>(`window.kept = document.querySelector("video"); return (window.kept?.readyState ?? 0) > 0`);
+
+/** Whether that element is off the page and has let go of its file, and so of its decoder. */
+export const keptVideoIsEmptied = (page: Page) =>
+  page.js<boolean>(`return !window.kept.isConnected && !window.kept.hasAttribute("src") && window.kept.readyState === 0`);
 
 /** A button of that bar, by its text or name. */
 export const clipBarButton = (name: string) => `//section[@aria-label="Clip"]//button[@aria-label="${name}" or starts-with(normalize-space(.),"${name}")]`;
