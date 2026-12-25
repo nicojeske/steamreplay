@@ -3,12 +3,13 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-fireshare.ts [--visible]
 
-import { existsSync, readFileSync } from "node:fs";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { type Page, RECORDING_ID, check, openedLinks, storedRecords, until, withApp, ENTER, DELETE, ESC, TAB } from "./ui-driver.ts";
+import { type Page, RECORDING_ID, check, storedRecords, until, withApp, ENTER, DELETE, ESC, TAB } from "./ui-driver.ts";
 import {
   button,
   clipBar,
+  clipVideoShows,
+  clipWaveformShows,
   dialogButton,
   gameSelect,
   highlightRow,
@@ -28,7 +29,6 @@ import {
   toast,
   transcript,
   transcriptWord,
-  watchInFireshare,
   seer,
 } from "./ui-finders.ts";
 
@@ -125,9 +125,9 @@ async function steps(page: Page) {
 
   await page.click(reviewEntry("Tim's clutch", "From others"));
   await see(page, "someone else's clip opens, with its Uploader", clipBar("Clip by tim · 2 left to review"));
-  await see(page, "its video isn't here, which the player says", watchInFireshare);
-  await page.click(watchInFireshare);
-  await until("Tim's clip in the browser", () => existsSync(openedLinks) && readFileSync(openedLinks, "utf8").includes(`${fireshare.url}/w/${TIMS}`));
+  await until("its video from Fireshare", () => clipVideoShows(page));
+  await until("its waveform", () => clipWaveformShows(page));
+  console.log("ok  its video is downloaded and plays, with its waveform");
   await page.click(transcriptWord("knap"));
   await page.key(DELETE);
   await until("the correction of Tim's clip", () => fireshare.clips.get(TIMS)?.correction?.transcript.words.every((w) => w.text !== "knap"));
@@ -136,7 +136,7 @@ async function steps(page: Page) {
   await until("Tim's clip to be reviewed on the server", () => fireshare.clips.get(TIMS)?.reviewState === "reviewed");
   await until("Tim's clip to leave To review", async () => !(await shows(page, reviewEntry("Tim's clutch", "From others"))));
   check("it leaves the count, too", (await jobsTabs(page))[1] === "[To review 1]");
-  console.log("ok  someone else's clip is corrected and reviewed without its video");
+  console.log("ok  someone else's clip is corrected and reviewed");
 
   await page.click(reviewEntry("Second seeded moment"));
   await until("the second clip in the editor", () => fireshare.requestsTo("GET /api/clips/*/context").some((r) => r.path.includes(fireshare.uploads[1].videoId)));

@@ -11,12 +11,18 @@
 //     fireshare.answer("POST /api/upload/token/chunked", { status: 500, body: { error: "disk full" } });
 //     fireshare.answer("GET /api/clips/*/context", { delayMs: 3000 });          // slow, else normal
 //     fireshare.answer("GET /api/upload/token/options", { drop: true }, { times: 1 });
+//     fireshare.answer("GET /api/clips/*/review-video", { cutAfter: 50_000 });  // breaks off in the middle
 //
 // `fireshare.requests` has every request the app made and `fireshare.uploads` every finished upload.
 // The answers' shapes follow what src-tauri/src/fireshare/ and core's speakers/lookup.rs read.
 
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const TOKEN = "fsk_mock_token";
 
@@ -56,6 +62,8 @@ export type Clip = {
   game: string | null;
   /** Since when it awaits review: the queue has the clips longest waiting first. Default: now. */
   heldAt: Date;
+  /** Its video file, `null` for none. Default: `sampleVideo()`, whatever was uploaded. */
+  video?: Buffer | null;
   /** The other people who have it open for review now, by user name. The app's own reports are in `reportedAt`. */
   reviewing: string[];
 };
@@ -67,6 +75,7 @@ export type Request = {
   method: string;
   path: string;
   query: Record<string, string>;
+  headers: IncomingMessage["headers"];
   /** Parsed JSON, or a form's fields (files as `{ file, bytes }`), or `null`. */
   body: unknown;
 };
@@ -81,6 +90,9 @@ export type Answer = {
   delayMs?: number;
   /** Closes the connection without an answer. */
   drop?: boolean;
+  /** Of a video: sends this many bytes, then waits for `pause.until`, or closes the connection. */
+  pause?: { after: number; until: Promise<unknown> };
+  cutAfter?: number;
 };
 
 export type MockOptions = {
@@ -119,6 +131,28 @@ export function sampleTranscript(): Transcript {
   };
 }
 
+let sample: Buffer | undefined;
+
+/** An MP4 of 6 s, as long as the transcript above needs: a test picture and a soft tone that swells. Made with ffmpeg once. */
+export function sampleVideo(): Buffer {
+  if (sample) return sample;
+  const dir = mkdtempSync(join(tmpdir(), "steamreplay-mock-"));
+  try {
+    const file = join(dir, "video.mp4");
+    execFileSync("ffmpeg", [
+      ..."-hide_banner -nostdin -v error".split(" "),
+      ...["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=6"],
+      ...["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=6"],
+      ...["-af", "volume='0.1+0.1*sin(t*2)':eval=frame"],
+      ..."-c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart".split(" "),
+      file,
+    ]);
+    return (sample = readFileSync(file));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const newClip = (given: Partial<Clip>, uploader: string): Clip => ({
   title: null,
   duration: null,
@@ -135,6 +169,7 @@ const newClip = (given: Partial<Clip>, uploader: string): Clip => ({
   ...given,
 });
 
+/** A `Buffer` as `body` is sent as it is. */
 type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
 const ok = (body: unknown): Reply => ({ status: 200, body });
 const refuse = (status: number, error: string, code?: string): Reply => ({ status, body: { error, ...(code ? { code } : {}) } });
@@ -159,6 +194,7 @@ const ROUTES = [
   "PUT /api/clips/*/reviewing",
   "DELETE /api/clips/*/reviewing",
   "GET /api/clips/*/speakers",
+  "GET /api/clips/*/review-video",
   "PUT /api/clips/*/speakers/*",
 ];
 
@@ -272,7 +308,7 @@ export class FireshareMock {
 
   async #handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", "http://mock");
-    const request: Request = { method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), body: await parseBody(req) };
+    const request: Request = { method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), headers: req.headers, body: await parseBody(req) };
     this.requests.push(request);
 
     const scripted = this.#answers.find((a) => a.left > 0 && matches(a.route, request));
@@ -285,9 +321,20 @@ export class FireshareMock {
     if (answer.drop) return void req.socket.destroy();
     const replaced = answer.status !== undefined || answer.body !== undefined;
     const reply: Reply = replaced ? { status: answer.status ?? 200, body: answer.body } : this.#reply(request, req.headers.authorization);
+    if (Buffer.isBuffer(reply.body)) return this.#sendVideo(res, reply.status, reply.body, { ...reply.headers, ...answer.headers }, answer);
     const text = typeof reply.body === "string";
     res.writeHead(reply.status, { "Content-Type": text ? "text/html; charset=utf-8" : "application/json", ...reply.headers, ...answer.headers });
     res.end(reply.body === undefined ? undefined : text ? reply.body : JSON.stringify(reply.body));
+  }
+
+  async #sendVideo(res: ServerResponse, status: number, body: Buffer, headers: Record<string, string>, { pause, cutAfter }: Answer) {
+    res.writeHead(status, { "Content-Length": `${body.length}`, ...headers });
+    const stop = pause?.after ?? cutAfter;
+    if (stop === undefined) return void res.end(body);
+    await new Promise((sent) => res.write(body.subarray(0, stop), sent));
+    if (!pause) return void res.destroy();
+    await pause.until;
+    res.end(body.subarray(stop));
   }
 
   #reply(req: Request, authorization: string | undefined): Reply {
@@ -336,9 +383,23 @@ export class FireshareMock {
     const clip = this.clips.get(id);
     if (!clip) return refuse(404, "Clip not found.");
     if (!clip.editable) return refuse(403, "Your account may not review this clip.");
+    if (route.startsWith("GET ") && rest === "review-video") return this.#video(clip, req.headers);
     // Came with the queue for tokens.
     if (rest === "reviewing" && !this.tokenQueue) return refuse(404, `An older Fireshare has no route ${route}.`);
     return this.#clipReply(clip, id, rest, req);
+  }
+
+  /** The clip's video, or only what the app doesn't have of it. */
+  #video(clip: Clip, asked: Request["headers"]): Reply {
+    const video = clip.video === undefined ? sampleVideo() : clip.video;
+    if (!video) return refuse(404, "There is no video file for this clip.");
+    const etag = `"${createHash("sha1").update(video).digest("hex")}"`;
+    const headers = { "Content-Type": "video/mp4", "Accept-Ranges": "bytes", ETag: etag };
+    if (asked["if-none-match"] === etag) return { status: 304, headers };
+    const from = /^bytes=(\d+)-$/.exec(asked.range ?? "")?.[1];
+    if (from === undefined || (asked["if-range"] ?? etag) !== etag) return { status: 200, headers, body: video };
+    if (Number(from) >= video.length) return { status: 416, headers: { ...headers, "Content-Range": `bytes */${video.length}` } };
+    return { status: 206, headers: { ...headers, "Content-Range": `bytes ${from}-${video.length - 1}/${video.length}` }, body: video.subarray(Number(from)) };
   }
 
   #chunk(form: Record<string, string> & { blob?: unknown }): Reply {

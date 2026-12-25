@@ -6,6 +6,7 @@ pub mod config;
 pub mod connect;
 pub mod hash;
 mod review;
+mod review_video;
 #[cfg(test)]
 pub(crate) mod test_server;
 
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 pub use client::Client;
+pub use review_video::ETAG;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

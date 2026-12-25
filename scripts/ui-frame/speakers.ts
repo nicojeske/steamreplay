@@ -178,9 +178,9 @@ async function steps(page: Page, fireshare: FireshareMock) {
   if (!file) throw new Error("the first highlight has no clip");
   rmSync(file);
   const first = fireshare.uploads.find((u) => u.title === FIRST)?.videoId ?? "";
-  Object.assign(fireshare.clips.get(first)!, { scribe: "running", transcript: null, correction: null, laughter: [], duration: null });
+  Object.assign(fireshare.clips.get(first)!, { scribe: "running", transcript: null, correction: null, laughter: [], duration: null, video: null });
   await page.click(reviewChip(FIRST));
-  await see("the reason in the video's place", clipPlayer("file is gone"));
+  await see("the reason in the video's place", clipPlayer("There is no video file for this clip."));
   await tracksAre("Laughter");
   check("with neither video nor transcript the tracks are blank", (await clipPlayhead(page)) === null && (await rulerTimes(page)).length === 0);
   await page.screenshot("unknown length");

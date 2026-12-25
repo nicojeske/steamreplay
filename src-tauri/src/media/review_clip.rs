@@ -1,6 +1,6 @@
 //! The local clip file the clip editor plays: `replay://localhost/clip/<n>.mp4` serves the file the
 //! editor opened last as number `n`, in ranges, so a plain `<video src>` can seek in it. Only a file
-//! SteamReplay uploaded can be opened.
+//! SteamReplay uploaded, or downloaded to review it, can be opened.
 //!
 //! Clips keep Steam's video codec (usually HEVC), which not every webview decodes. For those the
 //! editor opens the clip's proxy instead: a 720p H.264 copy made with the preview's encoder and kept
@@ -119,15 +119,29 @@ pub fn proxy_path(cache_root: &Path, clip: &Path, len: u64, modified: SystemTime
     cache_root.join(PROXY_DIR).join(format!("{}-720.mp4", cache_stem(&key)))
 }
 
+/// What sound a clip has. SteamReplay's own clips have Steam's AAC, which every player knows; a file from
+/// Fireshare can have any, also one that doesn't fit in an MP4.
+#[derive(Clone, Copy)]
+pub enum Sound {
+    Aac,
+    Any,
+}
+
 /// ffmpeg arguments for the proxy of `clip`: the preview's 720p H.264 encode of the whole file, the
-/// audio copied (if any) and the index at the front, so playback starts before the file is read.
-pub fn proxy_args(backend: Backend, clip: &Path, out: &Path) -> Vec<OsString> {
+/// audio (if any) copied or encoded as `sound` says, and the index at the front, so playback starts
+/// before the file is read.
+pub fn proxy_args(backend: Backend, clip: &Path, sound: Sound, out: &Path) -> Vec<OsString> {
     let mut a: Vec<OsString> = backend.input_args().iter().map(OsString::from).collect();
     a.extend(["-i".into(), clip.as_os_str().to_owned()]);
     a.extend(["-map", "0:v:0", "-map", "0:a:0?"].map(OsString::from));
     a.extend(backend.encode_args().iter().map(OsString::from));
     a.extend(["-g", "60", "-bf", "0", "-profile:v", "high", "-level", "5.1"].map(OsString::from));
-    a.extend(["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", "-y"].map(OsString::from));
+    let sound = match sound {
+        Sound::Aac => ["-c:a", "copy"].as_slice(),
+        Sound::Any => &["-c:a", "aac", "-b:a", "192k"],
+    };
+    a.extend(sound.iter().map(OsString::from));
+    a.extend(["-movflags", "+faststart", "-f", "mp4", "-y"].map(OsString::from));
     a.push(out.as_os_str().to_owned());
     a
 }
@@ -138,6 +152,7 @@ pub async fn make_proxy(
     paths: &FfmpegPaths,
     backends: &[Backend],
     clip: &Path,
+    sound: Sound,
     out: &Path,
     cancel: &CancellationToken,
 ) -> AppResult<Backend> {
@@ -148,7 +163,7 @@ pub async fn make_proxy(
         // Not `.mp4`: the cache only counts finished files.
         let part = dir.join(temp_name("proxy.part"));
         let mut cmd = ffmpeg::ffmpeg_command(paths, false);
-        cmd.args(proxy_args(backend, clip, &part));
+        cmd.args(proxy_args(backend, clip, sound, &part));
         let result = ffmpeg::run(cmd, None, None, cancel).await;
         if result.is_ok() {
             tokio::fs::rename(&part, out).await.map_err(|e| AppError::io(out.display(), e))?;
@@ -195,7 +210,7 @@ mod tests {
     #[test]
     fn the_copy_keeps_its_constant_quality_without_the_previews_bitrate_cap() {
         let encode = |b: Backend| {
-            let a = proxy_args(b, Path::new("c.mp4"), Path::new("p.part"));
+            let a = proxy_args(b, Path::new("c.mp4"), Sound::Aac, Path::new("p.part"));
             a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")
         };
         for b in [Backend::D3d11vaQsv, Backend::Qsv] {
@@ -212,7 +227,7 @@ mod tests {
         let joined =
             |a: Vec<OsString>| a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
         let (clip, out) = (Path::new("c.mp4"), Path::new("p.part"));
-        let cuda = joined(proxy_args(Backend::Cuda, clip, out));
+        let cuda = joined(proxy_args(Backend::Cuda, clip, Sound::Aac, out));
         assert!(
             cuda.starts_with(
                 "-hwaccel cuda -hwaccel_output_format cuda -i c.mp4 -map 0:v:0 -map 0:a:0? -vf scale_cuda"
@@ -220,7 +235,7 @@ mod tests {
             "{cuda}"
         );
         assert!(cuda.ends_with("-c:a copy -movflags +faststart -f mp4 -y p.part"), "{cuda}");
-        let sw = joined(proxy_args(Backend::Software, clip, out));
+        let sw = joined(proxy_args(Backend::Software, clip, Sound::Aac, out));
         assert!(sw.starts_with("-i c.mp4 -map 0:v:0 -map 0:a:0? -vf scale=-2:720,format=yuv420p -c:v libx264"), "{sw}");
     }
 
@@ -242,12 +257,38 @@ mod tests {
             return;
         }
         let out = dir.path().join("cache/clips/p.mp4");
-        let used = make_proxy(&paths, &[Backend::Software], &clip, &out, &CancellationToken::new()).await.unwrap();
+        let used =
+            make_proxy(&paths, &[Backend::Software], &clip, Sound::Aac, &out, &CancellationToken::new()).await.unwrap();
         assert_eq!(used, Backend::Software);
         assert!(std::fs::metadata(&out).unwrap().len() > 0);
         let leftovers: Vec<_> =
             std::fs::read_dir(out.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(leftovers, [std::ffi::OsString::from("p.mp4")]);
+    }
+
+    /// A clip from Fireshare can be any file somebody uploaded, whatever our copy of it is called.
+    #[tokio::test]
+    async fn makes_a_proxy_of_a_file_whose_sound_does_not_fit_in_an_mp4() {
+        let Ok(paths) = ffmpeg::locate(None) else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("clip.mp4");
+        let mut cmd = ffmpeg::ffmpeg_command(&paths, false);
+        cmd.args(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=1", "-f", "lavfi", "-i"])
+            .args(["sine=duration=1", "-c:v", "libx264", "-c:a", "wmav2", "-shortest", "-f", "matroska", "-y"])
+            .arg(&clip);
+        if ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.is_err() {
+            eprintln!("skipped: this ffmpeg cannot make the test clip");
+            return;
+        }
+        let (out, cancel) = (dir.path().join("cache/clips/p.mp4"), CancellationToken::new());
+        make_proxy(&paths, &[Backend::Software], &clip, Sound::Any, &out, &cancel).await.unwrap();
+        let mut probe = ffmpeg::ffprobe_command(&paths);
+        probe.args(["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0"]).arg(&out);
+        let streams = String::from_utf8(ffmpeg::run(probe, None, None, &cancel).await.unwrap()).unwrap();
+        assert_eq!(streams.split_whitespace().collect::<Vec<_>>(), ["h264", "aac"]);
     }
 
     #[test]

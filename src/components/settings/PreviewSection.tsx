@@ -77,7 +77,7 @@ export function PreviewSection() {
           ))}
         </select>
       </Field>
-      <Field label="Cache limit" description={`${formatBytes(settings.cacheBytes)} used. Old preview segments are removed above this.`}>
+      <Field label="Cache limit" description={`${formatBytes(settings.cacheBytes)} used. Above this, the previews and downloaded clips used longest ago are removed.`}>
         <div className="row">
           <input className="input num-input" type="number" min={100} step={100} value={cacheMb} onChange={(e) => setCacheMb(e.target.value)} />
           <span className="muted">MB</span>

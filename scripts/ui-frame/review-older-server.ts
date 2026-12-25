@@ -1,9 +1,10 @@
 // To review with a Fireshare that doesn't let a token read its queue: this PC's uploads, as before.
 
+import { rmSync } from "node:fs";
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { type Page, RECORDING_ID, check, until, ENTER } from "../ui-driver.ts";
-import { clipBar, clipBarButton, focusedTitle, highlightRow, jobsTabs, recording, recordingIsReady, reviewEntry, reviewGroups, selectedHighlightRow, tab, transcript, seer, goner } from "../ui-finders.ts";
+import { type Page, RECORDING_ID, check, storedRecords, until, ENTER, ESC } from "../ui-driver.ts";
+import { clipBar, clipBarButton, focusedTitle, highlightRow, jobsTabs, recording, recordingIsReady, reviewEntry, reviewGroups, selectedHighlightRow, tab, transcript, watchInFireshare, seer, goner } from "../ui-finders.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
 const GROUP = "Awaiting review";
@@ -36,7 +37,15 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await gone("the reviewed clip to leave the list", reviewEntry(FIRST, GROUP));
   await page.click(clipBarButton("Next clip"));
   await see("the next clip", clipBar(SECOND));
+  await page.key(ESC);
+  await gone("it to close", clipBar(SECOND));
+  const file = storedRecords().find((r) => r.title === SECOND)?.clip;
+  if (!file) throw new Error("the second highlight has no clip");
+  rmSync(file);
+  await page.click(reviewEntry(SECOND, GROUP));
+  await see("what to do with a clip whose file is gone", watchInFireshare);
   check("the review states were read", fireshare.requestsTo("POST /api/clips/review-states").length > 0);
+  check("no video was asked for", fireshare.requestsTo("GET /api/clips/*/review-video").length === 0);
   check("no clip was reported as open", fireshare.requests.every((r) => !r.path.endsWith("/reviewing")));
   check("the queue was never asked for", fireshare.requestsTo("GET /api/clips/awaiting-review").length === 0);
 }

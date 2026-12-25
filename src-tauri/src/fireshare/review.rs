@@ -40,7 +40,7 @@ struct RawOutdated {
 /// What a non-success answer of a clip's Transcript or review route means. Fireshare's own message
 /// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset and the
 /// outdated refusal are kinds of their own, and so are the ones of [`Answer::error`].
-fn clip_error(answer: &Answer) -> AppError {
+pub(super) fn clip_error(answer: &Answer) -> AppError {
     let reply = serde_json::from_str::<ServerMessage>(&answer.body).ok();
     let text = reply.as_ref().and_then(|m| m.error.clone().or_else(|| m.message.clone()));
     let status = answer.status.as_u16();
@@ -389,7 +389,12 @@ impl Client {
     }
 
     /// A request to the clip route `/api/clips/<video id><rest>`. Only a hex video id names a clip.
-    fn clip_request(&self, method: reqwest::Method, video_id: &str, rest: &str) -> AppResult<RequestBuilder> {
+    pub(super) fn clip_request(
+        &self,
+        method: reqwest::Method,
+        video_id: &str,
+        rest: &str,
+    ) -> AppResult<RequestBuilder> {
         if video_id.is_empty() || !video_id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(AppError::Fireshare(format!("`{video_id}` is no Fireshare video id").into()));
         }

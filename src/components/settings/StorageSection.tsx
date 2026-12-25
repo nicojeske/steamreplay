@@ -36,7 +36,7 @@ export function StorageSection() {
   const rows: [string, keyof CacheSizes][] = [
     ["Waveforms", "waveform"],
     ["Thumbnails", "thumbs"],
-    ["Video previews", "preview"],
+    ["Video previews and downloaded clips", "preview"],
     ["Export temp files", "export"],
   ];
   const total = sizes ? Object.values(sizes).reduce((a, b) => a + b, 0) : 0;
@@ -51,7 +51,7 @@ export function StorageSection() {
           </div>
         ))}
       </dl>
-      <Field label="Clear caches" description="Everything is rebuilt when a recording is opened again.">
+      <Field label="Clear caches" description="Everything is made or downloaded again when a recording or clip needs it.">
         <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => void clear()} disabled={clearing}>
           {clearing ? "Clearing…" : `Clear ${sizes ? formatBytes(total) : ""}`}
         </Button>

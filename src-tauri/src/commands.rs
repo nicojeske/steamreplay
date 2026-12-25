@@ -276,7 +276,7 @@ async fn clip_analysis(
     path: &Path,
     decode: Option<(&str, ffmpeg::ProgressFn)>,
 ) -> AppResult<Arc<Analysis>> {
-    check_uploaded_clip(path).await?;
+    check_clip_file(app, path).await?;
     let cache_dir = waveform_cache_dir()?;
     let key = {
         let (dir, p) = (cache_dir.clone(), path.to_owned());
@@ -1648,16 +1648,71 @@ pub async fn fireshare_leave_reviewing(app: AppHandle, video_id: String) -> AppR
     fireshare_client(&app)?.leave_reviewing(&video_id).await
 }
 
-/// Opens an uploaded clip's local file for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
-/// Only the clip file of an upload SteamReplay lists can be opened.
+/// The clip the clip editor has open and the one it fetches ahead, by video id, in place of the ones before.
+/// Their downloads stay in the preview cache whatever its limit; downloads of any other clip stop. Not
+/// `async`, so that calls arrive in the order they were made.
 #[tauri::command]
 #[specta::specta]
-pub async fn open_review_clip(path: PathBuf) -> AppResult<u32> {
-    check_uploaded_clip(&path).await?;
+pub fn need_review_clips(preview: State<'_, PreviewState>, open: Option<String>, ahead: Option<String>) {
+    if open.is_none() {
+        preview.cache.set_playing(None);
+    }
+    preview.cache.downloads.need(&[open, ahead].into_iter().flatten().collect::<Vec<_>>());
+}
+
+/// Downloads the video of a clip on Fireshare that `need_review_clips` named, and returns its file. A file
+/// that is there already is used if Fireshare still has the same one. Waits for its turn: one download runs
+/// at a time. Ends as `cancelled` once the clip isn't needed any more.
+#[tauri::command]
+#[specta::specta]
+pub async fn download_review_clip(
+    app: AppHandle,
+    preview: State<'_, PreviewState>,
+    video_id: String,
+    progress: Channel<Progress>,
+) -> AppResult<PathBuf> {
+    let client = fireshare_client(&app)?;
+    let downloads = &preview.cache.downloads;
+    let to = downloads
+        .path(client.server(), &video_id)
+        .ok_or_else(|| AppError::NotFound(format!("`{video_id}` is no Fireshare video id")))?;
+    let cancel = downloads.token(&video_id).ok_or(AppError::Cancelled)?;
+    let _turn = tokio::select! {
+        () = cancel.cancelled() => return Err(AppError::Cancelled),
+        turn = downloads.turn.lock() => turn,
+    };
+    // Its pieces are small and many: one report per percent.
+    let reported = std::sync::atomic::AtomicU32::new(u32::MAX);
+    let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
+        let percent = (fraction * 100.0) as u32;
+        if reported.swap(percent, std::sync::atomic::Ordering::Relaxed) != percent {
+            let _ = progress.send(Progress { fraction });
+        }
+    });
+    let downloaded = client.download_review_video(&video_id, &to, &on_progress, &cancel).await;
+    let cache = preview.cache.clone();
+    blocking(move || {
+        cache.evict();
+        Ok(())
+    })
+    .await?;
+    downloaded.map(|()| to)
+}
+
+/// Opens a clip's file on this PC for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
+/// Only the clip file of an upload SteamReplay lists or a downloaded one can be opened.
+#[tauri::command]
+#[specta::specta]
+pub async fn open_review_clip(app: AppHandle, preview: State<'_, PreviewState>, path: PathBuf) -> AppResult<u32> {
+    check_clip_file(&app, &path).await?;
+    if preview.cache.downloads.has(&path) {
+        preview.cache.touch(&path);
+    }
+    preview.cache.set_playing(Some(path.clone()));
     Ok(review_clip::open(path))
 }
 
-/// Opens the proxy of an uploaded clip for the clip editor, when the webview cannot decode the clip
+/// Opens the proxy of a clip for the clip editor, when the webview cannot decode the clip
 /// itself: a 720p H.264 copy in the preview cache, made on the first call (seconds with a GPU
 /// encoder, longer in software). Same number scheme as `open_review_clip`.
 #[tauri::command]
@@ -1668,12 +1723,17 @@ pub async fn open_review_clip_proxy(
     preview: State<'_, PreviewState>,
     path: PathBuf,
 ) -> AppResult<u32> {
-    check_uploaded_clip(&path).await?;
+    check_clip_file(&app, &path).await?;
+    let downloaded = preview.cache.downloads.has(&path);
+    if downloaded {
+        preview.cache.touch(&path);
+    }
     let meta = tokio::fs::metadata(&path).await.map_err(|e| AppError::io(path.display(), e))?;
     let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
     let out = review_clip::proxy_path(&preview.cache.root, &path, meta.len(), modified);
+    preview.cache.set_playing(Some(out.clone()));
     if out.is_file() {
-        PreviewCache::touch(&out);
+        preview.cache.touch(&out);
         return Ok(review_clip::open(out));
     }
     let paths = ffmpeg_paths(&app, &media).await?;
@@ -1687,8 +1747,9 @@ pub async fn open_review_clip_proxy(
     if !order.contains(&Backend::Software) {
         order.push(Backend::Software);
     }
+    let sound = if downloaded { review_clip::Sound::Any } else { review_clip::Sound::Aac };
     let started = std::time::Instant::now();
-    let used = review_clip::make_proxy(&paths, &order, &path, &out, &CancellationToken::new()).await?;
+    let used = review_clip::make_proxy(&paths, &order, &path, sound, &out, &CancellationToken::new()).await?;
     log::info!("clip proxy of {} with {used:?} in {:?}", path.display(), started.elapsed());
     let cache = preview.cache.clone();
     blocking(move || {
@@ -1699,12 +1760,16 @@ pub async fn open_review_clip_proxy(
     Ok(review_clip::open(out))
 }
 
-/// Only the clip file of an upload SteamReplay lists may be played or copied.
-async fn check_uploaded_clip(path: &Path) -> AppResult<()> {
+/// Only the clip file of an upload SteamReplay lists or a video in the download folder may be played or
+/// analysed.
+async fn check_clip_file(app: &AppHandle, path: &Path) -> AppResult<()> {
+    if app.state::<PreviewState>().cache.downloads.has(path) {
+        return Ok(());
+    }
     let dir = app_dirs::data_dir()?;
     let file = path.to_owned();
     if !blocking(move || ledger::is_uploaded_on_disk(&dir, &file)).await? {
-        return Err(AppError::NotFound(format!("{} is no uploaded clip on disk", path.display())));
+        return Err(AppError::NotFound(format!("{} is no uploaded or downloaded clip on disk", path.display())));
     }
     Ok(())
 }
@@ -1770,18 +1835,18 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Removes everything below `dir` except the entries `keep` returns true for, file by file.
+/// Removes everything below `dir` except the files and folders `keep` returns true for, file by file.
 /// Returns the number of files that could not be removed (in use on Windows).
-fn remove_contents(dir: &Path, keep: &dyn Fn(&std::ffi::OsStr) -> bool) -> u32 {
+fn remove_contents(dir: &Path, keep: &dyn Fn(&Path) -> bool) -> u32 {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     let mut skipped = 0;
     for e in rd.flatten() {
-        if keep(&e.file_name()) {
+        let path = e.path();
+        if keep(&path) {
             continue;
         }
-        let path = e.path();
         if e.file_type().is_ok_and(|t| t.is_dir()) {
-            skipped += remove_contents(&path, &|_| false);
+            skipped += remove_contents(&path, keep);
             let _ = std::fs::remove_dir(&path);
         } else if let Err(err) = std::fs::remove_file(&path) {
             log::info!("could not remove {}: {err}", path.display());
@@ -1809,7 +1874,7 @@ pub async fn get_cache_sizes() -> AppResult<CacheSizes> {
 }
 
 /// Deletes the waveform, thumbnail, preview and export caches and forgets the loaded analyses. Files of
-/// running preview transcodes and exports are left alone.
+/// running preview transcodes and exports, and the videos the clip editor needs, are left alone.
 #[tauri::command]
 #[specta::specta]
 pub async fn clear_caches(
@@ -1825,13 +1890,14 @@ pub async fn clear_caches(
         skipped += remove_contents(&root.join(app_dirs::LAUGHTER_CACHE_DIR), &|_| false);
         skipped += remove_contents(&root.join(app_dirs::SOUNDS_CACHE_DIR), &|_| false);
         skipped += remove_contents(&root.join(app_dirs::THUMBS_CACHE_DIR), &|_| false);
-        cache.clear();
+        skipped += cache.clear();
         // `tmp` holds the files of running transcodes.
-        skipped += remove_contents(&cache.root, &|n| n == "tmp");
+        let tmp = cache.tmp_dir();
+        skipped += remove_contents(&cache.root, &|p| p == tmp || cache.is_in_use(p));
         let export = root.join(app_dirs::EXPORT_CACHE_DIR);
-        let busy = |n: &std::ffi::OsStr| n.to_str().is_some_and(|n| running.contains(n));
+        let busy = |p: &Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| running.contains(n));
         if let Ok(rd) = std::fs::read_dir(&export) {
-            skipped += rd.flatten().filter(|e| busy(&e.file_name())).count() as u32;
+            skipped += rd.flatten().filter(|e| busy(&e.path())).count() as u32;
         }
         skipped += remove_contents(&export, &busy);
         Ok(skipped)
