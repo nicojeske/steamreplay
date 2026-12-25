@@ -147,7 +147,7 @@ export const ROW_H = 58;
 export const WORD_H = 23;
 export const WORD_TOP = 17;
 /** A word's label, 1 px away from its block. */
-export const LABEL_H = 14;
+export const WORD_LABEL_H = 14;
 /** The row under the last Speaker that adds one, by its button or by dropping words on it. */
 export const ADD_H = 26;
 export const WAVE_H = 40;
@@ -198,12 +198,12 @@ export const turnsShowText = (pxPerSecond: number) => pxPerSecond < WORDS_MIN_PX
 
 /** Room on each side of a word's text in its block. */
 const WORD_PAD = 3;
-/** Room on each side of the text in a label (as `.sl-label`), and between two labels on a line. */
-const LABEL_PAD = 2;
-const LABEL_GAP = 2;
+/** Room on each side of the text in a label (as `.sl-word-label`), and between two labels on a line. */
+const WORD_LABEL_PAD = 2;
+const WORD_LABEL_GAP = 2;
 /** The narrowest a block is drawn, and how much of a block its label still touches, px. */
 const MIN_WORD_PX = 2;
-const LABEL_TOUCH = 1;
+const WORD_LABEL_TOUCH = 1;
 
 /** How wide a text is in the tracks' font, px. */
 export type TextMeasure = (text: string) => number;
@@ -215,8 +215,8 @@ export const wordFits = (text: string, width: number, measure: TextMeasure) => m
 export type WordLabelBox = { line: "above" | "below"; left: number; width: number };
 
 /** Where a label's top is, seen from its block's. */
-export const labelTop = (line: WordLabelBox["line"], block: { top: number; height: number }) =>
-  line === "above" ? block.top - LABEL_H - 1 : block.top + block.height + 1;
+export const wordLabelTop = (line: WordLabelBox["line"], block: { top: number; height: number }) =>
+  line === "above" ? block.top - WORD_LABEL_H - 1 : block.top + block.height + 1;
 
 /**
  * The labels of the words that don't fit their blocks, by word id. A label is centred on its block, or
@@ -224,29 +224,29 @@ export const labelTop = (line: WordLabelBox["line"], block: { top: number; heigh
  * (above, if both are the same). One that would no longer touch its block is left out. Each Speaker's
  * labels are apart from the others'. Takes all words of the clip, so that a pan changes nothing.
  */
-export function placeLabels(
+export function placeWordLabels(
   words: readonly { id: string; text: string; speaker: string; start: number; end: number }[],
   { pxPerSecond, duration }: { pxPerSecond: number; duration: number },
   measure: TextMeasure,
 ): Map<string, WordLabelBox> {
-  const labels = new Map<string, WordLabelBox>();
+  const wordLabels = new Map<string, WordLabelBox>();
   /** Where each Speaker's next label can start, on either line. */
   const free = new Map<string, { above: number; below: number }>();
   for (const w of [...words].sort((a, b) => a.start - b.start)) {
     const x = w.start * pxPerSecond;
     const blockWidth = (w.end - w.start) * pxPerSecond;
     if (wordFits(w.text, blockWidth, measure)) continue;
-    const width = measure(w.text) + 2 * LABEL_PAD;
+    const width = measure(w.text) + 2 * WORD_LABEL_PAD;
     const ideal = Math.max(0, Math.min(x + blockWidth / 2 - width / 2, duration * pxPerSecond - width));
     const from = free.get(w.speaker) ?? { above: 0, below: 0 };
     const [above, below] = [Math.max(ideal, from.above), Math.max(ideal, from.below)];
     const line = above <= below ? "above" : "below";
     const left = Math.min(above, below);
-    if (left > x + Math.max(blockWidth, MIN_WORD_PX) - LABEL_TOUCH) continue;
-    free.set(w.speaker, { ...from, [line]: left + width + LABEL_GAP });
-    labels.set(w.id, { line, left, width });
+    if (left > x + Math.max(blockWidth, MIN_WORD_PX) - WORD_LABEL_TOUCH) continue;
+    free.set(w.speaker, { ...from, [line]: left + width + WORD_LABEL_GAP });
+    wordLabels.set(w.id, { line, left, width });
   }
-  return labels;
+  return wordLabels;
 }
 
 /**

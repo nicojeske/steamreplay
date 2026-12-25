@@ -36,7 +36,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
     return found;
   };
   const label = async (text: string): Promise<WordLabel> => {
-    const found = (await theWord(text)).label;
+    const found = (await theWord(text)).wordLabel;
     if (!found) throw new Error(`"${text}" has no label`);
     return found;
   };
@@ -56,19 +56,19 @@ async function steps(page: Page, fireshare: FireshareMock) {
   }
 
   const words = await clipWords(page);
-  const labels = words.flatMap((w) => (w.label ? [{ ...w.label, block: w }] : []));
-  check(`every small word has its label: ${labels.map((l) => l.text).join(" ")}`, labels.length === 13 && labels.every((l) => l.text === l.block.text && !l.block.showsText));
+  const wordLabels = words.flatMap((w) => (w.wordLabel ? [{ ...w.wordLabel, block: w }] : []));
+  check(`every small word has its label: ${wordLabels.map((l) => l.text).join(" ")}`, wordLabels.length === 13 && wordLabels.every((l) => l.text === l.block.text && !l.block.showsText));
   // Without text in its block, a word is found by its tooltip.
-  check("a word without room for a label has its tooltip", words.some((w) => w.text === "trotzdem" && !w.showsText && !w.label));
-  check("a long word has its text inside", words.some((w) => w.text === "ausgeschlafen" && w.showsText && !w.label));
-  check("each touches its own block", labels.every((l) => l.left < l.block.x + l.block.width / 2 && l.right > l.block.x - l.block.width / 2));
-  const overlaps = labels.filter((a) => labels.some((b) => a !== b && a.y === b.y && a.left < b.right && b.left < a.right));
+  check("a word without room for a label has its tooltip", words.some((w) => w.text === "trotzdem" && !w.showsText && !w.wordLabel));
+  check("a long word has its text inside", words.some((w) => w.text === "ausgeschlafen" && w.showsText && !w.wordLabel));
+  check("each touches its own block", wordLabels.every((l) => l.left < l.block.x + l.block.width / 2 && l.right > l.block.x - l.block.width / 2));
+  const overlaps = wordLabels.filter((a) => wordLabels.some((b) => a !== b && a.y === b.y && a.left < b.right && b.left < a.right));
   check("and none covers another", overlaps.length === 0);
-  check("they lie above and below", labels.some((l) => l.above) && labels.some((l) => !l.above));
+  check("they lie above and below", wordLabels.some((l) => l.above) && wordLabels.some((l) => !l.above));
   await page.screenshot("labels");
 
   type Places = Record<string, { above: boolean; offset: number }>;
-  const places = async (): Promise<Places> => Object.fromEntries((await clipWords(page)).flatMap(({ text, label: l }) => (l ? [[text, { above: l.above, offset: l.offset }]] : [])));
+  const places = async (): Promise<Places> => Object.fromEntries((await clipWords(page)).flatMap(({ text, wordLabel: l }) => (l ? [[text, { above: l.above, offset: l.offset }]] : [])));
   /** The labels in `a` that are gone or elsewhere in `b`. */
   const moved = (a: Places, b: Places) => Object.keys(a).filter((text) => a[text].above !== b[text]?.above || Math.abs(a[text].offset - b[text].offset) > 0.2).join(" ");
   const before = await places();
@@ -102,7 +102,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const grip = { x: edge.x + edge.width / 2 - 2, y: edge.y };
   await pointer(to(grip), down, to({ x: grip.x + 5, y: grip.y }), to({ x: grip.x + 10, y: grip.y }));
   const longer = await theWord("jetzt");
-  check(`its label follows a dragged edge: ${edge.width.toFixed(1)}, then ${longer.width.toFixed(1)} px`, longer.width > edge.width + 5 && longer.label !== null && Math.abs(longer.label.x - longer.x) <= 1);
+  check(`its label follows a dragged edge: ${edge.width.toFixed(1)}, then ${longer.width.toFixed(1)} px`, longer.width > edge.width + 5 && longer.wordLabel !== null && Math.abs(longer.wordLabel.x - longer.x) <= 1);
   await pointer(up);
   await combo(page, CTRL, "z");
   await until("undo", async () => Math.abs((await theWord("jetzt")).width - edge.width) < 0.1);
@@ -111,12 +111,12 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const x = (await theWord("jetzt")).x;
   await pointer(to(at), down, to({ x: at.x + 30, y: at.y }), to({ x: at.x + 60, y: at.y }));
   const dragged = await theWord("jetzt");
-  check(`its label follows a drag: ${dragged.x - x} px`, Math.abs(dragged.x - x - 60) <= 2 && dragged.label !== null && Math.abs(dragged.label.x - dragged.x) <= 1);
+  check(`its label follows a drag: ${dragged.x - x} px`, Math.abs(dragged.x - x - 60) <= 2 && dragged.wordLabel !== null && Math.abs(dragged.wordLabel.x - dragged.x) <= 1);
   const ben = (await clipTracks(page)).findIndex((t) => t.name === "Ben") - (await clipTracks(page)).findIndex((t) => t.name === "Ana");
   await pointer(to({ x: at.x + 60, y: at.y + 58 * ben }));
   await page.screenshot("dragging");
   await pointer(to(await trackPoint(page, "Add Speaker", 5, LENGTH_S)));
-  check("also onto Add Speaker", (await theWord("jetzt")).label !== null);
+  check("also onto Add Speaker", (await theWord("jetzt")).wordLabel !== null);
   await page.screenshot("onto Add Speaker");
   await pointer(to({ x: at.x + 60, y: at.y + 58 * ben }));
   await pointer(up);
@@ -132,20 +132,20 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const wide = (await theWord("natürlich")).width;
   await combo(page, ALT, "z");
   await until("Z to stop at 1200 px per second", async () => Math.abs((await theWord("natürlich")).width - 0.04 * 1200) < 0.5);
-  check("the word has its label there", (await theWord("natürlich")).label !== null);
+  check("the word has its label there", (await theWord("natürlich")).wordLabel !== null);
   await page.key("n");
   await until("a letter to open the word's field", async () => (await wordFieldText(page)) === "n");
-  check("the word being typed has no label at that zoom", (await theWord("natürlich")).label === null);
+  check("the word being typed has no label at that zoom", (await theWord("natürlich")).wordLabel === null);
   await page.screenshot("typing at 1200 px per second");
   await page.key(ESC);
-  await until("the label back", async () => (await theWord("natürlich")).label !== null);
+  await until("the label back", async () => (await theWord("natürlich")).wordLabel !== null);
   await combo(page, ALT, "z");
   await until("Z to go back", async () => Math.abs((await theWord("natürlich")).width - wide) < 0.1);
   await pointer(to(await label("jetzt")), down, up);
 
   for (let i = 0; i < 12; i++) await page.key("+");
   await until("the deepest zoom", async () => Math.abs((await theWord("das")).width - 0.12 * 1200) < 0.5);
-  check("at 1200 px per second every word can be read, Ana's in their blocks", (await clipWords(page)).every((w) => (w.speaker === "Ana" ? w.showsText : w.showsText || w.label)));
+  check("at 1200 px per second every word can be read, Ana's in their blocks", (await clipWords(page)).every((w) => (w.speaker === "Ana" ? w.showsText : w.showsText || w.wordLabel)));
   await page.screenshot("1200 px per second");
 
   for (let i = 0; i < 4; i++) await page.key("-");

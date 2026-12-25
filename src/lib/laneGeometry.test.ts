@@ -11,7 +11,7 @@ import {
   segmentBoxes,
   MAX_PX_PER_SECOND,
   panBy,
-  placeLabels,
+  placeWordLabels,
   pxToTime,
   revealView,
   rowAtY,
@@ -241,10 +241,10 @@ describe("wordFits", () => {
   });
 });
 
-describe("placeLabels", () => {
+describe("placeWordLabels", () => {
   // 100 px per second. A label is its text and 2 px on each side, and the next on its line comes 2 px after it.
   const placed = (words: [text: string, start: number, end: number, speaker?: string][], duration = 60) =>
-    [...placeLabels(words.map(([text, start, end, speaker = "a"]) => ({ id: text, text, start, end, speaker })), { pxPerSecond: 100, duration }, measure)].map(
+    [...placeWordLabels(words.map(([text, start, end, speaker = "a"]) => ({ id: text, text, start, end, speaker })), { pxPerSecond: 100, duration }, measure)].map(
       ([id, { line, left, width }]) => `${id} ${line} ${left}–${left + width}`,
     );
 

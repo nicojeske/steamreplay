@@ -5,9 +5,9 @@ import { addSpeaker, planGroupMove, planRetime, turnBoundaries, type Turn, type 
 import { formatTimecode } from "../../lib/format";
 import {
   ADD_H,
-  labelTop,
+  wordLabelTop,
   LAUGH_H,
-  placeLabels,
+  placeWordLabels,
   pxToTime,
   ROW_H,
   spanOf,
@@ -86,7 +86,7 @@ type Props = TrackEdits & {
  * The clip as named tracks: one per Speaker, with its turns and its words as blocks, then Add
  * Speaker, Audio, Laughter (read-only) and a strip of the whole clip. Zoomed out, a turn shows its
  * text and its words are a thin strip below (`turnsShowText`). Zoomed in, a word too narrow for its
- * text has a label above or below its block (`placeLabels`). The pointer is `useTrackGestures`';
+ * text has a label above or below its block (`placeWordLabels`). The pointer is `useTrackGestures`';
  * what a drag would do shows live. The wheel zooms around the pointer, Shift+wheel, a sideways swipe
  * and the strip pan, and the view follows playback (`laneView.ts`).
  *
@@ -164,7 +164,7 @@ export function SpeakerTracks({
   }, [words, labels, duration, retime, moving]);
   const measure = useTextMeasure();
   const wordLabels = useMemo(
-    () => (far || pxPerSecond === 0 ? new Map<string, never>() : placeLabels(shown, { pxPerSecond, duration }, measure)),
+    () => (far || pxPerSecond === 0 ? new Map<string, never>() : placeWordLabels(shown, { pxPerSecond, duration }, measure)),
     [far, shown, pxPerSecond, duration, measure],
   );
   const ontoNew = moving?.row === labels.length;
@@ -299,9 +299,9 @@ export function SpeakerTracks({
                   );
                 })}
                 {shown.map((w) => {
-                  const label = wordLabels.get(w.id);
+                  const wordLabel = wordLabels.get(w.id);
                   // The text field has the word being edited; the others keep their place meanwhile.
-                  if (!label || (field?.kind === "word" && field.id === w.id)) return null;
+                  if (!wordLabel || (field?.kind === "word" && field.id === w.id)) return null;
                   const middle = (w.start + w.end) / 2;
                   return (
                     <WordLabel
@@ -309,8 +309,8 @@ export function SpeakerTracks({
                       id={w.id}
                       text={w.text}
                       middle={(middle / duration) * 100}
-                      offset={Math.round((label.left - middle * pxPerSecond) * 10) / 10}
-                      top={labelTop(label.line, blockBox(shownRow(w.speaker)))}
+                      offset={Math.round((wordLabel.left - middle * pxPerSecond) * 10) / 10}
+                      top={wordLabelTop(wordLabel.line, blockBox(shownRow(w.speaker)))}
                       unsure={w.unsure}
                       selected={selected.has(w.id)}
                       current={current.has(w.id)}
