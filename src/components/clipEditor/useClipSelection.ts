@@ -12,8 +12,8 @@ export type ClipSelection = {
   onRange: (range: Range | null) => void;
   /** Selects the turn's own words (never another Speaker's Crosstalk) and seeks to it. */
   onSelectTurn: (turn: Turn) => void;
-  /** A click on a word, on the lane or (`inTranscript`) in the transcript: selects it and seeks to it. */
-  onSelectWord: (word: Word, inTranscript?: boolean) => void;
+  /** A click on a word, on the lane or (`inTranscript`) in the transcript, or (`byKey`) Tab onto it: selects it and seeks to it. */
+  onSelectWord: (word: Word, inTranscript?: boolean, byKey?: boolean) => void;
   /** The selection is the word clicked in the transcript: Enter edits it there, not on the lane. */
   inTranscript: boolean;
   /** Shift+click: adds the word to the selection or takes it out. */
@@ -35,9 +35,9 @@ export function useClipSelection(words: readonly Word[]): ClipSelection {
     },
     [words, setRawRange],
   );
-  const onSelectWord = useCallback((w: Word, inTranscript = false) => {
+  const onSelectWord = useCallback((w: Word, inTranscript = false, byKey = false) => {
     setState({ range: wordRange(w), inTranscript });
-    seekClip(w.start);
+    seekClip(w.start, w, byKey);
   }, []);
   const onToggleWord = useCallback((w: Word) => setState((s) => ({ range: toggleWord(words, s.range, w), inTranscript: false })), [words]);
   const onSelectIds = useCallback((ids: string[]) => setRawRange(idsRange(words, ids)), [words, setRawRange]);

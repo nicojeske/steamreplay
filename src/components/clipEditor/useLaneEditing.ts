@@ -160,7 +160,7 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
       // Selected as well: what is typed after Enter is about the word edited last.
       if (to) {
         setField({ kind: "word", id: to.id });
-        onSelectWord(to);
+        onSelectWord(to, false, true);
       }
     },
     [field, doc, words, apply, duration, onRange, onSelectWord],

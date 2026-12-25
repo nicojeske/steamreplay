@@ -220,7 +220,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
                   labels={labels}
                   editable={editable}
                   onSelectTurn={selection.onSelectTurn}
-                  onSelectWord={(w) => selection.onSelectWord(w, true)}
+                  onSelectWord={(w, byKey) => selection.onSelectWord(w, true, byKey)}
                   editing={transcriptField}
                   setEditing={setTranscriptField}
                   onMoveTurn={editing.onMoveTurn}

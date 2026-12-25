@@ -83,8 +83,10 @@
 .speaker-add button:focus-visible { outline-offset: -2px; }
 .speaker-add.is-ready > .track-lane { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .speaker-add.is-over > .track-lane { background: color-mix(in srgb, var(--selection) 18%, transparent); box-shadow: inset 0 0 0 1px var(--selection); }
+/* While Add Speaker is grown (`addRowHeights`), there is no room for the name. */
+.clip-track.is-squeezed > .track-head > * { visibility: hidden; }
+.sl-spare { flex-shrink: 0; }
 .speaker-add-hint { padding-left: 10px; color: var(--muted); line-height: 24px; }
-.is-over .speaker-add-hint { color: var(--text); }
 /* In line with the Speakers' names. */
 .clip-track .track-name { display: flex; align-items: center; gap: 5px; padding-left: 23px; color: var(--muted); font-weight: 400; }
 
@@ -111,15 +113,15 @@
 .sl-block.moving { cursor: grabbing; }
 .sl-block.blocked { outline: 2px solid var(--danger); outline-offset: -1px; }
 /* The text of a word whose block is too narrow for it. Over the turn boundaries, whose lines cross the rows. */
-.sl-label {
+.sl-word-label {
   position: absolute; z-index: 4; padding: 0 2px; border-radius: 2px; cursor: grab;
   color: var(--text); font-weight: 500; line-height: 14px; white-space: nowrap;
 }
-.sl-label.unsure { box-shadow: inset 0 -2px var(--warn-fill); }
-.sl-label.selected { background: color-mix(in srgb, var(--selection) 35%, var(--surface-1)); }
-.sl-label.current { background: var(--playhead); color: var(--surface-1); }
-.sl-label.selected.current { outline: 2px solid var(--selection); }
-.sl-label.moving { z-index: 5; cursor: grabbing; }
+.sl-word-label.unsure { box-shadow: inset 0 -2px var(--warn-fill); }
+.sl-word-label.selected { background: color-mix(in srgb, var(--selection) 35%, var(--surface-1)); }
+.sl-word-label.current { background: var(--playhead); color: var(--surface-1); }
+.sl-word-label.selected.current { outline: 2px solid var(--selection); }
+.sl-word-label.moving { z-index: 5; cursor: grabbing; }
 /* A word being drawn (and under its field until its text is saved). */
 .sl-draft { position: absolute; z-index: 3; box-sizing: border-box; border: 1px dashed var(--text); border-radius: 3px; opacity: 0.6; pointer-events: none; }
 /* A Shift+drag selection rectangle. */

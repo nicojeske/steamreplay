@@ -4,20 +4,19 @@ import type { Laughter } from "../../bindings";
 import { addSpeaker, planGroupMove, planRetime, turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
 import { formatTimecode } from "../../lib/format";
 import {
-  ADD_H,
-  labelTop,
+  addRowHeights,
+  wordLabelTop,
   LAUGH_H,
-  placeLabels,
+  placeWordLabels,
   pxToTime,
   ROW_H,
   spanOf,
   speakerRows,
   timeToPx,
   turnsShowText,
-  WAVE_H,
   WORD_H,
   WORD_TOP,
-  wordFits,
+  wordBlockText,
   type LaneView,
   type WheelIntent,
 } from "../../lib/laneGeometry";
@@ -28,7 +27,7 @@ import { Track } from "../tracks/Track";
 import { TrackFrame } from "../tracks/TrackFrame";
 import { TrackStrip } from "../tracks/TrackStrip";
 import { Wave } from "../tracks/Wave";
-import { laneFollowTick, lanePlaying, panLane, resetLane, revealInLane, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
+import { laneFollowTick, lanePlaying, panLane, resetLane, revealHiddenWord, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
 import { useClipPlayback, useCurrentWordIds } from "./playback";
 import { SpeakerHeader, type SpeakerHeaderProps } from "./SpeakerHeader";
 import { NEW_SPEAKER, speakerColor } from "./speakers";
@@ -86,7 +85,7 @@ type Props = TrackEdits & {
  * The clip as named tracks: one per Speaker, with its turns and its words as blocks, then Add
  * Speaker, Audio, Laughter (read-only) and a strip of the whole clip. Zoomed out, a turn shows its
  * text and its words are a thin strip below (`turnsShowText`). Zoomed in, a word too narrow for its
- * text has a label above or below its block (`placeLabels`). The pointer is `useTrackGestures`';
+ * text has a label above or below its block (`placeWordLabels`). The pointer is `useTrackGestures`';
  * what a drag would do shows live. The wheel zooms around the pointer, Shift+wheel, a sideways swipe
  * and the strip pan, and the view follows playback (`laneView.ts`).
  *
@@ -164,12 +163,13 @@ export function SpeakerTracks({
   }, [words, labels, duration, retime, moving]);
   const measure = useTextMeasure();
   const wordLabels = useMemo(
-    () => (far || pxPerSecond === 0 ? new Map<string, never>() : placeLabels(shown, { pxPerSecond, duration }, measure)),
+    () => (far || pxPerSecond === 0 ? new Map<string, never>() : placeWordLabels(shown, { pxPerSecond, duration }, measure)),
     [far, shown, pxPerSecond, duration, measure],
   );
   const ontoNew = moving?.row === labels.length;
-  /** Where a block lies in row `r`; Add Speaker is a little lower than a Speaker's row. */
-  const blockBox = (r: number) => ({ top: rows.rowTop(r) + (r < labels.length ? WORD_TOP : 2), height: r < labels.length ? WORD_H : ADD_H - 5 });
+  const heights = addRowHeights(ontoNew, audio);
+  /** Where a block lies in row `r`; one past the last is Add Speaker, grown to a row's height then. */
+  const blockBox = (r: number) => ({ top: rows.rowTop(r) + WORD_TOP, height: WORD_H });
 
   /** The row of a word as it is drawn: one dragged to a new Speaker is on Add Speaker. */
   const shownRow = (label: string) => (label === NEW_SPEAKER ? labels.length : rowOf(label));
@@ -181,12 +181,13 @@ export function SpeakerTracks({
       ? (words.find((u) => u.id === field.id) ?? null)
       : { id: "", text: "", start: field.start, end: field.end, speaker: field.label };
   const fieldAt = fieldBlock?.start;
+  const fieldEnd = fieldBlock?.end;
   const fieldRow = fieldBlock ? rowOf(fieldBlock.speaker) : -1;
   useLayoutEffect(() => {
-    if (fieldAt === undefined) return;
-    revealInLane(fieldAt);
+    if (fieldAt === undefined || fieldEnd === undefined) return;
+    revealHiddenWord({ start: fieldAt, end: fieldEnd });
     revealRow(rowsRef.current, fieldRow);
-  }, [fieldAt, fieldRow]);
+  }, [fieldAt, fieldEnd, fieldRow]);
   // The one word selected may be on a row that is scrolled out of sight (J and K, or a click in the transcript).
   // A row that shows in part stays where it is, so that nothing moves under a double-click.
   const onlySelected = selected.size === 1 ? words.find((w) => selected.has(w.id)) : undefined;
@@ -241,7 +242,7 @@ export function SpeakerTracks({
           ))}
           <Track
             name="Add Speaker"
-            height={ADD_H}
+            height={heights.add}
             className={`speaker-add ${ontoNew ? "is-over" : moving ? "is-ready" : ""}`}
             header={
               <button
@@ -255,9 +256,10 @@ export function SpeakerTracks({
               </button>
             }
           >
-            {moving && <span className="speaker-add-hint">Drop here for a new Speaker</span>}
+            {/* Gone once the words are over the row, where it would run through their labels. */}
+            {moving && !ontoNew && <span className="speaker-add-hint">Drop here for a new Speaker</span>}
           </Track>
-          <div className={`sl-layer ${far ? "is-far" : ""}`} ref={rowsRef} style={{ height: rows.height }}>
+          <div className={`sl-layer ${far ? "is-far" : ""}`} ref={rowsRef} style={{ height: rows.rowsEnd + heights.add }}>
             {drawn && (
               <div className="sl-sheet" style={{ left: toX(0), width: duration * pxPerSecond }}>
                 {turns.map((tu, k) => (
@@ -286,7 +288,7 @@ export function SpeakerTracks({
                       left={(w.start / duration) * 100}
                       width={((w.end - w.start) / duration) * 100}
                       {...blockBox(row)}
-                      showText={(!far || lifted || retiming) && wordFits(w.text, (w.end - w.start) * pxPerSecond, measure)}
+                      inside={!far || lifted || retiming ? wordBlockText(w, (w.end - w.start) * pxPerSecond, measure, retiming) : null}
                       color={row < labels.length ? speakerColor(labels[row]) : NEW_SPEAKER_COLOR}
                       unsure={w.unsure}
                       added={w.added === true}
@@ -299,9 +301,9 @@ export function SpeakerTracks({
                   );
                 })}
                 {shown.map((w) => {
-                  const label = wordLabels.get(w.id);
+                  const wordLabel = wordLabels.get(w.id);
                   // The text field has the word being edited; the others keep their place meanwhile.
-                  if (!label || (field?.kind === "word" && field.id === w.id)) return null;
+                  if (!wordLabel || (field?.kind === "word" && field.id === w.id)) return null;
                   const middle = (w.start + w.end) / 2;
                   return (
                     <WordLabel
@@ -309,8 +311,8 @@ export function SpeakerTracks({
                       id={w.id}
                       text={w.text}
                       middle={(middle / duration) * 100}
-                      offset={Math.round((label.left - middle * pxPerSecond) * 10) / 10}
-                      top={labelTop(label.line, blockBox(shownRow(w.speaker)))}
+                      offset={Math.round((wordLabel.left - middle * pxPerSecond) * 10) / 10}
+                      top={wordLabelTop(wordLabel.line, blockBox(shownRow(w.speaker)))}
                       unsure={w.unsure}
                       selected={selected.has(w.id)}
                       current={current.has(w.id)}
@@ -381,8 +383,8 @@ export function SpeakerTracks({
         </div>
       )}
       {audio && (
-        <Track name="Audio" height={WAVE_H} className="clip-track">
-          {drawn && waveform && <Wave tiles={waveform} view={view} width={width} height={WAVE_H - 1} />}
+        <Track name="Audio" height={heights.wave} className={`clip-track ${ontoNew ? "is-squeezed" : ""}`}>
+          {drawn && waveform && <Wave tiles={waveform} view={view} width={width} height={heights.wave - 1} />}
         </Track>
       )}
       <Track
@@ -400,6 +402,8 @@ export function SpeakerTracks({
             <div key={k} className="sl-laugh" title="Laughter (not editable)" style={{ left: toX(l.start), width: Math.max(2, toX(l.end) - toX(l.start)) }} />
           ))}
       </Track>
+      {/* What Add Speaker grows into when there is no Audio track to give up room (`addRowHeights`). */}
+      {speakers && heights.spare > 0 && <div className="sl-spare" style={{ height: heights.spare }} />}
     </TrackFrame>
   );
 }

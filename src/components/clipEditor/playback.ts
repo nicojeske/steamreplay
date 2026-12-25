@@ -36,6 +36,7 @@ useClipPlayback.subscribe((s) => spans?.tick(s.t));
 export function bindClipVideo(el: HTMLVideoElement | null) {
   spans?.dispose();
   video = el;
+  ownSeek = false;
   spans = el ? createSpanPlayer(el) : null;
   if (!el) {
     useClipPlayback.setState({ t: 0, playing: false, duration: 0 });
@@ -59,11 +60,25 @@ export function cycleRate() {
   if (video) applyRate(video);
 }
 
-export function seekClip(t: number) {
+/** The video has yet to report a seek of the app's own, which the lane has been told of already. */
+let ownSeek = false;
+
+/** `word`: the word the seek selects, `byKey` if a key did (`laneSeek`). */
+export function seekClip(t: number, word?: Word, byKey = false) {
   const target = Math.max(0, t);
-  if (video) video.currentTime = target;
+  if (video) {
+    ownSeek = true;
+    video.currentTime = target;
+  }
   useClipPlayback.setState({ t: target });
-  laneSeek(target);
+  laneSeek(target, word, byKey);
+}
+
+/** The video reports a seek to `t`. Only one of its player's controls is news to the lane. */
+export function videoSeeked(t: number) {
+  useClipPlayback.setState({ t });
+  if (!ownSeek) laneSeek(t);
+  ownSeek = false;
 }
 
 /**
@@ -72,8 +87,9 @@ export function seekClip(t: number) {
  * "Play these words".
  */
 export function playSpan(a: number, b: number) {
-  if (!spans) return;
+  if (!spans || !video) return;
   const start = Math.max(0, a);
+  ownSeek = video.currentTime !== start;
   spans.play(start, b);
   useClipPlayback.setState({ t: start });
   laneSeek(start);

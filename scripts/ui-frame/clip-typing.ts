@@ -5,6 +5,7 @@ import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, combo, sleep, typeAtOnce, until, ALT, CTRL, ENTER, ESC, TAB } from "../ui-driver.ts";
 import {
+  focusFirstRecording,
   button,
   clipBar,
   clipBarButton,
@@ -188,8 +189,9 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await saysNow("Das war knallhart Ja Mann");
   await combo(page, ALT, "r");
   await see("the key on Next clip", clipBarButton("Next clipCtrl+Enter"));
+  check("a recording in the Library has the keyboard", await focusFirstRecording(page));
   await combo(page, CTRL, ENTER);
-  await see("the third clip", clipBar(THIRD));
+  await see("Ctrl+Enter on a list row to open the third clip", clipBar(THIRD));
   check("the second one is reviewed with its correction", state(TWO) === "reviewed");
   await stored(TWO, "Das war knallhart Ja Mann");
 

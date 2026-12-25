@@ -70,7 +70,7 @@ type Def = {
 
 const DEFS = [
   { id: "clipPlayPause", keys: "Space", action: "Play / pause the clip", group: "Clip editor", match: inClipEditor(plain(" ")) },
-  { id: "typeOverWord", keys: "Any letter", action: "With one word selected: type over its text, on its track or in the transcript. M, J, K, N, R, F and Z need Alt then", group: "Clip editor", match: (e) => typesOverWord(useClipEditor.getState()) && anyLetter(e) },
+  { id: "typeOverWord", keys: "Any letter", action: "With one word selected: type over its text, on its track or in the transcript", group: "Clip editor", match: (e) => typesOverWord(useClipEditor.getState()) && anyLetter(e) },
   { id: "clipMute", action: "Mute / unmute", ...clipLetter("M") },
   { id: "nextUnsure", action: "Next unsure word: select it and seek to just before it", ...clipLetter("J") },
   { id: "prevUnsure", action: "Previous unsure word", ...clipLetter("K") },
@@ -144,8 +144,14 @@ const DEFS = [
 
 export type ShortcutId = (typeof DEFS)[number]["id"];
 
+/** The letters of `clipLetter`, as a sentence says them: "M, J and K". */
+const clipLetters = (DEFS as readonly Def[]).flatMap((d) => d.letter ?? []);
+const lettersThatNeedAlt = `${clipLetters.slice(0, -1).join(", ")} and ${clipLetters[clipLetters.length - 1]}`;
+
 /** Every shortcut, for the `?` overlay and the tooltips. The handlers register with `useShortcut`. */
-export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS;
+export const SHORTCUTS: readonly { id: ShortcutId; keys: string; action: string; group: ShortcutGroup }[] = DEFS.map((d) =>
+  d.id === "typeOverWord" ? { ...d, action: `${d.action}. ${lettersThatNeedAlt} need Alt then` } : d,
+);
 
 const SHORTCUT_GROUPS: ShortcutGroup[] = ["Playback", "Navigation", "Selection", "Highlights", "Timeline", "Clip editor", "General"];
 
@@ -244,11 +250,11 @@ let pointing = false;
  * Keys a focused widget handles itself: a focused slider owns the arrows, a button focused with
  * the keyboard owns Space. A tab that was just clicked does not, so Space still plays.
  * Enter is a button's or link's only if it was reached with the keyboard, and never with Ctrl.
- * A card or list row (`data-row`) owns Enter alone, however it got the focus.
+ * A card or list row (`data-row`) owns Enter alone, however it got the focus; not Ctrl+Enter.
  */
-function widgetOwns(target: EventTarget | null, { key, ctrlKey, metaKey }: KeyboardEvent): boolean {
+export function widgetOwns(target: EventTarget | null, { key, ctrlKey, metaKey }: KeyboardEvent): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  if (isRow(target)) return key === "Enter";
+  if (isRow(target)) return key === "Enter" && !ctrlKey && !metaKey;
   if (key === "Enter" && (target === clicked || ctrlKey || metaKey)) return false;
   const role = target.getAttribute("role");
   if (role === "slider" || role === "separator") return ARROWS.includes(key);

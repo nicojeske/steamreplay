@@ -272,6 +272,10 @@ export const libraryText = (page: Page) => page.js<string>(`return document.quer
 /** A recording in the Library; part of its id is enough. */
 export const recording = (id: string) => `//*[@role="option"][contains(@data-id,"${id}")]`;
 
+/** Gives the Library's first recording the keyboard, without a click, which would open it. False without one. */
+export const focusFirstRecording = (page: Page) =>
+  page.js<boolean>(`const card = document.querySelector('[role="option"][data-row]'); card?.focus(); return !!card && document.activeElement === card`);
+
 /** Whether the Library marks a recording as the open one. */
 export const recordingIsMarked = (page: Page) => page.js<boolean>(`return document.querySelector('[role="option"][aria-selected="true"]') !== null`);
 
@@ -692,25 +696,67 @@ export const clipTracksScroll = (page: Page) =>
 
 /** The text above or below a word's block that is too narrow for it: its middle, how far it starts from the block (`offset`), and how its background and line look. */
 export type WordLabel = { text: string; above: boolean; x: number; y: number; left: number; right: number; offset: number; background: string; line: string };
-export type ClipWord = { text: string; speaker: string; showsText: boolean; label: WordLabel | null; selected: boolean; x: number; y: number; width: number };
+export type ClipWord = { text: string; speaker: string; showsText: boolean; wordLabel: WordLabel | null; selected: boolean; x: number; y: number; width: number };
 
 /** The words on the Speakers' tracks in time order, with the point near the lower edge of each. */
 export const clipWords = (page: Page) =>
   page.js<ClipWord[]>(`const tracks = [...document.querySelectorAll('section[aria-label="Speaker tracks"] .track')];
-    const labelOf = (label, block) => {
+    const wordLabelOf = (label, block) => {
       if (!label) return null;
       const [b, css] = [label.getBoundingClientRect(), getComputedStyle(label)];
       return { text: label.innerText.trim(), above: b.bottom <= block.top, x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2),
         left: b.left, right: b.right, offset: b.left - block.left, background: css.backgroundColor, line: css.boxShadow };
     };
     return [...document.querySelectorAll(".sl-block")].map((w) => {
-      const label = document.querySelector('.sl-label[data-word="' + w.dataset.word + '"]');
+      const wordLabel = document.querySelector('.sl-word-label[data-word="' + w.dataset.word + '"]');
       const r = w.getBoundingClientRect();
       const y = Math.round(r.bottom - 3);
-      return { text: w.innerText.trim() || w.title.replace(/ \\(.*$/, ""), showsText: w.innerText.trim() !== "", label: labelOf(label, r), selected: w.classList.contains("selected"),
+      return { text: w.innerText.trim() || w.title.replace(/ \\(.*$/, ""), showsText: w.innerText.trim() !== "", wordLabel: wordLabelOf(wordLabel, r), selected: w.classList.contains("selected"),
         speaker: tracks.find((t) => { const b = t.getBoundingClientRect(); return y >= b.top && y < b.bottom; })?.getAttribute("aria-label") ?? "",
         x: Math.round(r.left + r.width / 2), y, width: r.width };
     })`);
+
+/** The texts in word blocks that are cut off with "…". */
+export const cutBlockTexts = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll(".sl-block-text")].filter((t) => t.scrollWidth > t.clientWidth).map((t) => t.textContent)`);
+
+/** The word labels that reach past the clip's end. */
+export const wordLabelsPastTheEnd = (page: Page) =>
+  page.js<string[]>(`const sheet = document.querySelector(".sl-sheet").getBoundingClientRect();
+    return [...document.querySelectorAll(".sl-word-label")].filter((l) => l.getBoundingClientRect().right > sheet.right + 0.5).map((l) => l.textContent)`);
+
+/** What covers what on the Speakers' rows while words are dragged: each dragged word label, against every other label and block, and Add Speaker's edges. */
+export const draggedWordLabels = (page: Page) =>
+  page.js<{ count: number; covering: string[] }>(`const box = (e) => e.getBoundingClientRect();
+    const all = [...document.querySelectorAll(".sl-word-label, .sl-block")];
+    const dragged = all.filter((e) => e.classList.contains("sl-word-label") && e.classList.contains("moving"));
+    const add = box(document.querySelector('section[aria-label="Speaker tracks"] [aria-label="Add Speaker"]'));
+    const covering = dragged.flatMap((l) => {
+      const a = box(l);
+      const outside = a.top < add.top - 0.5 || a.bottom > add.bottom + 0.5 ? [l.textContent + " leaves Add Speaker"] : [];
+      return outside.concat(all.filter((e) => e !== l && e.dataset.word !== l.dataset.word).filter((e) => {
+        const b = box(e);
+        return a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+      }).map((e) => l.textContent + " covers " + e.textContent));
+    });
+    return { count: dragged.length, covering }`);
+
+/** Whether the one selected word's block is wholly on the lane, seen sideways. */
+export const selectedWordAcross = (page: Page) =>
+  page.js<boolean>(`const lane = document.querySelector(".sl-layer").getBoundingClientRect();
+    const word = document.querySelector(".sl-block.selected")?.getBoundingClientRect();
+    return !!word && word.left >= lane.left - 0.5 && word.right <= lane.right + 0.5`);
+
+/** A word block that the lane's left or right edge cuts, with a point on the part that shows; `null` without one. */
+export const cutWord = (page: Page) =>
+  page.js<{ text: string; x: number; y: number } | null>(`const lane = document.querySelector(".sl-layer").getBoundingClientRect();
+    for (const w of document.querySelectorAll(".sl-block:not(.selected)")) {
+      const r = w.getBoundingClientRect();
+      const [left, right] = [Math.max(r.left, lane.left), Math.min(r.right, lane.right)];
+      // Wide enough to click between the edge handles.
+      if (right - left >= 30 && right - left < r.width - 1) return { text: w.innerText.trim(), x: Math.round((left + right) / 2), y: Math.round(r.top + r.height / 2) };
+    }
+    return null`);
 
 /** Whether the selected word, and the field on the tracks if it is open, are wholly in sight and not scrolled away. */
 export const selectedWordInSight = (page: Page) =>

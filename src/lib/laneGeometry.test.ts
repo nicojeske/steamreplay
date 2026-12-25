@@ -11,7 +11,7 @@ import {
   segmentBoxes,
   MAX_PX_PER_SECOND,
   panBy,
-  placeLabels,
+  placeWordLabels,
   pxToTime,
   revealView,
   rowAtY,
@@ -23,6 +23,15 @@ import {
   turnsShowText,
   wheelIntent,
   wordFits,
+  wordBlockText,
+  addRowHeights,
+  ADD_H,
+  ROW_H,
+  WAVE_H,
+  wordLabelTop,
+  WORD_H,
+  WORD_TOP,
+  WORD_LABEL_H,
   wordsInRect,
   zoneAt,
   zoomAround,
@@ -215,7 +224,9 @@ describe("tracksHeightFit", () => {
     expect(tracksHeightFit({ ...all, speakers: 3 }, 2000) - tracksHeightFit(all, 2000)).toBe(58);
   });
   it("leaves out Audio without a file, and every row and Add Speaker without a transcript", () => {
-    expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, audio: false }, 2000)).toBe(40);
+    // Without Audio, the room that Add Speaker grows into stays (`addRowHeights`).
+    expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, audio: false }, 2000)).toBe(40 - 32);
+    expect(tracksHeightFit({ speakers: null, audio: true }, 2000) - tracksHeightFit({ speakers: null, audio: false }, 2000)).toBe(40);
     expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, speakers: null }, 2000)).toBe(2 * 58 + 26);
   });
   it("is capped at 60 % of the editor (Fireshare)", () => {
@@ -241,10 +252,49 @@ describe("wordFits", () => {
   });
 });
 
-describe("placeLabels", () => {
+describe("addRowHeights", () => {
+  it("is the button's row, and the Audio track at its height", () => {
+    expect(addRowHeights(false, true)).toEqual({ add: ADD_H, wave: WAVE_H, spare: 0 });
+  });
+  it("is as high as a Speaker's row while words are over it, so that their labels have room", () => {
+    const { add } = addRowHeights(true, true);
+    expect(add).toBe(ROW_H);
+    const block = { top: WORD_TOP, height: WORD_H };
+    expect(wordLabelTop("above", block)).toBeGreaterThanOrEqual(0);
+    expect(wordLabelTop("below", block) + WORD_LABEL_H).toBeLessThanOrEqual(add);
+  });
+  it.each([true, false])("keeps the tracks' height, so no scrollbar comes, with Audio %s", (audio) => {
+    const total = (ontoNew: boolean) => Object.values(addRowHeights(ontoNew, audio)).reduce((a, b) => a + b);
+    expect(total(true)).toBe(total(false));
+    expect(Math.min(...Object.values(addRowHeights(true, audio)))).toBeGreaterThanOrEqual(0);
+  });
+  it("without an Audio track takes the room from spare space below the tracks", () => {
+    expect(addRowHeights(false, false)).toEqual({ add: ADD_H, wave: 0, spare: ROW_H - ADD_H });
+    expect(addRowHeights(true, false)).toEqual({ add: ROW_H, wave: 0, spare: 0 });
+  });
+});
+
+describe("wordBlockText", () => {
+  const word = { text: "Fireshare", start: 1, end: 1.5 };
+
+  it("is the word if it fits, else nothing", () => {
+    expect(wordBlockText(word, 96, measure, false)).toBe("Fireshare");
+    expect(wordBlockText(word, 95, measure, false)).toBeNull();
+  });
+  it("is the live times while an edge is dragged, if they fit, whether or not the word does", () => {
+    // "1.00–1.50" is 9 letters, so as wide as the word.
+    expect(wordBlockText({ ...word, text: "Donaudampfschiff" }, 96, measure, true)).toBe("1.00–1.50");
+  });
+  it("is the word while the times don't fit and the word does, so never a cut text", () => {
+    expect(wordBlockText({ ...word, text: "so" }, 60, measure, true)).toBe("so");
+    expect(wordBlockText(word, 95, measure, true)).toBeNull();
+  });
+});
+
+describe("placeWordLabels", () => {
   // 100 px per second. A label is its text and 2 px on each side, and the next on its line comes 2 px after it.
   const placed = (words: [text: string, start: number, end: number, speaker?: string][], duration = 60) =>
-    [...placeLabels(words.map(([text, start, end, speaker = "a"]) => ({ id: text, text, start, end, speaker })), { pxPerSecond: 100, duration }, measure)].map(
+    [...placeWordLabels(words.map(([text, start, end, speaker = "a"]) => ({ id: text, text, start, end, speaker })), { pxPerSecond: 100, duration }, measure)].map(
       ([id, { line, left, width }]) => `${id} ${line} ${left}–${left + width}`,
     );
 
@@ -281,6 +331,16 @@ describe("placeLabels", () => {
   });
   it("stays on the lane at either end of the clip", () => {
     expect(placed([["first", 0, 0.1], ["last", 1.9, 2]], 2)).toEqual(["first above 0–54", "last above 156–200"]);
+  });
+  it("gives none to a word whose label would be pushed past the clip's end on both lines", () => {
+    expect(placed([["chicken", 1.5, 1.55], ["chicken2", 1.7, 1.75], ["yes", 1.98, 2]], 2)).toEqual(["chicken above 115.5–189.5", "chicken2 below 116–200"]);
+  });
+  it("takes the line that has room inside the clip", () => {
+    // Above ends at 191.5 and leaves no room before 200; below is free.
+    expect(placed([["chicken", 1.5, 1.55], ["yes", 1.98, 2]], 2)).toEqual(["chicken above 115.5–189.5", "yes below 166–200"]);
+  });
+  it("gives none to a word longer than the whole clip", () => {
+    expect(placed([["Fireshare", 0, 0.5]], 0.5)).toEqual([]);
   });
 });
 
