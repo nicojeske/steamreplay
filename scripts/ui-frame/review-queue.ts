@@ -8,7 +8,7 @@ import { clipBar, clipBarButton, jobsTabs, jobsText, openReviewEntry, reviewEntr
 
 const day = (n: number) => new Date(Date.UTC(2026, 11, n));
 const clip = (title: string, uploader: string, since: number, more: Partial<Clip> = {}): Partial<Clip> => ({ title, uploader, heldAt: day(since), duration: 6, game: "Portal", ...more });
-const corrected = { meta: { id: "c0", created_at: day(5).toISOString(), saved_by: { username: "ana" }, saved_at: day(5).toISOString() }, transcript: { language: "de", speakers: [], words: [] } };
+const corrected = { meta: { id: "c0", revision: 1, created_at: day(5).toISOString(), saved_by: { username: "ana" }, saved_at: day(5).toISOString() }, transcript: { language: "de", speakers: [], words: [] } };
 
 const QUEUE = "GET /api/clips/awaiting-review";
 const OTHERS = "From others";

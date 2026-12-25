@@ -7,7 +7,7 @@ import { errorDetails, errorMessage, IpcError, mayWorkLater } from "./ipc";
  * such as missing rights is not repeated by itself. The Correction and the Speaker names each have one.
  */
 
-export type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error" | "reset";
+export type SaveStatus = "idle" | "pending" | "saving" | "saved" | "error" | "refused";
 
 /** `error` is why the last save failed, with its technical `details`. It stays until a save succeeds, also while one is sent again. */
 export type SaverState = { status: SaveStatus; error: string | null; details?: string };
@@ -22,21 +22,25 @@ type Options<T> = {
   /** How long to wait for further edits before sending (ms). */
   delay: number;
   onChange?: (state: SaverState) => void;
-  /** The save was refused because its Correction is gone: the edit is dropped and nothing more is sent. */
-  onReset?: () => void;
+  /**
+   * The save was refused because its Correction is gone (`correctionReset`) or the clip was changed
+   * since it was loaded (`correctionOutdated`): the edit is dropped and nothing more is sent.
+   */
+  onRefused?: (refusal: IpcError) => void;
 };
 
 /** Fireshare's message for a refusal (missing edit rights, malformed save), else what went wrong. */
 const failure = (e: unknown) => ({ error: errorMessage(e) || "Fireshare did not store it.", details: errorDetails(e) });
 const NO_FAILURE = { error: null, details: undefined };
+const isRefusal = (e: unknown): e is IpcError => e instanceof IpcError && (e.kind === "correctionReset" || e.kind === "correctionOutdated");
 
-export function createSaver<T>({ send, merge, delay, onChange = () => {}, onReset = () => {} }: Options<T>) {
+export function createSaver<T>({ send, merge, delay, onChange = () => {}, onRefused = () => {} }: Options<T>) {
   /** What is not yet stored and not in flight. */
   let waiting: T | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let inFlight = false;
   let held = false;
-  /** Reset or disposed: nothing is sent any more. */
+  /** Refused or disposed: nothing is sent any more. */
   let over = false;
   let failures = 0;
   /** Counts `drop()`s: a save that fails after one is not kept. */
@@ -77,11 +81,11 @@ export function createSaver<T>({ send, merge, delay, onChange = () => {}, onRese
   const failed = (e: unknown, sent: T, dropsAtSend: number) => {
     inFlight = false;
     if (over) return notify();
-    if (e instanceof IpcError && e.kind === "correctionReset") {
+    if (isRefusal(e)) {
       drop();
       over = true;
-      set({ status: "reset", ...failure(e) });
-      onReset();
+      set({ status: "refused", ...failure(e) });
+      onRefused(e);
       return notify();
     }
     const newer = waiting;
@@ -125,6 +129,10 @@ export function createSaver<T>({ send, merge, delay, onChange = () => {}, onRese
       if (!inFlight) set({ status: "pending" });
       if (!held) fireIn(delay);
     },
+    /** Changes what waits, if anything does. */
+    amend(change: (waiting: T) => T) {
+      if (waiting !== null) waiting = change(waiting);
+    },
     /** Sends what waits now, also what was refused before. */
     flush() {
       fire();
@@ -161,7 +169,7 @@ export function createSaver<T>({ send, merge, delay, onChange = () => {}, onRese
 export type Saver<T> = ReturnType<typeof createSaver<T>>;
 
 /** The more urgent status first. */
-const URGENCY: SaveStatus[] = ["reset", "saving", "pending", "error", "saved", "idle"];
+const URGENCY: SaveStatus[] = ["refused", "saving", "pending", "error", "saved", "idle"];
 
 /** The state of two savers as one: `saved` only once neither has anything left to store. */
 export function joinStates(a: SaverState, b: SaverState): SaverState {
