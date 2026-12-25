@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClipReviewState, QueuedClip, ReviewState, StepStatus, UploadedClip } from "../bindings";
-import { entryOfUrl, nextClip, reviewQueue, type QueueSource } from "./reviewQueue";
+import { areReviewing, entryOfUrl, nextClip, othersHaveTheRest, reviewQueue, type QueueSource } from "./reviewQueue";
 
 const SERVER = "https://clips.example.com";
 
@@ -15,6 +15,7 @@ const waiting = (videoId: string, day: number, patch: Partial<QueuedClip> = {}):
   duration: 31.5,
   heldAt: `2026-12-${String(day).padStart(2, "0")}T10:00:00.123456+00:00`,
   hasCorrection: false,
+  reviewing: [],
   ...patch,
 });
 const mine = (videoId: string, day: number, patch: Partial<QueuedClip> = {}) => waiting(videoId, day, { own: true, uploader: "Nico", ...patch });
@@ -69,6 +70,12 @@ describe("the queue from Fireshare", () => {
       recording: null,
       clipPath: null,
     });
+  });
+
+  it("names who has a clip open, which still counts as waiting", () => {
+    const queue = reviewQueue(source({ waiting: [waiting("a1", 1, { reviewing: ["Ana", "Ben"] }), waiting("b2", 2)] }));
+    expect(queue.groups[0].entries.map((e) => e.reviewing)).toEqual([["Ana", "Ben"], []]);
+    expect(queue.count).toBe(2);
   });
 
   it("adds the recording and the file of a clip uploaded from this PC", () => {
@@ -145,6 +152,28 @@ describe("nextClip", () => {
     expect(next("a1", [])).toBeNull();
   });
 
+  const taken = (...ids: string[]) => all.map((c) => (ids.includes(c.videoId) ? { ...c, reviewing: ["Ana"] } : c));
+
+  it("passes over clips others have open", () => {
+    expect(next("a1", taken("a2"))).toBe("b1");
+    expect(next("a1", taken("a2", "b1"))).toBe("b2");
+    expect(next("b1", taken("b2"))).toBe("a1");
+    expect(next("a2", taken("b1").filter((c) => c.videoId !== "a2"))).toBe("b2");
+  });
+
+  it("goes on also when someone joined the open clip", () => {
+    expect(next("a1", taken("a1"))).toBe("a2");
+  });
+
+  it("is nothing when others have every other clip, which is not the same as none left", () => {
+    const rest = (clips: QueuedClip[]) => [next("a1", clips), othersHaveTheRest(queueOf(clips), entry("a1"))];
+    expect(rest(taken("a2", "b1", "b2"))).toEqual([null, true]);
+    expect(rest(taken("a2", "b1", "b2").slice(1))).toEqual([null, true]);
+    expect(rest(taken("a2", "b1"))).toEqual(["b2", false]);
+    expect(rest(taken("a1").slice(0, 1))).toEqual([null, false]);
+    expect(rest([])).toEqual([null, false]);
+  });
+
   it("includes clips whose file isn't on this PC", () => {
     const uploads = [upload("a1"), upload("a2", false), upload("a3")];
     const queue = reviewQueue(source({ waiting: null, uploads, states: statesOf(awaiting("a1"), awaiting("a2"), awaiting("a3")) }));
@@ -158,6 +187,12 @@ describe("nextClip", () => {
     const after = reviewQueue({ ...before, states: statesOf(awaiting("a1"), state("a2", "done", "reviewed"), awaiting("a3")) });
     expect(nextClip(after, second)?.videoId).toBe("a3");
   });
+});
+
+it("areReviewing names everyone who has a clip open", () => {
+  expect(areReviewing(["Tim"])).toBe("Tim is reviewing");
+  expect(areReviewing(["Tim", "Ana"])).toBe("Tim and Ana are reviewing");
+  expect(areReviewing(["Tim", "Ana", "Ben"])).toBe("Tim, Ana and Ben are reviewing");
 });
 
 describe("entryOfUrl", () => {

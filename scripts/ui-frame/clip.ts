@@ -67,6 +67,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("Transcribing…", transcript("Transcribing…"));
   await until("To review", async () => (await jobsTabs(page))[1].startsWith("[To review"));
   console.log("ok  a clip without a transcript says so, and opening it switches to To review");
+  await until("the list to be read again, without this clip", async () => (await clipBarText(page)).includes("1 left to review"));
   const bar = await clipBarText(page);
   check(`the bar names the clip and its recording: ${bar}`, bar.includes(FIRST) && /Clip · .+, .+ · 1 left to review/.test(bar));
   check("without an unsure count and Mark reviewed", !bar.includes("unsure") && !(await shows(page, clipBarButton("Mark reviewed"))));

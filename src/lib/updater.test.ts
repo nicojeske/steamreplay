@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { commands } from "../bindings";
 import { answerLeave, setClipEdits, useClipEditor } from "../state/clipEditor";
 import { useExports } from "../state/exports";
 import { useHighlights } from "../state/highlights";
+import { withdrawClip } from "../state/reviewing";
 import { installUpdate, type Update } from "./updater";
 
 const relaunch = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -46,6 +48,18 @@ describe("installUpdate", () => {
     expect(await second).toBe(true);
     expect(download).toHaveBeenCalledTimes(1);
     expect(relaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets Fireshare hear first that the open clip was left", async () => {
+    const { update, install } = fakeUpdate();
+    let answer = () => {};
+    vi.spyOn(commands, "fireshareLeaveReviewing").mockReturnValueOnce(new Promise((r) => (answer = () => r({ status: "ok", data: null }))));
+    withdrawClip({ videoId: "aa" });
+    const installing = installUpdate(update, () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(install).not.toHaveBeenCalled();
+    answer();
+    expect(await installing).toBe(true);
   });
 
   it("waits for an export started while the download ran", async () => {

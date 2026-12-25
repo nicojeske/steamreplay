@@ -154,6 +154,8 @@ pub struct QueuedClip {
     /// Since when it waits.
     pub held_at: Option<String>,
     pub has_correction: bool,
+    /// Who else has it open for review now (display names); never the connected account.
+    pub reviewing: Vec<String>,
 }
 
 /// How Fireshare names a Speaker of a Clip transcript: a confirmed Person, a suggested one (not

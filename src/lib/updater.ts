@@ -2,6 +2,7 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { commands } from "../bindings";
 import { closeClipEditor } from "../state/clipEditor";
+import { reportsSettled } from "../state/reviewing";
 import { jobsUnderWay, waitForJobs } from "../state/jobs";
 
 export type { Update };
@@ -49,6 +50,8 @@ export async function installUpdate(
     await waitForJobs();
     if (!(await closeClipEditor())) return false;
   } while (jobsUnderWay());
+  // The install may end the app at once.
+  await reportsSettled();
   downloaded.delete(update); // The install uses it up, even if it fails.
   await update.install();
   // On Windows the passive installer has already closed the app; this covers the AppImage.

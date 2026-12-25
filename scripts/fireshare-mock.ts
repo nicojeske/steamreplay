@@ -64,6 +64,8 @@ export type Clip = {
   heldAt: Date;
   /** Its video file, `null` for none. Default: `sampleVideo()`, whatever was uploaded. */
   video?: Buffer | null;
+  /** The other people who have it open for review now, by user name. The app's own reports are in `reportedAt`. */
+  reviewing: string[];
 };
 
 /** A finished upload, with the form fields the app sent. */
@@ -163,6 +165,7 @@ const newClip = (given: Partial<Clip>, uploader: string): Clip => ({
   uploader,
   game: null,
   heldAt: new Date(),
+  reviewing: [],
   ...given,
 });
 
@@ -188,6 +191,8 @@ const ROUTES = [
   "DELETE /api/clips/*/correction",
   "PUT /api/clips/*/reviewed",
   "DELETE /api/clips/*/reviewed",
+  "PUT /api/clips/*/reviewing",
+  "DELETE /api/clips/*/reviewing",
   "GET /api/clips/*/speakers",
   "GET /api/clips/*/review-video",
   "PUT /api/clips/*/speakers/*",
@@ -225,6 +230,8 @@ export class FireshareMock {
   readonly requests: Request[] = [];
   readonly uploads: Upload[] = [];
   readonly clips = new Map<string, Clip>();
+  /** When the app last reported a clip as open, by video id, until it withdraws that. */
+  readonly reportedAt = new Map<string, Date>();
   username: string;
   games: Game[];
   tags: Tag[];
@@ -377,6 +384,8 @@ export class FireshareMock {
     if (!clip) return refuse(404, "Clip not found.");
     if (!clip.editable) return refuse(403, "Your account may not review this clip.");
     if (route.startsWith("GET ") && rest === "review-video") return this.#video(clip, req.headers);
+    // Came with the queue for tokens.
+    if (rest === "reviewing" && !this.tokenQueue) return refuse(404, `An older Fireshare has no route ${route}.`);
     return this.#clipReply(clip, id, rest, req);
   }
 
@@ -473,8 +482,16 @@ export class FireshareMock {
         held_at: c.heldAt.toISOString().replace("Z", "000+00:00"),
         saved_by: c.correction?.meta.saved_by ?? null,
         saved_at: c.correction?.meta.saved_at ?? null,
-        reviewing: [],
+        reviewing: this.#others(c),
       }));
+  }
+
+  /** Who has the clip open, without the app's account: it is never told about itself, also not from another PC. */
+  #others(clip: Clip) {
+    return clip.reviewing
+      .filter((name) => name !== this.username)
+      .sort()
+      .map((username) => ({ username, display_name: null, name: null, avatar_url: null }));
   }
 
   #clipReply(clip: Clip, id: string, rest: string, { method, query, body }: Request): Reply {
@@ -522,6 +539,15 @@ export class FireshareMock {
         clip.reviewState = method === "PUT" ? "reviewed" : "awaiting_review";
         if (method === "DELETE") clip.heldAt = new Date();
         return ok({ ...review(), by: me, at: now });
+      case "PUT reviewing": {
+        const reviewing = this.#others(clip);
+        const reported = !((body as { only_if_free?: boolean } | null)?.only_if_free && reviewing.length > 0);
+        if (reported) this.reportedAt.set(id, new Date());
+        return ok({ reported, reviewing });
+      }
+      case "DELETE reviewing":
+        this.reportedAt.delete(id);
+        return { status: 204 };
       case "GET speakers":
         return ok({ speakers: effective?.speakers ?? [], persons: this.persons });
     }

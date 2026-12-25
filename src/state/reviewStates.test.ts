@@ -26,7 +26,7 @@ const answer = (videoId: string, scribeStatus: ClipReviewState["scribeStatus"], 
   reviewState,
   hasCorrection: false,
 });
-const queued = (videoId: string): QueuedClip => ({ videoId, url: `${SERVER}/w/${videoId}`, title: videoId, uploader: "Tim", own: false, game: null, duration: null, heldAt: null, hasCorrection: false });
+const queued = (videoId: string): QueuedClip => ({ videoId, url: `${SERVER}/w/${videoId}`, title: videoId, uploader: "Tim", own: false, game: null, duration: null, heldAt: null, hasCorrection: false, reviewing: [] });
 const refused = (message: string) => Promise.resolve({ status: "error" as const, error: { kind: "fireshare", message } });
 const ok = <T>(data: T) => Promise.resolve({ status: "ok" as const, data });
 

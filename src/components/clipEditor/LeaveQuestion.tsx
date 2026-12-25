@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { sentence } from "../../lib/failure";
-import { answerLeave, leaveClip, useClipEditor } from "../../state/clipEditor";
+import { answerLeave, leaveToQuit, useClipEditor } from "../../state/clipEditor";
 import { Button } from "../ui/Button";
 import { Modal } from "../ui/Modal";
 
@@ -15,7 +15,7 @@ export function LeaveQuestion() {
 
   useEffect(() => {
     const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
-      if (!(await leaveClip())) e.preventDefault();
+      if (!(await leaveToQuit())) e.preventDefault();
     });
     return () => void unlisten.then((stop) => stop());
   }, []);

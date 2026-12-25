@@ -16,6 +16,7 @@ const entry = (videoId: string, clipPath: string | null = null): QueueEntry => (
   game: null,
   duration: null,
   edited: false,
+  reviewing: [],
   recording: null,
   clipPath,
   place: 0,
@@ -108,6 +109,21 @@ describe("the videos of the clip editor", () => {
     expect(shown(A)).toEqual({ kind: "downloading", fraction: null });
     await flush();
     expect(ids()).toEqual(["aa", "cc", "aa"]);
+  });
+
+  it("fetches another clip ahead once the next one is taken, and keeps the open one", async () => {
+    needClips(A, B, true);
+    await flush();
+    asked[0].done();
+    await flush();
+    needClips(A, C, true);
+    await flush();
+    expect(ids()).toEqual(["aa", "bb", "cc"]);
+    expect(mocks.needReviewClips).toHaveBeenLastCalledWith("aa", "cc");
+    asked[1].done();
+    await flush();
+    expect([...useClipDownloads.getState().downloads.keys()]).toEqual(["aa", "cc"]);
+    expect(shown(A)).toEqual({ kind: "here", file: "/cache/aa.mp4" });
   });
 
   it("says why a download failed, fetches nothing ahead then, and tries again when asked", async () => {

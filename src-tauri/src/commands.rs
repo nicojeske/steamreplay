@@ -1628,6 +1628,26 @@ pub async fn fireshare_set_reviewed(app: AppHandle, video_id: String, reviewed: 
     fireshare_client(&app)?.set_reviewed(&video_id, reviewed).await
 }
 
+/// Reports a clip as open for review by this account, for 2 minutes; the names of the others who have it
+/// open now. With `onlyIfFree`, nothing is reported if there are any. Only for a Fireshare whose review
+/// states say `tokenQueue`.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_report_reviewing(
+    app: AppHandle,
+    video_id: String,
+    only_if_free: bool,
+) -> AppResult<Vec<String>> {
+    fireshare_client(&app)?.report_reviewing(&video_id, only_if_free).await
+}
+
+/// Withdraws that report.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_leave_reviewing(app: AppHandle, video_id: String) -> AppResult<()> {
+    fireshare_client(&app)?.leave_reviewing(&video_id).await
+}
+
 /// The clip the clip editor has open and the one it fetches ahead, by video id, in place of the ones before.
 /// Their downloads stay in the preview cache whatever its limit; downloads of any other clip stop. Not
 /// `async`, so that calls arrive in the order they were made.
