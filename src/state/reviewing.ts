@@ -103,6 +103,15 @@ export function stopReporting() {
   if (takesReports(entry)) withdrawClip(entry);
 }
 
+export const isReporting = () => open !== null;
+
+/** Reports `entry` again at once, if its report was stopped although it stays open. */
+export function resumeReporting(entry: QueueEntry) {
+  if (open) return;
+  startReporting(entry, "unknown");
+  void renew(entry);
+}
+
 async function renew(entry: QueueEntry) {
   const isOpen = () => open?.entry.videoId === entry.videoId;
   if (!takesReports(entry)) return;

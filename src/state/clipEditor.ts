@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { nextClip, type QueueEntry } from "../lib/reviewQueue";
-import { claimClip, reportsSettled, startReporting, stopReporting, takesReports, withdrawClip, type Claim } from "./reviewing";
+import { claimClip, isReporting, reportsSettled, resumeReporting, startReporting, stopReporting, takesReports, withdrawClip, type Claim } from "./reviewing";
 import { reviewQueueNow } from "./reviewStates";
 import { useUi } from "./ui";
 
@@ -190,10 +190,28 @@ export async function closeClipEditor(): Promise<boolean> {
   return true;
 }
 
-/** Before the window closes: like `closeClipEditor`, but the clip stays on screen, and Fireshare hears first that it was left. */
+/** A clip is open, or about to be. */
+export function clipEditorInUse(): boolean {
+  const { entry, opening } = useClipEditor.getState();
+  return entry !== null || opening !== null;
+}
+
+/**
+ * Before the window closes: like `closeClipEditor`, but the clip stays on screen, and Fireshare hears first that it
+ * was left. The window can still be used during that wait, so an edit or another clip is left the same way.
+ */
 export async function leaveToQuit(): Promise<boolean> {
-  if (!(await leaveClip())) return false;
-  stopReporting();
-  await reportsSettled();
-  return true;
+  for (;;) {
+    if (!(await leaveClip())) {
+      // The clip stays open; its report may be withdrawn already.
+      const { entry } = useClipEditor.getState();
+      if (entry) resumeReporting(entry);
+      return false;
+    }
+    stopReporting();
+    await reportsSettled();
+    useClipEditor.getState().edits?.finishTyping();
+    const { opening, edits } = useClipEditor.getState();
+    if (!isReporting() && opening === null && (edits?.stored ?? true)) return true;
+  }
 }
