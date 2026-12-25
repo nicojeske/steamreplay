@@ -316,7 +316,7 @@ export const commands = {
 	getCacheSizes: () => typedError<CacheSizes, AppError>(__TAURI_INVOKE("get_cache_sizes")),
 	/**
 	 *  Deletes the waveform, thumbnail, preview and export caches and forgets the loaded analyses. Files of
-	 *  running preview transcodes and exports are left alone.
+	 *  running preview transcodes and exports, and the videos the clip editor needs, are left alone.
 	 */
 	clearCaches: () => typedError<ClearResult, AppError>(__TAURI_INVOKE("clear_caches")),
 	/**
@@ -388,12 +388,24 @@ export const commands = {
 	 */
 	fireshareSetSpeakerPerson: (videoId: string, label: string, personId: number | null) => typedError<TranscriptSpeaker, AppError>(__TAURI_INVOKE("fireshare_set_speaker_person", { videoId, label, personId })),
 	/**
-	 *  Opens an uploaded clip's local file for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
-	 *  Only the clip file of an upload SteamReplay lists can be opened.
+	 *  The clip the clip editor has open and the one it fetches ahead, by video id, in place of the ones before.
+	 *  Their downloads stay in the preview cache whatever its limit; downloads of any other clip stop. Not
+	 *  `async`, so that calls arrive in the order they were made.
+	 */
+	needReviewClips: (open: string | null, ahead: string | null) => __TAURI_INVOKE<void>("need_review_clips", { open, ahead }),
+	/**
+	 *  Downloads the video of a clip on Fireshare that `need_review_clips` named, and returns its file. A file
+	 *  that is there already is used if Fireshare still has the same one. Waits for its turn: one download runs
+	 *  at a time. Ends as `cancelled` once the clip isn't needed any more.
+	 */
+	downloadReviewClip: (videoId: string, progress: Channel<Progress>) => typedError<string, AppError>(__TAURI_INVOKE("download_review_clip", { videoId, progress })),
+	/**
+	 *  Opens a clip's file on this PC for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
+	 *  Only the clip file of an upload SteamReplay lists or a downloaded one can be opened.
 	 */
 	openReviewClip: (path: string) => typedError<number, AppError>(__TAURI_INVOKE("open_review_clip", { path })),
 	/**
-	 *  Opens the proxy of an uploaded clip for the clip editor, when the webview cannot decode the clip
+	 *  Opens the proxy of a clip for the clip editor, when the webview cannot decode the clip
 	 *  itself: a 720p H.264 copy in the preview cache, made on the first call (seconds with a GPU
 	 *  encoder, longer in software). Same number scheme as `open_review_clip`.
 	 */

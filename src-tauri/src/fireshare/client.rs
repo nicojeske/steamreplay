@@ -262,6 +262,11 @@ impl Client {
         c
     }
 
+    /// The address of the Fireshare this talks to.
+    pub fn server(&self) -> &str {
+        &self.base
+    }
+
     pub(super) fn get(&self, path: &str) -> RequestBuilder {
         self.http.get(format!("{}{path}", self.base)).bearer_auth(&self.token)
     }

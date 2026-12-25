@@ -102,6 +102,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::fireshare_set_reviewed,
             commands::fireshare_speakers,
             commands::fireshare_set_speaker_person,
+            commands::need_review_clips,
+            commands::download_review_clip,
             commands::open_review_clip,
             commands::open_review_clip_proxy,
         ])

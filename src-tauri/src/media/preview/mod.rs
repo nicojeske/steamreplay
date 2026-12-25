@@ -5,6 +5,7 @@
 //! to the playhead; it stays idle until transcoding is enabled.
 
 pub mod cache;
+pub mod downloads;
 pub mod protocol;
 pub mod transcode;
 
@@ -294,7 +295,7 @@ impl PreviewSession {
     pub async fn segment(&self, s: u32) -> AppResult<PathBuf> {
         let path = self.path_of(s).ok_or_else(|| AppError::NotFound(format!("no preview segment {s}")))?;
         if path.is_file() {
-            PreviewCache::touch(&path);
+            self.cache.touch(&path);
             return Ok(path);
         }
         let (tx, rx) = oneshot::channel();

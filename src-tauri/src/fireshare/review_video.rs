@@ -14,9 +14,10 @@ use super::review::clip_error;
 use steamreplay_core::error::{AppError, AppResult, Message, error_chain};
 use steamreplay_core::media::ffmpeg::ProgressFn;
 
-/// The endings of the unfinished download and of the note which file of Fireshare's it is, beside the video.
+/// The ending of an unfinished download, beside the video.
 const PART: &str = "part";
-const ETAG: &str = "etag";
+/// The ending of the note which file of Fireshare's the video or the unfinished download is.
+pub const ETAG: &str = "etag";
 
 /// The download fails once nothing has arrived for this long.
 const STALLED_AFTER: Duration = Duration::from_secs(60);
