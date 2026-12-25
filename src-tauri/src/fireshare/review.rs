@@ -1017,7 +1017,7 @@ mod tests {
 
         if let Ok(other) = std::env::var("FIRESHARE_OTHER_TOKEN") {
             let e = Client::new(&url, &other).unwrap().clip_context(&video).await.unwrap_err();
-            assert_eq!(message(e), "You can only edit your own uploads.");
+            assert_eq!(message(e), "Your account may not review this clip.");
         }
         println!("live review of {video}: ok");
     }

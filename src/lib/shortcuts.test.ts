@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useClipEditor } from "../state/clipEditor";
+import type { QueueEntry } from "./reviewQueue";
 import { BESIDE_APP, SHORTCUTS, dialogOpen, layerOpen, shortcutFor, shortcutSections, type ShortcutScreen } from "./shortcuts";
 
 const press = (key: string) => ({ key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }) as KeyboardEvent;
 const open = () =>
-  useClipEditor.setState({ entry: { kind: "export", recording: "rec", title: "clip", clipPath: null, exists: false, url: "https://c.example/w/aa", videoId: "aa" } });
+  useClipEditor.setState({ entry: { videoId: "aa" } as QueueEntry });
 
 afterEach(() => useClipEditor.setState({ entry: null }));
 

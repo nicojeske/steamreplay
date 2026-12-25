@@ -47,8 +47,13 @@ export type Clip = {
   reviewState: ReviewState | null;
   /** The saved Correction and the transcript as corrected. */
   correction: { meta: Correction; transcript: Transcript } | null;
-  /** `false`: the token's account may not edit the clip (403, and left out of the review states). */
+  /** `false`: the token's account may not review the clip (403, and left out of the review states and the queue). */
   editable: boolean;
+  /** Who uploaded it: a user name; `null`: Fireshare doesn't know. Default: the token's account. */
+  uploader: string | null;
+  game: string | null;
+  /** Since when it awaits review: the queue has the clips longest waiting first. Default: now. */
+  heldAt: Date;
 };
 
 /** A finished upload, with the form fields the app sent. */
@@ -88,6 +93,8 @@ export type MockOptions = {
    * leaves it transcribing; the app asks again every 30 s, and after each upload.
    */
   uploadedClip?: (upload: Upload) => Partial<Clip>;
+  /** `false`: a Fireshare from before v1.19, which doesn't let a token read the clips awaiting review. */
+  tokenQueue?: boolean;
 };
 
 /** Two Speakers: one named, one with a suggested name, and an unsure word. Fits a clip of 5 s or more. */
@@ -108,7 +115,7 @@ export function sampleTranscript(): Transcript {
   };
 }
 
-const newClip = (given: Partial<Clip>): Clip => ({
+const newClip = (given: Partial<Clip>, uploader: string): Clip => ({
   title: null,
   duration: null,
   scribe: "done",
@@ -117,6 +124,9 @@ const newClip = (given: Partial<Clip>): Clip => ({
   reviewState: "awaiting_review",
   correction: null,
   editable: true,
+  uploader,
+  game: null,
+  heldAt: new Date(),
   ...given,
 });
 
@@ -134,6 +144,7 @@ const ROUTES = [
   "GET /api/upload/token/exists",
   "POST /api/upload/token/chunked",
   "POST /api/clips/review-states",
+  "GET /api/clips/awaiting-review",
   "POST /api/voices/identify",
   "GET /api/clips/*/context",
   "PUT /api/clips/*/correction",
@@ -185,6 +196,8 @@ export class FireshareMock {
   connect: "approved" | "pending" | "denied" | "expired" = "approved";
   /** The app's token was deleted (Disconnect does that); every call gets 401 until it connects again. */
   tokenRevoked = false;
+  /** Whether a token may read the queue; `false` as before v1.19, also in what the review states say. */
+  tokenQueue: boolean;
   readonly #uploadedClip: NonNullable<MockOptions["uploadedClip"]>;
   readonly #answers: { route: string; answer: Answer | ((req: Request) => Answer); left: number }[] = [];
   /** Parts received of each unfinished upload, by its check sum. */
@@ -199,7 +212,8 @@ export class FireshareMock {
     this.persons = o.persons ?? [{ id: 1, name: "Ana" }, { id: 2, name: "Ben" }];
     this.folderRules = o.folderRules ?? [];
     this.#uploadedClip = o.uploadedClip ?? (() => ({}));
-    for (const [id, clip] of Object.entries(o.clips ?? {})) this.clips.set(id, newClip(clip));
+    this.tokenQueue = o.tokenQueue ?? true;
+    for (const [id, clip] of Object.entries(o.clips ?? {})) this.clips.set(id, newClip(clip, this.username));
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((e: unknown) => {
         console.error("fireshare mock:", e);
@@ -287,7 +301,13 @@ export class FireshareMock {
       case "POST /api/upload/token/chunked":
         return this.#chunk(req.body as Record<string, string>);
       case "POST /api/clips/review-states":
-        return ok({ clips: (req.body as { video_ids: string[] }).video_ids.flatMap((id) => this.#reviewState(id)) });
+        return ok({
+          ...(this.tokenQueue ? { token_queue: true } : {}),
+          clips: (req.body as { video_ids: string[] }).video_ids.flatMap((id) => this.#reviewState(id)),
+        });
+      case "GET /api/clips/awaiting-review":
+        // An older server takes only its own website's session here.
+        return this.tokenQueue ? ok(this.#queue()) : refuse(401, "Unauthorized");
       case "POST /api/voices/identify": {
         const excerpts = JSON.parse((req.body as { excerpts: string }).excerpts) as { id: string }[];
         return ok({ excerpts: excerpts.map(({ id }) => ({ id, match: null })) });
@@ -297,7 +317,7 @@ export class FireshareMock {
     if (!id) return refuse(404, `The mock has no route ${route}.`);
     const clip = this.clips.get(id);
     if (!clip) return refuse(404, "Clip not found.");
-    if (!clip.editable) return refuse(403, "You can only edit your own uploads.");
+    if (!clip.editable) return refuse(403, "Your account may not review this clip.");
     return this.#clipReply(clip, id, req.method, rest, req.body);
   }
 
@@ -317,7 +337,7 @@ export class FireshareMock {
       bytes: Number(form.fileSize),
     };
     this.uploads.push(upload);
-    this.clips.set(upload.videoId, newClip({ title: upload.title, ...this.#uploadedClip(upload) }));
+    this.clips.set(upload.videoId, newClip({ title: upload.title, game: this.games.find((g) => g.id === upload.gameId)?.name ?? null, ...this.#uploadedClip(upload) }, this.username));
     return { status: 201, body: {} };
   }
 
@@ -325,6 +345,25 @@ export class FireshareMock {
     const clip = this.clips.get(id);
     if (!clip?.editable) return [];
     return [{ video_id: id, scribe_status: clip.scribe, review_state: clip.reviewState, has_correction: clip.correction !== null }];
+  }
+
+  /** The clips awaiting review as the review page lists them, longest waiting first. */
+  #queue() {
+    return [...this.clips]
+      .filter(([, c]) => c.reviewState === "awaiting_review" && c.editable)
+      .sort(([a, x], [b, y]) => x.heldAt.getTime() - y.heldAt.getTime() || (a < b ? -1 : 1))
+      .map(([id, c]) => ({
+        video_id: id,
+        title: c.title,
+        game: c.game,
+        duration: c.duration,
+        uploader: c.uploader === null ? null : { username: c.uploader, display_name: null, name: null, avatar_url: null },
+        own: c.uploader === this.username,
+        held_at: c.heldAt.toISOString().replace("Z", "000+00:00"),
+        saved_by: c.correction?.meta.saved_by ?? null,
+        saved_at: c.correction?.meta.saved_at ?? null,
+        reviewing: [],
+      }));
   }
 
   #clipReply(clip: Clip, id: string, method: string, rest: string, body: unknown): Reply {
@@ -361,6 +400,7 @@ export class FireshareMock {
       case "PUT reviewed":
       case "DELETE reviewed":
         clip.reviewState = method === "PUT" ? "reviewed" : "awaiting_review";
+        if (method === "DELETE") clip.heldAt = new Date();
         return ok({ ...review(), by: me, at: now });
       case "GET speakers":
         return ok({ speakers: effective?.speakers ?? [], persons: this.persons });

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { QueueEntry } from "../lib/reviewState";
+import type { QueueEntry } from "../lib/reviewQueue";
 import { useUi } from "./ui";
 
 /** What the open editor says about its edits, replaced on every change, and what can be done with them. */

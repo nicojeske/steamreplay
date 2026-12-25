@@ -1,24 +1,24 @@
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { create } from "zustand";
-import { commands, type ClipReviewState, type UploadedClip } from "../bindings";
+import { commands, type ClipReviewState } from "../bindings";
 import { errorMessage, unwrap } from "../lib/ipc";
-import { chipOf, entryOfUrl, queueOf, shouldPoll, videoIdOf, type Chip, type QueueEntry } from "../lib/reviewState";
+import { entryOfUrl, reviewQueue, type QueueEntry, type QueueSource, type ReviewQueue } from "../lib/reviewQueue";
+import { chipOf, shouldPoll, videoIdOf, type Chip } from "../lib/reviewState";
 import { useExports } from "./exports";
 import { connectedServer, fireshareCall, useConnectedServer, useFireshare } from "./fireshare";
 
-/** How long to wait between two reads while a clip is Transcribing. A guess until real scribe times are known. */
+/** How long to wait between two reads while a clip is Transcribing or To review shows. */
 export const POLL_MS = 30_000;
 
-type Store = {
-  /** Where each uploaded clip stands on Fireshare, by video id. Memory only. Clips Fireshare didn't answer for are absent. */
-  states: ReadonlyMap<string, ClipReviewState>;
-  /** The clips SteamReplay uploaded, as of the last read. */
-  uploads: readonly UploadedClip[];
+/** What the last read found: where each clip stands (by video id; absent if Fireshare didn't answer for it) and which await review. Memory only. */
+type Store = QueueSource & {
+  /** The connected Fireshare has been read. Until then an empty list says nothing. */
+  loaded: boolean;
   /** Why the last read failed. */
   error: string | null;
 };
 
-export const useReviewStates = create<Store>(() => ({ states: new Map(), uploads: [], error: null }));
+export const useReviewStates = create<Store>(() => ({ server: null, waiting: null, states: new Map(), uploads: [], loaded: false, error: null }));
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** Counts reads; an answer that arrives after a newer read started is dropped. */
@@ -35,16 +35,17 @@ export function stopReviewPolling() {
   readSeq++;
 }
 
-/** The clips someone waits for, whatever the last states say. */
-const awaited = new Set<symbol>();
+/** Who waits for news, whatever the last states say, and the clip they wait for, if it is one alone. */
+const awaited = new Map<symbol, string | undefined>();
 
 /**
- * Keeps reading the states every [`POLL_MS`] until the returned function is called, for the open clip:
- * what Fireshare says of it alone can be newer than the states, which may not have it Transcribing.
+ * Keeps reading every [`POLL_MS`] until the returned function is called: for the list of To review
+ * while it shows, or for the open clip `videoId`. What Fireshare says of that clip alone can be newer
+ * than the states, which may not have it Transcribing; its state is read whoever uploaded it.
  */
-export function keepPolling(): () => void {
+export function keepPolling(videoId?: string): () => void {
   const me = Symbol();
-  awaited.add(me);
+  awaited.set(me, videoId);
   if (timer === null) schedule();
   return () => void awaited.delete(me);
 }
@@ -52,24 +53,25 @@ export function keepPolling(): () => void {
 const pollAgain = (states: ReadonlyMap<string, ClipReviewState>) => awaited.size > 0 || shouldPoll(states.values());
 
 /**
- * Reads the states of every clip SteamReplay uploaded to the connected Fireshare in one call, then
- * schedules the next read in [`POLL_MS`] if a clip is still Transcribing or awaited (`keepPolling`). A Fireshare without review
- * support, no connection or no linked upload leaves no states. A failed read keeps the earlier ones.
+ * Reads the states of every clip SteamReplay uploaded to the connected Fireshare in one call and, if it
+ * lets a token do that, the clips awaiting review. Then schedules the next read in [`POLL_MS`] if a clip
+ * is still Transcribing or someone waits (`keepPolling`). A Fireshare without review support or no
+ * connection leaves nothing. What could not be read stays as it was.
  */
 export async function refreshReviewStates(): Promise<void> {
   cancelTimer();
   const seq = ++readSeq;
   const server = connectedServer(useFireshare.getState().config);
-  let uploads: readonly UploadedClip[] = [];
-  let states = new Map<string, ClipReviewState>();
+  // What another server said is no earlier answer of this one.
+  if (useReviewStates.getState().server !== server) useReviewStates.setState({ ...useReviewStates.getInitialState(), server }, true);
+  const found: Store = { ...useReviewStates.getInitialState(), server, loaded: true };
   try {
     if (server) {
-      uploads = await unwrap(commands.listUploadedClips());
-      const ids = [...new Set(uploads.flatMap((u) => videoIdOf(u.url, server) ?? []))];
-      if (ids.length > 0) {
-        const reply = await fireshareCall(commands.fireshareReviewStates(ids));
-        if (reply.supported) states = new Map(reply.clips.map((c) => [c.videoId, c]));
-      }
+      found.uploads = await unwrap(commands.listUploadedClips());
+      const ids = [...found.uploads.map((u) => videoIdOf(u.url, server)), ...awaited.values()].flatMap((id) => id ?? []);
+      const reply = await fireshareCall(commands.fireshareReviewStates([...new Set(ids)]));
+      if (reply.supported) found.states = new Map(reply.clips.map((c) => [c.videoId, c]));
+      if (reply.tokenQueue) found.waiting = await readWaiting((e) => (found.error = e));
     }
   } catch (e) {
     console.warn("review states", e);
@@ -81,8 +83,19 @@ export async function refreshReviewStates(): Promise<void> {
   }
   // A newer read started while this one waited: its answer is the current one.
   if (seq !== readSeq) return;
-  useReviewStates.setState({ states, uploads, error: null });
-  if (pollAgain(states)) schedule();
+  useReviewStates.setState(found, true);
+  if (pollAgain(found.states)) schedule();
+}
+
+/** The clips awaiting review; if they can't be read, `onError` hears why and the earlier ones stay. The chips don't need them. */
+async function readWaiting(onError: (message: string) => void) {
+  try {
+    return await fireshareCall(commands.fireshareReviewQueue());
+  } catch (e) {
+    console.warn("review queue", e);
+    onError(errorMessage(e));
+    return useReviewStates.getState().waiting ?? [];
+  }
 }
 
 function schedule() {
@@ -100,19 +113,20 @@ export function useReviewChip(url: string | null | undefined): Chip | null {
   return useReviewStates((s) => (id ? chipOfCached(s.states.get(id)) : null));
 }
 
-/** The clips of the connected Fireshare that wait for a review, and those it could not transcribe. */
-export function useReviewQueue(): ReturnType<typeof queueOf> {
-  const server = useConnectedServer();
-  const states = useReviewStates((s) => s.states);
-  const uploads = useReviewStates((s) => s.uploads);
-  return useMemo(() => queueOf(uploads, states, server), [uploads, states, server]);
+// Made once per read: many rows ask for it.
+let made: { from: Store; queue: ReviewQueue } | null = null;
+function queueOf(from: Store): ReviewQueue {
+  if (made?.from !== from) made = { from, queue: reviewQueue(from) };
+  return made.queue;
 }
+
+/** What To review lists. */
+export const useReviewQueue = (): ReviewQueue => useReviewStates(queueOf);
 
 /** The upload behind a share link, for opening its clip editor; `null` for a link SteamReplay did not upload. */
 export function useClipEntry(url: string | null | undefined): QueueEntry | null {
   const server = useConnectedServer();
-  const uploads = useReviewStates((s) => s.uploads);
-  return useMemo(() => (url ? entryOfUrl(uploads, url, server) : null), [uploads, url, server]);
+  return useReviewStates((s) => (url ? entryOfUrl(queueOf(s), url, server) : null));
 }
 
 // `chipOf` makes a new object on each call; zustand would re-render on every store change without this.

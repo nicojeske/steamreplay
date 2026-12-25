@@ -3,13 +3,16 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-fireshare.ts [--visible]
 
+import { existsSync, readFileSync } from "node:fs";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { type Page, RECORDING_ID, check, storedRecords, until, withApp, ENTER, DELETE, ESC, TAB } from "./ui-driver.ts";
+import { type Page, RECORDING_ID, check, openedLinks, storedRecords, until, withApp, ENTER, DELETE, ESC, TAB } from "./ui-driver.ts";
 import {
   button,
+  clipBar,
   dialogButton,
   gameSelect,
   highlightRow,
+  jobsTabs,
   personChip,
   pickerButton,
   pickerFocus,
@@ -25,14 +28,19 @@ import {
   toast,
   transcript,
   transcriptWord,
+  watchInFireshare,
   seer,
 } from "./ui-finders.ts";
 
 const CHUNKS = "POST /api/upload/token/chunked";
 
+/** A clip somebody else uploaded. */
+const TIMS = "7100";
+
 const fireshare = await mockFireshare({
   games: [{ id: 7, name: "Deadlock" }, { id: 8, name: "Portal" }],
   tags: [{ id: 11, name: "Ana", color: "#ff5500" }, { id: 12, name: "Ben", color: "#0088ff" }],
+  clips: { [TIMS]: { title: "Tim's clutch", uploader: "tim", game: "Portal", duration: 6 } },
 });
 
 const see = async (page: Page, what: string, xpath: string) => {
@@ -114,6 +122,22 @@ async function steps(page: Page) {
 
   await page.click(tab("To review"));
   await until("the reviewed clip to leave To review", async () => !(await shows(page, reviewEntry("First seeded moment"))));
+
+  await page.click(reviewEntry("Tim's clutch", "From others"));
+  await see(page, "someone else's clip opens, with its Uploader", clipBar("Clip by tim · 2 left to review"));
+  await see(page, "its video isn't here, which the player says", watchInFireshare);
+  await page.click(watchInFireshare);
+  await until("Tim's clip in the browser", () => existsSync(openedLinks) && readFileSync(openedLinks, "utf8").includes(`${fireshare.url}/w/${TIMS}`));
+  await page.click(transcriptWord("knap"));
+  await page.key(DELETE);
+  await until("the correction of Tim's clip", () => fireshare.clips.get(TIMS)?.correction?.transcript.words.every((w) => w.text !== "knap"));
+  await page.screenshot("someone else's clip");
+  await page.key("r");
+  await until("Tim's clip to be reviewed on the server", () => fireshare.clips.get(TIMS)?.reviewState === "reviewed");
+  await until("Tim's clip to leave To review", async () => !(await shows(page, reviewEntry("Tim's clutch", "From others"))));
+  check("it leaves the count, too", (await jobsTabs(page))[1] === "[To review 1]");
+  console.log("ok  someone else's clip is corrected and reviewed without its video");
+
   await page.click(reviewEntry("Second seeded moment"));
   await until("the second clip in the editor", () => fireshare.requestsTo("GET /api/clips/*/context").some((r) => r.path.includes(fireshare.uploads[1].videoId)));
   await see(page, "To review opens a clip in the editor", transcript("knap"));

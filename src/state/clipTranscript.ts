@@ -52,7 +52,7 @@ export function followTranscript(videoId: string, { reload, onChange }: { reload
   let stopPolling: (() => void) | null = null;
 
   const set = (next: TranscriptState) => {
-    if (next === "transcribing") stopPolling ??= keepPolling();
+    if (next === "transcribing") stopPolling ??= keepPolling(videoId);
     else {
       stopPolling?.();
       stopPolling = null;
