@@ -177,7 +177,8 @@ function SessionCard({
       data-row
       onClick={() => onSelect(s.id)}
       onKeyDown={(e) => {
-        if (e.key === "Enter") {
+        // Ctrl+Enter is the clip editor's Next clip (`shortcuts.ts`).
+        if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
           e.preventDefault();
           onSelect(s.id);
         }

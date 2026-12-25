@@ -272,6 +272,10 @@ export const libraryText = (page: Page) => page.js<string>(`return document.quer
 /** A recording in the Library; part of its id is enough. */
 export const recording = (id: string) => `//*[@role="option"][contains(@data-id,"${id}")]`;
 
+/** Gives the Library's first recording the keyboard, without a click, which would open it. False without one. */
+export const focusFirstRecording = (page: Page) =>
+  page.js<boolean>(`const card = document.querySelector('[role="option"][data-row]'); card?.focus(); return !!card && document.activeElement === card`);
+
 /** Whether the Library marks a recording as the open one. */
 export const recordingIsMarked = (page: Page) => page.js<boolean>(`return document.querySelector('[role="option"][aria-selected="true"]') !== null`);
 

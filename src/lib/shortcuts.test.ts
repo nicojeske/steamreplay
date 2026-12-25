@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useClipEditor } from "../state/clipEditor";
 import type { QueueEntry } from "./reviewQueue";
-import { BESIDE_APP, SHORTCUTS, dialogOpen, layerOpen, shortcutFor, shortcutKeys, shortcutSections, type ShortcutScreen } from "./shortcuts";
+import { BESIDE_APP, SHORTCUTS, dialogOpen, layerOpen, shortcutFor, shortcutKeys, shortcutSections, widgetOwns, type ShortcutScreen } from "./shortcuts";
 
 type Held = { shift?: boolean; ctrl?: boolean; alt?: boolean; meta?: boolean; altGr?: boolean };
 const press = (key: string, { shift = false, ctrl = false, alt = false, meta = false, altGr = false }: Held = {}) =>
@@ -228,6 +228,27 @@ describe("searching the ? overlay", () => {
 
   it("is empty without a match", () => {
     expect(shortcutSections("recording", "xyzzy")).toEqual([]);
+  });
+});
+
+describe("Enter on a focused list row", () => {
+  class Row {
+    hasAttribute = (name: string) => name === "data-row";
+    getAttribute = () => null;
+    matches = () => false;
+  }
+  const owns = (held?: Held) => {
+    vi.stubGlobal("HTMLElement", Row);
+    return widgetOwns(new Row() as unknown as EventTarget, press("Enter", held));
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is the row's", () => {
+    expect(owns()).toBe(true);
+  });
+  it("is Next clip with Ctrl or Cmd", () => {
+    expect(owns({ ctrl: true })).toBe(false);
+    expect(owns({ meta: true })).toBe(false);
   });
 });
 

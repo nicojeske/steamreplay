@@ -244,11 +244,11 @@ let pointing = false;
  * Keys a focused widget handles itself: a focused slider owns the arrows, a button focused with
  * the keyboard owns Space. A tab that was just clicked does not, so Space still plays.
  * Enter is a button's or link's only if it was reached with the keyboard, and never with Ctrl.
- * A card or list row (`data-row`) owns Enter alone, however it got the focus.
+ * A card or list row (`data-row`) owns Enter alone, however it got the focus; not Ctrl+Enter.
  */
-function widgetOwns(target: EventTarget | null, { key, ctrlKey, metaKey }: KeyboardEvent): boolean {
+export function widgetOwns(target: EventTarget | null, { key, ctrlKey, metaKey }: KeyboardEvent): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  if (isRow(target)) return key === "Enter";
+  if (isRow(target)) return key === "Enter" && !ctrlKey && !metaKey;
   if (key === "Enter" && (target === clicked || ctrlKey || metaKey)) return false;
   const role = target.getAttribute("role");
   if (role === "slider" || role === "separator") return ARROWS.includes(key);
