@@ -2,7 +2,8 @@
 // starts the app connected to it. See `ui-check-fireshare.ts` for a check that uses it.
 //
 // It covers every route SteamReplay calls and keeps state: what the app uploads, corrects or marks
-// reviewed is there on the next read. A check changes what the app gets in three ways:
+// reviewed is there on the next read. Like Fireshare 1.19 it keeps a Correction's revision and refuses
+// an outdated save; `saveAs` plays a second person. A check changes what the app gets in three ways:
 //
 // - the start data: `mockFireshare({ tags, games, persons, clips, uploadedClip })`;
 // - the live data: `fireshare.tags.push(...)`, `fireshare.clips.get(id)!.reviewState = "skipped"`;
@@ -34,7 +35,8 @@ export type Speaker = {
   has_voice: boolean;
 };
 export type Transcript = { language: string; speakers: Speaker[]; words: Word[] };
-type Correction = { id: string; created_at: string; saved_by: { username: string }; saved_at: string };
+type Correction = { id: string; revision: number; created_at: string; saved_by: { username: string }; saved_at: string };
+type Save = { words: Word[]; persons: Record<string, number | null> };
 
 export type Clip = {
   title: string | null;
@@ -88,6 +90,8 @@ export type MockOptions = {
    * leaves it transcribing; the app asks again every 30 s, and after each upload.
    */
   uploadedClip?: (upload: Upload) => Partial<Clip>;
+  /** `false`: a Fireshare from before v1.19, which doesn't let a token read the clips awaiting review. */
+  tokenQueue?: boolean;
 };
 
 /** Two Speakers: one named, one with a suggested name, and an unsure word. Fits a clip of 5 s or more. */
@@ -183,6 +187,8 @@ export class FireshareMock {
   folderRules: { folder: string; game_id: number }[];
   /** What a Connect request gets when the app asks: the user's decision on the server's page. */
   connect: "approved" | "pending" | "denied" | "expired" = "approved";
+  /** Whether a token may read the queue; `false` as before v1.19, also in what the review states say. */
+  tokenQueue: boolean;
   /** The app's token was deleted (Disconnect does that); every call gets 401 until it connects again. */
   tokenRevoked = false;
   readonly #uploadedClip: NonNullable<MockOptions["uploadedClip"]>;
@@ -198,6 +204,7 @@ export class FireshareMock {
     this.tags = o.tags ?? [{ id: 11, name: "Ana", color: "#ff5500" }, { id: 12, name: "Ben", color: "#0088ff" }, { id: 13, name: "Cem", color: null }];
     this.persons = o.persons ?? [{ id: 1, name: "Ana" }, { id: 2, name: "Ben" }];
     this.folderRules = o.folderRules ?? [];
+    this.tokenQueue = o.tokenQueue ?? true;
     this.#uploadedClip = o.uploadedClip ?? (() => ({}));
     for (const [id, clip] of Object.entries(o.clips ?? {})) this.clips.set(id, newClip(clip));
     this.#server = createServer((req, res) => {
@@ -230,6 +237,15 @@ export class FireshareMock {
     return () => {
       entry.left = 0;
     };
+  }
+
+  /** Somebody else saves the clip's Correction (starting one if there is none): `change` edits its words. */
+  saveAs(videoId: string, username: string, change: (words: Word[]) => Word[]) {
+    const clip = this.clips.get(videoId);
+    const current = clip?.correction?.transcript ?? clip?.transcript;
+    if (!clip || !current) throw new Error(`the mock has no transcript of ${videoId}`);
+    const persons = Object.fromEntries(current.speakers.filter((s) => s.status === "confirmed").map((s) => [s.label, s.person_id]));
+    this.#store(clip, { words: change(current.words), persons }, username);
   }
 
   /** The requests made to `route` so far. */
@@ -287,7 +303,10 @@ export class FireshareMock {
       case "POST /api/upload/token/chunked":
         return this.#chunk(req.body as Record<string, string>);
       case "POST /api/clips/review-states":
-        return ok({ clips: (req.body as { video_ids: string[] }).video_ids.flatMap((id) => this.#reviewState(id)) });
+        return ok({
+          ...(this.tokenQueue ? { token_queue: true } : {}),
+          clips: (req.body as { video_ids: string[] }).video_ids.flatMap((id) => this.#reviewState(id)),
+        });
       case "POST /api/voices/identify": {
         const excerpts = JSON.parse((req.body as { excerpts: string }).excerpts) as { id: string }[];
         return ok({ excerpts: excerpts.map(({ id }) => ({ id, match: null })) });
@@ -298,7 +317,7 @@ export class FireshareMock {
     const clip = this.clips.get(id);
     if (!clip) return refuse(404, "Clip not found.");
     if (!clip.editable) return refuse(403, "You can only edit your own uploads.");
-    return this.#clipReply(clip, id, req.method, rest, req.body);
+    return this.#clipReply(clip, id, rest, req);
   }
 
   #chunk(form: Record<string, string> & { blob?: unknown }): Reply {
@@ -327,7 +346,43 @@ export class FireshareMock {
     return [{ video_id: id, scribe_status: clip.scribe, review_state: clip.reviewState, has_correction: clip.correction !== null }];
   }
 
-  #clipReply(clip: Clip, id: string, method: string, rest: string, body: unknown): Reply {
+  /** A Correction as the server tells it: one before v1.19, without the queue, keeps no revision either. */
+  #meta(clip: Clip) {
+    if (!clip.correction) return null;
+    const { revision, ...meta } = clip.correction.meta;
+    return this.tokenQueue ? { ...meta, revision } : meta;
+  }
+
+  /** The refusal of a save or revert based on anything but the current Correction. */
+  #outdated(clip: Clip): Reply {
+    const meta = this.#meta(clip) ?? { id: null, revision: null, created_at: null, saved_by: null, saved_at: null };
+    const body = { error: "The correction was changed since this version was loaded.", code: "correction_outdated", by_you: meta.saved_by?.username === this.username, ...meta };
+    return { status: 409, body };
+  }
+
+  /** Stores a whole save as `username`'s Correction. */
+  #store(clip: Clip, save: Save, username: string) {
+    const before = clip.correction?.meta;
+    const effective = clip.correction?.transcript ?? clip.transcript;
+    const now = new Date().toISOString();
+    const meta: Correction = {
+      id: before?.id ?? `c${++this.#corrections}`,
+      revision: (before?.revision ?? 0) + 1,
+      created_at: before?.created_at ?? now,
+      saved_by: { username },
+      saved_at: now,
+    };
+    const labels = [...new Set([...save.words.map((w) => w.speaker), ...Object.keys(save.persons)])];
+    const speakers = labels.map((label) => {
+      const known: Speaker = effective?.speakers.find((s) => s.label === label) ?? { label, name: null, person_id: null, status: "anonymous", score: null, has_voice: false };
+      // A Correction has its own names: a Speaker it names nobody for has none.
+      return this.#named(known, save.persons[label] ?? null);
+    });
+    clip.correction = { meta, transcript: { language: effective?.language ?? "de", speakers, words: save.words } };
+    if (clip.reviewState === "reviewed") clip.reviewState = "awaiting_review";
+  }
+
+  #clipReply(clip: Clip, id: string, rest: string, { method, query, body }: Request): Reply {
     const effective = clip.correction?.transcript ?? clip.transcript;
     const me = { username: this.username };
     const now = new Date().toISOString();
@@ -336,28 +391,37 @@ export class FireshareMock {
       case "GET context":
         return ok({
           clip: { id, title: clip.title, duration: clip.duration },
-          transcript: effective ? { ...effective, correction: clip.correction?.meta ?? null } : {},
+          transcript: effective ? { ...effective, correction: this.#meta(clip) } : {},
           audio_cues: clip.laughter.map(({ start, end }) => ({ t: start, end, source: "scribe", kind: "laughter" })),
           steps: clip.scribe ? { scribe: { status: clip.scribe } } : {},
           review: review(),
         });
       case "PUT correction": {
-        const save = body as { extends: string | null; words: Word[]; persons: Record<string, number | null> };
-        if (save.extends && save.extends !== clip.correction?.meta.id) return refuse(409, "The correction was reset.", "correction_reset");
-        const kept = save.extends ? clip.correction?.meta : undefined;
-        const meta: Correction = { id: kept?.id ?? `c${++this.#corrections}`, created_at: kept?.created_at ?? now, saved_by: me, saved_at: now };
-        const labels = [...new Set([...save.words.map((w) => w.speaker), ...Object.keys(save.persons)])];
-        const speakers = labels.map((label) => {
-          const known: Speaker = effective?.speakers.find((s) => s.label === label) ?? { label, name: null, person_id: null, status: "anonymous", score: null, has_voice: false };
-          return label in save.persons ? this.#named(known, save.persons[label]) : known;
-        });
-        clip.correction = { meta, transcript: { language: effective?.language ?? "de", speakers, words: save.words } };
-        return { status: save.extends ? 200 : 201, body: meta };
+        const save = body as Save & { extends: string | null; revision?: number | null };
+        const current = clip.correction?.meta;
+        if (save.extends && save.extends !== current?.id) return refuse(409, "The correction was reset.", "correction_reset");
+        if (this.tokenQueue && save.revision !== undefined) {
+          if (save.extends === null ? save.revision !== null : !Number.isInteger(save.revision)) return refuse(400, "revision must be that of the Correction in extends, or null with extends null.");
+          if (save.revision !== (current?.revision ?? null)) return this.#outdated(clip);
+        }
+        const created = !current;
+        // The save that starts a Correction keeps the name of every Speaker with words that it leaves out.
+        const kept = Object.fromEntries(
+          (created && this.tokenQueue ? (effective?.speakers ?? []) : [])
+            .filter((s) => s.status === "confirmed" && !(s.label in save.persons) && save.words.some((w) => w.speaker === s.label))
+            .map((s) => [s.label, s.person_id]),
+        );
+        this.#store(clip, { words: save.words, persons: { ...save.persons, ...kept } }, this.username);
+        return { status: created ? 201 : 200, body: { ...this.#meta(clip), ...(Object.keys(kept).length > 0 ? { kept_persons: kept } : {}) } };
       }
-      case "DELETE correction":
+      case "DELETE correction": {
+        const current = clip.correction?.meta;
+        const based = this.tokenQueue && query.revision !== undefined;
+        if (based && current && (query.revision !== String(current.revision) || (query.extends ?? current.id) !== current.id)) return this.#outdated(clip);
         clip.correction = null;
         clip.reviewState = "awaiting_review";
         return { status: 204 };
+      }
       case "PUT reviewed":
       case "DELETE reviewed":
         clip.reviewState = method === "PUT" ? "reviewed" : "awaiting_review";
@@ -371,7 +435,13 @@ export class FireshareMock {
     if (!speaker) return refuse(404, "Speaker not found.");
     const personId = (body as { person_id: number | null }).person_id;
     if (personId !== null && !this.persons.some((p) => p.id === personId)) return refuse(404, "Person not found.");
-    return ok(Object.assign(speaker, this.#named(speaker, personId)));
+    Object.assign(speaker, this.#named(speaker, personId));
+    if (!this.tokenQueue) return ok(speaker);
+    // A name written into a Correction is a save of it.
+    const meta = clip.correction?.meta;
+    const previous = meta && meta.saved_by.username !== this.username ? meta.saved_by : null;
+    if (meta) Object.assign(meta, { revision: meta.revision + 1, saved_by: me, saved_at: now });
+    return ok({ ...speaker, correction: this.#meta(clip), previous_saved_by: previous });
   }
 
   /** `speaker` confirmed as the Person, or without one: a suggestion stays, a confirmed name goes. */
