@@ -103,10 +103,10 @@ function update() {
     runs.delete(id);
     setDownload(id, null);
   }
-  for (const id of wanted) if (id && !useClipDownloads.getState().downloads.has(id)) void download(id, id === ahead);
+  for (const id of wanted) if (id && !useClipDownloads.getState().downloads.has(id)) void download(id);
 }
 
-async function download(videoId: string, ahead: boolean) {
+async function download(videoId: string) {
   const run = {};
   runs.set(videoId, run);
   /** Not once it was dropped or has ended: progress can arrive after the end. */
@@ -121,9 +121,10 @@ async function download(videoId: string, ahead: boolean) {
   try {
     await known;
     if (runs.get(videoId) !== run) return;
-    const call = commands.downloadReviewClip(videoId, progress);
-    // Nobody asked for the clip ahead, so nothing tells when it fails, the status bar neither.
-    report({ kind: "here", file: await (ahead ? unwrap(call) : fireshareCall(call)) });
+    const reply = await commands.downloadReviewClip(videoId, progress);
+    // Nobody asked for the clip ahead, so nothing tells when it fails, the status bar neither. By now it may be open.
+    const answer = Promise.resolve(reply);
+    report({ kind: "here", file: await (clips.open?.videoId === videoId ? fireshareCall(answer) : unwrap(answer)) });
   } catch (e) {
     if (runs.get(videoId) === run) console.warn(`download of clip ${videoId}`, e);
     report({ kind: "failed", ...told(e) });
