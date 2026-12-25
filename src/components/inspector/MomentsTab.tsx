@@ -37,7 +37,7 @@ function activate(run: () => void) {
     "data-row": true,
     onClick: run,
     onKeyDown: (e: React.KeyboardEvent) => {
-      if (e.target !== e.currentTarget || e.key !== "Enter" || e.ctrlKey || e.metaKey) return;
+      if (e.target !== e.currentTarget || e.key !== "Enter") return;
       e.preventDefault();
       run();
     },
