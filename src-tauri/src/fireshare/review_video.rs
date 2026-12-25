@@ -49,6 +49,7 @@ impl Client {
                     let total = resp.content_length();
                     break (resp, 0, total);
                 }
+                StatusCode::RANGE_NOT_SATISFIABLE if have.is_complete(&resp) => return finish(to).await,
                 StatusCode::PARTIAL_CONTENT | StatusCode::RANGE_NOT_SATISFIABLE if !matches!(have, Have::Nothing) => {
                     if let Some((from, total)) = have.rest_in(&resp) {
                         break (resp, from, Some(total));
@@ -64,7 +65,7 @@ impl Client {
         }
         let part = to.with_extension(PART);
         receive(resp, &part, from, total, on_progress, cancel).await?;
-        tokio::fs::rename(&part, to).await.map_err(|e| AppError::io(to.display(), e))
+        finish(to).await
     }
 
     async fn video_answer(&self, req: RequestBuilder, cancel: &CancellationToken) -> AppResult<Response> {
@@ -104,6 +105,13 @@ impl Have {
         }
     }
 
+    /// Whether `resp`, a 416, says that the part that is here is the whole file.
+    fn is_complete(&self, resp: &Response) -> bool {
+        let Self::Part { len, etag } = self else { return false };
+        let size = resp.headers().get(header::CONTENT_RANGE).and_then(|v| v.to_str().ok()?.strip_prefix("bytes */"));
+        size.and_then(|s| s.parse().ok()) == Some(*len) && etag_of(resp).is_none_or(|e| e == etag)
+    }
+
     /// Where the body of `resp` goes on and how long the whole file is, if it is the rest of the part that is here.
     fn rest_in(&self, resp: &Response) -> Option<(u64, u64)> {
         let Self::Part { len, etag } = self else { return None };
@@ -113,6 +121,11 @@ impl Have {
         let same_file = etag_of(resp).is_none_or(|e| e == etag);
         (from == *len && same_file).then_some((from, total.parse().ok()?))
     }
+}
+
+/// Gives the whole part of `to` its name.
+async fn finish(to: &Path) -> AppResult<()> {
+    tokio::fs::rename(to.with_extension(PART), to).await.map_err(|e| AppError::io(to.display(), e))
 }
 
 fn etag_of(resp: &Response) -> Option<&str> {
@@ -307,7 +320,9 @@ mod tests {
     #[tokio::test]
     async fn starts_over_when_the_rest_does_not_fit_what_is_there() {
         let not_there = "HTTP/1.1 416 X\r\nContent-Range: bytes */2\r\nContent-Length: 0\r\n\r\n".to_owned();
-        for odd in [not_there, rest(V1, 2, 10, "23456789"), rest("\"v2\"", 4, 10, "efghij")] {
+        let other_file =
+            "HTTP/1.1 416 X\r\nETag: \"v2\"\r\nContent-Range: bytes */4\r\nContent-Length: 0\r\n\r\n".to_owned();
+        for odd in [not_there, other_file, rest(V1, 2, 10, "23456789"), rest("\"v2\"", 4, 10, "efghij")] {
             let folder = Folder::new();
             let script = vec![
                 (whole(V1, "0123456789", "0123"), After::Close),
@@ -319,6 +334,23 @@ mod tests {
             folder.download(&base).await.unwrap();
             assert_eq!(folder.finished().as_deref(), Some("xyz"));
             assert!(!seen.lock().unwrap()[2].contains("range:"));
+        }
+    }
+
+    /// Every byte arrived, but the part never got its name: the app was closed, or a virus scanner held it.
+    #[tokio::test]
+    async fn a_part_that_is_the_whole_video_is_not_downloaded_again() {
+        for etag in ["", "ETag: \"v1\"\r\n"] {
+            let folder = Folder::new();
+            std::fs::create_dir_all(folder.video().parent().unwrap()).unwrap();
+            std::fs::write(folder.video().with_extension(PART), "0123456789").unwrap();
+            std::fs::write(folder.video().with_extension(ETAG), V1).unwrap();
+            let complete =
+                format!("HTTP/1.1 416 X\r\n{etag}Content-Range: bytes */10\r\nContent-Length: 0\r\n\r\n");
+            let (base, seen) = serve_raw(vec![(complete, After::Close)]).await;
+            folder.download(&base).await.unwrap();
+            assert_eq!(folder.finished().as_deref(), Some("0123456789"));
+            assert!(seen.lock().unwrap()[0].contains("range: bytes=10-"));
         }
     }
 
