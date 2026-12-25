@@ -146,6 +146,75 @@ pub fn proxy_args(backend: Backend, clip: &Path, sound: Sound, out: &Path) -> Ve
     a
 }
 
+/// Why the editor plays the proxy of a file although the player would raise no error for the file itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CopyReason {
+    /// Its video or sound shows wrongly: a green picture, or silence.
+    Format,
+    /// It is too large for the webview, which holds the whole file in memory.
+    Size,
+}
+
+/// The largest file played as it is, in bytes. On Linux the editor reads it whole into a blob.
+pub const LARGEST_AS_IS: u64 = if cfg!(target_os = "linux") { 1_000_000_000 } else { u64::MAX };
+
+/// The sound every player here knows.
+const PLAYED_SOUND: [&str; 5] = ["aac", "mp3", "opus", "vorbis", "flac"];
+
+#[derive(serde::Deserialize)]
+struct Probed {
+    #[serde(default)]
+    streams: Vec<Stream>,
+}
+
+#[derive(serde::Deserialize)]
+struct Stream {
+    codec_type: String,
+    #[serde(default)]
+    codec_name: String,
+    #[serde(default)]
+    pix_fmt: String,
+    #[serde(default)]
+    disposition: Disposition,
+}
+
+#[derive(Default, serde::Deserialize)]
+struct Disposition {
+    #[serde(default)]
+    attached_pic: u8,
+}
+
+/// Whether the streams ffprobe listed include ones the player shows wrongly without an error: H.264 with more
+/// than 8 bits, `ProRes`, or sound outside [`PLAYED_SOUND`]. The first of each kind counts, as in the proxy.
+fn shows_wrongly(probed: &Probed) -> bool {
+    let first = |kind: &str| probed.streams.iter().find(|s| s.codec_type == kind && s.disposition.attached_pic == 0);
+    let deep = |pix_fmt: &str| ["p10", "p12", "p14"].iter().any(|bits| pix_fmt.contains(bits));
+    first("video").is_some_and(|v| v.codec_name == "prores" || (v.codec_name == "h264" && deep(&v.pix_fmt)))
+        || first("audio").is_some_and(|a| !PLAYED_SOUND.contains(&a.codec_name.as_str()))
+}
+
+/// Why `file` needs the proxy, if it does: it shows wrongly, or is larger than `largest` bytes.
+pub async fn copy_reason(
+    paths: &FfmpegPaths,
+    file: &Path,
+    largest: u64,
+    cancel: &CancellationToken,
+) -> AppResult<Option<CopyReason>> {
+    let mut cmd = ffmpeg::ffprobe_command(paths);
+    cmd.args(["-v", "error", "-show_entries", "stream=codec_type,codec_name,pix_fmt:stream_disposition=attached_pic"])
+        .args(["-of", "json"])
+        .arg(file);
+    let out = ffmpeg::run(cmd, None, None, cancel).await?;
+    let probed: Probed = serde_json::from_slice(&out)
+        .map_err(|e| AppError::Ffmpeg(format!("streams of {}: {e}", file.display()).into()))?;
+    if shows_wrongly(&probed) {
+        return Ok(Some(CopyReason::Format));
+    }
+    let len = tokio::fs::metadata(file).await.map_err(|e| AppError::io(file.display(), e))?.len();
+    Ok((len > largest).then_some(CopyReason::Size))
+}
+
 /// Makes the proxy of `clip` at `out` with the first of `backends` that works, and returns it.
 /// Writes a temp file next to `out` first and renames it when ffmpeg succeeded.
 pub async fn make_proxy(
@@ -289,6 +358,63 @@ mod tests {
         probe.args(["-v", "error", "-show_entries", "stream=codec_name", "-of", "csv=p=0"]).arg(&out);
         let streams = String::from_utf8(ffmpeg::run(probe, None, None, &cancel).await.unwrap()).unwrap();
         assert_eq!(streams.split_whitespace().collect::<Vec<_>>(), ["h264", "aac"]);
+    }
+
+    #[test]
+    fn only_what_shows_wrongly_without_an_error_needs_the_copy() {
+        let wrongly = |video: &str, pix_fmt: &str, audio: &str| {
+            let json = format!(
+                r#"{{"streams":[{{"codec_type":"video","codec_name":"{video}","pix_fmt":"{pix_fmt}"}},
+                    {{"codec_type":"audio","codec_name":"{audio}"}}]}}"#
+            );
+            shows_wrongly(&serde_json::from_str(&json).unwrap())
+        };
+        for (video, pix_fmt) in [
+            ("h264", "yuv420p"),
+            ("h264", "yuvj420p"),
+            ("h264", "yuv444p"),
+            ("hevc", "yuv420p10le"),
+            ("av1", "yuv420p10le"),
+            ("vp9", "yuv420p"),
+        ] {
+            for audio in ["aac", "opus", "mp3", "vorbis", "flac"] {
+                assert!(!wrongly(video, pix_fmt, audio), "{video} {pix_fmt} {audio}");
+            }
+        }
+        assert!(wrongly("h264", "yuv420p10le", "aac"));
+        assert!(wrongly("h264", "yuv422p12be", "aac"));
+        assert!(wrongly("prores", "yuv422p10le", "aac"));
+        for audio in ["ac3", "eac3", "dts", "truehd", "pcm_s16le", "pcm_s24le"] {
+            assert!(wrongly("h264", "yuv420p", audio), "{audio}");
+        }
+        let silent = r#"{"streams":[{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"}]}"#;
+        assert!(!shows_wrongly(&serde_json::from_str(silent).unwrap()), "no sound at all is fine");
+    }
+
+    /// Probes real files when ffmpeg is installed; skips otherwise.
+    #[tokio::test]
+    async fn probes_a_file_for_what_needs_the_copy() {
+        let Ok(paths) = ffmpeg::locate(None) else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = CancellationToken::new();
+        let make = async |name: &str, sound: &str| {
+            let clip = dir.path().join(name);
+            let mut cmd = ffmpeg::ffmpeg_command(&paths, false);
+            cmd.args(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=1", "-f", "lavfi", "-i"])
+                .args(["sine=duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", sound, "-shortest", "-y"])
+                .arg(&clip);
+            ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.is_ok().then_some(clip)
+        };
+        let (Some(plain), Some(odd)) = (make("plain.mp4", "aac").await, make("odd.mp4", "ac3").await) else {
+            eprintln!("skipped: this ffmpeg cannot make the test clips");
+            return;
+        };
+        assert_eq!(copy_reason(&paths, &plain, u64::MAX, &cancel).await.unwrap(), None);
+        assert_eq!(copy_reason(&paths, &plain, 1000, &cancel).await.unwrap(), Some(CopyReason::Size));
+        assert_eq!(copy_reason(&paths, &odd, 1000, &cancel).await.unwrap(), Some(CopyReason::Format));
     }
 
     #[test]

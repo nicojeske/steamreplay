@@ -1712,6 +1712,30 @@ pub async fn open_review_clip(app: AppHandle, preview: State<'_, PreviewState>, 
     Ok(review_clip::open(path))
 }
 
+/// Why the clip editor plays the proxy of a downloaded video although the player would raise no error for
+/// it. `None` also for any other file, and without ffmpeg or if it can't be probed: then there is no proxy to
+/// make, or the player says what is wrong.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_review_video(
+    app: AppHandle,
+    media: State<'_, MediaState>,
+    preview: State<'_, PreviewState>,
+    path: PathBuf,
+) -> AppResult<Option<review_clip::CopyReason>> {
+    if !preview.cache.downloads.has(&path) {
+        return Ok(None);
+    }
+    let checked = async {
+        let paths = ffmpeg_paths(&app, &media).await?;
+        review_clip::copy_reason(&paths, &path, review_clip::LARGEST_AS_IS, &CancellationToken::new()).await
+    };
+    Ok(checked.await.unwrap_or_else(|e| {
+        log::warn!("can't check {}: {}", path.display(), e.full());
+        None
+    }))
+}
+
 /// Opens the proxy of a clip for the clip editor, when the webview cannot decode the clip
 /// itself: a 720p H.264 copy in the preview cache, made on the first call (seconds with a GPU
 /// encoder, longer in software). Same number scheme as `open_review_clip`.

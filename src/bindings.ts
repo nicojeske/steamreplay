@@ -423,6 +423,16 @@ export const commands = {
 	 *  encoder, longer in software). Same number scheme as `open_review_clip`.
 	 */
 	openReviewClipProxy: (path: string) => typedError<number, AppError>(__TAURI_INVOKE("open_review_clip_proxy", { path })),
+	/**
+	 *  Why the clip editor plays the proxy of a downloaded video although the player would raise no error for
+	 *  it. `None` also for any other file, and without ffmpeg or if it can't be probed: then there is no proxy to
+	 *  make, or the player says what is wrong.
+	 */
+	checkReviewVideo: (path: string) => typedError<
+/**  Its video or sound shows wrongly: a green picture, or silence. */
+"format" | 
+/**  It is too large for the webview, which holds the whole file in memory. */
+"size" | null, AppError>(__TAURI_INVOKE("check_review_video", { path })),
 };
 
 /* Constants */
@@ -554,6 +564,13 @@ export type ConnectInfo = {
 	userCode: string,
 	verificationUrl: string,
 };
+
+/**  Why the editor plays the proxy of a file although the player would raise no error for the file itself. */
+export type CopyReason = 
+/**  Its video or sound shows wrongly: a green picture, or silence. */
+"format" | 
+/**  It is too large for the webview, which holds the whole file in memory. */
+"size";
 
 /**  A clip's Correction: a new id each time one is started. */
 export type CorrectionMeta = {
