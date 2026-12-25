@@ -380,6 +380,14 @@ export const commands = {
 	fireshareRevertCorrection: (videoId: string) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId })),
 	/**  Marks a clip reviewed (`true`) or removes the mark; the clip's new review section. */
 	fireshareSetReviewed: (videoId: string, reviewed: boolean) => typedError<ClipReview, AppError>(__TAURI_INVOKE("fireshare_set_reviewed", { videoId, reviewed })),
+	/**
+	 *  Reports a clip as open for review by this account, for 2 minutes; the names of the others who have it
+	 *  open now. With `onlyIfFree`, nothing is reported if there are any. Only for a Fireshare whose review
+	 *  states say `tokenQueue`.
+	 */
+	fireshareReportReviewing: (videoId: string, onlyIfFree: boolean) => typedError<string[], AppError>(__TAURI_INVOKE("fireshare_report_reviewing", { videoId, onlyIfFree })),
+	/**  Withdraws that report. */
+	fireshareLeaveReviewing: (videoId: string) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_leave_reviewing", { videoId })),
 	/**  A clip's Speakers as Fireshare names them now, and every Person to pick from. */
 	fireshareSpeakers: (videoId: string) => typedError<SpeakerList, AppError>(__TAURI_INVOKE("fireshare_speakers", { videoId })),
 	/**
@@ -1088,6 +1096,8 @@ export type QueuedClip = {
 	/**  Since when it waits. */
 	heldAt: string | null,
 	hasCorrection: boolean,
+	/**  Who else has it open for review now (display names); never the connected account. */
+	reviewing: string[],
 };
 
 /**
