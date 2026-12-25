@@ -280,34 +280,47 @@ export class Page {
   doubleClick = (xpath: string) => this.#press(xpath, 2);
 
   async #press(xpath: string, times: number) {
-    const element = await until(xpath, () => this.#find(xpath));
-    await this.js(`arguments[0].scrollIntoView({ block: "nearest" })`, { [ELEMENT_KEY]: element });
-    await this.perform({
+    await this.#pointAt(xpath, (origin) => ({
       type: "pointer",
       id: "mouse",
       actions: [
-        { type: "pointerMove", x: 0, y: 0, origin: { [ELEMENT_KEY]: element } },
+        { type: "pointerMove", x: 0, y: 0, origin },
         // The drawn pointer glides there before the button goes down.
         { type: "pause", duration: VISIBLE ? PACE_MS : 0 },
         ...Array.from({ length: times }, () => [{ type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }]).flat(),
       ],
-    });
+    }));
+  }
+
+  /**
+   * Performs what `source` makes for the element at `xpath`. The app may redraw it between finding it and
+   * pointing at it: then the driver refuses the first move, before any button went down, and it is found again.
+   */
+  async #pointAt(xpath: string, source: (origin: object) => object) {
+    for (let tries = 1; ; tries++) {
+      const element = { [ELEMENT_KEY]: await until(xpath, () => this.#find(xpath)) };
+      try {
+        await this.js(`arguments[0].scrollIntoView({ block: "nearest" })`, element);
+        return await this.perform(source(element));
+      } catch (e) {
+        if (tries === 3 || !String(e).includes("stale element reference")) throw e;
+      }
+    }
   }
 
   /** Drags the middle of the element by `dx`, `dy` pixels. */
   async drag(xpath: string, dx: number, dy: number) {
-    const element = await until(xpath, () => this.#find(xpath));
-    await this.perform({
+    await this.#pointAt(xpath, (origin) => ({
       type: "pointer",
       id: "mouse",
       actions: [
-        { type: "pointerMove", x: 0, y: 0, origin: { [ELEMENT_KEY]: element } },
+        { type: "pointerMove", x: 0, y: 0, origin },
         { type: "pointerDown", button: 0 },
         { type: "pointerMove", x: Math.round(dx / 2), y: Math.round(dy / 2), origin: "pointer", duration: 100 },
         { type: "pointerMove", x: dx - Math.round(dx / 2), y: dy - Math.round(dy / 2), origin: "pointer", duration: 100 },
         { type: "pointerUp", button: 0 },
       ],
-    });
+    }));
   }
 
   /** Gives the window another size, as its edges do for a person. The app stops it at its smallest one: `stopsAt`. */

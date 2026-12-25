@@ -18,6 +18,8 @@ import {
   jobsTabs,
   markedText,
   menuItem,
+  keepClipVideo,
+  keptVideoIsEmptied,
   openRecordingText,
   openReviewEntry,
   panelSize,
@@ -109,10 +111,10 @@ async function steps(page: Page, fireshare: FireshareMock) {
   console.log("ok  Mark reviewed turns into Next clip, which opens the next one");
 
   // An element that is only taken off the page keeps its decoder, one more per visit to a clip.
-  await until("the clip's video", () => page.js<boolean>(`window.left = document.querySelector("video"); return (window.left?.readyState ?? 0) > 0`));
+  await until("the clip's video", () => keepClipVideo(page));
   await page.click(clipBarButton("Recording"));
   await until("the recording again", async () => (await openRecordingText(page)) !== null);
-  check("the clip's video is emptied once it is left", await page.js<boolean>(`return !window.left.isConnected && !window.left.hasAttribute("src") && window.left.readyState === 0`));
+  check("the clip's video is emptied once it is left", await keptVideoIsEmptied(page));
   check("the Library marks it again", await recordingIsMarked(page));
 
   const file = storedRecords().find((r) => r.title === SECOND)?.clip;

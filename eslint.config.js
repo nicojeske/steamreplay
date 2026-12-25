@@ -16,4 +16,19 @@ export default tseslint.config(
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
     },
   },
+  {
+    // The checks say what they look for by its finder, so that changed markup is adapted in one place (research/ui-driving.md).
+    files: ["scripts/ui-check*.ts", "scripts/ui-frame/*.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "Literal[value=/^\\(?\\/\\/[*a-z]/]",
+          "TemplateElement[value.raw=/(^\\(?\\/\\/[*a-z])|\\[(@|contains\\(|normalize-space\\()/]",
+          "Literal[value=/querySelector/]",
+          "TemplateElement[value.raw=/querySelector/]",
+        ].map((selector) => ({ selector, message: "A UI check has no selector of its own: add a finder to scripts/ui-finders.ts." })),
+      ],
+    },
+  },
 );

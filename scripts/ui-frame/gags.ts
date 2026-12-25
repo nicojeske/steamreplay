@@ -22,6 +22,7 @@ import {
   recordingIsReady,
   rowButton,
   seer,
+  selectedGagHeader,
   selectedHighlightRow,
   themeButton,
   toastButton,
@@ -73,7 +74,7 @@ async function steps(page: Page) {
   check("it is stored with this one member, as made by a person", started.members.length === 1 && started.model === "person" && started.reason === "");
   await typeName("Nope");
   await page.key(ESC);
-  await see("the gag, selected, with its first name", `${gagHeader(FIRST)}[@aria-current="true"]`);
+  await see("the gag, selected, with its first name", selectedGagHeader(FIRST));
   check("Esc keeps the gag with the record's title", storedTitles() === FIRST);
 
   await rename(FIRST, "The hat");

@@ -26,6 +26,7 @@ import {
   showIgnoredBox,
   themeButton,
   toast,
+  toastButton,
 } from "../ui-finders.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
@@ -75,6 +76,7 @@ async function steps(page: Page) {
       await page.click(named(name));
       await see(`the error of ${name}`, toast(gone));
       if (name === PLAY) await page.screenshot("file gone");
+      await page.click(toastButton(gone, "Dismiss"));
       await goner(page)("the error", toast(gone));
     }
     check("with the file gone each button says so, and nothing opens", opened().length === before + 1);
