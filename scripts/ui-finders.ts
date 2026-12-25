@@ -606,6 +606,12 @@ export const jobTitles = (page: Page) =>
 /** The clip editor's transcript, once it shows `saying`. */
 export const transcript = (saying: string) => `//*[@aria-label="Transcript"][contains(.,"${saying}")]`;
 
+/** A notice above the transcript, about saving or the review, once it says `saying`. */
+export const clipNotice = (saying: string) => `//*[contains(@class,"clip-notices")]//*[contains(@class,"callout")][contains(.,"${saying}")]`;
+
+/** The button that takes such a notice away. */
+export const dismissNotice = `//*[contains(@class,"clip-notices")]//button[normalize-space(.)="Dismiss"]`;
+
 /** The bar over an open clip, once it shows `saying`. */
 export const clipBar = (saying: string) => `//section[@aria-label="Clip"][contains(.,"${saying}")]`;
 
@@ -628,7 +634,7 @@ export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][c
 export const watchInFireshare = `${clipPlayer("isn't on this PC")}//button[normalize-space(.)="Open in Fireshare"]`;
 
 /** A word of that transcript. */
-export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(@class,"transcript-word")][normalize-space(.)="${text}"]`;
+export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(concat(" ",@class," ")," transcript-word ")][normalize-space(.)="${text}"]`;
 
 /** The time at the start of a transcript line: selects the line and seeks to it. */
 export const transcriptTime = (time: string) => `//*[@aria-label="Transcript"]//button[contains(@class,"transcript-turn-seek")][normalize-space(.)="${time}"]`;

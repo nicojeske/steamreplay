@@ -34,7 +34,7 @@ describe("installUpdate", () => {
 
   it("asks before it installs over an unsaved edit, and downloads only once", async () => {
     const { update, download, install } = fakeUpdate();
-    setClipEdits({ stored: false, error: "Offline.", reset: false, finishTyping: () => {}, flush: () => {}, discard: () => {} });
+    setClipEdits({ stored: false, error: "Offline.", lost: false, finishTyping: () => {}, flush: () => {}, discard: () => {} });
     const first = installUpdate(update, () => {});
     await asked();
     answerLeave(false);

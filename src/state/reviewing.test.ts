@@ -49,7 +49,7 @@ const shown = () => useClipEditor.getState().entry?.videoId;
 const question = () => useClipEditor.getState().taken?.names;
 const leaveAsked = () => useClipEditor.getState().asking;
 const settle = () => vi.advanceTimersByTimeAsync(0);
-const unsaved = () => setClipEdits({ stored: false, error: "Offline.", reset: false, finishTyping: () => {}, flush: () => {}, discard: () => {} });
+const unsaved = () => setClipEdits({ stored: false, error: "Offline.", lost: false, finishTyping: () => {}, flush: () => {}, discard: () => {} });
 /** Until the returned function is called, the answer to the next report is on its way. */
 function slowReport() {
   let release = () => {};
