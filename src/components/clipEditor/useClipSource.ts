@@ -3,6 +3,7 @@ import { commands, type PreviewMode } from "../../bindings";
 import { sentence } from "../../lib/failure";
 import { errorDetails, errorMessage, Failure, IpcError, unwrap } from "../../lib/ipc";
 import { REPLAY_IS_CUSTOM_SCHEME, reviewClipUrl } from "../../lib/replay";
+import { clipFileGone } from "../../state/clipDownloads";
 import type { Unplayable } from "./ClipStage";
 import { useClipPlayback } from "./playback";
 
@@ -23,9 +24,9 @@ export type ClipSource =
   | { kind: "opening"; proxy: boolean }
   /** `startAt` and `play` carry the playback over when another route takes over. */
   | { kind: "ready"; src: string; route: Route; startAt: number; play: boolean }
-  /** The clip has no file on this PC. */
-  | { kind: "missing" }
   | { kind: "failed"; message: string; details?: string };
+
+const OPENING: ClipSource = { kind: "opening", proxy: false };
 
 /** The file's `replay://` URL as a blob URL. The caller revokes it. */
 async function blobUrl(url: string): Promise<string> {
@@ -39,13 +40,13 @@ async function blobUrl(url: string): Promise<string> {
  * recorded it) by URL, except on Linux; the same file fetched into a blob, on Linux or when the
  * video element cannot load the URL; and the proxy, a 720p H.264 copy (`open_review_clip_proxy`), when the webview shows no
  * picture or decodes too slowly. Follows the preview's playback setting: Transcode always uses
- * the proxy, Original never does.
+ * the proxy, Original never does. Without a file, `null`, it stays "opening"; one that is gone is told
+ * to `clipFileGone`.
  */
 export function useClipSource(clipPath: string | null) {
-  const initial: ClipSource = clipPath ? { kind: "opening", proxy: false } : { kind: "missing" };
-  const [source, setState] = useState<ClipSource>(initial);
+  const [source, setState] = useState<ClipSource>(OPENING);
   /** The source as last set, for callbacks that run after an await. */
-  const current = useRef<ClipSource>(initial);
+  const current = useRef<ClipSource>(OPENING);
   const setSource = useCallback((s: ClipSource) => {
     const old = current.current;
     if (old.kind === "ready" && old.route.blob) URL.revokeObjectURL(old.src);
@@ -72,7 +73,7 @@ export function useClipSource(clipPath: string | null) {
         setSource({ kind: "ready", src, route, startAt, play });
       } catch (e: unknown) {
         if (stale()) return;
-        if (e instanceof IpcError && e.kind === "notFound") return setSource({ kind: "missing" });
+        if (e instanceof IpcError && e.kind === "notFound") return clipFileGone(path);
         const what = route.proxy ? "Could not make a copy this player can show" : "Could not open the clip";
         setSource({ kind: "failed", message: sentence(`${what}: ${errorMessage(e)}`), details: errorDetails(e) });
       }
@@ -83,7 +84,7 @@ export function useClipSource(clipPath: string | null) {
   /** Drops pending answers and frees the blob. */
   const close = useCallback(() => {
     attempt.current++;
-    setSource({ kind: "opening", proxy: false });
+    setSource(OPENING);
   }, [setSource]);
 
   useEffect(() => {

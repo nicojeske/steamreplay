@@ -11,7 +11,7 @@ import {
   clipBarButton,
   clipBarText,
   clipMessage,
-  clipPlayer,
+  clipVideoShows,
   divider,
   focusedTitle,
   highlightRow,
@@ -121,7 +121,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await until("Jobs to be hidden", async () => (await panelSize(page, "Jobs")) === null);
   await page.click(tab("Highlights"));
   await page.click(reviewChip(SECOND));
-  await see("the reason in the video's place", clipPlayer("file is gone"));
+  await until("its video from Fireshare", () => clipVideoShows(page), 30_000);
   await see("its transcript", transcript("knap"));
   check("the hidden Jobs panel stays hidden", (await panelSize(page, "Jobs")) === null);
   await page.screenshot("file gone");

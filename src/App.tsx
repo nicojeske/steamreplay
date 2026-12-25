@@ -10,6 +10,7 @@ import { loadHighlightCounts } from "./state/highlightCounts";
 import { useGlow } from "./state/glow";
 import { loadRecordings, openRecording, useRecordings } from "./state/recordings";
 import { useReviewStatesLoading } from "./state/reviewStates";
+import { useClipDownloading } from "./state/clipDownloads";
 import { closeClipEditor, useClipEditor } from "./state/clipEditor";
 import { ClipEditor } from "./components/clipEditor/ClipEditor";
 import { LeaveQuestion } from "./components/clipEditor/LeaveQuestion";
@@ -79,6 +80,7 @@ export default function App() {
   }, [setSettingsOpen]);
 
   useReviewStatesLoading();
+  useClipDownloading();
 
   useShortcut("shortcuts", () => openShortcuts());
   useShortcut("settings", () => setSettingsOpen(true));

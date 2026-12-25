@@ -85,7 +85,7 @@ A video assembled from several highlights, possibly from several recordings. A g
 _Avoid_: Montage, compilation, highlight reel
 
 **Job**:
-One piece of work SteamReplay does in the background that makes a **Clip** or a gag video, sends one to Fireshare, or both. It runs on when another recording is opened. Finding a recording's **Moments** is not a job, nor is a **Clip transcript** being made on Fireshare.
+One piece of work SteamReplay does in the background that makes a **Clip** or a gag video, sends one to Fireshare, or both. It runs on when another recording is opened. Finding a recording's **Moments** is not a job, nor is a **Clip transcript** being made on Fireshare, nor the download of a clip's video for its review.
 _Avoid_: Task, process, export (for the work itself)
 
 **Label**:

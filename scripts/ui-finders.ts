@@ -621,8 +621,20 @@ export const clipMessage = (saying: string) => `//section[@aria-label="Speaker t
 /** The clip's player, once it shows `saying`. */
 export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][contains(.,"${saying}")]`;
 
-/** What the player offers for a clip whose video isn't on this PC. */
+/** What the player offers for a clip whose video isn't on this PC, with a Fireshare that can't send it. */
 export const watchInFireshare = `${clipPlayer("isn't on this PC")}//button[normalize-space(.)="Open in Fireshare"]`;
+
+/** What the player offers after a failed download. */
+export const failedDownloadButton = (name: "Retry" | "Open in Fireshare") => `${clipPlayer("Could not download the video")}//button[normalize-space(.)="${name}"]`;
+
+/** Whether the clip's video can be played: its picture is there. */
+export const clipVideoShows = (page: Page) =>
+  page.js<boolean>(`const v = document.querySelector('section[aria-label="Player"] video'); return v !== null && v.readyState > 1 && v.videoWidth > 0`);
+
+/** Whether the Audio track of the clip editor shows a waveform. */
+export const clipWaveformShows = (page: Page) =>
+  page.js<boolean>(`const c = document.querySelector('section[aria-label="Speaker tracks"] .track[aria-label="Audio"] canvas');
+    return !!c && c.width > 0 && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v > 0)`);
 
 /** A word of that transcript. */
 export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(@class,"transcript-word")][normalize-space(.)="${text}"]`;

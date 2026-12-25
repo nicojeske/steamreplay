@@ -7,6 +7,7 @@ import type { Part } from "../ui-check-frame.ts";
 import { type Page, RECORDING_ID, check, storedRecords, until, ENTER, ESC } from "../ui-driver.ts";
 import {
   activeTabs,
+  clipVideoShows,
   focusedTitle,
   highlightRow,
   jobButton,
@@ -26,7 +27,6 @@ import {
   statusText,
   tab,
   transcript,
-  watchInFireshare,
   seer,
   goner,
 } from "../ui-finders.ts";
@@ -107,9 +107,10 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(tab("Jobs"));
   await page.click(tab("To review"));
   await page.click(reviewEntry(FIRST));
-  await see("a clip whose file is gone to open all the same", watchInFireshare);
+  await see("a clip whose file is gone to open all the same", transcript("knap"));
+  await until("its video from Fireshare", () => clipVideoShows(page), 30_000);
   await page.key(ESC);
-  await gone("it to close", watchInFireshare);
+  await gone("it to close", transcript("knap"));
 
   const down = fireshare.answer(STATES, { drop: true });
   await page.click(tab("Jobs"));

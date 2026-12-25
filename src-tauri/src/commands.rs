@@ -1653,11 +1653,11 @@ pub async fn download_review_clip(
         () = cancel.cancelled() => return Err(AppError::Cancelled),
         turn = downloads.turn.lock() => turn,
     };
-    let sent = std::sync::Mutex::new(None::<std::time::Instant>);
+    // Its pieces are small and many: one report per percent.
+    let reported = std::sync::atomic::AtomicU32::new(u32::MAX);
     let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
-        let mut sent = sent.lock().expect("progress lock");
-        if fraction >= 1.0 || sent.is_none_or(|at| at.elapsed() >= DOWNLOAD_PROGRESS_EVERY) {
-            *sent = Some(std::time::Instant::now());
+        let percent = (fraction * 100.0) as u32;
+        if reported.swap(percent, std::sync::atomic::Ordering::Relaxed) != percent {
             let _ = progress.send(Progress { fraction });
         }
     });
@@ -1670,9 +1670,6 @@ pub async fn download_review_clip(
     .await?;
     downloaded.map(|()| to)
 }
-
-/// A download reports its progress at most this often; its pieces are small and many.
-const DOWNLOAD_PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Opens a clip's file on this PC for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
 /// Only the clip file of an upload SteamReplay lists or a downloaded one can be opened.
