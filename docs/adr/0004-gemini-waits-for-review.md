@@ -2,7 +2,7 @@
 
 Fireshare holds back the `gemini` step for every new clip until someone marks its Transcript reviewed. This applies however the clip came in: SteamReplay upload, web upload, public upload or folder scan. `ebur128`, `scribe` and `embed` still run straight away. `embed` has to, because the editor's suggested Persons come from its embeddings.
 
-Two things release a held clip. **Mark reviewed** needs edit rights on the clip and can be done with SteamReplay's API token. **Skip review** is for Fireshare admins only, in the web UI. Nothing releases a clip on a timer. Voice Profiles learn from a clip only when it is marked reviewed: saving, skipping and setting a Person write no VoiceSamples.
+Two things release a held clip. **Mark reviewed** needs the review right on the clip and can be done with SteamReplay's API token. Since spec #192, everyone who may upload to Fireshare may review every clip there; before, it took edit rights. **Skip review** is for Fireshare admins only, in the web UI. Nothing releases a clip on a timer. Voice Profiles learn from a clip only when it is marked reviewed: saving, skipping and setting a Person write no VoiceSamples.
 
 We chose this because Gemini reads the transcript and VoiceSamples copy a Speaker's embedding when the clip is confirmed. Correcting after the fact would mean paying for gemini twice. It would also leave samples learned from wrongly attributed words in Voice Profiles, which no API can remove today. Clip Context carries the review state (awaiting review, reviewed or skipped), so consumers can tell a held clip from a clip whose gemini step is simply still queued.
 
@@ -14,7 +14,8 @@ We chose this because Gemini reads the transcript and VoiceSamples copy a Speake
 
 ## Consequences
 
-- Every new clip needs a person: someone to review it, or an admin to skip it. Clips that SteamReplay didn't upload are reviewed in Fireshare's web editor.
+- Every new clip needs a person: someone to review it, or an admin to skip it. Every clip can be reviewed in Fireshare's web editor and, since spec #192, in SteamReplay, whoever uploaded it and from where.
+- Reviewers may get the uncut original of a trimmed clip, by API token only, because the Transcript covers the whole recording. So they can see what the uploader trimmed away. Titles, trims, privacy and deletion still need edit rights.
 - Some clips are released or set aside without a review:
   - A clip whose `scribe` produced an empty Transcript is released automatically and recorded as skipped.
   - A clip whose `scribe` failed is shown as "transcription failed", outside review, until an admin retries it.

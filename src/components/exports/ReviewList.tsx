@@ -55,7 +55,10 @@ type RowProps = { entry: QueueEntry; open: boolean };
 
 const look = (open: boolean) => `review-row ${open ? "selected" : ""}`;
 
-/** A click opens it. Not drawn again when another one opens: there can be hundreds. */
+/** Each read makes new entries, most of them with the same in them. */
+const sameRow = (a: RowProps, b: RowProps) => a.open === b.open && (Object.keys(a.entry) as (keyof QueueEntry)[]).every((k) => a.entry[k] === b.entry[k]);
+
+/** A click opens it. There can be hundreds, so only those that changed are drawn again. */
 const WaitingClip = memo(function WaitingClip({ entry: { title, uploader, game, duration, edited }, entry, open }: RowProps) {
   const row = useRef<HTMLLIElement>(null);
   // Next clip may open one further down.
@@ -80,7 +83,7 @@ const WaitingClip = memo(function WaitingClip({ entry: { title, uploader, game, 
       </button>
     </li>
   );
-});
+}, sameRow);
 
 /** It has no transcript to review here. */
 const FailedClip = ({ entry, open }: RowProps) => (

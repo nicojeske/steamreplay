@@ -73,7 +73,7 @@ The record of the Clips SteamReplay exported from each recording (the export log
 _Avoid_: Export history, recent exports list
 
 **Clip transcript**:
-The Transcript Fireshare keeps for a clip SteamReplay uploaded: its speech split into turns by Speaker, which a person corrects and marks reviewed. Its Correction and Review state are Fireshare's terms.
+The Transcript Fireshare keeps for a clip, whoever uploaded it and from where: its speech split into turns by Speaker, which a person corrects and marks reviewed. Its Correction and Review state are Fireshare's terms.
 _Avoid_: Transcript (on its own), subtitles
 
 **Crosstalk**:
