@@ -3,10 +3,12 @@ import { CaptionsOff, CircleAlert, ExternalLink, RotateCcw, Sparkles, VideoOff, 
 import type { SessionSummary } from "../../bindings";
 import { acceptAll, buildTurns, speakerLabels, suggestionFor } from "../../lib/correctionModel";
 import { sentence } from "../../lib/failure";
+import { formatPercent } from "../../lib/format";
 import { tracksHeightFit } from "../../lib/laneGeometry";
 import { recordingName } from "../../lib/library";
-import type { QueueEntry } from "../../lib/reviewState";
+import type { QueueEntry } from "../../lib/reviewQueue";
 import { LIMITS } from "../../lib/windowFit";
+import { retryDownload, useClipVideo, useDownloadFraction } from "../../state/clipDownloads";
 import { closeClipEditor, useClipEditor } from "../../state/clipEditor";
 import { openInFireshare } from "../../state/reviewQueue";
 import { useUi } from "../../state/ui";
@@ -14,7 +16,7 @@ import { useFit } from "../../state/windowFit";
 import { CopyError } from "../CopyError";
 import { Panel } from "../frame/Panel";
 import { Button, IconButton } from "../ui/Button";
-import { Callout, EmptyState, Spinner } from "../ui/misc";
+import { Callout, EmptyState, ProgressBar, Spinner } from "../ui/misc";
 import { Modal } from "../ui/Modal";
 import { Splitter } from "../ui/Splitter";
 import { ClipBar } from "./ClipBar";
@@ -49,14 +51,19 @@ type Props = {
 };
 
 /**
- * The clip editor, in the place of a recording's panels: the clip bar over the local clip file with
+ * The clip editor, in the place of a recording's panels: the clip bar over the clip's video with
  * the transcript beside it, and the Speakers' tracks below. Every edit autosaves as the clip's
  * Correction on Fireshare. Keyed by the clip in `App`.
  */
 export function ClipEditor({ entry, sessions, backTo }: Props) {
-  const ed = useClipReview(entry.videoId);
-  const { source, onUnplayable } = useClipSource(entry.clipPath);
-  const { waveform, audio } = useClipWaveform(entry.clipPath);
+  const ed = useClipReview(entry.videoId, entry.url);
+  const video = useClipVideo(entry);
+  /** The file that plays, whose sound the Audio track shows; `null`: the video isn't on this PC (yet). */
+  const file = video.kind === "here" ? video.file : null;
+  const { source, onUnplayable } = useClipSource(file, file !== null && file !== entry.clipPath);
+  const { waveform, audio: hasAudio } = useClipWaveform(file);
+  // The Audio track is there from the start, so that the tracks don't move once the video is.
+  const audio = hasAudio || video.kind === "downloading";
   const src = source.kind === "ready" ? source.src : null;
   const [flash, setFlash] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
@@ -132,7 +139,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
         ed={ed}
         reviewed={reviewed}
         unsure={doc && words.filter((w) => w.unsure).length}
-        cutFrom={recordingName(entry.recording, sessions)}
+        cutFrom={entry.recording && recordingName(entry.recording, sessions)}
         back={backTo && (recordingName(backTo, sessions) ?? "the recording")}
         onClose={close}
         onRevert={() => setConfirmRevert(true)}
@@ -140,8 +147,37 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
       <div className="panel-gap" />
       <div className="clip-upper">
         <Panel label="Player" className="player-panel">
-          {source.kind === "ready" ? (
-            <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
+          {video.kind === "downloading" ? (
+            <Downloading videoId={entry.videoId} />
+          ) : video.kind === "failed" ? (
+            <EmptyState icon={<VideoOff size={28} />} title="Could not download the video">
+              <p className="muted load-error" title={video.message}>
+                {video.message}
+              </p>
+              <div className="row">
+                <Button icon={<RotateCcw size={14} />} onClick={() => retryDownload(entry.videoId)}>
+                  Retry
+                </Button>
+                <OpenInFireshare entry={entry} />
+              </div>
+              <CopyError message={video.message} details={video.details} />
+            </EmptyState>
+          ) : video.kind === "missing" ? (
+            <EmptyState icon={<VideoOff size={28} />} title="This clip's video isn't on this PC">
+              {entry.recording && <p className="muted">Its file is gone, or its drive is not connected.</p>}
+              <OpenInFireshare entry={entry} />
+            </EmptyState>
+          ) : source.kind === "ready" ? (
+            <>
+              {source.route.warn && (
+                <div className="clip-player-warning">
+                  <Callout tone="warn">
+                    This player shows this video’s picture or sound wrongly. Set Video preview to “Original video when possible” to watch a copy it can show.
+                  </Callout>
+                </div>
+              )}
+              <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
+            </>
           ) : source.kind === "failed" ? (
             <EmptyState icon={<VideoOff size={28} />} title="Cannot play the clip here">
               <p className="muted load-error" title={source.message}>
@@ -153,7 +189,11 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
           ) : (
             <div className="center-fill clip-stage-opening">
               <Spinner size={22} />
-              {source.proxy && <span>This player cannot show the clip as recorded. Making a copy it can show…</span>}
+              {source.proxy && (
+                <span>
+                  {source.need === "size" ? "This video is too large to play as it is. Making a smaller copy…" : "This player cannot show the clip as recorded. Making a copy it can show…"}
+                </span>
+              )}
             </div>
           )}
         </Panel>
@@ -289,6 +329,17 @@ const OpenInFireshare = ({ entry }: { entry: QueueEntry }) => (
   </Button>
 );
 
+/** The player's place while the clip's video is on its way. */
+function Downloading({ videoId }: { videoId: string }) {
+  const fraction = useDownloadFraction(videoId);
+  return (
+    <div className="center-fill clip-stage-opening">
+      <span className="num">Downloading the video…{fraction !== null && ` ${formatPercent(fraction)}`}</span>
+      <ProgressBar value={fraction} label="Download of the video" />
+    </div>
+  );
+}
+
 /** The transcript's place while there is none: why, and what can be done. */
 function WithoutTranscript({ entry, ed }: { entry: QueueEntry; ed: ClipReviewEditor }) {
   switch (ed.transcript) {
@@ -334,8 +385,8 @@ function WithoutTranscript({ entry, ed }: { entry: QueueEntry; ed: ClipReviewEdi
 
 /** What went wrong with saving or the review, above the transcript. */
 function Notices({ ed }: { ed: ClipReviewEditor }) {
-  // After a reset there is nothing left to save; the notice says so.
-  const unsaved = ed.save.error !== null && ed.save.status !== "reset" ? sentence(`Not saved: ${ed.save.error}`) : null;
+  // After a refusal there is nothing left to save; the notice says so.
+  const unsaved = ed.save.error !== null && ed.save.status !== "refused" ? sentence(`Not saved: ${ed.save.error}`) : null;
   if (!ed.notice && !unsaved && !ed.reviewError) return null;
   return (
     <div className="clip-notices">

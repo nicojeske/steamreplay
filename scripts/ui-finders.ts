@@ -390,6 +390,9 @@ export const selectedHighlightRow = async (page: Page) => (await highlightRows(p
 export const focusedTitle = (page: Page) =>
   page.js<string | null>(`const a = document.activeElement; return a?.getAttribute("aria-label") === "Highlight title" ? a.value : null`);
 
+/** The text of what has the focus, or its tag if it has none; "BODY" once the focus is lost. */
+export const focusedText = (page: Page) => page.js<string>(`const a = document.activeElement; return (a !== document.body && a.innerText.trim()) || a.tagName`);
+
 // --- Player and selection ---
 
 export const playSelectionButton = button("Play the selection");
@@ -552,6 +555,9 @@ export const jobRow = (title: string, ...saying: string[]) =>
 /** A button in that row, by its name. */
 export const jobButton = (title: string, name: string) => `${jobRow(title)}//button[@aria-label="${name}"]`;
 
+/** A button of the Jobs panel by what it says, such as "Retry". */
+export const jobsButton = (name: string) => `//section[@aria-label="Jobs"]//button[normalize-space(.)="${name}"]`;
+
 /** All of the Jobs panel's open tab. */
 export const jobsText = (page: Page) => page.js<string>(`return document.querySelector('section[aria-label="Jobs"] .jobs').innerText`);
 
@@ -562,15 +568,28 @@ export const jobsTabs = (page: Page) =>
     return t.getAttribute("aria-selected") === "true" ? "[" + text + "]" : text;
   })`);
 
-/** A clip of To review, by its title, in the group "Awaiting review" or "Transcription failed"; a click opens it. */
-export const reviewEntry = (title: string, group = "Awaiting review") =>
+/** The groups of To review from top to bottom, each clip as its row reads: "Clutch 0:32 tim · Portal edited Ana is reviewing". */
+export const reviewGroups = (page: Page) =>
+  page.js<[string, string[]][]>(`const text = (e) => e?.textContent.trim() ?? "";
+    return [...document.querySelectorAll('section[aria-label="Jobs"] .jobs > section')].map((g) => [g.getAttribute("aria-label"),
+      [...g.querySelectorAll("li")].map((li) => [".truncate", ".review-length", ".review-about > .truncate", ".review-about em", ".review-taken"].map((s) => text(li.querySelector(s))).filter(Boolean).join(" "))])`);
+
+/**
+ * A clip of To review, by its title, in the group "My clips", "From others" or "Transcription failed" (from a Fireshare
+ * without the queue "Awaiting review" instead of the first two); a click opens it.
+ */
+export const reviewEntry = (title: string, group = "My clips") =>
   `//section[@aria-label="Jobs"]//section[@aria-label="${group}"]//li[contains(.,"${title}")]`;
 
 /** That clip while it is marked as the open one. */
-export const openReviewEntry = (title: string) => `${reviewEntry(title)}[@aria-current="true"]`;
+export const openReviewEntry = (title: string, group?: string) => `${reviewEntry(title, group)}[@aria-current="true"]`;
 
-/** What a clip that can't be reviewed here offers. */
-export const reviewInFireshare = (title: string, group?: string) => `${reviewEntry(title, group)}//button[@aria-label="Open in Fireshare"]`;
+/** That clip while its row says `saying`. */
+export const reviewEntryTitled = (title: string, saying: string, group?: string) => `${reviewEntry(title, group)}//button[contains(@title,"${saying}")]`;
+export const reviewEntrySaying = (title: string, saying: string, group?: string) => `${reviewEntry(title, group)}[contains(.,"${saying}")]`;
+
+/** What a clip whose transcription failed offers. */
+export const reviewInFireshare = (title: string) => `${reviewEntry(title, "Transcription failed")}//button[@aria-label="Open in Fireshare"]`;
 
 /** What the number on the Jobs icon counts, "1 failed" for example; `null` without one. */
 export const jobsBadge = (page: Page) =>
@@ -594,6 +613,12 @@ export const jobTitles = (page: Page) =>
 /** The clip editor's transcript, once it shows `saying`. */
 export const transcript = (saying: string) => `//*[@aria-label="Transcript"][contains(.,"${saying}")]`;
 
+/** A notice above the transcript, about saving or the review, once it says `saying`. */
+export const clipNotice = (saying: string) => `//*[contains(@class,"clip-notices")]//*[contains(@class,"callout")][contains(.,"${saying}")]`;
+
+/** The button that takes such a notice away. */
+export const dismissNotice = `//*[contains(@class,"clip-notices")]//button[normalize-space(.)="Dismiss"]`;
+
 /** The bar over an open clip, once it shows `saying`. */
 export const clipBar = (saying: string) => `//section[@aria-label="Clip"][contains(.,"${saying}")]`;
 
@@ -612,8 +637,31 @@ export const clipMessage = (saying: string) => `//section[@aria-label="Speaker t
 /** The clip's player, once it shows `saying`. */
 export const clipPlayer = (saying: string) => `//section[@aria-label="Player"][contains(.,"${saying}")]`;
 
+/** What the player offers for a clip whose video isn't on this PC, with a Fireshare that can't send it. */
+export const watchInFireshare = `${clipPlayer("isn't on this PC")}//button[normalize-space(.)="Open in Fireshare"]`;
+
+/** What the player offers after a failed download. */
+export const clipBarButtonDisabled = (name: string) => `${clipBarButton(name)}[@disabled]`;
+/** Anything on the page that says `saying`. */
+export const anywhere = (saying: string) => `//*[contains(.,"${saying}")]`;
+/** The clip bar's button `name` while it waits for something: busy, with a spinner. */
+export const clipBarButtonWaiting = (name: string) => `${clipBarButton(name)}[@aria-busy="true" and .//*[contains(@class,"spinner")]]`;
+export const failedDownloadButton = (name: "Retry" | "Open in Fireshare") => `${clipPlayer("Could not download the video")}//button[normalize-space(.)="${name}"]`;
+
+/** Whether the clip's video can be played: its picture is there. */
+export const clipVideoShows = (page: Page) =>
+  page.js<boolean>(`const v = document.querySelector('section[aria-label="Player"] video'); return v !== null && v.readyState > 1 && v.videoWidth > 0`);
+
+/** The height of the picture the clip editor's player shows, in px; 0 while it shows none. */
+export const clipVideoHeight = (page: Page) => page.js<number>(`return document.querySelector('section[aria-label="Player"] video')?.videoHeight ?? 0`);
+
+/** Whether the Audio track of the clip editor shows a waveform. */
+export const clipWaveformShows = (page: Page) =>
+  page.js<boolean>(`const c = document.querySelector('section[aria-label="Speaker tracks"] .track[aria-label="Audio"] canvas');
+    return !!c && c.width > 0 && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v > 0)`);
+
 /** A word of that transcript. */
-export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(@class,"transcript-word")][normalize-space(.)="${text}"]`;
+export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//*[contains(concat(" ",@class," ")," transcript-word ")][normalize-space(.)="${text}"]`;
 
 /** The time at the start of a transcript line: selects the line and seeks to it. */
 export const transcriptTime = (time: string) => `//*[@aria-label="Transcript"]//button[contains(@class,"transcript-turn-seek")][normalize-space(.)="${time}"]`;

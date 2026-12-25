@@ -1,45 +1,92 @@
-import type { CorrectionSave } from "../bindings";
-import type { SaveBody } from "./correctionModel";
+import type { CorrectionSave, SavedCorrection } from "../bindings";
+import { adoptPersons, firstSave, type Persons, type SaveBody } from "./correctionModel";
+import type { IpcError } from "./ipc";
 import { createSaver, type SaverState } from "./saver";
 
 /**
  * Debounced autosave of a Correction, after Fireshare's web editor (`correctionAutosave.js`). Every
- * save is whole; it says which Correction it extends (`null` starts one). One save is in flight at a
- * time, so a save made after a Correction was started extends the id that start returned.
+ * save is whole; it says which Correction it extends and at which revision (`null` and `null` start
+ * one). One save is in flight at a time, so the next one is based on what the last one returned.
  *
  * Fireshare refuses a save that extends a Correction that no longer exists (reverted, or replaced
- * by a forced re-run) with the `correctionReset` error kind: the saver stops and calls `onReset`.
+ * by a forced re-run) with the `correctionReset` error kind, and one made on an older state of the
+ * clip with `correctionOutdated`: the saver stops and calls `onRefused`. A Fireshare before 1.19
+ * keeps no revisions: its answers have none, so none are stated.
  *
  * Where it differs from the web editor, which forgets a save once it is sent: a failed save is kept
  * until it or a newer one is stored, it is repeated by itself after network and server errors, and
- * its error stays in the state until then (see `saver.ts`). Repeating a start is safe: Fireshare
- * overwrites a Correction it already has when `extends` is `null`.
+ * its error stays in the state until then (see `saver.ts`). If Fireshare stored a save whose answer
+ * got lost, the repeated one is refused as outdated.
  */
 
 export type SaveState = SaverState & { correctionId: string | null };
 
+/** The Correction a save or a revert is based on; `revision` `null`: Fireshare keeps none. */
+export type Base = { id: string; revision: number | null };
+
 type Options = {
-  /** Stores a save; resolves with the Correction's id. */
-  send: (body: CorrectionSave) => Promise<{ id: string }>;
+  /** Stores a save. */
+  send: (save: CorrectionSave) => Promise<SavedCorrection>;
   /** The Correction the editor opened with. */
-  correctionId: string | null;
+  correction: Base | null;
+  /** The Speakers' Persons as the editor opened with them. */
+  persons?: Persons;
+  /** Resolves once a save may be built and sent. */
+  ready?: () => Promise<unknown>;
   delay?: number;
   onChange?: (state: SaveState) => void;
-  onReset?: () => void;
+  /** Fireshare kept other names than the editor had when it started the Correction: `adopt` puts them into a doc. */
+  onKept?: (adopt: (persons: Persons) => Persons) => void;
+  onRefused?: (refusal: IpcError) => void;
 };
 
-export function createAutosaver({ send, correctionId, delay = 1500, onChange = () => {}, onReset }: Options) {
-  let id = correctionId;
+export function createAutosaver({ send, correction, persons = {}, ready, delay = 1500, onChange = () => {}, onKept = () => {}, onRefused }: Options) {
+  let base: Base | null = correction && { id: correction.id, revision: correction.revision };
+  /** The names as Fireshare has them, as far as the editor knows. */
+  let known = persons;
+
+  const stored = ({ correction }: SavedCorrection) => {
+    base = { id: correction.id, revision: correction.revision };
+  };
+
+  /** Starts the Correction, leaving the names the editor did not change to Fireshare. */
+  const start = async (body: SaveBody) => {
+    const at = known;
+    const first = firstSave(body, at);
+    const answer = await send({ extends: null, revision: null, words: body.words, ...first });
+    stored(answer);
+    // Without a revision Fireshare was told every name.
+    if (answer.correction.revision === null) return;
+    // A name left out that it did not keep was cleared by somebody else meanwhile.
+    const kept = { ...Object.fromEntries(first.untouched.map((label) => [label, null])), ...answer.keptPersons };
+    const adopt = (names: Persons) => adoptPersons(names, at, kept as Persons);
+    known = adopt(known);
+    saver.amend((waiting) => ({ ...waiting, persons: adopt(waiting.persons) }));
+    onKept(adopt);
+  };
+
+  const state = (s: SaverState): SaveState => ({ ...s, correctionId: base?.id ?? null });
   const saver = createSaver<SaveBody>({
     send: async (body) => {
-      id = (await send({ extends: id, ...body })).id;
+      if (ready) await ready();
+      if (base === null) await start(body);
+      else stored(await send({ extends: base.id, revision: base.revision, untouched: [], ...body }));
     },
     merge: (_older, newer) => newer,
     delay,
-    onChange: (state) => onChange({ ...state, correctionId: id }),
-    onReset,
+    onChange: (s) => onChange(state(s)),
+    onRefused,
   });
-  return { ...saver, state: (): SaveState => ({ ...saver.state(), correctionId: id }) };
+  return {
+    ...saver,
+    state: () => state(saver.state()),
+    /** What a revert is based on. */
+    base: () => base,
+    /** A name was stored by itself, so Fireshare has it now. */
+    named(label: string, personId: number | null) {
+      known = { ...known, [label]: personId };
+    },
+  };
 }
 
 export type Autosaver = ReturnType<typeof createAutosaver>;

@@ -1,4 +1,4 @@
-import type { ClipReviewState, UploadedClip } from "../bindings";
+import type { ClipReviewState } from "../bindings";
 
 /** What a chip says. */
 export type ChipKind = "transcribing" | "awaiting" | "reviewed" | "skipped" | "failed";
@@ -37,21 +37,6 @@ export function chipOf(s: ClipReviewState | undefined): Chip | null {
   }
 }
 
-/** The "To review" queue: clips awaiting review, and clips whose transcription failed. Input order is kept. */
-export function groupQueue<T extends { videoId: string }>(
-  items: readonly T[],
-  states: ReadonlyMap<string, ClipReviewState>,
-): { awaiting: T[]; failed: T[] } {
-  const awaiting: T[] = [];
-  const failed: T[] = [];
-  for (const item of items) {
-    const kind = chipOf(states.get(item.videoId))?.kind;
-    if (kind === "awaiting") awaiting.push(item);
-    else if (kind === "failed") failed.push(item);
-  }
-  return { awaiting, failed };
-}
-
 /** Whether to keep asking: while at least one clip is Transcribing. */
 export function shouldPoll(states: Iterable<ClipReviewState>): boolean {
   for (const s of states) if (chipOf(s)?.kind === "transcribing") return true;
@@ -75,58 +60,5 @@ export function videoIdOf(url: string, server: string | null): string | null {
   return match ? match[1] : null;
 }
 
-/** One row of the "To review" queue. */
-export type QueueEntry = UploadedClip & { videoId: string };
-
-/** The upload behind a share link of the connected server, as an editor entry; `null` for a link SteamReplay did not upload. */
-export function entryOfUrl(uploads: readonly UploadedClip[], url: string, server: string | null): QueueEntry | null {
-  const videoId = videoIdOf(url, server);
-  if (!videoId) return null;
-  const upload = uploads.find((u) => videoIdOf(u.url, server) === videoId);
-  return upload ? { ...upload, videoId } : null;
-}
-
 /** Whether the chip's clip has a Clip transcript to open in the editor (not Transcribing, not failed). */
 export const hasTranscript = (chip: Chip): boolean => chip.kind === "awaiting" || chip.kind === "reviewed" || chip.kind === "skipped";
-
-/**
- * The "To review" queue for the uploads of the connected server `server`: Awaiting review and
- * Transcription failed. A clip uploaded twice appears once.
- */
-export function queueOf(
-  uploads: readonly UploadedClip[],
-  states: ReadonlyMap<string, ClipReviewState>,
-  server: string | null,
-): { awaiting: QueueEntry[]; failed: QueueEntry[] } {
-  return groupQueue(entriesOf(uploads, server), states);
-}
-
-/** The uploads of the server `server` in the queue's order, whatever their state. A clip uploaded twice appears once. */
-function entriesOf(uploads: readonly UploadedClip[], server: string | null): QueueEntry[] {
-  const seen = new Set<string>();
-  const entries: QueueEntry[] = [];
-  for (const u of uploads) {
-    const videoId = videoIdOf(u.url, server);
-    if (!videoId || seen.has(videoId)) continue;
-    seen.add(videoId);
-    entries.push({ ...u, videoId });
-  }
-  return entries;
-}
-
-/**
- * "Next clip" after `videoId`: the next clip awaiting review whose file is here, in the queue's
- * order and from the top again after the last. For a clip that isn't among the uploads, the first.
- * Never `videoId` itself, whose state may not have been read again yet. `null`: all reviewed.
- */
-export function nextToReview(
-  uploads: readonly UploadedClip[],
-  states: ReadonlyMap<string, ClipReviewState>,
-  server: string | null,
-  videoId: string,
-): QueueEntry | null {
-  const all = entriesOf(uploads, server);
-  const at = all.findIndex((e) => e.videoId === videoId);
-  const order = at < 0 ? all : [...all.slice(at + 1), ...all.slice(0, at)];
-  return groupQueue(order, states).awaiting.find((e) => e.exists) ?? null;
-}

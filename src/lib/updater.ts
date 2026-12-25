@@ -1,7 +1,8 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { commands } from "../bindings";
-import { closeClipEditor } from "../state/clipEditor";
+import { clipEditorInUse, closeClipEditor } from "../state/clipEditor";
+import { reportsSettled } from "../state/reviewing";
 import { jobsUnderWay, waitForJobs } from "../state/jobs";
 
 export type { Update };
@@ -43,12 +44,14 @@ export async function installUpdate(
     downloaded.add(update);
   }
   // Only now, as edits and jobs go on during the download; the editor is closed, so that no edit is
-  // made during the install. Jobs can also start while closing waits for the last save.
+  // made during the install. Jobs can start, and a clip can open, during each of the waits.
   do {
     if (jobsUnderWay()) onWaiting();
     await waitForJobs();
     if (!(await closeClipEditor())) return false;
-  } while (jobsUnderWay());
+    // The install may end the app at once, so Fireshare hears first that the clip was left.
+    await reportsSettled();
+  } while (jobsUnderWay() || clipEditorInUse());
   downloaded.delete(update); // The install uses it up, even if it fails.
   await update.install();
   // On Windows the passive installer has already closed the app; this covers the AppImage.

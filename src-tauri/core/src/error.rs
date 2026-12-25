@@ -57,6 +57,17 @@ impl std::fmt::Display for Message {
     }
 }
 
+/// Who has the current Correction of a clip whose save or revert Fireshare refused as outdated.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedBy {
+    /// Who saved it last (display name).
+    pub name: Option<String>,
+    /// The connected account itself saved it last.
+    pub by_you: bool,
+    pub at: Option<String>,
+}
+
 /// The single error type returned by every command. Prints as its sentence.
 /// Serialises to `{ kind, message, details? }` for the frontend.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -87,6 +98,9 @@ pub enum AppError {
     /// Fireshare refused a Correction save: the Correction it extends was reverted or replaced since.
     #[error("{0}")]
     CorrectionReset(String),
+    /// Fireshare refused a Correction save or a revert: the clip was changed since it was loaded.
+    #[error("The clip was changed since you loaded it.")]
+    CorrectionOutdated(ChangedBy),
     /// No answer came from Fireshare: the same request may work later.
     #[error("{0}")]
     Unreachable(Message),
@@ -115,6 +129,7 @@ pub enum AppErrorKind {
     Model,
     Conflict,
     CorrectionReset,
+    CorrectionOutdated,
     Unreachable,
     ServerError,
     TokenRejected,
@@ -123,8 +138,9 @@ pub enum AppErrorKind {
 
 /// What an error serialises to. A module of its own, as the bindings take the type's name.
 mod payload {
-    /// `details` is left out when there are none.
-    #[derive(specta::Type)]
+    /// `details` is left out when there are none. `Serialize` is only for the field's `rename`: the error
+    /// writes itself.
+    #[derive(specta::Type, serde::Serialize)]
     pub struct AppError {
         pub kind: super::AppErrorKind,
         /// The sentence for the person.
@@ -132,6 +148,10 @@ mod payload {
         /// Technical details, for Copy.
         #[specta(optional)]
         pub details: Option<String>,
+        /// Who changed the clip, with the `correctionOutdated` kind.
+        #[specta(optional)]
+        #[serde(rename = "changedBy")]
+        pub changed_by: Option<super::ChangedBy>,
     }
 }
 
@@ -163,6 +183,7 @@ impl AppError {
             Self::Model(s) => Self::Model(m(s)),
             Self::Conflict(s) => Self::Conflict(m(s)),
             Self::CorrectionReset(s) => Self::CorrectionReset(m(s)),
+            Self::CorrectionOutdated(c) => Self::CorrectionOutdated(c),
             Self::Unreachable(s) => Self::Unreachable(s.prefixed(prefix)),
             Self::ServerError(s) => Self::ServerError(s.prefixed(prefix)),
             Self::TokenRejected(s) => Self::TokenRejected(s.prefixed(prefix)),
@@ -186,6 +207,7 @@ impl AppError {
             | Self::Model(_)
             | Self::Conflict(_)
             | Self::CorrectionReset(_)
+            | Self::CorrectionOutdated(_)
             | Self::Cancelled => None,
         }
     }
@@ -210,12 +232,17 @@ impl AppError {
             Self::Model(_) => AppErrorKind::Model,
             Self::Conflict(_) => AppErrorKind::Conflict,
             Self::CorrectionReset(_) => AppErrorKind::CorrectionReset,
+            Self::CorrectionOutdated(_) => AppErrorKind::CorrectionOutdated,
             Self::Unreachable(_) => AppErrorKind::Unreachable,
             Self::ServerError(_) => AppErrorKind::ServerError,
             Self::TokenRejected(_) => AppErrorKind::TokenRejected,
             Self::Cancelled => AppErrorKind::Cancelled,
         };
-        payload::AppError { kind, message: self.to_string(), details: self.details().map(str::to_owned) }
+        let changed_by = match self {
+            Self::CorrectionOutdated(changed_by) => Some(changed_by.clone()),
+            _ => None,
+        };
+        payload::AppError { kind, message: self.to_string(), details: self.details().map(str::to_owned), changed_by }
     }
 }
 
@@ -226,12 +253,16 @@ impl Serialize for AppError {
         if self.details().is_some() {
             log::warn!("{}", self.full());
         }
-        let payload::AppError { kind, message, details } = self.payload();
-        let mut out = serializer.serialize_struct("AppError", 2 + usize::from(details.is_some()))?;
+        let payload::AppError { kind, message, details, changed_by } = self.payload();
+        let fields = 2 + usize::from(details.is_some()) + usize::from(changed_by.is_some());
+        let mut out = serializer.serialize_struct("AppError", fields)?;
         out.serialize_field("kind", &kind)?;
         out.serialize_field("message", &message)?;
         if let Some(details) = details {
             out.serialize_field("details", &details)?;
+        }
+        if let Some(changed_by) = changed_by {
+            out.serialize_field("changedBy", &changed_by)?;
         }
         out.end()
     }
@@ -271,6 +302,19 @@ mod tests {
             let e = said(kind);
             assert_eq!((e.to_string().as_str(), e.details()), (sentence, Some("/home/ben/v.mp4: os error 13")));
         }
+    }
+
+    #[test]
+    fn an_outdated_refusal_hands_on_who_changed_the_clip() {
+        let e = AppError::CorrectionOutdated(ChangedBy { name: Some("Tim".into()), by_you: false, at: None });
+        assert_eq!(
+            serde_json::to_value(&e).unwrap(),
+            serde_json::json!({
+                "kind": "correctionOutdated",
+                "message": "The clip was changed since you loaded it.",
+                "changedBy": { "name": "Tim", "byYou": false, "at": null }
+            })
+        );
     }
 
     #[test]

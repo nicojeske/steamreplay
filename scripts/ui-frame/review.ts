@@ -7,6 +7,7 @@ import type { Part } from "../ui-check-frame.ts";
 import { type Page, RECORDING_ID, check, storedRecords, until, ENTER, ESC } from "../ui-driver.ts";
 import {
   activeTabs,
+  clipVideoShows,
   focusedTitle,
   highlightRow,
   jobButton,
@@ -92,7 +93,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const id = (title: string) => fireshare.uploads.find((u) => u.title === title)?.videoId ?? "";
   Object.assign(fireshare.clips.get(id(SECOND)) ?? {}, { scribe: "failed", transcript: null, reviewState: null });
   await page.click(tab("To review"));
-  await see("the clip whose transcription failed", reviewInFireshare(SECOND, "Transcription failed"));
+  await see("the clip whose transcription failed", reviewInFireshare(SECOND));
   check("it doesn't count as waiting", (await jobsTabs(page))[1] === "[To review 1]");
   await page.screenshot("to review");
   await page.click(reviewEntry(FIRST));
@@ -105,7 +106,11 @@ async function steps(page: Page, fireshare: FireshareMock) {
   rmSync(clip);
   await page.click(tab("Jobs"));
   await page.click(tab("To review"));
-  await see("a clip whose file is gone to offer Fireshare", reviewInFireshare(FIRST));
+  await page.click(reviewEntry(FIRST));
+  await see("a clip whose file is gone to open all the same", transcript("knap"));
+  await until("its video from Fireshare", () => clipVideoShows(page), 30_000);
+  await page.key(ESC);
+  await gone("it to close", transcript("knap"));
 
   const down = fireshare.answer(STATES, { drop: true });
   await page.click(tab("Jobs"));

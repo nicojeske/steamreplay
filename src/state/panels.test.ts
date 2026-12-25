@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { QueueEntry } from "../lib/reviewState";
+import type { QueueEntry } from "../lib/reviewQueue";
 import { shortcutFor, shortcutScreen, shortcutSections } from "../lib/shortcuts";
 import { answerLeave, openClipEditor, setClipEdits, useClipEditor, type ClipEdits } from "./clipEditor";
 import { openJobs, openPanel, shownPanels, toggleExportFold, toggleLeftPanel, toggleRightPanel } from "./panels";
@@ -129,7 +129,7 @@ describe("in a window without room for the left column", () => {
     await openClipEditor(entry("aa"));
     expect(floating()).toBe(null);
 
-    setClipEdits({ stored: false, error: "Cannot reach the server.", reset: false, finishTyping: () => {}, flush: () => {}, discard: () => {} } satisfies ClipEdits);
+    setClipEdits({ stored: false, error: "Cannot reach the server.", lost: false, finishTyping: () => {}, flush: () => {}, discard: () => {} } satisfies ClipEdits);
     toggleLeftPanel("jobs");
     const opened = openClipEditor(entry("bb"));
     answerLeave(false);

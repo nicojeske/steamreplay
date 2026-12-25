@@ -64,6 +64,10 @@ _Avoid_: Category, type, tag
 An MP4 cut from a recording: exported by the user, saved with a highlight, or saved in Steam by the user. A highlight's clip outlives its recording.
 _Avoid_: Highlight, export
 
+**Clip on Fireshare**:
+A video on the Fireshare server, whoever uploaded it and from where: a **Clip** sent from SteamReplay, or one added to the server some other way, which need not be cut from a recording. To review and the clip editor call it a clip. Its Uploader is Fireshare's term.
+_Avoid_: Video (in user-facing text, for the clip itself), upload (for another person's)
+
 **Clipped**:
 Said of a **Moment** or a selection when at least half of its length is in **Clips** of its recording: **Highlights** and exported **Clips**, including ones still being made.
 _Avoid_: Covered, exported, done
@@ -73,7 +77,7 @@ The record of the Clips SteamReplay exported from each recording (the export log
 _Avoid_: Export history, recent exports list
 
 **Clip transcript**:
-The Transcript Fireshare keeps for a clip SteamReplay uploaded: its speech split into turns by Speaker, which a person corrects and marks reviewed. Its Correction and Review state are Fireshare's terms.
+The Transcript Fireshare keeps for a clip, whoever uploaded it and from where: its speech split into turns by Speaker, which a person corrects and marks reviewed. Its Correction and Review state are Fireshare's terms.
 _Avoid_: Transcript (on its own), subtitles
 
 **Crosstalk**:
@@ -85,7 +89,7 @@ A video assembled from several highlights, possibly from several recordings. A g
 _Avoid_: Montage, compilation, highlight reel
 
 **Job**:
-One piece of work SteamReplay does in the background that makes a **Clip** or a gag video, sends one to Fireshare, or both. It runs on when another recording is opened. Finding a recording's **Moments** is not a job, nor is a **Clip transcript** being made on Fireshare.
+One piece of work SteamReplay does in the background that makes a **Clip** or a gag video, sends one to Fireshare, or both. It runs on when another recording is opened. Finding a recording's **Moments** is not a job, nor is a **Clip transcript** being made on Fireshare, nor the download of a clip's video for its review.
 _Avoid_: Task, process, export (for the work itself)
 
 **Label**:

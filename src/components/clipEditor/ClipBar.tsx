@@ -1,12 +1,13 @@
 import { DropdownMenu } from "radix-ui";
-import { ArrowLeft, Check, CheckCheck, ExternalLink, MoreHorizontal, Redo2, RotateCcw, SkipForward, Undo2 } from "lucide-react";
+import { ArrowLeft, Check, CheckCheck, ExternalLink, MoreHorizontal, Redo2, RotateCcw, SkipForward, Undo2, Users } from "lucide-react";
 import type { ClipReview } from "../../bindings";
-import { nextToReview, type QueueEntry } from "../../lib/reviewState";
+import { areReviewing, leftToReview, nextClip, othersHaveTheRest, type QueueEntry } from "../../lib/reviewQueue";
 import { shortcutKeys } from "../../lib/shortcuts";
-import { openClipEditor } from "../../state/clipEditor";
+import { openNextClip, useClipEditor } from "../../state/clipEditor";
 import { whyNotReviewable } from "../../state/clipTranscript";
-import { useConnectedServer } from "../../state/fireshare";
+import { isElsewhere, useFireshare } from "../../state/fireshare";
 import { openInFireshare } from "../../state/reviewQueue";
+import { useReviewing } from "../../state/reviewing";
 import { useReviewQueue, useReviewStates } from "../../state/reviewStates";
 import { Button, IconButton } from "../ui/Button";
 import { Kbd, Spinner } from "../ui/misc";
@@ -33,8 +34,15 @@ type Props = {
 
 /** What counts for the clip as a whole: the way back, what it is, how its review stands, undo, and Mark reviewed. */
 export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, onRevert }: Props) {
-  // This clip counts until it is reviewed, also before its state is read again.
-  const left = useReviewQueue().awaiting.filter((e) => !reviewed || e.videoId !== entry.videoId).length;
+  const queue = useReviewQueue();
+  const left = leftToReview(queue, entry, reviewed);
+  // How many are left is only known from a list that was read, and it is the list of this clip's server.
+  const listRead = useReviewStates((s) => s.listRead);
+  const elsewhere = useFireshare((s) => isElsewhere(entry.url, s.config));
+  const counted = listRead && !elsewhere;
+  const others = useReviewing((s) => s.others);
+  const joined = others.length > 0 && `${areReviewing(others)} it, too`;
+  const from = entry.own ? ["Clip", cutFrom] : [entry.uploader ? `Clip by ${entry.uploader}` : "Clip"];
   return (
     <section className="panel clip-bar" aria-label="Clip">
       <Tip label={back ? `Back to ${back}` : "Close the clip"} shortcut="clipEscape" side="bottom">
@@ -46,7 +54,14 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
         <strong className="truncate" title={entry.title}>
           {entry.title}
         </strong>
-        <span className="muted truncate">{["Clip", cutFrom, left > 0 ? `${left} left to review` : "nothing left to review"].filter(Boolean).join(" · ")}</span>
+        <span className="muted truncate">
+          {joined && (
+            <span className="warn" title={joined}>
+              {joined} ·{" "}
+            </span>
+          )}
+          {[...from, counted && (left > 0 ? `${left} left to review` : "nothing left to review")].filter(Boolean).join(" · ")}
+        </span>
       </div>
       <State ed={ed} reviewed={reviewed} unsure={unsure} />
       <span className="toolbar-sep" />
@@ -54,7 +69,7 @@ export function ClipBar({ entry, ed, reviewed, unsure, cutFrom, back, onClose, o
       <IconButton label="Redo" shortcut="redoEdit" size="sm" tooltipSide="bottom" icon={<Redo2 size={15} />} disabled={!ed.canRedo} onClick={ed.redo} />
       <More entry={entry} ed={ed} reviewed={reviewed} onRevert={onRevert} />
       {reviewed ? (
-        <NextClip videoId={entry.videoId} left={left} busy={ed.reviewBusy} />
+        <NextClip next={nextClip(queue, entry)} othersHaveRest={othersHaveTheRest(queue, entry)} listRead={listRead} busy={ed.reviewBusy} />
       ) : (
         whyNotReviewable(ed.transcript) === null && (
           <Button
@@ -131,22 +146,35 @@ function More({ entry, ed, reviewed, onRevert }: Pick<Props, "entry" | "ed" | "r
   );
 }
 
-/** The main button of a reviewed clip: opens the next one of To review, if one is left whose file is here. */
-function NextClip({ videoId, left, busy }: { videoId: string; left: number; busy: boolean }) {
-  const server = useConnectedServer();
-  const uploads = useReviewStates((s) => s.uploads);
-  const states = useReviewStates((s) => s.states);
-  const next = nextToReview(uploads, states, server, videoId);
-  if (!next) {
+/** The main button of a reviewed clip: opens the next one of To review nobody else has open, if one is left. */
+function NextClip({ next, othersHaveRest, listRead, busy }: { next: QueueEntry | null; othersHaveRest: boolean; listRead: boolean; busy: boolean }) {
+  const opening = useClipEditor((s) => s.opening !== null);
+  if (othersHaveRest) {
     return (
-      <Button key="done" size="sm" icon={<CheckCheck size={14} />} title={left > 0 ? "The files of the clips left are gone; review those in Fireshare" : undefined} disabled>
-        {left > 0 ? "No next clip" : "All reviewed"}
+      <Button key="taken" size="sm" icon={<Users size={14} />} disabled title="Someone else has each of the clips left to review open">
+        Others have the rest
+      </Button>
+    );
+  }
+  if (!next && listRead) {
+    return (
+      <Button key="done" size="sm" icon={<CheckCheck size={14} />} disabled>
+        All reviewed
       </Button>
     );
   }
   // Its own key, so it does not take over the focus of the button before it.
   return (
-    <Button key="next" size="sm" variant="primary" icon={<SkipForward size={14} />} disabled={busy} title={next.title} onClick={() => void openClipEditor(next)}>
+    <Button
+      key="next"
+      size="sm"
+      variant="primary"
+      icon={opening ? <Spinner size={14} /> : <SkipForward size={14} />}
+      disabled={busy || opening || !next}
+      aria-busy={opening}
+      title={next?.title}
+      onClick={() => void openNextClip()}
+    >
       Next clip
     </Button>
   );

@@ -6,6 +6,7 @@ pub mod config;
 pub mod connect;
 pub mod hash;
 mod review;
+mod review_video;
 #[cfg(test)]
 pub(crate) mod test_server;
 
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 pub use client::Client;
+pub use review_video::ETAG;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -123,12 +125,37 @@ pub struct ClipReviewState {
 }
 
 /// The review states of a batch of clips. `supported: false`: the connected Fireshare has no
-/// review support, so `clips` is empty and that is no error.
+/// review support, so `clips` is empty and that is no error. `token_queue`: it lets an API token read
+/// the clips awaiting review.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewStates {
     pub supported: bool,
+    pub token_queue: bool,
     pub clips: Vec<ClipReviewState>,
+}
+
+/// A clip awaiting review, whoever uploaded it.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedClip {
+    pub video_id: String,
+    /// `<server>/w/<video id>`.
+    pub url: String,
+    pub title: Option<String>,
+    /// Who uploaded it (display name).
+    pub uploader: Option<String>,
+    /// Uploaded through the connected account.
+    pub own: bool,
+    pub game: Option<String>,
+    /// Seconds, uncut.
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub duration: Option<f64>,
+    /// Since when it waits.
+    pub held_at: Option<String>,
+    pub has_correction: bool,
+    /// Who else has it open for review now (display names); never the connected account.
+    pub reviewing: Vec<String>,
 }
 
 /// How Fireshare names a Speaker of a Clip transcript: a confirmed Person, a suggested one (not
@@ -196,6 +223,8 @@ pub struct TranscriptWord {
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionMeta {
     pub id: String,
+    /// Goes up with every save and naming; `None` from a Fireshare before 1.19, which keeps none.
+    pub revision: Option<u32>,
     pub created_at: Option<String>,
     /// Who saved it last (display name).
     pub saved_by: Option<String>,
@@ -278,6 +307,43 @@ pub struct CorrectionWord {
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionSave {
     pub extends: Option<String>,
+    /// The revision of `extends` the save was made on. `None` when it starts a Correction, or when
+    /// Fireshare keeps no revisions.
+    pub revision: Option<u32>,
     pub words: Vec<CorrectionWord>,
     pub persons: std::collections::BTreeMap<String, Option<u32>>,
+    /// For a save that starts a Correction: the Speakers whose name the editor left as it was. A
+    /// Fireshare that keeps revisions isn't told them, so each keeps the name it has by then.
+    pub untouched: Vec<String>,
+}
+
+/// Whether `id` can be a clip's video id, which goes into URLs and file names.
+pub fn is_video_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The Correction a revert is based on: the one that was loaded, at its revision.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrectionBase {
+    pub id: String,
+    pub revision: u32,
+}
+
+/// A stored Correction save.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedCorrection {
+    pub correction: CorrectionMeta,
+    /// The names Fireshare kept when the save started the Correction: label → Person id.
+    pub kept_persons: std::collections::BTreeMap<String, u32>,
+}
+
+/// A Speaker as just named.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedSpeaker {
+    pub speaker: TranscriptSpeaker,
+    /// Who saved the Correction the name went into, if not the connected account (display name).
+    pub previous_saved_by: Option<String>,
 }

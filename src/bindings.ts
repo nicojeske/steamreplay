@@ -316,7 +316,7 @@ export const commands = {
 	getCacheSizes: () => typedError<CacheSizes, AppError>(__TAURI_INVOKE("get_cache_sizes")),
 	/**
 	 *  Deletes the waveform, thumbnail, preview and export caches and forgets the loaded analyses. Files of
-	 *  running preview transcodes and exports are left alone.
+	 *  running preview transcodes and exports, and the videos the clip editor needs, are left alone.
 	 */
 	clearCaches: () => typedError<ClearResult, AppError>(__TAURI_INVOKE("clear_caches")),
 	/**
@@ -364,35 +364,78 @@ export const commands = {
 	 *  answers `supported: false` and no clips, which is no error.
 	 */
 	fireshareReviewStates: (videoIds: string[]) => typedError<ReviewStates, AppError>(__TAURI_INVOKE("fireshare_review_states", { videoIds })),
+	/**
+	 *  Every clip on Fireshare that waits for a review by this account, longest waiting first. Only for a
+	 *  Fireshare whose review states say `tokenQueue`.
+	 */
+	fireshareReviewQueue: () => typedError<QueuedClip[], AppError>(__TAURI_INVOKE("fireshare_review_queue")),
 	/**  What the clip editor needs of a clip's Clip Context on Fireshare. */
 	fireshareClipContext: (videoId: string) => typedError<ClipContext, AppError>(__TAURI_INVOKE("fireshare_clip_context", { videoId })),
 	/**
 	 *  Saves a clip's whole Correction. A save extending a Correction that is gone fails with the
-	 *  `correctionReset` kind; a refusal for missing edit rights carries Fireshare's message.
+	 *  `correctionReset` kind, one made on an older state of the clip with `correctionOutdated` and
+	 *  who changed it; a refusal for missing edit rights carries Fireshare's message.
 	 */
-	fireshareSaveCorrection: (videoId: string, save: CorrectionSave) => typedError<CorrectionMeta, AppError>(__TAURI_INVOKE("fireshare_save_correction", { videoId, save })),
-	/**  Revert to Scribe: deletes the clip's Correction and its reviewed mark. */
-	fireshareRevertCorrection: (videoId: string) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId })),
+	fireshareSaveCorrection: (videoId: string, save: CorrectionSave) => typedError<SavedCorrection, AppError>(__TAURI_INVOKE("fireshare_save_correction", { videoId, save })),
+	/**
+	 *  Revert to Scribe: deletes the clip's Correction and its reviewed mark. `base` says
+	 *  what was loaded, as for a save: a clip changed since is refused as outdated.
+	 */
+	fireshareRevertCorrection: (videoId: string, base: {
+	id: string,
+	revision: number,
+} | null) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId, base })),
 	/**  Marks a clip reviewed (`true`) or removes the mark; the clip's new review section. */
 	fireshareSetReviewed: (videoId: string, reviewed: boolean) => typedError<ClipReview, AppError>(__TAURI_INVOKE("fireshare_set_reviewed", { videoId, reviewed })),
+	/**
+	 *  Reports a clip as open for review by this account, for 2 minutes; the names of the others who have it
+	 *  open now. With `onlyIfFree`, nothing is reported if there are any. Only for a Fireshare whose review
+	 *  states say `tokenQueue`.
+	 */
+	fireshareReportReviewing: (videoId: string, onlyIfFree: boolean) => typedError<string[], AppError>(__TAURI_INVOKE("fireshare_report_reviewing", { videoId, onlyIfFree })),
+	/**  Withdraws that report. */
+	fireshareLeaveReviewing: (videoId: string) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_leave_reviewing", { videoId })),
 	/**  A clip's Speakers as Fireshare names them now, and every Person to pick from. */
 	fireshareSpeakers: (videoId: string) => typedError<SpeakerList, AppError>(__TAURI_INVOKE("fireshare_speakers", { videoId })),
 	/**
-	 *  Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now. Used for
-	 *  names-only edits on a clip with no Correction.
+	 *  Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now, and whose
+	 *  Correction the name went into, if one was started meanwhile. Used for names-only edits on a clip
+	 *  with no Correction.
 	 */
-	fireshareSetSpeakerPerson: (videoId: string, label: string, personId: number | null) => typedError<TranscriptSpeaker, AppError>(__TAURI_INVOKE("fireshare_set_speaker_person", { videoId, label, personId })),
+	fireshareSetSpeakerPerson: (videoId: string, label: string, personId: number | null) => typedError<NamedSpeaker, AppError>(__TAURI_INVOKE("fireshare_set_speaker_person", { videoId, label, personId })),
 	/**
-	 *  Opens an uploaded clip's local file for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
-	 *  Only the clip file of an upload SteamReplay lists can be opened.
+	 *  The clip the clip editor has open and the one it fetches ahead, by video id, in place of the ones before.
+	 *  Their downloads stay in the preview cache whatever its limit; downloads of any other clip stop. Not
+	 *  `async`, so that calls arrive in the order they were made.
+	 */
+	needReviewClips: (open: string | null, ahead: string | null) => __TAURI_INVOKE<void>("need_review_clips", { open, ahead }),
+	/**
+	 *  Downloads the video of a clip on Fireshare that `need_review_clips` named, and returns its file. A file
+	 *  that is there already is used if Fireshare still has the same one. Waits for its turn: one download runs
+	 *  at a time. Ends as `cancelled` once the clip isn't needed any more.
+	 */
+	downloadReviewClip: (videoId: string, progress: Channel<Progress>) => typedError<string, AppError>(__TAURI_INVOKE("download_review_clip", { videoId, progress })),
+	/**
+	 *  Opens a clip's file on this PC for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
+	 *  Only the clip file of an upload SteamReplay lists or a downloaded one can be opened.
 	 */
 	openReviewClip: (path: string) => typedError<number, AppError>(__TAURI_INVOKE("open_review_clip", { path })),
 	/**
-	 *  Opens the proxy of an uploaded clip for the clip editor, when the webview cannot decode the clip
+	 *  Opens the proxy of a clip for the clip editor, when the webview cannot decode the clip
 	 *  itself: a 720p H.264 copy in the preview cache, made on the first call (seconds with a GPU
 	 *  encoder, longer in software). Same number scheme as `open_review_clip`.
 	 */
 	openReviewClipProxy: (path: string) => typedError<number, AppError>(__TAURI_INVOKE("open_review_clip_proxy", { path })),
+	/**
+	 *  Why the clip editor plays the proxy of a downloaded video although the player would raise no error for
+	 *  it. `None` also for any other file, and without ffmpeg or if it can't be probed: then there is no proxy to
+	 *  make, or the player says what is wrong.
+	 */
+	checkReviewVideo: (path: string) => typedError<
+/**  Its video or sound shows wrongly: a green picture, or silence. */
+"format" | 
+/**  It is too large for the webview, which holds the whole file in memory. */
+"size" | null, AppError>(__TAURI_INVOKE("check_review_video", { path })),
 };
 
 /* Constants */
@@ -401,16 +444,21 @@ export const CROSSFADE_S = 0.3 as const;
 export const ORIGINAL_OPTS = {"codec":"hevc","crop16x9":false,"fps":null,"maxHeight":null,"target":{"kind":"crf","q":22}} as const;
 
 /* Types */
-/**  `details` is left out when there are none. */
+/**
+ *  `details` is left out when there are none. `Serialize` is only for the field's `rename`: the error
+ *  writes itself.
+ */
 export type AppError = {
 	kind: AppErrorKind,
 	/**  The sentence for the person. */
 	message: string,
 	/**  Technical details, for Copy. */
 	details?: string | null,
+	/**  Who changed the clip, with the `correctionOutdated` kind. */
+	changedBy?: ChangedBy | null,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unreachable" | "serverError" | "tokenRejected" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "correctionOutdated" | "unreachable" | "serverError" | "tokenRejected" | "cancelled";
 
 /**
  *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
@@ -442,6 +490,15 @@ export type CacheSizes = {
 	preview: number,
 	export: number,
 	thumbs: number,
+};
+
+/**  Who has the current Correction of a clip whose save or revert Fireshare refused as outdated. */
+export type ChangedBy = {
+	/**  Who saved it last (display name). */
+	name: string | null,
+	/**  The connected account itself saved it last. */
+	byYou: boolean,
+	at: string | null,
 };
 
 /**  Based on the video stream files that exist on disk. */
@@ -514,9 +571,24 @@ export type ConnectInfo = {
 	verificationUrl: string,
 };
 
+/**  Why the editor plays the proxy of a file although the player would raise no error for the file itself. */
+export type CopyReason = 
+/**  Its video or sound shows wrongly: a green picture, or silence. */
+"format" | 
+/**  It is too large for the webview, which holds the whole file in memory. */
+"size";
+
+/**  The Correction a revert is based on: the one that was loaded, at its revision. */
+export type CorrectionBase = {
+	id: string,
+	revision: number,
+};
+
 /**  A clip's Correction: a new id each time one is started. */
 export type CorrectionMeta = {
 	id: string,
+	/**  Goes up with every save and naming; `None` from a Fireshare before 1.19, which keeps none. */
+	revision: number | null,
 	createdAt: string | null,
 	/**  Who saved it last (display name). */
 	savedBy: string | null,
@@ -529,8 +601,18 @@ export type CorrectionMeta = {
  */
 export type CorrectionSave = {
 	extends: string | null,
+	/**
+	 *  The revision of `extends` the save was made on. `None` when it starts a Correction, or when
+	 *  Fireshare keeps no revisions.
+	 */
+	revision: number | null,
 	words: CorrectionWord[],
 	persons: { [key in string]: number | null },
+	/**
+	 *  For a save that starts a Correction: the Speakers whose name the editor left as it was. A
+	 *  Fireshare that keeps revisions isn't told them, so each keeps the name it has by then.
+	 */
+	untouched: string[],
 };
 
 /**  A word of a Correction save. `logprob` goes only with words nobody touched. */
@@ -1018,6 +1100,13 @@ export type MpdInfo = {
 	initTemplate: string,
 };
 
+/**  A Speaker as just named. */
+export type NamedSpeaker = {
+	speaker: TranscriptSpeaker,
+	/**  Who saved the Correction the name went into, if not the connected account (display name). */
+	previousSavedBy: string | null,
+};
+
 /**  A Person a Speaker can be named as. */
 export type Person = {
 	id: number,
@@ -1067,6 +1156,26 @@ export type Quality =
 /**  Average bitrate chosen so the file stays below `mb` megabytes. */
 { kind: "maxSizeMb"; mb: number };
 
+/**  A clip awaiting review, whoever uploaded it. */
+export type QueuedClip = {
+	videoId: string,
+	/**  `<server>/w/<video id>`. */
+	url: string,
+	title: string | null,
+	/**  Who uploaded it (display name). */
+	uploader: string | null,
+	/**  Uploaded through the connected account. */
+	own: boolean,
+	game: string | null,
+	/**  Seconds, uncut. */
+	duration: number | null,
+	/**  Since when it waits. */
+	heldAt: string | null,
+	hasCorrection: boolean,
+	/**  Who else has it open for review now (display names); never the connected account. */
+	reviewing: string[],
+};
+
 /**
  *  A logged Clip and whether its file is there: an entry of Recent exports, and what a new export
  *  is compared with.
@@ -1102,10 +1211,12 @@ export type ReviewState = "awaiting_review" | "reviewed" | "skipped";
 
 /**
  *  The review states of a batch of clips. `supported: false`: the connected Fireshare has no
- *  review support, so `clips` is empty and that is no error.
+ *  review support, so `clips` is empty and that is no error. `token_queue`: it lets an API token read
+ *  the clips awaiting review.
  */
 export type ReviewStates = {
 	supported: boolean,
+	tokenQueue: boolean,
 	clips: ClipReviewState[],
 };
 
@@ -1118,6 +1229,13 @@ export type RootCheck = {
 
 /**  Flat `[min, max, rms]*` as sent to the frontend. */
 export type Samples = number[];
+
+/**  A stored Correction save. */
+export type SavedCorrection = {
+	correction: CorrectionMeta,
+	/**  The names Fireshare kept when the save started the Correction: label → Person id. */
+	keptPersons: { [key in string]: number },
+};
 
 /**  One continuous range of a recording, in seconds from its start. */
 export type Segment = {

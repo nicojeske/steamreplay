@@ -11,7 +11,7 @@ import {
   clipBarButton,
   clipBarText,
   clipMessage,
-  clipPlayer,
+  clipVideoShows,
   divider,
   focusedTitle,
   highlightRow,
@@ -67,6 +67,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("Transcribing…", transcript("Transcribing…"));
   await until("To review", async () => (await jobsTabs(page))[1].startsWith("[To review"));
   console.log("ok  a clip without a transcript says so, and opening it switches to To review");
+  await until("the list to be read again, without this clip", async () => (await clipBarText(page)).includes("1 left to review"));
   const bar = await clipBarText(page);
   check(`the bar names the clip and its recording: ${bar}`, bar.includes(FIRST) && /Clip · .+, .+ · 1 left to review/.test(bar));
   check("without an unsure count and Mark reviewed", !bar.includes("unsure") && !(await shows(page, clipBarButton("Mark reviewed"))));
@@ -121,7 +122,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await until("Jobs to be hidden", async () => (await panelSize(page, "Jobs")) === null);
   await page.click(tab("Highlights"));
   await page.click(reviewChip(SECOND));
-  await see("the reason in the video's place", clipPlayer("file is gone"));
+  await until("its video from Fireshare", () => clipVideoShows(page), 30_000);
   await see("its transcript", transcript("knap"));
   check("the hidden Jobs panel stays hidden", (await panelSize(page, "Jobs")) === null);
   await page.screenshot("file gone");

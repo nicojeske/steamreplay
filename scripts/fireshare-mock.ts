@@ -2,7 +2,8 @@
 // starts the app connected to it. See `ui-check-fireshare.ts` for a check that uses it.
 //
 // It covers every route SteamReplay calls and keeps state: what the app uploads, corrects or marks
-// reviewed is there on the next read. A check changes what the app gets in three ways:
+// reviewed is there on the next read. Like Fireshare 1.19 it keeps a Correction's revision and refuses
+// an outdated save; `saveAs` plays a second person. A check changes what the app gets in three ways:
 //
 // - the start data: `mockFireshare({ tags, games, persons, clips, uploadedClip })`;
 // - the live data: `fireshare.tags.push(...)`, `fireshare.clips.get(id)!.reviewState = "skipped"`;
@@ -10,12 +11,18 @@
 //     fireshare.answer("POST /api/upload/token/chunked", { status: 500, body: { error: "disk full" } });
 //     fireshare.answer("GET /api/clips/*/context", { delayMs: 3000 });          // slow, else normal
 //     fireshare.answer("GET /api/upload/token/options", { drop: true }, { times: 1 });
+//     fireshare.answer("GET /api/clips/*/review-video", { cutAfter: 50_000 });  // breaks off in the middle
 //
 // `fireshare.requests` has every request the app made and `fireshare.uploads` every finished upload.
 // The answers' shapes follow what src-tauri/src/fireshare/ and core's speakers/lookup.rs read.
 
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const TOKEN = "fsk_mock_token";
 
@@ -34,7 +41,8 @@ export type Speaker = {
   has_voice: boolean;
 };
 export type Transcript = { language: string; speakers: Speaker[]; words: Word[] };
-type Correction = { id: string; created_at: string; saved_by: { username: string }; saved_at: string };
+type Correction = { id: string; revision: number; created_at: string; saved_by: { username: string }; saved_at: string };
+type Save = { words: Word[]; persons: Record<string, number | null> };
 
 export type Clip = {
   title: string | null;
@@ -47,8 +55,17 @@ export type Clip = {
   reviewState: ReviewState | null;
   /** The saved Correction and the transcript as corrected. */
   correction: { meta: Correction; transcript: Transcript } | null;
-  /** `false`: the token's account may not edit the clip (403, and left out of the review states). */
+  /** `false`: the token's account may not review the clip (403, and left out of the review states and the queue). */
   editable: boolean;
+  /** Who uploaded it: a user name; `null`: Fireshare doesn't know. Default: the token's account. */
+  uploader: string | null;
+  game: string | null;
+  /** Since when it awaits review: the queue has the clips longest waiting first. Default: now. */
+  heldAt: Date;
+  /** Its video file, `null` for none. Default: `sampleVideo()`, whatever was uploaded. */
+  video?: Buffer | null;
+  /** The other people who have it open for review now, by user name. The app's own reports are in `reportedAt`. */
+  reviewing: string[];
 };
 
 /** A finished upload, with the form fields the app sent. */
@@ -58,6 +75,7 @@ export type Request = {
   method: string;
   path: string;
   query: Record<string, string>;
+  headers: IncomingMessage["headers"];
   /** Parsed JSON, or a form's fields (files as `{ file, bytes }`), or `null`. */
   body: unknown;
 };
@@ -72,6 +90,9 @@ export type Answer = {
   delayMs?: number;
   /** Closes the connection without an answer. */
   drop?: boolean;
+  /** Of a video: sends this many bytes, then waits for `pause.until`, or closes the connection. */
+  pause?: { after: number; until: Promise<unknown> };
+  cutAfter?: number;
 };
 
 export type MockOptions = {
@@ -88,6 +109,8 @@ export type MockOptions = {
    * leaves it transcribing; the app asks again every 30 s, and after each upload.
    */
   uploadedClip?: (upload: Upload) => Partial<Clip>;
+  /** `false`: a Fireshare from before v1.19, which doesn't let a token read the clips awaiting review. */
+  tokenQueue?: boolean;
 };
 
 /** Two Speakers: one named, one with a suggested name, and an unsure word. Fits a clip of 5 s or more. */
@@ -108,7 +131,29 @@ export function sampleTranscript(): Transcript {
   };
 }
 
-const newClip = (given: Partial<Clip>): Clip => ({
+let sample: Buffer | undefined;
+
+/** An MP4 of 6 s, as long as the transcript above needs: a test picture and a soft tone that swells. Made with ffmpeg once. */
+export function sampleVideo(): Buffer {
+  if (sample) return sample;
+  const dir = mkdtempSync(join(tmpdir(), "steamreplay-mock-"));
+  try {
+    const file = join(dir, "video.mp4");
+    execFileSync("ffmpeg", [
+      ..."-hide_banner -nostdin -v error".split(" "),
+      ...["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=6"],
+      ...["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=6"],
+      ...["-af", "volume='0.1+0.1*sin(t*2)':eval=frame"],
+      ..."-c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart".split(" "),
+      file,
+    ]);
+    return (sample = readFileSync(file));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const newClip = (given: Partial<Clip>, uploader: string): Clip => ({
   title: null,
   duration: null,
   scribe: "done",
@@ -117,9 +162,14 @@ const newClip = (given: Partial<Clip>): Clip => ({
   reviewState: "awaiting_review",
   correction: null,
   editable: true,
+  uploader,
+  game: null,
+  heldAt: new Date(),
+  reviewing: [],
   ...given,
 });
 
+/** A `Buffer` as `body` is sent as it is. */
 type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
 const ok = (body: unknown): Reply => ({ status: 200, body });
 const refuse = (status: number, error: string, code?: string): Reply => ({ status, body: { error, ...(code ? { code } : {}) } });
@@ -134,13 +184,17 @@ const ROUTES = [
   "GET /api/upload/token/exists",
   "POST /api/upload/token/chunked",
   "POST /api/clips/review-states",
+  "GET /api/clips/awaiting-review",
   "POST /api/voices/identify",
   "GET /api/clips/*/context",
   "PUT /api/clips/*/correction",
   "DELETE /api/clips/*/correction",
   "PUT /api/clips/*/reviewed",
   "DELETE /api/clips/*/reviewed",
+  "PUT /api/clips/*/reviewing",
+  "DELETE /api/clips/*/reviewing",
   "GET /api/clips/*/speakers",
+  "GET /api/clips/*/review-video",
   "PUT /api/clips/*/speakers/*",
 ];
 
@@ -176,6 +230,8 @@ export class FireshareMock {
   readonly requests: Request[] = [];
   readonly uploads: Upload[] = [];
   readonly clips = new Map<string, Clip>();
+  /** When the app last reported a clip as open, by video id, until it withdraws that. */
+  readonly reportedAt = new Map<string, Date>();
   username: string;
   games: Game[];
   tags: Tag[];
@@ -185,6 +241,8 @@ export class FireshareMock {
   connect: "approved" | "pending" | "denied" | "expired" = "approved";
   /** The app's token was deleted (Disconnect does that); every call gets 401 until it connects again. */
   tokenRevoked = false;
+  /** Whether a token may read the queue; `false` as before v1.19, also in what the review states say. */
+  tokenQueue: boolean;
   readonly #uploadedClip: NonNullable<MockOptions["uploadedClip"]>;
   readonly #answers: { route: string; answer: Answer | ((req: Request) => Answer); left: number }[] = [];
   /** Parts received of each unfinished upload, by its check sum. */
@@ -199,7 +257,8 @@ export class FireshareMock {
     this.persons = o.persons ?? [{ id: 1, name: "Ana" }, { id: 2, name: "Ben" }];
     this.folderRules = o.folderRules ?? [];
     this.#uploadedClip = o.uploadedClip ?? (() => ({}));
-    for (const [id, clip] of Object.entries(o.clips ?? {})) this.clips.set(id, newClip(clip));
+    this.tokenQueue = o.tokenQueue ?? true;
+    for (const [id, clip] of Object.entries(o.clips ?? {})) this.clips.set(id, newClip(clip, this.username));
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((e: unknown) => {
         console.error("fireshare mock:", e);
@@ -232,6 +291,15 @@ export class FireshareMock {
     };
   }
 
+  /** Somebody else saves the clip's Correction (starting one if there is none): `change` edits its words. */
+  saveAs(videoId: string, username: string, change: (words: Word[]) => Word[]) {
+    const clip = this.clips.get(videoId);
+    const current = clip?.correction?.transcript ?? clip?.transcript;
+    if (!clip || !current) throw new Error(`the mock has no transcript of ${videoId}`);
+    const persons = Object.fromEntries(current.speakers.filter((s) => s.status === "confirmed").map((s) => [s.label, s.person_id]));
+    this.#store(clip, { words: change(current.words), persons }, username);
+  }
+
   /** The requests made to `route` so far. */
   requestsTo(route: string): Request[] {
     known(route);
@@ -240,7 +308,7 @@ export class FireshareMock {
 
   async #handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? "/", "http://mock");
-    const request: Request = { method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), body: await parseBody(req) };
+    const request: Request = { method: req.method ?? "GET", path: url.pathname, query: Object.fromEntries(url.searchParams), headers: req.headers, body: await parseBody(req) };
     this.requests.push(request);
 
     const scripted = this.#answers.find((a) => a.left > 0 && matches(a.route, request));
@@ -253,9 +321,20 @@ export class FireshareMock {
     if (answer.drop) return void req.socket.destroy();
     const replaced = answer.status !== undefined || answer.body !== undefined;
     const reply: Reply = replaced ? { status: answer.status ?? 200, body: answer.body } : this.#reply(request, req.headers.authorization);
+    if (Buffer.isBuffer(reply.body)) return this.#sendVideo(res, reply.status, reply.body, { ...reply.headers, ...answer.headers }, answer);
     const text = typeof reply.body === "string";
     res.writeHead(reply.status, { "Content-Type": text ? "text/html; charset=utf-8" : "application/json", ...reply.headers, ...answer.headers });
     res.end(reply.body === undefined ? undefined : text ? reply.body : JSON.stringify(reply.body));
+  }
+
+  async #sendVideo(res: ServerResponse, status: number, body: Buffer, headers: Record<string, string>, { pause, cutAfter }: Answer) {
+    res.writeHead(status, { "Content-Length": `${body.length}`, ...headers });
+    const stop = pause?.after ?? cutAfter;
+    if (stop === undefined) return void res.end(body);
+    await new Promise((sent) => res.write(body.subarray(0, stop), sent));
+    if (!pause) return void res.destroy();
+    await pause.until;
+    res.end(body.subarray(stop));
   }
 
   #reply(req: Request, authorization: string | undefined): Reply {
@@ -287,7 +366,13 @@ export class FireshareMock {
       case "POST /api/upload/token/chunked":
         return this.#chunk(req.body as Record<string, string>);
       case "POST /api/clips/review-states":
-        return ok({ clips: (req.body as { video_ids: string[] }).video_ids.flatMap((id) => this.#reviewState(id)) });
+        return ok({
+          ...(this.tokenQueue ? { token_queue: true } : {}),
+          clips: (req.body as { video_ids: string[] }).video_ids.flatMap((id) => this.#reviewState(id)),
+        });
+      case "GET /api/clips/awaiting-review":
+        // An older server takes only its own website's session here.
+        return this.tokenQueue ? ok(this.#queue()) : refuse(401, "Unauthorized");
       case "POST /api/voices/identify": {
         const excerpts = JSON.parse((req.body as { excerpts: string }).excerpts) as { id: string }[];
         return ok({ excerpts: excerpts.map(({ id }) => ({ id, match: null })) });
@@ -297,8 +382,24 @@ export class FireshareMock {
     if (!id) return refuse(404, `The mock has no route ${route}.`);
     const clip = this.clips.get(id);
     if (!clip) return refuse(404, "Clip not found.");
-    if (!clip.editable) return refuse(403, "You can only edit your own uploads.");
-    return this.#clipReply(clip, id, req.method, rest, req.body);
+    if (!clip.editable) return refuse(403, "Your account may not review this clip.");
+    if (route.startsWith("GET ") && rest === "review-video") return this.#video(clip, req.headers);
+    // Came with the queue for tokens.
+    if (rest === "reviewing" && !this.tokenQueue) return refuse(404, `An older Fireshare has no route ${route}.`);
+    return this.#clipReply(clip, id, rest, req);
+  }
+
+  /** The clip's video, or only what the app doesn't have of it. */
+  #video(clip: Clip, asked: Request["headers"]): Reply {
+    const video = clip.video === undefined ? sampleVideo() : clip.video;
+    if (!video) return refuse(404, "There is no video file for this clip.");
+    const etag = `"${createHash("sha1").update(video).digest("hex")}"`;
+    const headers = { "Content-Type": "video/mp4", "Accept-Ranges": "bytes", ETag: etag };
+    if (asked["if-none-match"] === etag) return { status: 304, headers };
+    const from = /^bytes=(\d+)-$/.exec(asked.range ?? "")?.[1];
+    if (from === undefined || (asked["if-range"] ?? etag) !== etag) return { status: 200, headers, body: video };
+    if (Number(from) >= video.length) return { status: 416, headers: { ...headers, "Content-Range": `bytes */${video.length}` } };
+    return { status: 206, headers: { ...headers, "Content-Range": `bytes ${from}-${video.length - 1}/${video.length}` }, body: video.subarray(Number(from)) };
   }
 
   #chunk(form: Record<string, string> & { blob?: unknown }): Reply {
@@ -317,7 +418,7 @@ export class FireshareMock {
       bytes: Number(form.fileSize),
     };
     this.uploads.push(upload);
-    this.clips.set(upload.videoId, newClip({ title: upload.title, ...this.#uploadedClip(upload) }));
+    this.clips.set(upload.videoId, newClip({ title: upload.title, game: this.games.find((g) => g.id === upload.gameId)?.name ?? null, ...this.#uploadedClip(upload) }, this.username));
     return { status: 201, body: {} };
   }
 
@@ -327,7 +428,73 @@ export class FireshareMock {
     return [{ video_id: id, scribe_status: clip.scribe, review_state: clip.reviewState, has_correction: clip.correction !== null }];
   }
 
-  #clipReply(clip: Clip, id: string, method: string, rest: string, body: unknown): Reply {
+  /** A Correction as the server tells it: one before v1.19, without the queue, keeps no revision either. */
+  #meta(clip: Clip) {
+    if (!clip.correction) return null;
+    const { revision, ...meta } = clip.correction.meta;
+    return this.tokenQueue ? { ...meta, revision } : meta;
+  }
+
+  /** The refusal of a save or revert based on anything but the current Correction. */
+  #outdated(clip: Clip): Reply {
+    const meta = this.#meta(clip) ?? { id: null, revision: null, created_at: null, saved_by: null, saved_at: null };
+    const body = { error: "The correction was changed since this version was loaded.", code: "correction_outdated", by_you: meta.saved_by?.username === this.username, ...meta };
+    return { status: 409, body };
+  }
+
+  /** Stores a whole save as `username`'s Correction. */
+  #store(clip: Clip, save: Save, username: string) {
+    const before = clip.correction?.meta;
+    const effective = clip.correction?.transcript ?? clip.transcript;
+    const now = new Date().toISOString();
+    const meta: Correction = {
+      id: before?.id ?? `c${++this.#corrections}`,
+      revision: (before?.revision ?? 0) + 1,
+      created_at: before?.created_at ?? now,
+      saved_by: { username },
+      saved_at: now,
+    };
+    const labels = [...new Set([...save.words.map((w) => w.speaker), ...Object.keys(save.persons)])];
+    const speakers = labels.map((label) => {
+      const known: Speaker = effective?.speakers.find((s) => s.label === label) ?? { label, name: null, person_id: null, status: "anonymous", score: null, has_voice: false };
+      // A Correction has its own names: a Speaker it names nobody for has none.
+      return this.#named(known, save.persons[label] ?? null);
+    });
+    clip.correction = { meta, transcript: { language: effective?.language ?? "de", speakers, words: save.words } };
+    if (clip.reviewState === "reviewed") {
+      clip.reviewState = "awaiting_review";
+      clip.heldAt = new Date();
+    }
+  }
+
+  /** The clips awaiting review as the review page lists them, longest waiting first. */
+  #queue() {
+    return [...this.clips]
+      .filter(([, c]) => c.reviewState === "awaiting_review" && c.editable)
+      .sort(([a, x], [b, y]) => x.heldAt.getTime() - y.heldAt.getTime() || (a < b ? -1 : 1))
+      .map(([id, c]) => ({
+        video_id: id,
+        title: c.title,
+        game: c.game,
+        duration: c.duration,
+        uploader: c.uploader === null ? null : { username: c.uploader, display_name: null, name: null, avatar_url: null },
+        own: c.uploader === this.username,
+        held_at: c.heldAt.toISOString().replace("Z", "000+00:00"),
+        saved_by: c.correction?.meta.saved_by ?? null,
+        saved_at: c.correction?.meta.saved_at ?? null,
+        reviewing: this.#others(c),
+      }));
+  }
+
+  /** Who has the clip open, without the app's account: it is never told about itself, also not from another PC. */
+  #others(clip: Clip) {
+    return clip.reviewing
+      .filter((name) => name !== this.username)
+      .sort()
+      .map((username) => ({ username, display_name: null, name: null, avatar_url: null }));
+  }
+
+  #clipReply(clip: Clip, id: string, rest: string, { method, query, body }: Request): Reply {
     const effective = clip.correction?.transcript ?? clip.transcript;
     const me = { username: this.username };
     const now = new Date().toISOString();
@@ -336,32 +503,51 @@ export class FireshareMock {
       case "GET context":
         return ok({
           clip: { id, title: clip.title, duration: clip.duration },
-          transcript: effective ? { ...effective, correction: clip.correction?.meta ?? null } : {},
+          transcript: effective ? { ...effective, correction: this.#meta(clip) } : {},
           audio_cues: clip.laughter.map(({ start, end }) => ({ t: start, end, source: "scribe", kind: "laughter" })),
           steps: clip.scribe ? { scribe: { status: clip.scribe } } : {},
           review: review(),
         });
       case "PUT correction": {
-        const save = body as { extends: string | null; words: Word[]; persons: Record<string, number | null> };
-        if (save.extends && save.extends !== clip.correction?.meta.id) return refuse(409, "The correction was reset.", "correction_reset");
-        const kept = save.extends ? clip.correction?.meta : undefined;
-        const meta: Correction = { id: kept?.id ?? `c${++this.#corrections}`, created_at: kept?.created_at ?? now, saved_by: me, saved_at: now };
-        const labels = [...new Set([...save.words.map((w) => w.speaker), ...Object.keys(save.persons)])];
-        const speakers = labels.map((label) => {
-          const known: Speaker = effective?.speakers.find((s) => s.label === label) ?? { label, name: null, person_id: null, status: "anonymous", score: null, has_voice: false };
-          return label in save.persons ? this.#named(known, save.persons[label]) : known;
-        });
-        clip.correction = { meta, transcript: { language: effective?.language ?? "de", speakers, words: save.words } };
-        return { status: save.extends ? 200 : 201, body: meta };
+        const save = body as Save & { extends: string | null; revision?: number | null };
+        const current = clip.correction?.meta;
+        if (save.extends && save.extends !== current?.id) return refuse(409, "The correction was reset.", "correction_reset");
+        if (this.tokenQueue && save.revision !== undefined) {
+          if (save.extends === null ? save.revision !== null : !Number.isInteger(save.revision)) return refuse(400, "revision must be that of the Correction in extends, or null with extends null.");
+          if (save.revision !== (current?.revision ?? null)) return this.#outdated(clip);
+        }
+        const created = !current;
+        // The save that starts a Correction keeps the name of every Speaker with words that it leaves out.
+        const kept = Object.fromEntries(
+          (created && this.tokenQueue ? (effective?.speakers ?? []) : [])
+            .filter((s) => s.status === "confirmed" && !(s.label in save.persons) && save.words.some((w) => w.speaker === s.label))
+            .map((s) => [s.label, s.person_id]),
+        );
+        this.#store(clip, { words: save.words, persons: { ...save.persons, ...kept } }, this.username);
+        return { status: created ? 201 : 200, body: { ...this.#meta(clip), ...(Object.keys(kept).length > 0 ? { kept_persons: kept } : {}) } };
       }
-      case "DELETE correction":
+      case "DELETE correction": {
+        const current = clip.correction?.meta;
+        const based = this.tokenQueue && query.revision !== undefined;
+        if (based && current && (query.revision !== String(current.revision) || (query.extends ?? current.id) !== current.id)) return this.#outdated(clip);
         clip.correction = null;
         clip.reviewState = "awaiting_review";
         return { status: 204 };
+      }
       case "PUT reviewed":
       case "DELETE reviewed":
         clip.reviewState = method === "PUT" ? "reviewed" : "awaiting_review";
+        if (method === "DELETE") clip.heldAt = new Date();
         return ok({ ...review(), by: me, at: now });
+      case "PUT reviewing": {
+        const reviewing = this.#others(clip);
+        const reported = !((body as { only_if_free?: boolean } | null)?.only_if_free && reviewing.length > 0);
+        if (reported) this.reportedAt.set(id, new Date());
+        return ok({ reported, reviewing });
+      }
+      case "DELETE reviewing":
+        this.reportedAt.delete(id);
+        return { status: 204 };
       case "GET speakers":
         return ok({ speakers: effective?.speakers ?? [], persons: this.persons });
     }
@@ -371,7 +557,13 @@ export class FireshareMock {
     if (!speaker) return refuse(404, "Speaker not found.");
     const personId = (body as { person_id: number | null }).person_id;
     if (personId !== null && !this.persons.some((p) => p.id === personId)) return refuse(404, "Person not found.");
-    return ok(Object.assign(speaker, this.#named(speaker, personId)));
+    Object.assign(speaker, this.#named(speaker, personId));
+    if (!this.tokenQueue) return ok(speaker);
+    // A name written into a Correction is a save of it.
+    const meta = clip.correction?.meta;
+    const previous = meta && meta.saved_by.username !== this.username ? meta.saved_by : null;
+    if (meta) Object.assign(meta, { revision: meta.revision + 1, saved_by: me, saved_at: now });
+    return ok({ ...speaker, correction: this.#meta(clip), previous_saved_by: previous });
   }
 
   /** `speaker` confirmed as the Person, or without one: a suggestion stays, a confirmed name goes. */

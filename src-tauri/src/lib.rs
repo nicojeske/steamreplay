@@ -95,14 +95,20 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_guessed_people,
             commands::list_uploaded_clips,
             commands::fireshare_review_states,
+            commands::fireshare_review_queue,
             commands::fireshare_clip_context,
             commands::fireshare_save_correction,
             commands::fireshare_revert_correction,
             commands::fireshare_set_reviewed,
+            commands::fireshare_report_reviewing,
+            commands::fireshare_leave_reviewing,
             commands::fireshare_speakers,
             commands::fireshare_set_speaker_person,
+            commands::need_review_clips,
+            commands::download_review_clip,
             commands::open_review_clip,
             commands::open_review_clip_proxy,
+            commands::check_review_video,
         ])
         .constant("ORIGINAL_OPTS", media::export::ORIGINAL_OPTS)
         .constant("CROSSFADE_S", media::export::CROSSFADE_S)
