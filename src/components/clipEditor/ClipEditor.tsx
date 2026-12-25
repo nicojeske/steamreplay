@@ -334,8 +334,8 @@ function WithoutTranscript({ entry, ed }: { entry: QueueEntry; ed: ClipReviewEdi
 
 /** What went wrong with saving or the review, above the transcript. */
 function Notices({ ed }: { ed: ClipReviewEditor }) {
-  // After a reset there is nothing left to save; the notice says so.
-  const unsaved = ed.save.error !== null && ed.save.status !== "reset" ? sentence(`Not saved: ${ed.save.error}`) : null;
+  // After a refusal there is nothing left to save; the notice says so.
+  const unsaved = ed.save.error !== null && ed.save.status !== "refused" ? sentence(`Not saved: ${ed.save.error}`) : null;
   if (!ed.notice && !unsaved && !ed.reviewError) return null;
   return (
     <div className="clip-notices">

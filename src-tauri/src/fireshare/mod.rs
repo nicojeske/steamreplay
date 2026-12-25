@@ -196,6 +196,8 @@ pub struct TranscriptWord {
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionMeta {
     pub id: String,
+    /// Goes up with every save and naming; `None` from a Fireshare before 1.19, which keeps none.
+    pub revision: Option<u32>,
     pub created_at: Option<String>,
     /// Who saved it last (display name).
     pub saved_by: Option<String>,
@@ -278,6 +280,30 @@ pub struct CorrectionWord {
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionSave {
     pub extends: Option<String>,
+    /// The revision of `extends` the save was made on. `None` when it starts a Correction, or when
+    /// Fireshare keeps no revisions.
+    pub revision: Option<u32>,
     pub words: Vec<CorrectionWord>,
     pub persons: std::collections::BTreeMap<String, Option<u32>>,
+    /// For a save that starts a Correction: the Speakers whose name the editor left as it was. A
+    /// Fireshare that keeps revisions isn't told them, so each keeps the name it has by then.
+    pub untouched: Vec<String>,
+}
+
+/// A stored Correction save.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedCorrection {
+    pub correction: CorrectionMeta,
+    /// The names Fireshare kept when the save started the Correction: label → Person id.
+    pub kept_persons: std::collections::BTreeMap<String, u32>,
+}
+
+/// A Speaker as just named.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedSpeaker {
+    pub speaker: TranscriptSpeaker,
+    /// Who saved the Correction the name went into, if not the connected account (display name).
+    pub previous_saved_by: Option<String>,
 }

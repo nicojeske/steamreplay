@@ -13,8 +13,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::clipboard::FileClipboard;
 use crate::fireshare::{
-    self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
-    ReviewStates, SpeakerList, TokenCheck, TranscriptSpeaker, UploadMeta,
+    self, ClipContext, ClipReview, ConnectInfo, CorrectionSave, FireshareConfig, FireshareOptions, NamedSpeaker,
+    ReviewStates, SavedCorrection, SpeakerList, TokenCheck, UploadMeta,
 };
 use crate::jobs::gag_video::{GagVideo, Make};
 use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
@@ -1568,22 +1568,29 @@ pub async fn fireshare_clip_context(app: AppHandle, video_id: String) -> AppResu
 }
 
 /// Saves a clip's whole Correction. A save extending a Correction that is gone fails with the
-/// `correctionReset` kind; a refusal for missing edit rights carries Fireshare's message.
+/// `correctionReset` kind, one made on an older state of the clip with `correctionOutdated` and
+/// who changed it; a refusal for missing edit rights carries Fireshare's message.
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_save_correction(
     app: AppHandle,
     video_id: String,
     save: CorrectionSave,
-) -> AppResult<CorrectionMeta> {
+) -> AppResult<SavedCorrection> {
     fireshare_client(&app)?.save_correction(&video_id, &save).await
 }
 
-/// Revert to Scribe: deletes the clip's Correction and its reviewed mark.
+/// Revert to Scribe: deletes the clip's Correction and its reviewed mark. `correction_id` and
+/// `revision` say what was loaded, as for a save: a clip changed since is refused as outdated.
 #[tauri::command]
 #[specta::specta]
-pub async fn fireshare_revert_correction(app: AppHandle, video_id: String) -> AppResult<()> {
-    fireshare_client(&app)?.revert_correction(&video_id).await
+pub async fn fireshare_revert_correction(
+    app: AppHandle,
+    video_id: String,
+    correction_id: Option<String>,
+    revision: Option<u32>,
+) -> AppResult<()> {
+    fireshare_client(&app)?.revert_correction(&video_id, correction_id.as_deref(), revision).await
 }
 
 /// A clip's Speakers as Fireshare names them now, and every Person to pick from.
@@ -1593,8 +1600,9 @@ pub async fn fireshare_speakers(app: AppHandle, video_id: String) -> AppResult<S
     fireshare_client(&app)?.speakers(&video_id).await
 }
 
-/// Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now. Used for
-/// names-only edits on a clip with no Correction.
+/// Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now, and whose
+/// Correction the name went into, if one was started meanwhile. Used for names-only edits on a clip
+/// with no Correction.
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_set_speaker_person(
@@ -1602,7 +1610,7 @@ pub async fn fireshare_set_speaker_person(
     video_id: String,
     label: String,
     person_id: Option<u32>,
-) -> AppResult<TranscriptSpeaker> {
+) -> AppResult<NamedSpeaker> {
     fireshare_client(&app)?.set_speaker_person(&video_id, &label, person_id).await
 }
 

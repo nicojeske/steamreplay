@@ -9,9 +9,10 @@ use tokio_util::sync::CancellationToken;
 use super::client::{Answer, Client, ServerMessage};
 use super::{
     ClipContext, ClipReview, ClipReviewState, ClipStep, ClipTranscript, CorrectionMeta, CorrectionSave, Laughter,
-    Person, ReviewState, SpeakerList, SpeakerStatus, StepStatus, TranscriptSpeaker, TranscriptWord,
+    NamedSpeaker, Person, ReviewState, SavedCorrection, SpeakerList, SpeakerStatus, StepStatus, TranscriptSpeaker,
+    TranscriptWord,
 };
-use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::error::{AppError, AppResult, ChangedBy};
 
 /// The most video ids the batch review-state route takes in one request.
 const REVIEW_BATCH: usize = 500;
@@ -19,15 +20,35 @@ const REVIEW_BATCH: usize = 500;
 /// The `code` of Fireshare's refusal of a save that extends a Correction that is gone.
 const CORRECTION_RESET: &str = "correction_reset";
 
+/// The `code` of Fireshare's refusal of a save or revert based on an older state of the clip.
+const CORRECTION_OUTDATED: &str = "correction_outdated";
+
+/// Who has the current Correction, as an outdated refusal says it.
+#[derive(Deserialize, Default)]
+struct RawOutdated {
+    saved_by: Option<RawMention>,
+    saved_at: Option<String>,
+    #[serde(default)]
+    by_you: bool,
+}
+
 /// What a non-success answer of a clip's Transcript or review route means. Fireshare's own message
-/// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset refusal is
-/// its own kind, and so are the ones of [`Answer::error`].
+/// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset and the
+/// outdated refusal are kinds of their own, and so are the ones of [`Answer::error`].
 fn clip_error(answer: &Answer) -> AppError {
     let reply = serde_json::from_str::<ServerMessage>(&answer.body).ok();
     let text = reply.as_ref().and_then(|m| m.error.clone().or_else(|| m.message.clone()));
     let status = answer.status.as_u16();
     if status == 409 && reply.as_ref().and_then(|m| m.code.as_deref()) == Some(CORRECTION_RESET) {
         return AppError::CorrectionReset(text.unwrap_or_else(|| "The correction was reset.".into()));
+    }
+    if status == 409 && reply.as_ref().and_then(|m| m.code.as_deref()) == Some(CORRECTION_OUTDATED) {
+        let theirs = serde_json::from_str::<RawOutdated>(&answer.body).unwrap_or_default();
+        return AppError::CorrectionOutdated(ChangedBy {
+            name: mention_name(theirs.saved_by),
+            by_you: theirs.by_you,
+            at: theirs.saved_at,
+        });
     }
     let refused = |text: &str| AppError::Fireshare(answer.says(text));
     match (status, text) {
@@ -40,8 +61,10 @@ fn clip_error(answer: &Answer) -> AppError {
     }
 }
 
-/// Fireshare's body of a Correction save; a word's `logprob` only when it has one.
-fn correction_body(save: &CorrectionSave) -> serde_json::Value {
+/// Fireshare's body of a Correction save; a word's `logprob` only when it has one. `revisions`:
+/// Fireshare keeps them, so the save states the one it was made on (`null`: there was no
+/// Correction), and one that starts a Correction leaves out the names nobody changed.
+fn correction_body(save: &CorrectionSave, revisions: bool) -> serde_json::Value {
     let words: Vec<serde_json::Value> = save
         .words
         .iter()
@@ -53,7 +76,15 @@ fn correction_body(save: &CorrectionSave) -> serde_json::Value {
             word
         })
         .collect();
-    serde_json::json!({ "extends": save.extends, "words": words, "persons": save.persons })
+    let mut persons = save.persons.clone();
+    if revisions && save.extends.is_none() {
+        persons.retain(|label, _| !save.untouched.contains(label));
+    }
+    let mut body = serde_json::json!({ "extends": save.extends, "words": words, "persons": persons });
+    if revisions {
+        body["revision"] = save.revision.into();
+    }
+    body
 }
 
 /// Fireshare's compact account reference: the name to show.
@@ -145,6 +176,7 @@ struct RawWord {
 #[derive(Deserialize)]
 struct RawCorrection {
     id: String,
+    revision: Option<u32>,
     created_at: Option<String>,
     saved_by: Option<RawMention>,
     saved_at: Option<String>,
@@ -176,7 +208,13 @@ struct RawReview {
 
 impl From<RawCorrection> for CorrectionMeta {
     fn from(c: RawCorrection) -> Self {
-        Self { id: c.id, created_at: c.created_at, saved_by: mention_name(c.saved_by), saved_at: c.saved_at }
+        Self {
+            id: c.id,
+            revision: c.revision,
+            created_at: c.created_at,
+            saved_by: mention_name(c.saved_by),
+            saved_at: c.saved_at,
+        }
     }
 }
 
@@ -227,6 +265,32 @@ impl From<RawContext> for ClipContext {
             review: raw.review.into(),
         }
     }
+}
+
+/// The answer to a Correction save.
+#[derive(Deserialize)]
+struct RawSaved {
+    #[serde(flatten)]
+    correction: RawCorrection,
+    /// Left out when Fireshare kept none.
+    #[serde(default)]
+    kept_persons: std::collections::BTreeMap<String, u32>,
+}
+
+/// The answer to naming a Speaker.
+#[derive(Deserialize)]
+struct RawNamed {
+    #[serde(flatten)]
+    speaker: RawSpeaker,
+    previous_saved_by: Option<RawMention>,
+}
+
+/// What the batch review-state route says about the server itself, also for no ids.
+#[derive(Deserialize)]
+struct ServerFlags {
+    /// Fireshare 1.19, which lets a token read the queue and keeps a Correction's revision.
+    #[serde(default)]
+    token_queue: bool,
 }
 
 #[derive(Deserialize)]
@@ -293,16 +357,51 @@ impl Client {
         Ok(self.clip_json::<RawContext>(req).await?.into())
     }
 
-    /// Saves the whole Correction: starts one (`extends: None`) or extends the one named. A save
-    /// that extends a Correction that is gone is refused with [`AppError::CorrectionReset`].
-    pub async fn save_correction(&self, video_id: &str, save: &CorrectionSave) -> AppResult<CorrectionMeta> {
-        let req = self.clip_request(reqwest::Method::PUT, video_id, "/correction")?.json(&correction_body(save));
-        Ok(self.clip_json::<RawCorrection>(req).await?.into())
+    /// Whether Fireshare keeps a Correction's revision, which only the server can say before a
+    /// Correction exists.
+    async fn keeps_revisions(&self) -> AppResult<bool> {
+        let req = self
+            .http
+            .post(format!("{}/api/clips/review-states", self.base))
+            .bearer_auth(&self.token)
+            .json(&serde_json::json!({ "video_ids": [] }));
+        let resp = self.send(req, &CancellationToken::new()).await?;
+        if matches!(resp.status().as_u16(), 404 | 405) {
+            return Ok(false);
+        }
+        Ok(self.json::<ServerFlags>(resp).await?.token_queue)
     }
 
-    /// Revert to Scribe: deletes the clip's Correction (and its reviewed mark).
-    pub async fn revert_correction(&self, video_id: &str) -> AppResult<()> {
-        self.clip_send(self.clip_request(reqwest::Method::DELETE, video_id, "/correction")?).await.map(|_| ())
+    /// Saves the whole Correction: starts one (`extends: None`) or extends the one named. A save
+    /// that extends a Correction that is gone is refused with [`AppError::CorrectionReset`], one
+    /// made on an older state of the clip with [`AppError::CorrectionOutdated`].
+    pub async fn save_correction(&self, video_id: &str, save: &CorrectionSave) -> AppResult<SavedCorrection> {
+        let req = self.clip_request(reqwest::Method::PUT, video_id, "/correction")?;
+        let revisions = match save.extends {
+            Some(_) => save.revision.is_some(),
+            None => self.keeps_revisions().await?,
+        };
+        let saved = self.clip_json::<RawSaved>(req.json(&correction_body(save, revisions))).await?;
+        Ok(SavedCorrection { correction: saved.correction.into(), kept_persons: saved.kept_persons })
+    }
+
+    /// Revert to Scribe: deletes the clip's Correction (and its reviewed mark). With `revision`, the
+    /// one of the Correction `extends` that was loaded, it is refused as outdated if the clip was
+    /// changed since.
+    pub async fn revert_correction(
+        &self,
+        video_id: &str,
+        extends: Option<&str>,
+        revision: Option<u32>,
+    ) -> AppResult<()> {
+        let mut rest = String::from("/correction");
+        if let (Some(extends), Some(revision)) = (extends, revision) {
+            if !extends.bytes().all(|b| b.is_ascii_alphanumeric()) {
+                return Err(AppError::Fireshare(format!("`{extends}` is no Correction id").into()));
+            }
+            rest = format!("{rest}?extends={extends}&revision={revision}");
+        }
+        self.clip_send(self.clip_request(reqwest::Method::DELETE, video_id, &rest)?).await.map(|_| ())
     }
 
     /// Marks the clip reviewed, or removes the mark; the clip's new review section.
@@ -323,20 +422,22 @@ impl Client {
     }
 
     /// Names Speaker `label` as Person `person_id` (`None`: anonymous); the Speaker as named now.
-    /// On a clip with a Correction, Fireshare stores the name in the Correction.
+    /// On a clip with a Correction, Fireshare stores the name in the Correction, and says whose it
+    /// was.
     pub async fn set_speaker_person(
         &self,
         video_id: &str,
         label: &str,
         person_id: Option<u32>,
-    ) -> AppResult<TranscriptSpeaker> {
+    ) -> AppResult<NamedSpeaker> {
         if label.is_empty() || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
             return Err(AppError::Fireshare(format!("`{label}` is no Speaker label").into()));
         }
         let req = self
             .clip_request(reqwest::Method::PUT, video_id, &format!("/speakers/{label}"))?
             .json(&serde_json::json!({ "person_id": person_id }));
-        Ok(self.clip_json::<RawSpeaker>(req).await?.into())
+        let named = self.clip_json::<RawNamed>(req).await?;
+        Ok(NamedSpeaker { speaker: named.speaker.into(), previous_saved_by: mention_name(named.previous_saved_by) })
     }
 }
 
@@ -457,7 +558,7 @@ mod tests {
                 {"text": "wrld", "start": 0.6, "end": 1.0, "speaker": "speaker_0", "logprob": -2.0, "unsure": true},
                 {"text": "hi", "start": 3.0, "end": 3.4, "speaker": "speaker_1"}
             ],
-            "correction": {"id": "c1", "created_at": "2026-12-01T10:00:00Z",
+            "correction": {"id": "c1", "revision": 3, "created_at": "2026-12-01T10:00:00Z",
                            "saved_by": {"username": "nico", "display_name": "Nico", "name": null, "avatar_url": null},
                            "saved_at": "2026-12-01T10:05:00Z"}
         },
@@ -555,6 +656,7 @@ mod tests {
             t.correction,
             Some(CorrectionMeta {
                 id: "c1".into(),
+                revision: Some(3),
                 created_at: Some("2026-12-01T10:00:00Z".into()),
                 saved_by: Some("Nico".into()),
                 saved_at: Some("2026-12-01T10:05:00Z".into()),
@@ -599,6 +701,8 @@ mod tests {
     fn save_body(extends: Option<&str>) -> CorrectionSave {
         CorrectionSave {
             extends: extends.map(String::from),
+            revision: None,
+            untouched: Vec::new(),
             words: vec![
                 CorrectionWord {
                     text: "hello".into(),
@@ -619,27 +723,42 @@ mod tests {
         }
     }
 
+    const NO_REVISIONS: &str = r#"{"clips": []}"#;
+    const REVISIONS: &str = r#"{"token_queue": true, "clips": []}"#;
+
+    fn body_of(seen: &Arc<Mutex<Vec<String>>>, i: usize) -> serde_json::Value {
+        serde_json::from_str(&request(seen, i).1).unwrap()
+    }
+
     #[tokio::test]
-    async fn saves_a_whole_correction() {
+    async fn saves_a_whole_correction_to_a_fireshare_without_revisions() {
         let meta = r#"{"id": "c9", "created_at": "2026-12-01T10:00:00Z", "saved_by": {"username": "nico"}, "saved_at": "2026-12-01T10:00:00Z"}"#;
-        let (base, seen) = mock(vec![(201, meta), (200, meta)]).await;
+        let (base, seen) = mock(vec![(200, NO_REVISIONS), (201, meta), (200, meta)]).await;
         let client = test_client(&base);
-        let first = client.save_correction("ab12", &save_body(None)).await.unwrap();
+        let mut save = save_body(None);
+        save.untouched = vec!["speaker_0".into()];
+        let first = client.save_correction("ab12", &save).await.unwrap();
         assert_eq!(
             first,
-            CorrectionMeta {
-                id: "c9".into(),
-                created_at: Some("2026-12-01T10:00:00Z".into()),
-                saved_by: Some("nico".into()),
-                saved_at: Some("2026-12-01T10:00:00Z".into()),
+            SavedCorrection {
+                correction: CorrectionMeta {
+                    id: "c9".into(),
+                    revision: None,
+                    created_at: Some("2026-12-01T10:00:00Z".into()),
+                    saved_by: Some("nico".into()),
+                    saved_at: Some("2026-12-01T10:00:00Z".into()),
+                },
+                kept_persons: Default::default(),
             }
         );
         client.save_correction("ab12", &save_body(Some("c9"))).await.unwrap();
-        let (line, body) = request(&seen, 0);
+        // Asked only what a save that starts a Correction has to know.
+        assert!(request(&seen, 0).0.starts_with("POST /api/clips/review-states "));
+        assert_eq!(body_of(&seen, 0), serde_json::json!({ "video_ids": [] }));
+        let (line, _) = request(&seen, 1);
         assert!(line.starts_with("PUT /api/clips/ab12/correction "), "{line}");
-        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(
-            body,
+            body_of(&seen, 1),
             serde_json::json!({
                 "extends": null,
                 "words": [
@@ -649,8 +768,60 @@ mod tests {
                 "persons": {"speaker_0": 3, "speaker_2": null}
             })
         );
-        let body: serde_json::Value = serde_json::from_str(&request(&seen, 1).1).unwrap();
-        assert_eq!(body["extends"], "c9");
+        assert_eq!(body_of(&seen, 2)["extends"], "c9");
+        assert_eq!(body_of(&seen, 2).get("revision"), None);
+        assert_eq!(seen.lock().unwrap().len(), 3);
+    }
+
+    /// A Fireshare before the review routes has no batch route either.
+    #[tokio::test]
+    async fn a_fireshare_without_the_batch_route_keeps_no_revisions() {
+        let (base, seen) = mock(vec![(404, ""), (201, r#"{"id": "c9"}"#)]).await;
+        test_client(&base).save_correction("ab12", &save_body(None)).await.unwrap();
+        assert_eq!(body_of(&seen, 1).get("revision"), None);
+    }
+
+    #[tokio::test]
+    async fn a_save_states_the_revision_it_was_made_on() {
+        let (base, seen) = mock(vec![(200, r#"{"id": "c9", "revision": 5}"#)]).await;
+        let save = CorrectionSave { revision: Some(4), ..save_body(Some("c9")) };
+        let saved = test_client(&base).save_correction("ab12", &save).await.unwrap();
+        assert_eq!(saved.correction.revision, Some(5));
+        assert_eq!(body_of(&seen, 0)["extends"], "c9");
+        assert_eq!(body_of(&seen, 0)["revision"], 4);
+    }
+
+    #[tokio::test]
+    async fn a_start_states_that_there_is_no_correction_and_leaves_untouched_names_to_fireshare() {
+        let (base, seen) =
+            mock(vec![(200, REVISIONS), (201, r#"{"id": "c9", "revision": 1, "kept_persons": {"speaker_0": 4}}"#)])
+                .await;
+        let mut save = save_body(None);
+        save.untouched = vec!["speaker_0".into()];
+        let saved = test_client(&base).save_correction("ab12", &save).await.unwrap();
+        assert_eq!(saved.kept_persons, [("speaker_0".to_owned(), 4)].into());
+        let body = body_of(&seen, 1);
+        assert_eq!(body.get("revision"), Some(&serde_json::Value::Null));
+        assert_eq!(body["persons"], serde_json::json!({ "speaker_2": null }));
+    }
+
+    #[tokio::test]
+    async fn an_outdated_save_or_revert_says_who_changed_the_clip() {
+        let refusal = r#"{"error": "The correction was changed since this version was loaded.",
+            "code": "correction_outdated", "by_you": false, "id": "c9", "revision": 6,
+            "created_at": "2026-12-01T10:00:00Z", "saved_by": {"username": "tim", "display_name": "Tim"},
+            "saved_at": "2026-12-01T11:00:00Z"}"#;
+        let yours = r#"{"error": "Changed.", "code": "correction_outdated", "by_you": true,
+            "id": null, "revision": null, "saved_by": null, "saved_at": null}"#;
+        let (base, _) = mock(vec![(409, refusal), (409, yours)]).await;
+        let client = test_client(&base);
+        let save = CorrectionSave { revision: Some(4), ..save_body(Some("c9")) };
+        let e = client.save_correction("ab12", &save).await.unwrap_err();
+        let tim = ChangedBy { name: Some("Tim".into()), by_you: false, at: Some("2026-12-01T11:00:00Z".into()) };
+        assert!(matches!(&e, AppError::CorrectionOutdated(c) if *c == tim), "{e:?}");
+        let e = client.revert_correction("ab12", Some("c9"), Some(4)).await.unwrap_err();
+        let you = ChangedBy { name: None, by_you: true, at: None };
+        assert!(matches!(&e, AppError::CorrectionOutdated(c) if *c == you), "{e:?}");
     }
 
     #[tokio::test]
@@ -667,12 +838,12 @@ mod tests {
         let (base, _) = mock(vec![(502, "Bad gateway"), (503, r#"{"error": "Busy."}"#), (0, "")]).await;
         let client = test_client(&base);
         for e in [
-            client.save_correction("ab12", &save_body(None)).await.unwrap_err(),
+            client.save_correction("ab12", &save_body(Some("c1"))).await.unwrap_err(),
             client.set_speaker_person("ab12", "speaker_0", Some(3)).await.unwrap_err(),
         ] {
             assert!(matches!(&e, AppError::ServerError(_)), "{e:?}");
         }
-        let e = client.save_correction("ab12", &save_body(None)).await.unwrap_err();
+        let e = client.save_correction("ab12", &save_body(Some("c1"))).await.unwrap_err();
         assert!(matches!(&e, AppError::Unreachable(_)), "{e:?}");
     }
 
@@ -683,8 +854,8 @@ mod tests {
         let client = test_client(&base);
         let errors = [
             client.clip_context("ab12").await.unwrap_err(),
-            client.save_correction("ab12", &save_body(None)).await.unwrap_err(),
-            client.revert_correction("ab12").await.unwrap_err(),
+            client.save_correction("ab12", &save_body(Some("c1"))).await.unwrap_err(),
+            client.revert_correction("ab12", None, None).await.unwrap_err(),
             client.set_reviewed("ab12", true).await.unwrap_err(),
         ];
         for e in errors {
@@ -718,9 +889,14 @@ mod tests {
 
     #[tokio::test]
     async fn reverts_to_scribe() {
-        let (base, seen) = mock(vec![(204, "")]).await;
-        test_client(&base).revert_correction("ab12").await.unwrap();
-        assert!(request(&seen, 0).0.starts_with("DELETE /api/clips/ab12/correction "));
+        let (base, seen) = mock(vec![(204, ""), (204, "")]).await;
+        let client = test_client(&base);
+        client.revert_correction("ab12", Some("c9"), Some(4)).await.unwrap();
+        client.revert_correction("ab12", Some("c9"), None).await.unwrap();
+        let line = request(&seen, 0).0;
+        assert!(line.starts_with("DELETE /api/clips/ab12/correction?extends=c9&revision=4 "), "{line}");
+        let line = request(&seen, 1).0;
+        assert!(line.starts_with("DELETE /api/clips/ab12/correction "), "no revision known: {line}");
     }
 
     #[tokio::test]
@@ -807,7 +983,9 @@ mod tests {
         ])
         .await;
         let client = test_client(&base);
-        let view = client.set_speaker_person("ab12", "speaker_1", Some(4)).await.unwrap();
+        let named = client.set_speaker_person("ab12", "speaker_1", Some(4)).await.unwrap();
+        assert_eq!(named.previous_saved_by, None);
+        let view = named.speaker;
         assert_eq!(
             (view.status, view.person_id, view.name.as_deref()),
             (SpeakerStatus::Confirmed, Some(4), Some("Ben"))
@@ -816,10 +994,22 @@ mod tests {
         assert!(line.starts_with("PUT /api/clips/ab12/speakers/speaker_1 "), "{line}");
         assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({ "person_id": 4 }));
 
-        let view = client.set_speaker_person("ab12", "speaker_1", None).await.unwrap();
+        let view = client.set_speaker_person("ab12", "speaker_1", None).await.unwrap().speaker;
         assert_eq!(view.status, SpeakerStatus::Suggested);
         let body = request(&seen, 1).1;
         assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::json!({ "person_id": null }));
+    }
+
+    #[tokio::test]
+    async fn a_name_says_whose_correction_it_went_into() {
+        let (base, _) = mock(vec![(
+            200,
+            r#"{"label": "speaker_1", "name": "Ben", "person_id": 4, "status": "confirmed", "score": null, "has_voice": true,
+                "correction": {"id": "c9", "revision": 7}, "previous_saved_by": {"username": "tim"}}"#,
+        )])
+        .await;
+        let named = test_client(&base).set_speaker_person("ab12", "speaker_1", Some(4)).await.unwrap();
+        assert_eq!(named.previous_saved_by.as_deref(), Some("tim"));
     }
 
     #[tokio::test]
@@ -881,17 +1071,16 @@ mod tests {
             .collect();
         words[0].text = "corrected".into();
         words[0].logprob = None;
-        let save = CorrectionSave { extends: None, words, persons: Default::default() };
-        let started = client.save_correction(&video, &save).await.unwrap();
+        let save =
+            CorrectionSave { extends: None, revision: None, words, persons: Default::default(), untouched: Vec::new() };
+        let started = client.save_correction(&video, &save).await.unwrap().correction;
 
         let corrected = client.clip_context(&video).await.unwrap().transcript.unwrap();
         assert_eq!(corrected.words[0].text, "corrected");
         assert!(!corrected.words[0].unsure && corrected.words[0].logprob.is_none());
         assert_eq!(corrected.correction.as_ref().map(|c| c.id.as_str()), Some(started.id.as_str()));
-        let extended = client
-            .save_correction(&video, &CorrectionSave { extends: Some(started.id.clone()), ..save.clone() })
-            .await
-            .unwrap();
+        let next = CorrectionSave { extends: Some(started.id.clone()), revision: started.revision, ..save.clone() };
+        let extended = client.save_correction(&video, &next).await.unwrap().correction;
         assert_eq!(extended.id, started.id);
         let s = state(client.review_states(std::slice::from_ref(&video)).await.unwrap());
         assert_eq!((s.review_state, s.has_correction), (Some(ReviewState::AwaitingReview), true));
@@ -903,7 +1092,7 @@ mod tests {
         assert_eq!(client.set_reviewed(&video, false).await.unwrap().state, Some(ReviewState::AwaitingReview));
         client.set_reviewed(&video, true).await.unwrap();
 
-        client.revert_correction(&video).await.unwrap();
+        client.revert_correction(&video, None, None).await.unwrap();
         let reverted = client.clip_context(&video).await.unwrap();
         assert_eq!(reverted.transcript.unwrap(), scribe, "Revert to Scribe brings Scribe's transcript back");
         assert_eq!(reverted.review.state, Some(ReviewState::AwaitingReview));
@@ -941,7 +1130,7 @@ mod tests {
         let person = client.speakers(&video).await.unwrap().persons.first().cloned().expect("a Person on Fireshare");
 
         // Names only: through the Speaker route, no Correction.
-        let view = client.set_speaker_person(&video, "speaker_1", Some(person.id)).await.unwrap();
+        let view = client.set_speaker_person(&video, "speaker_1", Some(person.id)).await.unwrap().speaker;
         assert_eq!((view.status, view.person_id), (SpeakerStatus::Confirmed, Some(person.id)));
         let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
         assert_eq!(t.correction, None, "naming alone starts no Correction");
@@ -962,7 +1151,8 @@ mod tests {
         words[1].speaker = "speaker_2".into();
         words[1].logprob = None;
         let persons = [("speaker_1".to_owned(), Some(person.id)), ("speaker_2".to_owned(), Some(person.id))].into();
-        let started = client.save_correction(&video, &CorrectionSave { extends: None, words, persons }).await.unwrap();
+        let save = CorrectionSave { extends: None, revision: None, words, persons, untouched: Vec::new() };
+        let started = client.save_correction(&video, &save).await.unwrap().correction;
         let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
         assert_eq!(t.words[1].speaker, "speaker_2");
         let split = speaker(&t, "speaker_2");
@@ -973,13 +1163,13 @@ mod tests {
         assert!(speaker(&t, "speaker_0").has_voice, "Scribe's Speakers have a voice once embedded");
 
         // Naming on a corrected clip goes into the Correction.
-        let view = client.set_speaker_person(&video, "speaker_2", None).await.unwrap();
+        let view = client.set_speaker_person(&video, "speaker_2", None).await.unwrap().speaker;
         assert_eq!(view.status, SpeakerStatus::Anonymous);
         let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
         assert_eq!(speaker(&t, "speaker_2").person_id, None);
         assert_eq!(t.correction.map(|c| c.id), Some(started.id));
 
-        client.revert_correction(&video).await.unwrap();
+        client.revert_correction(&video, None, None).await.unwrap();
         client.set_speaker_person(&video, "speaker_1", None).await.unwrap();
         let e = client.set_speaker_person(&video, "speaker_1", Some(u32::MAX)).await.unwrap_err();
         assert_eq!(message(e), "Person not found.");

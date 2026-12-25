@@ -7,6 +7,8 @@ import turnCases from "./fixtures/turn_cases.json";
 import {
   acceptAll,
   addSpeaker,
+  adoptPersons,
+  adoptSession,
   buildTurns,
   canRedo,
   canUndo,
@@ -18,6 +20,7 @@ import {
   drawWord,
   editWord,
   firstClash,
+  firstSave,
   insertLine,
   freeGap,
   fromTranscript,
@@ -278,6 +281,45 @@ describe("session undo", () => {
     const s = startSession(doc);
     expect(record(s, editWord(s.doc, "w0", "hello"))).toBe(s);
     expect(canUndo(s)).toBe(false);
+  });
+});
+
+describe("names on the save that starts a Correction", () => {
+  // speaker_0 is named 3 in the transcript; speaker_1 is named 2 here; speaker_2 says nothing.
+  const base = { speaker_0: 3, speaker_1: 2, speaker_2: null };
+  const loaded = fromTranscript({
+    ...transcript,
+    speakers: [
+      transcript.speakers[0],
+      { ...transcript.speakers[1], status: "confirmed", personId: 2 },
+      { label: "speaker_2", status: "anonymous", name: null, personId: null, score: null, hasVoice: true },
+    ],
+  });
+
+  it("says which names the editor did not change, and states a cleared one", () => {
+    expect(firstSave(toSave(loaded), loaded.persons)).toEqual({ persons: base, untouched: ["speaker_0", "speaker_1"] });
+    const edited = setPerson(setPerson(loaded, "speaker_1", null), "speaker_0", 4);
+    expect(firstSave(toSave(edited), loaded.persons)).toEqual({ persons: { speaker_0: 4, speaker_1: null, speaker_2: null }, untouched: [] });
+  });
+
+  it("states the name of a Speaker that has no words left", () => {
+    const merged = mergeSpeakers(loaded, "speaker_1", "speaker_0", 3);
+    expect(firstSave(toSave(merged), loaded.persons).untouched).toEqual(["speaker_0"]);
+  });
+
+  it("takes over the names Fireshare kept where the editor changed nothing", () => {
+    const persons = { speaker_0: 3, speaker_1: 2 };
+    expect(adoptPersons(persons, persons, { speaker_0: 5, speaker_1: null, speaker_3: 6 })).toEqual({ speaker_0: 5, speaker_3: 6 });
+    expect(adoptPersons({ speaker_0: 4 }, persons, { speaker_0: 5, speaker_1: 6 })).toEqual({ speaker_0: 4 });
+  });
+
+  it("takes them over in the whole session, so that undo does not take a kept name away", () => {
+    let s = record(startSession(loaded), editWord(loaded, "w0", "hey"));
+    s = record(s, editWord(s.doc, "w1", "world"));
+    s = undo(s);
+    const adopted = adoptSession(s, (persons) => adoptPersons(persons, loaded.persons, { speaker_0: 5 }));
+    for (const d of [adopted.doc, ...adopted.history, ...adopted.future]) expect(d.persons.speaker_0).toBe(5);
+    expect(texts(undo(adopted).doc)).toEqual(texts(loaded));
   });
 });
 

@@ -1,17 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CorrectionSave } from "../bindings";
+import type { CorrectionSave, SavedCorrection } from "../bindings";
 import { IpcError } from "./ipc";
 import { createAutosaver } from "./correctionAutosave";
 import { fromTranscript, record, redo, startSession, toSave, undo, editWord, type SaveBody } from "./correctionModel";
 
 const body = (n: number): SaveBody => ({ words: [{ text: `v${n}`, start: 0, end: 1, speaker: "speaker_0", logprob: null }], persons: {} });
 
-type Call = { body: CorrectionSave; resolve: (meta: { id: string }) => void; reject: (e: unknown) => void };
+/** Fireshare's answer to a save; `revision` `null`: one that keeps none. */
+const saved = (id: string, revision: number | null = 1, keptPersons: Record<string, number> = {}): SavedCorrection => ({
+  correction: { id, revision, createdAt: null, savedBy: null, savedAt: null },
+  keptPersons,
+});
+/** The Correction an editor opened with. */
+const opened = (revision: number | null = 1) => ({ id: "c0", revision });
+/** A save as sent: what it extends at which revision, and the body. */
+const sent = (extending: string | null, revision: number | null, n: number) => ({ extends: extending, revision, untouched: [], ...body(n) });
+
+type Call = { body: CorrectionSave; resolve: (answer: SavedCorrection) => void; reject: (e: unknown) => void };
 
 // A send() whose calls stay pending until the test settles them.
 const fakeServer = () => {
   const calls: Call[] = [];
-  const send = vi.fn((b: CorrectionSave) => new Promise<{ id: string }>((resolve, reject) => calls.push({ body: b, resolve, reject })));
+  const send = vi.fn((b: CorrectionSave) => new Promise<SavedCorrection>((resolve, reject) => calls.push({ body: b, resolve, reject })));
   return { send, calls };
 };
 
@@ -21,62 +31,132 @@ describe("createAutosaver", () => {
 
   it("sends one whole save a while after the last edit, starting a Correction", async () => {
     const { send, calls } = fakeServer();
-    const saver = createAutosaver({ send, correctionId: null, delay: 1500 });
+    const saver = createAutosaver({ send, correction: null, delay: 1500 });
     saver.edit(body(1));
     await vi.advanceTimersByTimeAsync(1000);
     saver.edit(body(2));
     await vi.advanceTimersByTimeAsync(1000);
     expect(send).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(500);
-    expect(calls.map((c) => c.body)).toEqual([{ extends: null, ...body(2) }]);
+    expect(calls.map((c) => c.body)).toEqual([sent(null, null, 2)]);
   });
 
   it("extends the Correction it started, or the one the editor opened with", async () => {
     const { send, calls } = fakeServer();
-    const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+    const saver = createAutosaver({ send, correction: opened(), delay: 10 });
     saver.edit(body(1));
     await vi.advanceTimersByTimeAsync(10);
     expect(calls[0].body.extends).toBe("c0");
-    calls[0].resolve({ id: "c0" });
+    calls[0].resolve(saved("c0"));
     await vi.advanceTimersByTimeAsync(0);
     expect(saver.state().status).toBe("saved");
   });
 
   it("holds an edit made while a save is in flight, then extends the id that save returned", async () => {
     const { send, calls } = fakeServer();
-    const saver = createAutosaver({ send, correctionId: null, delay: 10 });
+    const saver = createAutosaver({ send, correction: null, delay: 10 });
     saver.edit(body(1));
     await vi.advanceTimersByTimeAsync(10);
     saver.edit(body(2));
     await vi.advanceTimersByTimeAsync(50);
     expect(calls).toHaveLength(1);
-    calls[0].resolve({ id: "c1" });
+    calls[0].resolve(saved("c1"));
     await vi.advanceTimersByTimeAsync(10);
     expect(calls.map((c) => c.body)).toEqual([
-      { extends: null, ...body(1) },
-      { extends: "c1", ...body(2) },
+      sent(null, null, 1),
+      sent("c1", 1, 2),
     ]);
   });
 
-  it("reports a reset refusal once and sends nothing more", async () => {
+  it("states the revision it is based on, then the one each answer gives", async () => {
     const { send, calls } = fakeServer();
-    const onReset = vi.fn();
-    const saver = createAutosaver({ send, correctionId: "c0", delay: 10, onReset });
+    const saver = createAutosaver({ send, correction: opened(3), delay: 10 });
     saver.edit(body(1));
     await vi.advanceTimersByTimeAsync(10);
+    calls[0].resolve(saved("c0", 4));
+    await vi.advanceTimersByTimeAsync(0);
     saver.edit(body(2));
-    calls[0].reject(new IpcError({ kind: "correctionReset", message: "The correction was reset." }));
-    await vi.advanceTimersByTimeAsync(50);
-    expect(onReset).toHaveBeenCalledTimes(1);
-    expect(saver.state().status).toBe("reset");
-    saver.edit(body(3));
-    await vi.advanceTimersByTimeAsync(50);
-    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls.map((c) => c.body)).toEqual([sent("c0", 3, 1), sent("c0", 4, 2)]);
+    expect(saver.base()).toEqual({ id: "c0", revision: 4 });
+  });
+
+  it("states no revision to a Fireshare that keeps none", async () => {
+    const { send, calls } = fakeServer();
+    const onKept = vi.fn();
+    const saver = createAutosaver({ send, correction: null, persons: { speaker_0: 3 }, delay: 10, onKept });
+    saver.edit({ ...body(1), persons: { speaker_0: 3 } });
+    await vi.advanceTimersByTimeAsync(10);
+    calls[0].resolve(saved("c1", null));
+    await vi.advanceTimersByTimeAsync(0);
+    saver.edit({ ...body(2), persons: { speaker_0: 3 } });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls[1].body).toMatchObject({ extends: "c1", revision: null, persons: { speaker_0: 3 } });
+    expect(onKept).not.toHaveBeenCalled();
+  });
+
+  describe("starting a Correction", () => {
+    const spoken = (n: number, persons: Record<string, number | null>) => ({ ...body(n), persons });
+
+    it("says which names the editor did not change", async () => {
+      const { send, calls } = fakeServer();
+      const saver = createAutosaver({ send, correction: null, persons: { speaker_0: 3 }, delay: 10 });
+      saver.edit(spoken(1, { speaker_0: 3 }));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(calls[0].body).toEqual({ extends: null, revision: null, ...spoken(1, { speaker_0: 3 }), untouched: ["speaker_0"] });
+    });
+
+    it("counts a name stored by itself as known to Fireshare", async () => {
+      const { send, calls } = fakeServer();
+      const saver = createAutosaver({ send, correction: null, persons: {}, delay: 10 });
+      saver.named("speaker_0", 2);
+      saver.edit(spoken(1, { speaker_0: 2 }));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(calls[0].body.untouched).toEqual(["speaker_0"]);
+    });
+
+    it("takes the names Fireshare kept into the edit that waits and every later one", async () => {
+      const { send, calls } = fakeServer();
+      const onKept = vi.fn();
+      const saver = createAutosaver({ send, correction: null, persons: { speaker_0: 3 }, delay: 10, onKept });
+      saver.edit(spoken(1, { speaker_0: 3 }));
+      await vi.advanceTimersByTimeAsync(10);
+      saver.edit(spoken(2, { speaker_0: 3 }));
+      // Meanwhile somebody cleared speaker_0 and named speaker_1.
+      calls[0].resolve(saved("c1", 1, { speaker_1: 5 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls[1].body).toEqual({ extends: "c1", revision: 1, ...spoken(2, { speaker_1: 5 }), untouched: [] });
+      const adopt = onKept.mock.calls[0][0] as (persons: Record<string, number | null>) => unknown;
+      expect(adopt({ speaker_0: 3 })).toEqual({ speaker_1: 5 });
+    });
+  });
+
+  describe.each([
+    ["was reset", new IpcError({ kind: "correctionReset", message: "The correction was reset." })],
+    ["is outdated", new IpcError({ kind: "correctionOutdated", message: "Changed.", changed: { name: "Tim", byYou: false, at: null } })],
+  ])("when the Correction %s", (_, refusal) => {
+    it("reports the refusal once and sends nothing more", async () => {
+      const { send, calls } = fakeServer();
+      const onRefused = vi.fn();
+      const saver = createAutosaver({ send, correction: opened(), delay: 10, onRefused });
+      saver.edit(body(1));
+      await vi.advanceTimersByTimeAsync(10);
+      saver.edit(body(2));
+      calls[0].reject(refusal);
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(onRefused).toHaveBeenCalledTimes(1);
+      expect(onRefused).toHaveBeenCalledWith(refusal);
+      expect(saver.state().status).toBe("refused");
+      expect(saver.dirty()).toBe(false);
+      saver.edit(body(3));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(calls).toHaveLength(1);
+    });
   });
 
   it("shows Fireshare's refusal for missing rights, and saves again on the next edit", async () => {
     const { send, calls } = fakeServer();
-    const saver = createAutosaver({ send, correctionId: null, delay: 10 });
+    const saver = createAutosaver({ send, correction: null, delay: 10 });
     saver.edit(body(1));
     await vi.advanceTimersByTimeAsync(10);
     calls[0].reject(new IpcError({ kind: "fireshare", message: "You can only edit your own uploads." }));
@@ -94,7 +174,7 @@ describe("createAutosaver", () => {
 
     it("keeps the edit and sends it again by itself, until it is stored", async () => {
       const { send, calls } = fakeServer();
-      const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+      const saver = createAutosaver({ send, correction: opened(), delay: 10 });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10);
       calls[0].reject(down());
@@ -103,10 +183,10 @@ describe("createAutosaver", () => {
       expect(saver.dirty()).toBe(true);
       await vi.advanceTimersByTimeAsync(minute);
       expect(calls.map((c) => c.body)).toEqual([
-        { extends: "c0", ...body(1) },
-        { extends: "c0", ...body(1) },
+        sent("c0", 1, 1),
+        sent("c0", 1, 1),
       ]);
-      calls[1].resolve({ id: "c0" });
+      calls[1].resolve(saved("c0"));
       await vi.advanceTimersByTimeAsync(10 * minute);
       expect(saver.state()).toMatchObject({ status: "saved", error: null });
       expect(saver.dirty()).toBe(false);
@@ -119,7 +199,7 @@ describe("createAutosaver", () => {
         times.push(Date.now());
         return Promise.reject(down());
       });
-      const saver = createAutosaver({ send, correctionId: null, delay: 0 });
+      const saver = createAutosaver({ send, correction: null, delay: 0 });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10 * minute);
       const pauses = times.slice(1).map((t, i) => t - times[i]);
@@ -129,14 +209,14 @@ describe("createAutosaver", () => {
 
     it("starts over with short pauses once a save got through", async () => {
       const { send, calls } = fakeServer();
-      const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+      const saver = createAutosaver({ send, correction: opened(), delay: 10 });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10);
       calls[0].reject(down());
       await vi.advanceTimersByTimeAsync(2_000);
       calls[1].reject(down());
       await vi.advanceTimersByTimeAsync(5_000);
-      calls[2].resolve({ id: "c0" });
+      calls[2].resolve(saved("c0"));
       saver.edit(body(2));
       await vi.advanceTimersByTimeAsync(10);
       calls[3].reject(down());
@@ -146,7 +226,7 @@ describe("createAutosaver", () => {
 
     it("sends only the newest edit, and says the save failed until that one is stored", async () => {
       const { send, calls } = fakeServer();
-      const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+      const saver = createAutosaver({ send, correction: opened(), delay: 10 });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10);
       calls[0].reject(down());
@@ -154,9 +234,9 @@ describe("createAutosaver", () => {
       saver.edit(body(2));
       expect(saver.state().error).toBe("Cannot reach the server.");
       await vi.advanceTimersByTimeAsync(10);
-      expect(calls[1].body).toEqual({ extends: "c0", ...body(2) });
+      expect(calls[1].body).toEqual(sent("c0", 1, 2));
       expect(saver.state()).toMatchObject({ status: "saving", error: "Cannot reach the server." });
-      calls[1].resolve({ id: "c0" });
+      calls[1].resolve(saved("c0"));
       await vi.advanceTimersByTimeAsync(10 * minute);
       expect(calls).toHaveLength(2);
       expect(saver.state()).toMatchObject({ status: "saved", error: null });
@@ -164,7 +244,7 @@ describe("createAutosaver", () => {
 
     it("sends an edit made while the failing save was in flight, not the older one", async () => {
       const { send, calls } = fakeServer();
-      const saver = createAutosaver({ send, correctionId: null, delay: 10 });
+      const saver = createAutosaver({ send, correction: null, delay: 10 });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10);
       saver.edit(body(2));
@@ -172,14 +252,14 @@ describe("createAutosaver", () => {
       calls[0].reject(refused());
       await vi.advanceTimersByTimeAsync(10);
       expect(calls.map((c) => c.body)).toEqual([
-        { extends: null, ...body(1) },
-        { extends: null, ...body(2) },
+        sent(null, null, 1),
+        sent(null, null, 2),
       ]);
     });
 
     it("does not repeat a refused save by itself, but flush sends it", async () => {
       const { send, calls } = fakeServer();
-      const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+      const saver = createAutosaver({ send, correction: opened(), delay: 10 });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10);
       calls[0].reject(refused());
@@ -188,31 +268,31 @@ describe("createAutosaver", () => {
       expect(saver.dirty()).toBe(true);
       saver.flush();
       await vi.advanceTimersByTimeAsync(0);
-      expect(calls[1].body).toEqual({ extends: "c0", ...body(1) });
+      expect(calls[1].body).toEqual(sent("c0", 1, 1));
     });
 
     it("flush sends at once instead of waiting for the pause to end", async () => {
       const { send, calls } = fakeServer();
-      const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+      const saver = createAutosaver({ send, correction: opened(), delay: 10 });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10);
       calls[0].reject(down());
       await vi.advanceTimersByTimeAsync(0);
       saver.flush();
       expect(calls).toHaveLength(2);
-      calls[1].resolve({ id: "c0" });
+      calls[1].resolve(saved("c0"));
       await vi.advanceTimersByTimeAsync(10 * minute);
       expect(calls).toHaveLength(2);
     });
 
     it("extends the Correction that the retried save started", async () => {
       const { send, calls } = fakeServer();
-      const saver = createAutosaver({ send, correctionId: null, delay: 10 });
+      const saver = createAutosaver({ send, correction: null, delay: 10 });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10);
       calls[0].reject(down());
       await vi.advanceTimersByTimeAsync(2_000);
-      calls[1].resolve({ id: "c1" });
+      calls[1].resolve(saved("c1"));
       await vi.advanceTimersByTimeAsync(0);
       saver.edit(body(2));
       await vi.advanceTimersByTimeAsync(10);
@@ -221,23 +301,23 @@ describe("createAutosaver", () => {
 
     it("drops the edit and stops when the retry finds the Correction reset", async () => {
       const { send, calls } = fakeServer();
-      const onReset = vi.fn();
-      const saver = createAutosaver({ send, correctionId: "c0", delay: 10, onReset });
+      const onRefused = vi.fn();
+      const saver = createAutosaver({ send, correction: opened(), delay: 10, onRefused });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10);
       calls[0].reject(down());
       await vi.advanceTimersByTimeAsync(2_000);
       calls[1].reject(new IpcError({ kind: "correctionReset", message: "The correction was reset." }));
       await vi.advanceTimersByTimeAsync(10 * minute);
-      expect(onReset).toHaveBeenCalledTimes(1);
-      expect(saver.state().status).toBe("reset");
+      expect(onRefused).toHaveBeenCalledTimes(1);
+      expect(saver.state().status).toBe("refused");
       expect(saver.dirty()).toBe(false);
       expect(calls).toHaveLength(2);
     });
 
     it("settled resolves after the failure, although the edit is kept", async () => {
       const { send, calls } = fakeServer();
-      const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+      const saver = createAutosaver({ send, correction: opened(), delay: 10 });
       const done = vi.fn();
       saver.edit(body(1));
       saver.flush();
@@ -250,7 +330,7 @@ describe("createAutosaver", () => {
 
     it("sends nothing while held, and goes on once released", async () => {
       const { send, calls } = fakeServer();
-      const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+      const saver = createAutosaver({ send, correction: opened(), delay: 10 });
       saver.edit(body(1));
       await vi.advanceTimersByTimeAsync(10);
       calls[0].reject(down());
@@ -261,15 +341,15 @@ describe("createAutosaver", () => {
       await vi.advanceTimersByTimeAsync(10 * minute);
       expect(calls).toHaveLength(1);
       saver.release();
-      expect(calls[1].body).toEqual({ extends: "c0", ...body(2) });
+      expect(calls[1].body).toEqual(sent("c0", 1, 2));
     });
   });
 
   it("does nothing more once disposed: no retry, no callback for a late answer", async () => {
     const { send, calls } = fakeServer();
     const onChange = vi.fn();
-    const onReset = vi.fn();
-    const saver = createAutosaver({ send, correctionId: "c0", delay: 10, onChange, onReset });
+    const onRefused = vi.fn();
+    const saver = createAutosaver({ send, correction: opened(), delay: 10, onChange, onRefused });
     saver.edit(body(1));
     await vi.advanceTimersByTimeAsync(10);
     saver.edit(body(2));
@@ -281,14 +361,14 @@ describe("createAutosaver", () => {
     await vi.advanceTimersByTimeAsync(600_000);
     expect(calls).toHaveLength(1);
     expect(onChange).not.toHaveBeenCalled();
-    expect(onReset).not.toHaveBeenCalled();
+    expect(onRefused).not.toHaveBeenCalled();
     expect(saver.dirty()).toBe(false);
     expect(settled).toHaveBeenCalled();
   });
 
   it("flush sends a pending edit at once", async () => {
     const { send, calls } = fakeServer();
-    const saver = createAutosaver({ send, correctionId: null, delay: 1500 });
+    const saver = createAutosaver({ send, correction: null, delay: 1500 });
     saver.edit(body(1));
     saver.flush();
     await vi.advanceTimersByTimeAsync(0);
@@ -297,14 +377,14 @@ describe("createAutosaver", () => {
 
   it("settled resolves once the last edit is stored", async () => {
     const { send, calls } = fakeServer();
-    const saver = createAutosaver({ send, correctionId: null, delay: 10 });
+    const saver = createAutosaver({ send, correction: null, delay: 10 });
     const done = vi.fn();
     saver.edit(body(1));
     saver.flush();
     void saver.settled().then(done);
     await vi.advanceTimersByTimeAsync(0);
     expect(done).not.toHaveBeenCalled();
-    calls[0].resolve({ id: "c1" });
+    calls[0].resolve(saved("c1"));
     await vi.advanceTimersByTimeAsync(0);
     expect(done).toHaveBeenCalled();
     const idle = vi.fn();
@@ -315,20 +395,20 @@ describe("createAutosaver", () => {
 
   it("is dirty while an edit is not yet stored", async () => {
     const { send, calls } = fakeServer();
-    const saver = createAutosaver({ send, correctionId: null, delay: 10 });
+    const saver = createAutosaver({ send, correction: null, delay: 10 });
     expect(saver.dirty()).toBe(false);
     saver.edit(body(1));
     expect(saver.dirty()).toBe(true);
     await vi.advanceTimersByTimeAsync(10);
     expect(saver.dirty()).toBe(true);
-    calls[0].resolve({ id: "c1" });
+    calls[0].resolve(saved("c1"));
     await vi.advanceTimersByTimeAsync(0);
     expect(saver.dirty()).toBe(false);
   });
 
   it("saves a redone doc like any edit", async () => {
     const { send, calls } = fakeServer();
-    const saver = createAutosaver({ send, correctionId: "c0", delay: 10 });
+    const saver = createAutosaver({ send, correction: opened(), delay: 10 });
     const doc = fromTranscript({
       words: [{ text: "hello", start: 0, end: 1, speaker: "speaker_0", logprob: null }],
       turns: [],
@@ -337,7 +417,7 @@ describe("createAutosaver", () => {
     s = undo(s);
     saver.edit(toSave(s.doc));
     await vi.advanceTimersByTimeAsync(10);
-    calls[0].resolve({ id: "c0" });
+    calls[0].resolve(saved("c0"));
     await vi.advanceTimersByTimeAsync(0);
     s = redo(s);
     saver.edit(toSave(s.doc));

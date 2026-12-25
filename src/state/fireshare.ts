@@ -189,6 +189,7 @@ function troubleOf(kind: AppError["kind"]): Trouble | null | undefined {
       return "rejected";
     case "fireshare":
     case "correctionReset":
+    case "correctionOutdated":
       return null;
     default:
       return undefined;

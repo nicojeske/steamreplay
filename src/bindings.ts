@@ -368,20 +368,25 @@ export const commands = {
 	fireshareClipContext: (videoId: string) => typedError<ClipContext, AppError>(__TAURI_INVOKE("fireshare_clip_context", { videoId })),
 	/**
 	 *  Saves a clip's whole Correction. A save extending a Correction that is gone fails with the
-	 *  `correctionReset` kind; a refusal for missing edit rights carries Fireshare's message.
+	 *  `correctionReset` kind, one made on an older state of the clip with `correctionOutdated` and
+	 *  who changed it; a refusal for missing edit rights carries Fireshare's message.
 	 */
-	fireshareSaveCorrection: (videoId: string, save: CorrectionSave) => typedError<CorrectionMeta, AppError>(__TAURI_INVOKE("fireshare_save_correction", { videoId, save })),
-	/**  Revert to Scribe: deletes the clip's Correction and its reviewed mark. */
-	fireshareRevertCorrection: (videoId: string) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId })),
+	fireshareSaveCorrection: (videoId: string, save: CorrectionSave) => typedError<SavedCorrection, AppError>(__TAURI_INVOKE("fireshare_save_correction", { videoId, save })),
+	/**
+	 *  Revert to Scribe: deletes the clip's Correction and its reviewed mark. `correction_id` and
+	 *  `revision` say what was loaded, as for a save: a clip changed since is refused as outdated.
+	 */
+	fireshareRevertCorrection: (videoId: string, correctionId: string | null, revision: number | null) => typedError<null, AppError>(__TAURI_INVOKE("fireshare_revert_correction", { videoId, correctionId, revision })),
 	/**  Marks a clip reviewed (`true`) or removes the mark; the clip's new review section. */
 	fireshareSetReviewed: (videoId: string, reviewed: boolean) => typedError<ClipReview, AppError>(__TAURI_INVOKE("fireshare_set_reviewed", { videoId, reviewed })),
 	/**  A clip's Speakers as Fireshare names them now, and every Person to pick from. */
 	fireshareSpeakers: (videoId: string) => typedError<SpeakerList, AppError>(__TAURI_INVOKE("fireshare_speakers", { videoId })),
 	/**
-	 *  Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now. Used for
-	 *  names-only edits on a clip with no Correction.
+	 *  Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now, and whose
+	 *  Correction the name went into, if one was started meanwhile. Used for names-only edits on a clip
+	 *  with no Correction.
 	 */
-	fireshareSetSpeakerPerson: (videoId: string, label: string, personId: number | null) => typedError<TranscriptSpeaker, AppError>(__TAURI_INVOKE("fireshare_set_speaker_person", { videoId, label, personId })),
+	fireshareSetSpeakerPerson: (videoId: string, label: string, personId: number | null) => typedError<NamedSpeaker, AppError>(__TAURI_INVOKE("fireshare_set_speaker_person", { videoId, label, personId })),
 	/**
 	 *  Opens an uploaded clip's local file for the clip editor; its number in `replay://localhost/clip/<n>.mp4`.
 	 *  Only the clip file of an upload SteamReplay lists can be opened.
@@ -408,9 +413,11 @@ export type AppError = {
 	message: string,
 	/**  Technical details, for Copy. */
 	details?: string | null,
+	/**  Who changed the clip, with the `correctionOutdated` kind. */
+	changed?: ChangedBy | null,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "unreachable" | "serverError" | "tokenRejected" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "correctionOutdated" | "unreachable" | "serverError" | "tokenRejected" | "cancelled";
 
 /**
  *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
@@ -442,6 +449,15 @@ export type CacheSizes = {
 	preview: number,
 	export: number,
 	thumbs: number,
+};
+
+/**  Who has the current Correction of a clip whose save or revert Fireshare refused as outdated. */
+export type ChangedBy = {
+	/**  Who saved it last (display name). */
+	name: string | null,
+	/**  The connected account itself saved it last. */
+	byYou: boolean,
+	at: string | null,
 };
 
 /**  Based on the video stream files that exist on disk. */
@@ -517,6 +533,8 @@ export type ConnectInfo = {
 /**  A clip's Correction: a new id each time one is started. */
 export type CorrectionMeta = {
 	id: string,
+	/**  Goes up with every save and naming; `None` from a Fireshare before 1.19, which keeps none. */
+	revision: number | null,
 	createdAt: string | null,
 	/**  Who saved it last (display name). */
 	savedBy: string | null,
@@ -529,8 +547,18 @@ export type CorrectionMeta = {
  */
 export type CorrectionSave = {
 	extends: string | null,
+	/**
+	 *  The revision of `extends` the save was made on. `None` when it starts a Correction, or when
+	 *  Fireshare keeps no revisions.
+	 */
+	revision: number | null,
 	words: CorrectionWord[],
 	persons: { [key in string]: number | null },
+	/**
+	 *  For a save that starts a Correction: the Speakers whose name the editor left as it was. A
+	 *  Fireshare that keeps revisions isn't told them, so each keeps the name it has by then.
+	 */
+	untouched: string[],
 };
 
 /**  A word of a Correction save. `logprob` goes only with words nobody touched. */
@@ -1018,6 +1046,13 @@ export type MpdInfo = {
 	initTemplate: string,
 };
 
+/**  A Speaker as just named. */
+export type NamedSpeaker = {
+	speaker: TranscriptSpeaker,
+	/**  Who saved the Correction the name went into, if not the connected account (display name). */
+	previousSavedBy: string | null,
+};
+
 /**  A Person a Speaker can be named as. */
 export type Person = {
 	id: number,
@@ -1118,6 +1153,13 @@ export type RootCheck = {
 
 /**  Flat `[min, max, rms]*` as sent to the frontend. */
 export type Samples = number[];
+
+/**  A stored Correction save. */
+export type SavedCorrection = {
+	correction: CorrectionMeta,
+	/**  The names Fireshare kept when the save started the Correction: label → Person id. */
+	keptPersons: { [key in string]: number },
+};
 
 /**  One continuous range of a recording, in seconds from its start. */
 export type Segment = {

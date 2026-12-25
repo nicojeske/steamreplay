@@ -590,7 +590,7 @@ export function splitWords(doc: Doc, ids: readonly string[], onClash?: OnClash):
 /** A run of words of one Speaker. */
 export type Turn = { speaker: string; start: number; end: number; words: Word[] };
 
-type Persons = Doc["persons"];
+export type Persons = Doc["persons"];
 
 const spoken = (doc: Doc, label: string) => doc.words.some((w) => w.speaker === label);
 
@@ -831,6 +831,43 @@ export const redo = (session: Session): Session =>
   canRedo(session)
     ? { doc: session.future[session.future.length - 1], history: [...session.history, session.doc], future: session.future.slice(0, -1) }
     : session;
+
+// Names on the save that starts a Correction. A Speaker named on a clip without one has no revision to
+// check, so Fireshare keeps the name of every Speaker the save leaves out (`firstSave`, `adoptPersons`
+// and `adoptSession` of its web editor, v1.19.0).
+
+/**
+ * What the save that starts a Correction says about Persons: every name, with a cleared one stated as
+ * `null`, and in `untouched` the Speakers whose name the editor did not change, which a Fireshare that
+ * keeps revisions is not told. `base`: the names as the editor last knew Fireshare to have them.
+ */
+export function firstSave(body: SaveBody, base: Persons): { persons: Persons; untouched: string[] } {
+  const persons = { ...body.persons };
+  const untouched: string[] = [];
+  for (const [label, personId] of Object.entries(base)) {
+    if (personId === null || !body.words.some((w) => w.speaker === label)) continue;
+    if (persons[label] === personId) untouched.push(label);
+    else persons[label] ??= null;
+  }
+  return { persons, untouched };
+}
+
+/** `persons` with the names Fireshare kept, wherever the editor changed nothing against `base`. */
+export function adoptPersons(persons: Persons, base: Persons, kept: Persons): Persons {
+  const out = { ...persons };
+  for (const [label, personId] of Object.entries(kept)) {
+    if ((persons[label] ?? null) !== (base[label] ?? null)) continue;
+    if (personId === null) delete out[label];
+    else out[label] = personId;
+  }
+  return out;
+}
+
+/** The same for every doc of the session, so that undo does not take a kept name away. */
+export function adoptSession(session: Session, adopt: (persons: Persons) => Persons): Session {
+  const doc = (d: Doc): Doc => ({ ...d, persons: adopt(d.persons) });
+  return { ...session, doc: doc(session.doc), history: session.history.map(doc), future: session.future.map(doc) };
+}
 
 /** A word stops being current this long after it ended (silence). */
 const HIGHLIGHT_GRACE_S = 1;
