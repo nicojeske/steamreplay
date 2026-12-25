@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use crate::clipboard::FileClipboard;
 use crate::fireshare::{
     self, ClipContext, ClipReview, ConnectInfo, CorrectionMeta, CorrectionSave, FireshareConfig, FireshareOptions,
-    ReviewStates, SpeakerList, TokenCheck, TranscriptSpeaker, UploadMeta,
+    QueuedClip, ReviewStates, SpeakerList, TokenCheck, TranscriptSpeaker, UploadMeta,
 };
 use crate::jobs::gag_video::{GagVideo, Make};
 use crate::jobs::publish::{Approval, GameChoice, Publish, Publishing};
@@ -1556,8 +1556,15 @@ pub async fn list_uploaded_clips() -> AppResult<Vec<UploadedClip>> {
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_review_states(app: AppHandle, video_ids: Vec<String>) -> AppResult<ReviewStates> {
-    let states = fireshare_client(&app)?.review_states(&video_ids).await?;
-    Ok(ReviewStates { supported: states.is_some(), clips: states.unwrap_or_default() })
+    fireshare_client(&app)?.review_states(&video_ids).await
+}
+
+/// Every clip on Fireshare that waits for a review by this account, longest waiting first. Only for a
+/// Fireshare whose review states say `tokenQueue`.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_review_queue(app: AppHandle) -> AppResult<Vec<QueuedClip>> {
+    fireshare_client(&app)?.review_queue().await
 }
 
 /// What the clip editor needs of a clip's Clip Context on Fireshare.

@@ -1,4 +1,4 @@
-import type { QueueEntry } from "../lib/reviewState";
+import type { QueueEntry } from "../lib/reviewQueue";
 import { openClipEditor } from "./clipEditor";
 import { openLink } from "./links";
 

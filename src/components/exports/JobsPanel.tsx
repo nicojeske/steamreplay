@@ -17,10 +17,10 @@ export function JobsPanel({ height, actions, className }: { height?: number; act
   const jobs = useJobList();
   useLoadRecentExports();
   const connected = useConnectedServer() !== null;
-  const { awaiting } = useReviewQueue();
+  const { count } = useReviewQueue();
   const tab = useUi((s) => s.jobsTab);
   const items: PanelTab<JobsTab>[] = [{ value: "jobs", label: "Jobs", count: jobs.active.length || undefined, content: <JobList {...jobs} /> }];
-  if (connected) items.push({ value: "review", label: "To review", count: awaiting.length || undefined, content: <ReviewList /> });
+  if (connected) items.push({ value: "review", label: "To review", count: count || undefined, content: <ReviewList /> });
   return (
     <Panel
       label="Jobs"

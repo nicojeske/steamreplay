@@ -6,10 +6,11 @@ use reqwest::RequestBuilder;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
-use super::client::{Answer, Client, ServerMessage};
+use super::client::{Answer, Client, ServerMessage, share_url};
 use super::{
     ClipContext, ClipReview, ClipReviewState, ClipStep, ClipTranscript, CorrectionMeta, CorrectionSave, Laughter,
-    Person, ReviewState, SpeakerList, SpeakerStatus, StepStatus, TranscriptSpeaker, TranscriptWord,
+    Person, QueuedClip, ReviewState, ReviewStates, SpeakerList, SpeakerStatus, StepStatus, TranscriptSpeaker,
+    TranscriptWord,
 };
 use steamreplay_core::error::{AppError, AppResult};
 
@@ -231,6 +232,9 @@ impl From<RawContext> for ClipContext {
 
 #[derive(Deserialize)]
 struct ReviewStatesReply {
+    /// Older Fireshares don't send it.
+    #[serde(default)]
+    token_queue: bool,
     clips: Vec<RawReviewState>,
 }
 
@@ -242,13 +246,45 @@ struct RawReviewState {
     has_correction: bool,
 }
 
+/// A clip as `/api/clips/awaiting-review` lists it.
+#[derive(Deserialize)]
+struct RawQueued {
+    video_id: String,
+    title: Option<String>,
+    game: Option<String>,
+    duration: Option<f64>,
+    uploader: Option<RawMention>,
+    own: bool,
+    held_at: Option<String>,
+    saved_at: Option<String>,
+}
+
+impl RawQueued {
+    fn on(self, base: &str) -> QueuedClip {
+        QueuedClip {
+            url: share_url(base, &format!("/w/{}", self.video_id)),
+            video_id: self.video_id,
+            title: self.title,
+            uploader: mention_name(self.uploader),
+            own: self.own,
+            game: self.game,
+            duration: self.duration,
+            held_at: self.held_at,
+            has_correction: self.saved_at.is_some(),
+        }
+    }
+}
+
 impl Client {
     /// Scribe status, Review state and Correction flag of the clips with these ids that this token may
-    /// edit; ids the server doesn't know or the account may not edit are left out. `None`: the server has
-    /// no review route (404/405), so there is nothing to show and nothing wrong.
-    pub async fn review_states(&self, video_ids: &[String]) -> AppResult<Option<Vec<ClipReviewState>>> {
-        let mut out = Vec::new();
-        for batch in video_ids.chunks(REVIEW_BATCH) {
+    /// review; ids the server doesn't know or the account may not review are left out. Without ids it still
+    /// asks, for `token_queue`. Not `supported`: the server has no review route (404/405), so there is
+    /// nothing to show and nothing wrong.
+    pub async fn review_states(&self, video_ids: &[String]) -> AppResult<ReviewStates> {
+        let mut out = ReviewStates { supported: true, token_queue: false, clips: Vec::new() };
+        let batches: Vec<&[String]> =
+            if video_ids.is_empty() { vec![&[]] } else { video_ids.chunks(REVIEW_BATCH).collect() };
+        for batch in batches {
             let req = self
                 .http
                 .post(format!("{}/api/clips/review-states", self.base))
@@ -256,17 +292,26 @@ impl Client {
                 .json(&serde_json::json!({ "video_ids": batch }));
             let resp = self.send(req, &CancellationToken::new()).await?;
             if matches!(resp.status().as_u16(), 404 | 405) {
-                return Ok(None);
+                return Ok(ReviewStates { supported: false, token_queue: false, clips: Vec::new() });
             }
             let reply: ReviewStatesReply = self.json(resp).await?;
-            out.extend(reply.clips.into_iter().map(|c| ClipReviewState {
+            out.token_queue = reply.token_queue;
+            out.clips.extend(reply.clips.into_iter().map(|c| ClipReviewState {
                 video_id: c.video_id,
                 scribe_status: c.scribe_status,
                 review_state: c.review_state,
                 has_correction: c.has_correction,
             }));
         }
-        Ok(Some(out))
+        Ok(out)
+    }
+
+    /// Every clip awaiting review that this token's account may review, longest waiting first. Only for a
+    /// server whose [`Client::review_states`] says `token_queue`: an older one answers 401, as for a bad token.
+    pub async fn review_queue(&self) -> AppResult<Vec<QueuedClip>> {
+        let resp = self.send(self.get("/api/clips/awaiting-review"), &CancellationToken::new()).await?;
+        let clips: Vec<RawQueued> = self.json(resp).await?;
+        Ok(clips.into_iter().map(|c| c.on(&self.base)).collect())
     }
 
     /// A request to the clip route `/api/clips/<video id><rest>`. Only a hex video id names a clip.
@@ -360,9 +405,11 @@ mod tests {
         )])
         .await;
         let ids: Vec<String> = ["aa", "bb", "cc", "dd", "gone"].map(String::from).to_vec();
-        let states = test_client(&base).review_states(&ids).await.unwrap().expect("review is supported");
+        let states = test_client(&base).review_states(&ids).await.unwrap();
+        assert!(states.supported);
+        assert!(!states.token_queue, "an older Fireshare doesn't say so");
         assert_eq!(
-            states,
+            states.clips,
             vec![
                 ClipReviewState {
                     video_id: "aa".into(),
@@ -399,10 +446,64 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_ids_means_no_call() {
-        let (base, seen) = mock(vec![]).await;
-        assert_eq!(test_client(&base).review_states(&[]).await.unwrap(), Some(vec![]));
-        assert!(seen.lock().unwrap().is_empty());
+    async fn without_ids_the_server_still_says_whether_a_token_reads_the_queue() {
+        let (base, seen) = mock(vec![(200, r#"{"token_queue": true, "clips": []}"#)]).await;
+        let states = test_client(&base).review_states(&[]).await.unwrap();
+        assert_eq!(states, ReviewStates { supported: true, token_queue: true, clips: vec![] });
+        let (line, body) = request(&seen, 0);
+        assert!(line.starts_with("POST /api/clips/review-states "), "{line}");
+        assert_eq!(body, r#"{"video_ids":[]}"#);
+    }
+
+    #[tokio::test]
+    async fn reads_the_queue() {
+        let (base, seen) = mock(vec![(
+            200,
+            r#"[{"video_id": "aa", "title": "Clutch", "game": "Deadlock", "duration": 31.5, "own": false,
+                 "uploader": {"username": "tim", "display_name": "Tim", "name": null, "avatar_url": null},
+                 "held_at": "2026-12-01T10:00:00.123456+00:00", "saved_by": {"username": "nico"},
+                 "saved_at": "2026-12-01T11:00:00+00:00", "reviewing": []},
+                {"video_id": "bb", "title": null, "game": null, "duration": null, "own": true, "uploader": null,
+                 "held_at": "2026-12-02T10:00:00+00:00", "saved_by": null, "saved_at": null, "reviewing": []}]"#,
+        )])
+        .await;
+        let queue = test_client(&base).review_queue().await.unwrap();
+        assert!(request(&seen, 0).0.starts_with("GET /api/clips/awaiting-review "));
+        assert_eq!(
+            queue,
+            vec![
+                QueuedClip {
+                    video_id: "aa".into(),
+                    url: format!("{base}/w/aa"),
+                    title: Some("Clutch".into()),
+                    uploader: Some("Tim".into()),
+                    own: false,
+                    game: Some("Deadlock".into()),
+                    duration: Some(31.5),
+                    held_at: Some("2026-12-01T10:00:00.123456+00:00".into()),
+                    has_correction: true,
+                },
+                QueuedClip {
+                    video_id: "bb".into(),
+                    url: format!("{base}/w/bb"),
+                    title: None,
+                    uploader: None,
+                    own: true,
+                    game: None,
+                    duration: None,
+                    held_at: Some("2026-12-02T10:00:00+00:00".into()),
+                    has_correction: false,
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_queue_that_cannot_be_read_is_an_error() {
+        let (base, _) = mock(vec![(401, r#"{"error":"Invalid API token."}"#), (502, "<html>Bad Gateway</html>")]).await;
+        let client = test_client(&base);
+        assert!(matches!(client.review_queue().await.unwrap_err(), AppError::TokenRejected(_)));
+        assert!(matches!(client.review_queue().await.unwrap_err(), AppError::ServerError(_)));
     }
 
     #[tokio::test]
@@ -413,7 +514,7 @@ mod tests {
         ])
         .await;
         let ids: Vec<String> = (0..501).map(|i| format!("i{i}")).collect();
-        let states = test_client(&base).review_states(&ids).await.unwrap().unwrap();
+        let states = test_client(&base).review_states(&ids).await.unwrap().clips;
         assert_eq!(states.iter().map(|s| s.video_id.as_str()).collect::<Vec<_>>(), ["i0", "i500"]);
         let seen = seen.lock().unwrap();
         let count = |req: &str| {
@@ -430,7 +531,8 @@ mod tests {
         for status in [404, 405] {
             let (base, seen) = mock(vec![(status, "<html>Not Found</html>")]).await;
             let ids = vec!["aa".to_owned()];
-            assert_eq!(test_client(&base).review_states(&ids).await.unwrap(), None, "{status}");
+            let states = test_client(&base).review_states(&ids).await.unwrap();
+            assert_eq!(states, ReviewStates { supported: false, token_queue: false, clips: vec![] }, "{status}");
             assert_eq!(seen.lock().unwrap().len(), 1);
         }
     }
@@ -865,7 +967,7 @@ mod tests {
             return;
         };
         let client = Client::new(&url, &token).unwrap();
-        let state = |states: Option<Vec<ClipReviewState>>| states.unwrap().into_iter().next().unwrap();
+        let state = |states: ReviewStates| states.clips.into_iter().next().unwrap();
         let scribe = client.clip_context(&video).await.unwrap().transcript.expect("a transcript");
         assert_eq!(scribe.correction, None, "start from an uncorrected clip");
         let mut words: Vec<CorrectionWord> = scribe
@@ -915,7 +1017,7 @@ mod tests {
 
         if let Ok(other) = std::env::var("FIRESHARE_OTHER_TOKEN") {
             let e = Client::new(&url, &other).unwrap().clip_context(&video).await.unwrap_err();
-            assert_eq!(message(e), "You can only edit your own uploads.");
+            assert_eq!(message(e), "Your account may not review this clip.");
         }
         println!("live review of {video}: ok");
     }

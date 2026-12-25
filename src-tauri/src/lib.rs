@@ -95,6 +95,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::get_guessed_people,
             commands::list_uploaded_clips,
             commands::fireshare_review_states,
+            commands::fireshare_review_queue,
             commands::fireshare_clip_context,
             commands::fireshare_save_correction,
             commands::fireshare_revert_correction,

@@ -23,9 +23,9 @@ export type ClipSource =
   | { kind: "opening"; proxy: boolean }
   /** `startAt` and `play` carry the playback over when another route takes over. */
   | { kind: "ready"; src: string; route: Route; startAt: number; play: boolean }
+  /** The clip has no file on this PC. */
+  | { kind: "missing" }
   | { kind: "failed"; message: string; details?: string };
-
-const GONE = "The clip's file is gone, or its drive is not connected.";
 
 /** The file's `replay://` URL as a blob URL. The caller revokes it. */
 async function blobUrl(url: string): Promise<string> {
@@ -35,14 +35,14 @@ async function blobUrl(url: string): Promise<string> {
 }
 
 /**
- * What the clip editor plays. Tries, in order: the clip's own file (usually HEVC, as Steam
+ * What the clip editor plays of the file at `clipPath`. Tries, in order: the clip's own file (usually HEVC, as Steam
  * recorded it) by URL, except on Linux; the same file fetched into a blob, on Linux or when the
  * video element cannot load the URL; and the proxy, a 720p H.264 copy (`open_review_clip_proxy`), when the webview shows no
  * picture or decodes too slowly. Follows the preview's playback setting: Transcode always uses
  * the proxy, Original never does.
  */
 export function useClipSource(clipPath: string | null) {
-  const initial: ClipSource = clipPath ? { kind: "opening", proxy: false } : { kind: "failed", message: GONE };
+  const initial: ClipSource = clipPath ? { kind: "opening", proxy: false } : { kind: "missing" };
   const [source, setState] = useState<ClipSource>(initial);
   /** The source as last set, for callbacks that run after an await. */
   const current = useRef<ClipSource>(initial);
@@ -72,7 +72,7 @@ export function useClipSource(clipPath: string | null) {
         setSource({ kind: "ready", src, route, startAt, play });
       } catch (e: unknown) {
         if (stale()) return;
-        if (e instanceof IpcError && e.kind === "notFound") return setSource({ kind: "failed", message: GONE });
+        if (e instanceof IpcError && e.kind === "notFound") return setSource({ kind: "missing" });
         const what = route.proxy ? "Could not make a copy this player can show" : "Could not open the clip";
         setSource({ kind: "failed", message: sentence(`${what}: ${errorMessage(e)}`), details: errorDetails(e) });
       }

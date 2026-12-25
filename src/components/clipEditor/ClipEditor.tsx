@@ -5,7 +5,7 @@ import { acceptAll, buildTurns, speakerLabels, suggestionFor } from "../../lib/c
 import { sentence } from "../../lib/failure";
 import { tracksHeightFit } from "../../lib/laneGeometry";
 import { recordingName } from "../../lib/library";
-import type { QueueEntry } from "../../lib/reviewState";
+import type { QueueEntry } from "../../lib/reviewQueue";
 import { LIMITS } from "../../lib/windowFit";
 import { closeClipEditor, useClipEditor } from "../../state/clipEditor";
 import { openInFireshare } from "../../state/reviewQueue";
@@ -55,8 +55,10 @@ type Props = {
  */
 export function ClipEditor({ entry, sessions, backTo }: Props) {
   const ed = useClipReview(entry.videoId);
-  const { source, onUnplayable } = useClipSource(entry.clipPath);
-  const { waveform, audio } = useClipWaveform(entry.clipPath);
+  /** The file that plays, whose sound the Audio track shows; `null`: the video isn't on this PC. */
+  const file = entry.clipPath;
+  const { source, onUnplayable } = useClipSource(file);
+  const { waveform, audio } = useClipWaveform(file);
   const src = source.kind === "ready" ? source.src : null;
   const [flash, setFlash] = useState<string | null>(null);
   const [confirmRevert, setConfirmRevert] = useState(false);
@@ -132,7 +134,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
         ed={ed}
         reviewed={reviewed}
         unsure={doc && words.filter((w) => w.unsure).length}
-        cutFrom={recordingName(entry.recording, sessions)}
+        cutFrom={entry.recording && recordingName(entry.recording, sessions)}
         back={backTo && (recordingName(backTo, sessions) ?? "the recording")}
         onClose={close}
         onRevert={() => setConfirmRevert(true)}
@@ -142,6 +144,11 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
         <Panel label="Player" className="player-panel">
           {source.kind === "ready" ? (
             <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
+          ) : source.kind === "missing" ? (
+            <EmptyState icon={<VideoOff size={28} />} title="This clip's video isn't on this PC">
+              {entry.recording && <p className="muted">Its file is gone, or its drive is not connected.</p>}
+              <OpenInFireshare entry={entry} />
+            </EmptyState>
           ) : source.kind === "failed" ? (
             <EmptyState icon={<VideoOff size={28} />} title="Cannot play the clip here">
               <p className="muted load-error" title={source.message}>
