@@ -7,6 +7,7 @@ import {
   laneSeek,
   panLane,
   resetLane,
+  revealWordInLane,
   scrollLaneTo,
   setLaneFollow,
   setLaneSize,
@@ -212,5 +213,55 @@ describe("Z", () => {
     z(40, 44);
     z(40, 44);
     expect(follow()).toBe(false);
+  });
+});
+
+describe("bringing the word the keys go to into view", () => {
+  // 100 px per second, so the room for a label is 0.4 s.
+  beforeEach(() => zoomLaneAround(0.1, 50)); // 45-55
+  const shown = () => view().map((t) => Math.round(t * 1000) / 1000);
+  const word = (start: number, end: number) => ({ start, end });
+
+  it("leaves the lane while the whole word shows", () => {
+    revealWordInLane(word(45.5, 54.5));
+    expect(shown()).toEqual([45, 55]);
+  });
+  it("pans only as far as it takes to show a word past the right edge, with the zoom kept", () => {
+    revealWordInLane(word(54.8, 55.2));
+    expect(shown()).toEqual([45.6, 55.6]);
+  });
+  it("and one past the left edge", () => {
+    revealWordInLane(word(40, 40.2));
+    expect(shown()).toEqual([39.6, 49.6]);
+  });
+  it("stays inside the Clip", () => {
+    revealWordInLane(word(0.1, 0.3));
+    expect(shown()).toEqual([0, 10]);
+  });
+  it("shows the start of a word that is wider than the lane", () => {
+    revealWordInLane(word(60, 80));
+    expect(shown()).toEqual([59.6, 69.6]);
+  });
+  it("is not a move by hand: Z still goes back to the view before", () => {
+    toggleLaneZoom(word(50, 50.5), 50);
+    revealWordInLane(word(70, 70.5));
+    toggleLaneZoom(null, 50);
+    expect(shown()).toEqual([45, 55]);
+  });
+
+  it("a seek for a key brings the word in, rather than the playhead before it", () => {
+    panLane(0); // by hand, so following is off
+    laneSeek(54.5, word(54.9, 55.3), true);
+    expect(shown()).toEqual([45.7, 55.7]);
+    expect(follow()).toBe(true);
+  });
+  it("a click on a word that shows in part leaves the lane", () => {
+    laneSeek(44.8, word(44.8, 45.2));
+    laneSeek(54.9, word(54.9, 55.3));
+    expect(shown()).toEqual([45, 55]);
+  });
+  it("a click on a word out of sight, in the transcript, brings it in", () => {
+    laneSeek(70, word(70, 70.3));
+    expect(shown()).toEqual([65, 75]);
   });
 });

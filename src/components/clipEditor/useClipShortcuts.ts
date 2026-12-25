@@ -3,7 +3,7 @@ import { moveWords, spanOf, splitWords, unsureWord, wordNear, wordRange, type On
 import { useShortcut } from "../../lib/shortcuts";
 import { useClipEditor } from "../../state/clipEditor";
 import { whyNotReviewable } from "../../state/clipTranscript";
-import { toggleLaneZoom } from "./laneView";
+import { revealWordInLane, toggleLaneZoom } from "./laneView";
 import { nudge } from "./nudge";
 import { seekClip, toggleClip, useClipPlayback } from "./playback";
 import { wordCount } from "./speakers";
@@ -60,8 +60,16 @@ export function useClipShortcuts(args: Args) {
     const from = range ? (dir === 1 ? Math.max(now, range.a) : Math.min(now, range.a)) : now;
     const w = unsureWord(words, from, dir);
     if (!w) return setFlash("No more unsure words that way");
-    seekClip(Math.max(0, w.start - JUMP_LEAD_S));
+    seekClip(Math.max(0, w.start - JUMP_LEAD_S), w, true);
     setRange(wordRange(w));
+  };
+
+  // The one selected word may be out of the lane's view by now: playback moved on, or the view was panned.
+  const editSelected = (typed?: string) => {
+    const word = words.find((w) => selected.has(w.id));
+    if (!word) return;
+    revealWordInLane(word);
+    editWord(word.id, typed);
   };
 
   useShortcut("clipPlayPause", toggleClip, src !== null);
@@ -103,14 +111,14 @@ export function useClipShortcuts(args: Args) {
     "editSelectedWord",
     (e) => {
       if (selected.size !== 1 || onEntry(e.target)) return false;
-      editWord([...selected][0]);
+      editSelected();
     },
     editable,
   );
   useShortcut("typeOverWord", (e) => {
     if (inMenu(e.target)) return false;
     // A letter still held from the shortcut it just was (J, which selected this word) is not typed.
-    if (!e.repeat) editWord([...selected][0], e.key);
+    if (!e.repeat) editSelected(e.key);
   });
   useShortcut("clipZoomWords", () => {
     const { t } = useClipPlayback.getState();

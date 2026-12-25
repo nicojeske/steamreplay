@@ -1,8 +1,11 @@
 import { create } from "zustand";
-import { clampView, fitView, followView, limitsFor, panBy, revealView, zoomAround, type LaneView } from "../../lib/laneGeometry";
+import { clampView, fitView, followView, limitsFor, panBy, revealView, spanOf, zoomAround, type LaneView } from "../../lib/laneGeometry";
 
 /** What the view was when Z zoomed to words, and where the playhead stood. */
 type ViewBefore = { view: LaneView; follow: boolean; playhead: number };
+
+/** A word's label reaches past its narrow block by about this much, px: the room kept beside a word brought into view. */
+const WORD_ROOM_PX = 40;
 
 /** The words Z zooms to take at most this share of the lane, so their neighbours stay in sight. */
 const WORDS_SHARE = 1 / 3;
@@ -117,8 +120,35 @@ export function revealInLane(t: number) {
   if (next !== v) show(next);
 }
 
-/** A seek to `t`: following resumes and `t` comes into view. */
-export function laneSeek(t: number) {
+/**
+ * Pans as little as it takes to show the whole of `word`, with room for its label; the zoom stays. Of a word
+ * wider than the lane, the start shows. The app's move, not one by hand: the next Z still goes back.
+ */
+export function revealWordInLane(word: { start: number; end: number }) {
+  const { width } = get();
+  const v = current();
+  const span = spanOf(v);
+  if (width <= 0) return;
+  const room = (WORD_ROOM_PX / width) * span;
+  const [from, to] = [word.start - room, word.end + room];
+  if (from >= v.start && to <= v.end) return;
+  const start = from < v.start || to - from > span ? from : to - span;
+  show(clampView({ start, end: start + span }, limits()));
+}
+
+/** Leaves the lane alone while any of `word` shows, so that nothing moves under a click; else brings `t` into view. */
+export function revealHiddenWord(word: { start: number; end: number }, t = word.start) {
+  const v = current();
+  if (word.end <= v.start || word.start >= v.end) revealInLane(t);
+}
+
+/**
+ * A seek to `t`: following resumes and `t` comes into view. With the `word` the seek selects, it is the
+ * word that counts: `byKey`, all of it comes into view, else it was clicked (`revealHiddenWord`).
+ */
+export function laneSeek(t: number, word?: { start: number; end: number }, byKey = false) {
   setLaneFollow(true);
-  revealInLane(t);
+  if (!word) revealInLane(t);
+  else if (byKey) revealWordInLane(word);
+  else revealHiddenWord(word, t);
 }

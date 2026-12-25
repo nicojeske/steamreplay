@@ -224,7 +224,9 @@ describe("tracksHeightFit", () => {
     expect(tracksHeightFit({ ...all, speakers: 3 }, 2000) - tracksHeightFit(all, 2000)).toBe(58);
   });
   it("leaves out Audio without a file, and every row and Add Speaker without a transcript", () => {
-    expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, audio: false }, 2000)).toBe(40);
+    // Without Audio, the room that Add Speaker grows into stays (`addRowHeights`).
+    expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, audio: false }, 2000)).toBe(40 - 32);
+    expect(tracksHeightFit({ speakers: null, audio: true }, 2000) - tracksHeightFit({ speakers: null, audio: false }, 2000)).toBe(40);
     expect(tracksHeightFit(all, 2000) - tracksHeightFit({ ...all, speakers: null }, 2000)).toBe(2 * 58 + 26);
   });
   it("is capped at 60 % of the editor (Fireshare)", () => {
@@ -252,19 +254,23 @@ describe("wordFits", () => {
 
 describe("addRowHeights", () => {
   it("is the button's row, and the Audio track at its height", () => {
-    expect(addRowHeights(false)).toEqual({ add: ADD_H, wave: WAVE_H });
+    expect(addRowHeights(false, true)).toEqual({ add: ADD_H, wave: WAVE_H, spare: 0 });
   });
   it("is as high as a Speaker's row while words are over it, so that their labels have room", () => {
-    const { add } = addRowHeights(true);
+    const { add } = addRowHeights(true, true);
     expect(add).toBe(ROW_H);
     const block = { top: WORD_TOP, height: WORD_H };
     expect(wordLabelTop("above", block)).toBeGreaterThanOrEqual(0);
     expect(wordLabelTop("below", block) + WORD_LABEL_H).toBeLessThanOrEqual(add);
   });
-  it("takes that room from the Audio track, so the tracks keep their height and no scrollbar comes", () => {
-    const [before, over] = [addRowHeights(false), addRowHeights(true)];
-    expect(over.add + over.wave).toBe(before.add + before.wave);
-    expect(over.wave).toBeGreaterThan(0);
+  it.each([true, false])("keeps the tracks' height, so no scrollbar comes, with Audio %s", (audio) => {
+    const total = (ontoNew: boolean) => Object.values(addRowHeights(ontoNew, audio)).reduce((a, b) => a + b);
+    expect(total(true)).toBe(total(false));
+    expect(Math.min(...Object.values(addRowHeights(true, audio)))).toBeGreaterThanOrEqual(0);
+  });
+  it("without an Audio track takes the room from spare space below the tracks", () => {
+    expect(addRowHeights(false, false)).toEqual({ add: ADD_H, wave: 0, spare: ROW_H - ADD_H });
+    expect(addRowHeights(true, false)).toEqual({ add: ROW_H, wave: 0, spare: 0 });
   });
 });
 

@@ -27,7 +27,7 @@ import { Track } from "../tracks/Track";
 import { TrackFrame } from "../tracks/TrackFrame";
 import { TrackStrip } from "../tracks/TrackStrip";
 import { Wave } from "../tracks/Wave";
-import { laneFollowTick, lanePlaying, panLane, resetLane, revealInLane, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
+import { laneFollowTick, lanePlaying, panLane, resetLane, revealHiddenWord, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
 import { useClipPlayback, useCurrentWordIds } from "./playback";
 import { SpeakerHeader, type SpeakerHeaderProps } from "./SpeakerHeader";
 import { NEW_SPEAKER, speakerColor } from "./speakers";
@@ -167,7 +167,7 @@ export function SpeakerTracks({
     [far, shown, pxPerSecond, duration, measure],
   );
   const ontoNew = moving?.row === labels.length;
-  const heights = addRowHeights(ontoNew);
+  const heights = addRowHeights(ontoNew, audio);
   /** Where a block lies in row `r`; one past the last is Add Speaker, grown to a row's height then. */
   const blockBox = (r: number) => ({ top: rows.rowTop(r) + WORD_TOP, height: WORD_H });
 
@@ -181,12 +181,13 @@ export function SpeakerTracks({
       ? (words.find((u) => u.id === field.id) ?? null)
       : { id: "", text: "", start: field.start, end: field.end, speaker: field.label };
   const fieldAt = fieldBlock?.start;
+  const fieldEnd = fieldBlock?.end;
   const fieldRow = fieldBlock ? rowOf(fieldBlock.speaker) : -1;
   useLayoutEffect(() => {
-    if (fieldAt === undefined) return;
-    revealInLane(fieldAt);
+    if (fieldAt === undefined || fieldEnd === undefined) return;
+    revealHiddenWord({ start: fieldAt, end: fieldEnd });
     revealRow(rowsRef.current, fieldRow);
-  }, [fieldAt, fieldRow]);
+  }, [fieldAt, fieldEnd, fieldRow]);
   // The one word selected may be on a row that is scrolled out of sight (J and K, or a click in the transcript).
   // A row that shows in part stays where it is, so that nothing moves under a double-click.
   const onlySelected = selected.size === 1 ? words.find((w) => selected.has(w.id)) : undefined;
@@ -401,6 +402,8 @@ export function SpeakerTracks({
             <div key={k} className="sl-laugh" title="Laughter (not editable)" style={{ left: toX(l.start), width: Math.max(2, toX(l.end) - toX(l.start)) }} />
           ))}
       </Track>
+      {/* What Add Speaker grows into when there is no Audio track to give up room (`addRowHeights`). */}
+      {speakers && heights.spare > 0 && <div className="sl-spare" style={{ height: heights.spare }} />}
     </TrackFrame>
   );
 }

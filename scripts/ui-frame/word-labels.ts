@@ -3,8 +3,8 @@
 
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { type Page, check, until, ALT, CTRL, ESC, SHIFT, combo } from "../ui-driver.ts";
-import { type WordLabel, clipTracks, clipTracksScroll, cutBlockTexts, draggedWordLabels, wordLabelsPastTheEnd, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField, wordFieldText } from "../ui-finders.ts";
+import { type Page, check, until, ALT, CTRL, ENTER, ESC, SHIFT, TAB, combo } from "../ui-driver.ts";
+import { type WordLabel, cutWord, selectedWordAcross, transcriptFieldText, transcriptWord, clipTracks, clipTracksScroll, cutBlockTexts, draggedWordLabels, wordLabelsPastTheEnd, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField, wordFieldText } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
 const LENGTH_S = 12;
@@ -25,7 +25,7 @@ const TRANSCRIPT = {
     { text: "Donaudampfschifffahrt", start: 6, end: 6.9, speaker: "speaker_1", logprob: -0.1 },
     { text: "ausgeschlafen", start: 8, end: 9.6, speaker: "speaker_1", logprob: -0.1 },
     // At the clip's end: the last has no room for a label on either line.
-    { text: "chicken", start: 11.8, end: 11.83, speaker: "speaker_1", logprob: -0.1 },
+    { text: "chicken", start: 11.8, end: 11.83, speaker: "speaker_1", logprob: -2, unsure: true },
     { text: "chicken2", start: 11.89, end: 11.92, speaker: "speaker_1", logprob: -0.1 },
     { text: "yes", start: 11.98, end: 12, speaker: "speaker_1", logprob: -0.1 },
   ],
@@ -151,9 +151,9 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const shift = (type: "keyDown" | "keyUp") => page.perform({ type: "key", id: "keys", actions: [{ type, value: SHIFT }] });
   await pointer(to(await label("dir")), down, up);
   await shift("keyDown");
-  for (const text of ["doch", "schon", "gesagt"]) await pointer(to(await label(text)), down, up);
+  for (const text of ["doch", "schon", "gesagt", "warte"]) await pointer(to(await label(text)), down, up);
   await shift("keyUp");
-  await selectedIs("dir doch schon gesagt");
+  await until("the five words of both Speakers to be selected", async () => (await selected()).split(" ").sort().join(" ") === "dir doch gesagt schon warte");
   const addSpeaker = async () => (await clipTracks(page)).find((t) => t.name === "Add Speaker")!.height;
   const others = async () => (await clipWords(page)).filter((w) => !w.selected).map((w) => `${w.text} ${w.y}`).join(",");
   const [rest, low] = [await others(), await addSpeaker()];
@@ -161,11 +161,11 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const from4 = await label("schon");
   await pointer(to(from4), down, to({ x: from4.x + 10, y: from4.y + 30 }), to(await trackPoint(page, "Add Speaker", 2.7, LENGTH_S)));
   const over = await draggedWordLabels(page);
-  check(`dragged onto Add Speaker, all four keep a readable label: ${over.count}${over.covering.length ? `, but ${over.covering.join("; ")}` : ""}`, over.count === 4 && over.covering.length === 0);
+  check(`dragged onto Add Speaker, the words of both Speakers keep a readable label: ${over.count}${over.covering.length ? `, but ${over.covering.join("; ")}` : ""}`, over.count === 5 && over.covering.length === 0);
   check("the Speakers' rows don't move", (await others()) === rest);
   check(`Add Speaker is as high as a Speaker's row: ${await addSpeaker()} px`, low === 26 && (await addSpeaker()) === rowHeight);
   check("and no scrollbar comes", (await clipTracksScroll(page)) === scrolled);
-  await page.screenshot("four words onto Add Speaker");
+  await page.screenshot("five words onto Add Speaker");
   await pointer(to(from4));
   check("off the row, it is low again", (await addSpeaker()) === low);
   await pointer(up);
@@ -193,7 +193,57 @@ async function steps(page: Page, fireshare: FireshareMock) {
   check("at 1200 px per second every word can be read, Ana's in their blocks", (await clipWords(page)).every((w) => (w.speaker === "Ana" ? w.showsText : w.showsText || w.wordLabel)));
   await page.screenshot("1200 px per second");
 
+  // Zoomed in, where a second shows not even whole: the keys bring their word into view.
+  const zoomed = (await theWord("das")).width;
+  const inView = async (text: string, how: string) => {
+    await until(`"${text}" selected ${how}`, async () => (await selected()) === text);
+    check(`${how}, "${text}" is wholly in view`, await selectedWordAcross(page));
+  };
+  await page.key(ESC);
+  await selectedIs("");
+  await pointer(to(await trackPoint(page, "Whole clip", 0.1, LENGTH_S)), down, up);
+  await page.key("j");
+  await inView("dir", "with J");
+  await combo(page, ALT, "j");
+  await inView("chicken", "with Alt+J");
+  await combo(page, ALT, "k");
+  await inView("dir", "with Alt+K");
+  await page.key(ENTER);
+  await until("the field", () => wordField(page));
+  for (const next of ["doch", "schon", "gesagt", "also", "echt"]) {
+    await page.key(TAB);
+    await inView(next, "with Tab from field to field");
+  }
+  await page.screenshot("tabbed along");
+  await page.key(ESC);
+
+  const half = await cutWord(page);
+  check(`a word is cut off by the lane's edge: ${half?.text}`, half !== null);
+  const still2 = (await theWord("das")).x;
+  await pointer(to(half!), down, up);
+  await until("its selection", async () => (await selected()) !== "echt");
+  check("a click on a word that shows in part leaves the lane where it is", Math.abs((await theWord("das")).x - still2) <= 1);
+  await page.key(ESC);
+
+  await page.click(transcriptWord("dir"));
+  await inView("dir", "clicked in the transcript");
+  await page.key(ENTER);
+  await until("the field in the transcript", async () => (await transcriptFieldText(page)) === "dir");
+  for (let i = 0; i < 4; i++) await page.key(TAB);
+  await inView("also", "with Tab in the transcript");
+  await page.key(ESC);
+
+  // Such a move is not a pan by hand: Z still goes back.
   for (let i = 0; i < 4; i++) await page.key("-");
+  const out = (await theWord("das")).width;
+  await combo(page, ALT, "z");
+  await until("Z to zoom in", async () => (await theWord("das")).width > out * 2);
+  await combo(page, ALT, "j");
+  await until("the next unsure word", async () => (await selected()) === "chicken");
+  await combo(page, ALT, "z");
+  await until("Z after Alt+J to go back to the view before", async () => Math.abs((await theWord("das")).width - out) < 0.5);
+  check(`Z goes back after the keys moved the lane (zoomed in, "das" was ${zoomed.toFixed(0)} px wide)`, true);
+
   // At the end: after a right-click, this driver sends no pointer presses and other keys, on blocks too.
   await pointer(to(await label("eigentlich")), { type: "pointerDown", button: 2 }, { type: "pointerUp", button: 2 });
   await see("a right-click's menu", menuItem("Edit text", true));

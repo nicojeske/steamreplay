@@ -153,19 +153,21 @@ export const ADD_H = 26;
 export const WAVE_H = 40;
 export const LAUGH_H = 20;
 
-/**
- * The heights of the Add Speaker row and the Audio track. While words are dragged onto Add Speaker
- * (`ontoNew`) it is a Speaker's row, with room for their labels. Audio gives up as much, so that the
- * tracks don't get taller: a scrollbar would narrow the lanes under the pointer.
- */
-export function addRowHeights(ontoNew: boolean): { add: number; wave: number } {
-  const add = ontoNew ? ROW_H : ADD_H;
-  return { add, wave: WAVE_H - (add - ADD_H) };
-}
 /** The ruler over every timeline's tracks. */
 export const RULER_H = 24;
 /** The strip of the whole recording or clip below them. */
 export const STRIP_H = 24;
+/**
+ * The heights of the Add Speaker row, the Audio track and the `spare` room under the tracks. While words
+ * are dragged onto Add Speaker (`ontoNew`) it is a Speaker's row, with room for their labels. The Audio
+ * track, or without one the spare room, gives up as much, so that the tracks don't get taller: a scrollbar
+ * would narrow the lanes under the pointer.
+ */
+export function addRowHeights(ontoNew: boolean, audio: boolean): { add: number; wave: number; spare: number } {
+  const grown = ontoNew ? ROW_H - ADD_H : 0;
+  return { add: ADD_H + grown, wave: audio ? WAVE_H - grown : 0, spare: audio ? 0 : ROW_H - ADD_H - grown };
+}
+
 /** What stands in place around the tracks: toolbar, ruler and the strip with its line. */
 const FIXED_H = 32 + RULER_H + STRIP_H + 1;
 /** Until the user drags the divider, the tracks take at most this share of the editor. */
@@ -196,7 +198,8 @@ export const zoneAt = (rows: SpeakerRows, y: number): LaneZone => (y >= 0 && y <
 
 /** The panel's height before the user drags the divider: every track fits, up to 60 % of the editor. `speakers` is `null` without a transcript. */
 export function tracksHeightFit({ speakers, audio }: { speakers: number | null; audio: boolean }, editorHeight: number): number {
-  const tracks = (speakers === null ? 0 : speakerRows(speakers).height) + (audio ? WAVE_H : 0) + LAUGH_H;
+  const rows = speakers === null ? 0 : speakerRows(speakers).height + addRowHeights(false, audio).spare;
+  const tracks = rows + (audio ? WAVE_H : 0) + LAUGH_H;
   return Math.min(FIXED_H + tracks, Math.floor(editorHeight * FIT_SHARE));
 }
 

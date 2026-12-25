@@ -19,7 +19,7 @@ type Props = {
   editable: boolean;
   onSelectTurn: (turn: Turn) => void;
   /** A click on a word, or Tab onto it from the field of the one beside it. */
-  onSelectWord: (word: Word) => void;
+  onSelectWord: (word: Word, byKey?: boolean) => void;
   /** The word whose text field is open here; a double-click, Enter or a letter opens it. */
   editing: EditedWord | null;
   setEditing: (word: EditedWord | null) => void;
@@ -169,7 +169,7 @@ export function TranscriptPanel({
                           setEditing(to ? { id: to.id } : null);
                           if (text !== null) onEdit(w.id, text);
                           // Selected as well: what is typed after Enter is about the word edited last.
-                          if (to) onSelectWord(to);
+                          if (to) onSelectWord(to, true);
                         }}
                       />
                     ) : (

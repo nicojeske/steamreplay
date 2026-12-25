@@ -741,6 +741,23 @@ export const draggedWordLabels = (page: Page) =>
     });
     return { count: dragged.length, covering }`);
 
+/** Whether the one selected word's block is wholly on the lane, seen sideways. */
+export const selectedWordAcross = (page: Page) =>
+  page.js<boolean>(`const lane = document.querySelector(".sl-layer").getBoundingClientRect();
+    const word = document.querySelector(".sl-block.selected")?.getBoundingClientRect();
+    return !!word && word.left >= lane.left - 0.5 && word.right <= lane.right + 0.5`);
+
+/** A word block that the lane's left or right edge cuts, with a point on the part that shows; `null` without one. */
+export const cutWord = (page: Page) =>
+  page.js<{ text: string; x: number; y: number } | null>(`const lane = document.querySelector(".sl-layer").getBoundingClientRect();
+    for (const w of document.querySelectorAll(".sl-block:not(.selected)")) {
+      const r = w.getBoundingClientRect();
+      const [left, right] = [Math.max(r.left, lane.left), Math.min(r.right, lane.right)];
+      // Wide enough to click between the edge handles.
+      if (right - left >= 30 && right - left < r.width - 1) return { text: w.innerText.trim(), x: Math.round((left + right) / 2), y: Math.round(r.top + r.height / 2) };
+    }
+    return null`);
+
 /** Whether the selected word, and the field on the tracks if it is open, are wholly in sight and not scrolled away. */
 export const selectedWordInSight = (page: Page) =>
   page.js<boolean>(`const seen = document.querySelector('section[aria-label="Speaker tracks"] .tracks-scroll').getBoundingClientRect();
