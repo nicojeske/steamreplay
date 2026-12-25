@@ -183,6 +183,16 @@ describe("connecting", () => {
     expect(toasts()).toEqual([{ kind: "success", text: "Connected to Fireshare as nico" }]);
   });
 
+  it("knows the new server as the one asked while it waits, as Rust stored it at the start", async () => {
+    const other = "https://other.example";
+    store().setConfig({ url: SERVER, hasToken: true });
+    mocks.getFireshareConfig.mockReturnValue(ok({ url: other, hasToken: true }));
+    await connect(other);
+    expect(store().config?.url).toBe(other);
+    await expect(askingItsServer(`${SERVER}/w/aa`, async () => "answer")).rejects.toThrow("another server");
+    waits[0](expired);
+  });
+
   it("ends in a toast with the sentence when it fails while the settings are closed", async () => {
     const { ended } = await connect();
     settings(false);

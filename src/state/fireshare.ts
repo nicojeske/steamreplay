@@ -150,6 +150,8 @@ export const useFireshare = create<FireshareState>((set, get) => ({
     try {
       if (earlier) await unwrap(commands.cancelJob(CONNECT_JOB));
       const info = await startConnect(url);
+      // The URL is stored from now on, and what is asked goes there: nothing about an open clip must.
+      await get().loadConfig();
       if (mine !== connectTry) return false;
       set({ connecting: info });
       // Not awaited: Cancel needs the wait to be running.
