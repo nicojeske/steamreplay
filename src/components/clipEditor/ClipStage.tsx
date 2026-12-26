@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import { Pause, Play } from "lucide-react";
+import { Pause, Play, Repeat } from "lucide-react";
 import { createDecodeWatch } from "../../lib/decodeWatch";
 import { formatTimecode } from "../../lib/format";
 import { IconButton } from "../ui/Button";
 import { Tip } from "../ui/Tooltip";
 import { Volume } from "../ui/Volume";
-import { bindClipVideo, cycleRate, toggleClip, useClipPlayback, videoSeeked } from "./playback";
+import { bindClipVideo, cycleRate, startClip, toggleClip, useClipPlayback, videoAt, videoSeeked } from "./playback";
 import { videoAreaRef } from "../../state/videoArea";
 
 /**
@@ -23,6 +23,10 @@ type Props = {
   startAt?: number;
   autoPlay?: boolean;
   onUnplayable: (why: Unplayable) => void;
+  /** Switches the loop on or off. */
+  onLoop: () => void;
+  /** Why the clip has no loop. */
+  noLoop?: string;
 };
 
 /**
@@ -36,12 +40,13 @@ const preloadFor = (src: string) => (src.startsWith("blob:") ? "metadata" : "aut
 const decodedFrames = (el: HTMLVideoElement): number | null => el.getVideoPlaybackQuality?.().totalVideoFrames ?? null;
 
 /** The clip's video with a small transport; feeds `useClipPlayback`. */
-export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: Props) {
+export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable, onLoop, noLoop }: Props) {
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
   const t = useClipPlayback((s) => s.t);
   const playing = useClipPlayback((s) => s.playing);
   const duration = useClipPlayback((s) => s.duration);
   const rate = useClipPlayback((s) => s.rate);
+  const loop = useClipPlayback((s) => s.loop);
 
   useEffect(() => {
     if (!el) return;
@@ -59,20 +64,20 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
       if (frames !== null) watch.start(el.currentTime, frames);
     };
     const tick = () => {
-      useClipPlayback.setState({ t: el.currentTime });
+      videoAt({ t: el.currentTime });
       const frames = decodedFrames(el);
       const problem = frames === null ? null : watch.check(el.currentTime, frames, el.playbackRate);
       if (problem) unplayable(problem.kind, problem.reason);
       if (!el.paused) frame = requestAnimationFrame(tick);
     };
     const onPlay = () => {
-      useClipPlayback.setState({ playing: true });
+      videoAt({ t: el.currentTime, playing: true });
       mark();
       tick();
     };
     const onPause = () => {
       cancelAnimationFrame(frame);
-      useClipPlayback.setState({ playing: false, t: el.currentTime });
+      videoAt({ t: el.currentTime, playing: false });
     };
     const onSeeking = () => watch.pause();
     const onSeeked = () => {
@@ -82,7 +87,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
     const onMeta = () => {
       useClipPlayback.setState({ duration: Number.isFinite(el.duration) ? el.duration : 0 });
       if (startAt > 0) el.currentTime = startAt;
-      if (autoPlay) void el.play().catch(() => {});
+      if (autoPlay) startClip();
     };
     const onData = () => {
       if (el.videoWidth === 0) unplayable("decode", "no video track decoded");
@@ -146,6 +151,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable }: 
               {rate}×
             </button>
           </Tip>
+          <IconButton label="Loop the selected words" shortcut="clipLoop" unavailable={noLoop} icon={<Repeat size={16} />} active={loop} onClick={onLoop} />
           <Volume shortcut="clipMute" />
         </div>
       </div>

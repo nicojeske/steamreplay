@@ -11,6 +11,8 @@ export type SpanPlayer = {
   play: (a: number, b: number) => void;
   /** The playhead is at `t` seconds: pauses when the span's end is reached. Call on every playhead update. */
   tick: (t: number) => void;
+  /** Forgets a span still playing: the video plays on past its end. */
+  cancel: () => void;
   /** Stops watching the video. */
   dispose: () => void;
 };
@@ -48,6 +50,7 @@ export function createSpanPlayer(video: SpanVideo): SpanPlayer {
       span = null;
       video.pause();
     },
+    cancel,
     dispose() {
       cancel();
       video.removeEventListener("pause", cancel);

@@ -27,6 +27,7 @@ import { playSpan, seekClip, useClipPlayback } from "./playback";
 import { personNames, speakerName, wordCount } from "./speakers";
 import { SpeakerTracks } from "./SpeakerTracks";
 import { TranscriptPanel } from "./TranscriptPanel";
+import { useClipLoop } from "./useClipLoop";
 import { useClipReview, type ClipReviewEditor } from "./useClipReview";
 import { useClipSource } from "./useClipSource";
 import { useClipWaveform } from "./useClipWaveform";
@@ -113,6 +114,9 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
   const textMax = Math.max(MIN_TEXT, editorWidth - MIN_VIDEO);
   const textWidth = Math.min(textMax, Math.max(MIN_TEXT, Math.round(editorWidth * transcriptShare)));
 
+  const noLoop = src === null ? "the clip's video can't play yet" : hasAudio ? undefined : "this clip has no sound that can be read";
+  const toggleLoop = useClipLoop({ file, noLoop, selectedWords: selected.size, setFlash });
+
   const reviewed = ed.review?.state === "reviewed";
   const close = () => void closeClipEditor();
 
@@ -177,7 +181,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
                   </Callout>
                 </div>
               )}
-              <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} />
+              <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} onLoop={toggleLoop} noLoop={noLoop} />
             </>
           ) : source.kind === "failed" ? (
             <EmptyState icon={<VideoOff size={28} />} title="Cannot play the clip here">

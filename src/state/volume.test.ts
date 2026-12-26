@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bindClipVideo } from "../components/clipEditor/playback";
 import { useUi } from "./ui";
-import { followVolume } from "./volume";
+import { followLevel, followVolume, silenceVideo } from "./volume";
 
 /** Stands in for a `<video>`. Like WebKitGTK while paused, it can drop a mute it was given. */
 class FakeVideo extends EventTarget {
@@ -90,4 +90,34 @@ it("follows the mute button while a video is shown", () => {
   useUi.getState().set({ muted: true });
   expect(video.muted).toBe(true);
   stop();
+});
+
+describe("a video that something else plays the sound of", () => {
+  it("stays quiet whatever is stored and however it reports back, then gets both again", () => {
+    useUi.getState().set({ volume: 1, muted: false });
+    const video = new FakeVideo();
+    const el = video as unknown as HTMLVideoElement;
+    const stop = followVolume(() => el);
+    silenceVideo(el, true);
+    expect([video.volume, video.muted]).toEqual([0, true]);
+    video.revert(false);
+    expect(video.muted).toBe(true);
+    useUi.getState().set({ volume: 0.5 });
+    video.dispatchEvent(new Event("play"));
+    expect([video.volume, video.muted]).toEqual([0, true]);
+    silenceVideo(el, false);
+    expect([video.volume, video.muted]).toEqual([0.25, false]);
+    stop();
+  });
+
+  it("the other sound follows the stored volume and mute", () => {
+    useUi.getState().set({ volume: 0.5, muted: false });
+    const levels: number[] = [];
+    const stop = followLevel((l) => levels.push(l));
+    useUi.getState().set({ muted: true });
+    useUi.getState().set({ volume: 1, muted: false });
+    stop();
+    useUi.getState().set({ volume: 0.1 });
+    expect(levels).toEqual([0.25, 0, 1]);
+  });
 });

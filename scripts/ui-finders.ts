@@ -806,3 +806,26 @@ export const addSpeakerHint = (page: Page) =>
 /** The playhead's time over the clip's tracks; `null` while the clip's length isn't known. */
 export const clipPlayhead = (page: Page) =>
   page.js<string | null>(`return document.querySelector('section[aria-label="Speaker tracks"] .timeline-clock')?.textContent ?? null`).then((t) => (t === null ? null : seconds(t)));
+
+/** What the clip's player shows for `ms` milliseconds: the playhead's time in seconds and whether it plays, frame by frame. */
+export const watchClipPlayhead = (page: Page, ms: number) =>
+  page
+    .js<{ at: string; playing: boolean }[]>(
+      `const player = document.querySelector('section[aria-label="Player"]'), seen = [], end = performance.now() + ${ms};
+      return new Promise((done) => {
+        const look = () => {
+          seen.push({ at: player.querySelector(".timecode").firstChild.textContent, playing: !!player.querySelector('button[aria-label="Pause"]') });
+          if (performance.now() < end) requestAnimationFrame(look);
+          else done(seen);
+        };
+        look();
+      })`,
+    )
+    .then((seen) => seen.map((s) => ({ t: seconds(s.at), playing: s.playing })));
+
+/** The clip editor's button that loops the selected words, and whether it is pressed. */
+export const loopButton = button("Loop the selected words");
+export const loopIsOn = (page: Page) => page.js<boolean>(`return document.querySelector('button[aria-label="Loop the selected words"]')?.getAttribute("aria-pressed") === "true"`);
+
+/** Whether the clip's video makes no sound itself, whatever the volume button says. */
+export const clipVideoIsSilent = (page: Page) => page.js<boolean>(`const v = document.querySelector('section[aria-label="Player"] video'); return v.muted && v.volume === 0`);

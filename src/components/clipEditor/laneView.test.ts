@@ -79,6 +79,13 @@ describe("following the playhead", () => {
     laneFollowTick(59);
     expect(view()).toEqual([57, 77]);
   });
+  it("in a loop stays where it is while the playhead shows, and pages only once it doesn't", () => {
+    lanePlaying();
+    laneFollowTick(59, true);
+    expect(view()).toEqual([40, 60]);
+    laneFollowTick(61, true);
+    expect(view()).toEqual([59, 79]);
+  });
   it("a manual pan, zoom or scroll pauses following", () => {
     for (const manual of [() => panLane(1), () => zoomLaneAround(0.9, 50), () => scrollLaneTo(41), () => fitLane()]) {
       setLaneFollow(true);

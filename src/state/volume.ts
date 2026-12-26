@@ -2,6 +2,11 @@ import { useUi } from "./ui";
 
 /** The videos whose events are listened to. */
 const watched = new WeakSet<HTMLVideoElement>();
+/** The videos that are quiet whatever is stored. */
+const silenced = new WeakSet<HTMLVideoElement>();
+
+/** Squared: a linear slider spends most of its travel on barely audible changes. */
+const loudness = (volume: number) => Math.min(1, Math.max(0, volume)) ** 2;
 
 /**
  * Gives `video` the stored volume and mute, which both players share, and keeps the stored mute on
@@ -20,15 +25,30 @@ export function applyVolume(video: HTMLVideoElement) {
 }
 
 function set(video: HTMLVideoElement) {
-  const { volume } = useUi.getState();
-  // Squared: a linear slider spends most of its travel on barely audible changes.
-  video.volume = Math.min(1, Math.max(0, volume)) ** 2;
+  video.volume = silenced.has(video) ? 0 : loudness(useUi.getState().volume);
   keepMute(video);
+}
+
+/** Keeps `video` quiet while something else plays its sound, or gives it back the stored volume and mute. */
+export function silenceVideo(video: HTMLVideoElement, silent: boolean) {
+  if (silent === silenced.has(video)) return;
+  if (silent) silenced.add(video);
+  else silenced.delete(video);
+  set(video);
+}
+
+/** Tells `apply` how loud a sound that isn't a video's should be, 0 while muted, now and on every change. Returns what stops it. */
+export function followLevel(apply: (level: number) => void): () => void {
+  const tell = ({ volume, muted }: { volume: number; muted: boolean }) => apply(muted ? 0 : loudness(volume));
+  tell(useUi.getState());
+  return useUi.subscribe((s, prev) => {
+    if (s.volume !== prev.volume || s.muted !== prev.muted) tell(s);
+  });
 }
 
 /** Sets the mute, reads it back, and sets it again if it differs. */
 function keepMute(video: HTMLVideoElement) {
-  const { muted } = useUi.getState();
+  const muted = silenced.has(video) || useUi.getState().muted;
   video.muted = muted;
   if (video.muted !== muted) video.muted = muted;
 }
