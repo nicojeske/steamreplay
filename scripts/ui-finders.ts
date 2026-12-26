@@ -117,6 +117,20 @@ export const focusInShortcutSearch = (page: Page) => page.js<boolean>(`return do
 /** "1:02.5" as seconds. */
 export const seconds = (time: string) => time.split(":").reduce((t, part) => t * 60 + Number(part), 0);
 
+// --- The mouse, for what `page.click` can't do ---
+
+/** Runs pointer actions, one after the other; a button stays down until a `buttonUp`. */
+export const mouser = (page: Page) => (...actions: object[]) => page.perform({ type: "pointer", id: "mouse", actions });
+
+export const buttonDown = (button = 0) => ({ type: "pointerDown", button });
+export const buttonUp = (button = 0) => ({ type: "pointerUp", button });
+
+/** A click where the pointer is: 2 is the right button. */
+export const press = (button = 0) => [buttonDown(button), buttonUp(button)];
+
+/** The pointer to `x`, `y` in `duration` ms. */
+export const moveTo = ({ x, y }: { x: number; y: number }, duration = 100) => ({ type: "pointerMove", x: Math.round(x), y: Math.round(y), duration });
+
 // --- Top bar, rails, panels and dividers ---
 
 /** A tab of a panel. */
@@ -718,6 +732,13 @@ export const clipWords = (page: Page) =>
         speaker: tracks.find((t) => { const b = t.getBoundingClientRect(); return y >= b.top && y < b.bottom; })?.getAttribute("aria-label") ?? "",
         x: Math.round(r.left + r.width / 2), y, width: r.width };
     })`);
+
+/** The word `text` on the clip editor's tracks. */
+export const wordFinder = (page: Page) => async (text: string) => {
+  const found = (await clipWords(page)).find((w) => w.text === text);
+  if (!found) throw new Error(`no word "${text}"`);
+  return found;
+};
 
 /** The texts in word blocks that are cut off with "…". */
 export const cutBlockTexts = (page: Page) =>

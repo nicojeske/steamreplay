@@ -6,14 +6,18 @@ import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, combo, sleep, typeAtOnce, until, ALT, CTRL, ENTER, ESC, KEYS, SHIFT } from "../ui-driver.ts";
 import {
   button,
+  buttonDown,
+  buttonUp,
   clipBar,
   clipBarButton,
   clipMessage,
   clipVideoShows,
-  clipWords,
   loopButton,
   loopIsOn,
   menuItem,
+  mouser,
+  moveTo,
+  press,
   reviewEntry,
   seer,
   shortcutText,
@@ -22,6 +26,7 @@ import {
   watchClipPlayhead,
   wordField,
   wordFieldText,
+  wordFinder,
 } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
@@ -30,18 +35,9 @@ const SPEED = button("Playback speed");
 
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);
-  const theWord = async (text: string) => {
-    const found = (await clipWords(page)).find((w) => w.text === text);
-    if (!found) throw new Error(`no word "${text}"`);
-    return found;
-  };
-  const pointer = (...actions: object[]) => page.perform({ type: "pointer", id: "mouse", actions });
-  const press = (button = 0) => [{ type: "pointerDown", button }, { type: "pointerUp", button }];
-  const to = (x: number, y: number, duration = 0) => ({ type: "pointerMove", x: Math.round(x), y: Math.round(y), duration });
-  const at = async (text: string) => {
-    const { x, y } = await theWord(text);
-    return to(x, y);
-  };
+  const theWord = wordFinder(page);
+  const pointer = mouser(page);
+  const at = async (text: string) => moveTo(await theWord(text), 0);
   const click = async (text: string) => pointer(await at(text), ...press());
   /** Where the playhead was during `ms`, and how often it came back. */
   const watch = async (ms: number) => {
@@ -102,9 +98,9 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const word = await theWord("war");
   const perSecond = word.width / 0.28;
   const edge = word.x + word.width / 2 - 2;
-  await pointer(to(edge, word.y), { type: "pointerDown", button: 0 }, to(edge - 0.1 * perSecond, word.y, 200));
+  await pointer(moveTo({ x: edge, y: word.y }, 0), buttonDown(), moveTo({ x: edge - 0.1 * perSecond, y: word.y }, 200));
   await loops("a dragged edge counts before it is dropped", 0.8, 0.98);
-  await pointer({ type: "pointerUp", button: 0 });
+  await pointer(buttonUp());
   await loops("and after the drop nothing else plays", 0.8, 0.98);
 
   await page.key(" ");
@@ -122,9 +118,9 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await loops("several words are one stretch", 2.5, 3.2);
   const last = await theWord("Mann");
   const lastEdge = last.x + last.width / 2 - 2;
-  await pointer(to(lastEdge, last.y), { type: "pointerDown", button: 0 }, to(lastEdge + 0.35 * perSecond, last.y, 200));
+  await pointer(moveTo({ x: lastEdge, y: last.y }, 0), buttonDown(), moveTo({ x: lastEdge + 0.35 * perSecond, y: last.y }, 200));
   await loops("stretched together, they are looped as they show", 2.5, 3.55);
-  await pointer({ type: "pointerUp", button: 0 });
+  await pointer(buttonUp());
   await loops("and stay so after the drop", 2.5, 3.55);
   await combo(page, CTRL, "z");
   await loops("an undo counts, too", 2.5, 3.2);
@@ -164,7 +160,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await rests("switched off, it stops at once");
   const plain = await theWord("war");
   const end = plain.x + plain.width / 2 - 2;
-  await pointer(to(end, plain.y), { type: "pointerDown", button: 0 }, to(end + 0.08 * perSecond, plain.y, 100), { type: "pointerUp", button: 0 });
+  await pointer(moveTo({ x: end, y: plain.y }, 0), buttonDown(), moveTo({ x: end + 0.08 * perSecond, y: plain.y }), buttonUp());
   await sleep(700);
   await rests("without the loop a drop plays once");
 
