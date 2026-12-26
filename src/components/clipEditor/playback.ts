@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 import { currentWordIds, type Span, type Word } from "../../lib/correctionModel";
-import { applyVolume, followVolume, silenceVideo } from "../../state/volume";
+import { applyVolume, followVolume } from "../../state/volume";
 import { laneSeek } from "./laneView";
 import { createLoopPlayer, type LoopPlayer } from "./loopPlayer";
 import type { Sound } from "./loopRound";
@@ -81,7 +81,7 @@ function renewLoop() {
     setLoop(false);
     onFail(e);
   });
-  const mine = createLoopPlayer({ sound, video: el, silence: (silent) => silenceVideo(el, silent), now: () => performance.now(), show: (at) => useClipPlayback.setState(at) });
+  const mine = createLoopPlayer({ sound, video: el, now: () => performance.now(), show: (at) => useClipPlayback.setState(at) });
   const { rate, loop: on } = useClipPlayback.getState();
   mine.setRate(rate);
   mine.setSpan(loopSpan);

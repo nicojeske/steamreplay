@@ -6,32 +6,36 @@ import type { SpanVideo } from "./spanPlayer";
 function setup({ loading = false } = {}) {
   let time = 100;
   const heard = { plays: [] as { a: number; b: number; rate: number; from: number }[], since: null as number | null, loading };
+  /** As the real one: the words and 0.4 s of silence, over and over. */
+  const at = () => {
+    const { a, b, rate, from } = heard.plays[heard.plays.length - 1];
+    return (from + (heard.since === null || heard.loading ? 0 : time - heard.since)) % ((b - a) / rate + 0.4);
+  };
   const sound: LoopSound = {
     play: ({ start, end }, rate, from) => {
       heard.plays.push({ a: start, b: end, rate, from });
       heard.since = time;
     },
     stop: () => (heard.since = null),
-    heard: () => (heard.since === null || heard.loading ? 0 : time - heard.since),
+    at,
   };
   const video = Object.assign(new EventTarget(), {
     currentTime: 0,
     paused: true,
+    seeking: false,
     play() {
       video.paused = false;
     },
     pause() {
       video.paused = true;
     },
-  }) satisfies SpanVideo;
+  }) satisfies SpanVideo & { seeking: boolean };
   const shown = { t: 0, playing: false };
-  const silent = { video: false };
-  const loop = createLoopPlayer({ sound, video, silence: (on) => (silent.video = on), now: () => time * 1000, show: (s) => Object.assign(shown, s) });
+  const loop = createLoopPlayer({ sound, video, now: () => time * 1000, show: (s) => Object.assign(shown, s) });
   return {
     loop,
     video,
     shown,
-    silent,
     /** The sound started so far; the last one. */
     plays: heard.plays,
     last: () => heard.plays[heard.plays.length - 1],
@@ -66,7 +70,7 @@ describe("the loop on a selection", () => {
     const s = setup();
     s.loop.setSpan(WORD);
     s.wait(1);
-    expect([s.plays.length, s.loop.owns, s.silent.video]).toEqual([0, false, false]);
+    expect([s.plays.length, s.loop.owns]).toEqual([0, false]);
   });
 
   it("plays the words, then 0.4 s of silence, then the words again", () => {
@@ -75,10 +79,11 @@ describe("the loop on a selection", () => {
     expect(s.shown.playing).toBe(true);
     s.wait(0.1);
     expect(s.shown.t).toBeCloseTo(2.1);
-    s.wait(0.2); // 0.3 s in: silence, the playhead waits at the end
-    expect(s.shown).toEqual({ t: 2.2, playing: true });
+    s.wait(0.2); // 0.3 s in: silence, the playhead waits at the end, still on the word
+    expect(s.shown.t).toBeCloseTo(2.199, 5);
+    expect(s.shown.playing).toBe(true);
     s.wait(0.28);
-    expect(s.shown.t).toBe(2.2);
+    expect(s.shown.t).toBeCloseTo(2.199, 5);
     s.wait(0.07); // 0.65 s in: 0.05 s into the second round
     expect(s.shown.t).toBeCloseTo(2.05);
     s.wait(6); // ten rounds later
@@ -94,7 +99,7 @@ describe("the loop on a selection", () => {
     s.wait(0.3);
     expect(s.shown.t).toBeCloseTo(2.15);
     s.wait(0.45); // 0.75 s in: the words took 0.4 s
-    expect(s.shown.t).toBe(2.2);
+    expect(s.shown.t).toBeCloseTo(2.199, 5);
     s.wait(0.15); // 0.9 s in: 0.1 s into the second round
     expect(s.shown.t).toBeCloseTo(2.05);
     s.loop.setRate(1);
@@ -110,15 +115,19 @@ describe("the loop on a selection", () => {
     expect(s.shown.t).toBeCloseTo(2.1);
   });
 
-  it("mutes the video, which plays along with the words and waits at their start during the silence", () => {
-    const s = looping();
-    expect(s.silent.video).toBe(true);
-    expect([s.video.currentTime, s.video.paused]).toEqual([2, false]);
-    s.video.currentTime = 2.21;
-    s.wait(0.3);
+  it("keeps the video paused and its picture at the playhead, one seek after the other", () => {
+    const s = setup();
+    s.video.play();
+    s.loop.setSpan(WORD);
+    s.loop.switchTo(true);
     expect([s.video.currentTime, s.video.paused]).toEqual([2, true]);
-    s.wait(0.35);
-    expect(s.video.paused).toBe(false);
+    s.video.seeking = true;
+    s.wait(0.1);
+    expect(s.video.currentTime).toBe(2);
+    s.video.seeking = false;
+    s.wait(0.02);
+    expect(s.video.currentTime).toBeCloseTo(2.12);
+    expect(s.video.paused).toBe(true);
   });
 });
 
@@ -129,7 +138,7 @@ describe("changing what is looped", () => {
     s.loop.setSpan({ start: 2, end: 2.4 });
     expect(s.last()).toEqual({ a: 2, b: 2.4, rate: 1, from: 0 });
     s.wait(0.6);
-    expect(s.shown.t).toBe(2.4);
+    expect(s.shown.t).toBeCloseTo(2.399, 5);
     s.loop.setSpan({ start: 1.9, end: 2.4 });
     expect(s.last()).toEqual({ a: 1.9, b: 2.4, rate: 1, from: 0 });
     s.wait(0.1);
@@ -168,7 +177,7 @@ describe("changing what is looped", () => {
     const s = looping();
     s.wait(0.1);
     s.loop.setSpan(null);
-    expect([s.sounds(), s.shown.playing, s.loop.owns, s.silent.video, s.video.paused]).toEqual([false, false, false, false, true]);
+    expect([s.sounds(), s.shown.playing, s.loop.owns, s.video.paused]).toEqual([false, false, false, true]);
     expect(s.video.currentTime).toBeCloseTo(2.1);
     s.loop.setSpan(NEXT);
     expect(s.last()).toEqual({ a: 3, b: 3.5, rate: 1, from: 0 });
@@ -180,7 +189,7 @@ describe("changing what is looped", () => {
     s.loop.switchTo(true);
     s.video.play();
     s.loop.setSpan(WORD);
-    expect([s.sounds(), s.silent.video, s.loop.owns]).toEqual([true, true, true]);
+    expect([s.sounds(), s.video.paused, s.loop.owns]).toEqual([true, true, true]);
   });
 });
 
@@ -228,7 +237,7 @@ describe("pausing, seeking and switching off", () => {
     const s = setup();
     s.loop.setSpan(WORD);
     s.loop.switchTo(true, true);
-    expect([s.sounds(), s.loop.owns, s.silent.video]).toEqual([false, true, true]);
+    expect([s.sounds(), s.loop.owns]).toEqual([false, true]);
     s.loop.toggle();
     expect(s.last()).toEqual({ a: 2, b: 2.2, rate: 1, from: 0 });
   });
@@ -251,10 +260,9 @@ describe("pausing, seeking and switching off", () => {
     expect(s.shown).toEqual({ t: 5, playing: true });
     s.wait(0.2);
     expect(s.shown.t).toBeCloseTo(2.1);
-    expect(s.video.currentTime).toBeCloseTo(2, 1);
-    expect(s.video.paused).toBe(false);
+    expect(s.video.currentTime).toBeCloseTo(2.1);
     s.wait(0.2); // the next silence is an ordinary one
-    expect(s.shown.t).toBe(2.2);
+    expect(s.shown.t).toBeCloseTo(2.199, 5);
   });
 
   it("a seek while paused moves the playhead only", () => {
@@ -266,11 +274,11 @@ describe("pausing, seeking and switching off", () => {
     expect(s.last().from).toBeCloseTo(0.15);
   });
 
-  it("switched off, it is quiet at once and leaves the video its sound", () => {
+  it("switched off, it is quiet at once", () => {
     const s = looping();
     s.wait(0.1);
     s.loop.switchTo(false);
-    expect([s.sounds(), s.shown.playing, s.loop.owns, s.silent.video, s.video.paused]).toEqual([false, false, false, false, true]);
+    expect([s.sounds(), s.shown.playing, s.loop.owns, s.video.paused]).toEqual([false, false, false, true]);
     s.wait(2);
     expect(s.plays.length).toBe(1);
   });
@@ -286,7 +294,7 @@ describe("pausing, seeking and switching off", () => {
   it("lends the video for something else, until Space or another selection", () => {
     const s = looping();
     s.loop.lend();
-    expect([s.sounds(), s.loop.owns, s.silent.video]).toEqual([false, false, false]);
+    expect([s.sounds(), s.loop.owns]).toEqual([false, false]);
     s.wait(1);
     expect(s.plays.length).toBe(1);
     s.loop.setSpan(NEXT);
@@ -300,6 +308,6 @@ describe("pausing, seeking and switching off", () => {
     const s = looping();
     s.loop.dispose();
     s.wait(1);
-    expect([s.sounds(), s.plays.length, s.silent.video]).toEqual([false, 1, false]);
+    expect([s.sounds(), s.plays.length]).toEqual([false, 1]);
   });
 });

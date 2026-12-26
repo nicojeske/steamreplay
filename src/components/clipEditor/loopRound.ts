@@ -6,6 +6,8 @@ import { stretch } from "./timeStretch";
 export const SAMPLE_RATE = 48_000;
 /** The words fade in and out for this long, as a hard cut would click. */
 const FADE_S = 0.002;
+/** This much of the silence stands before the words, so that nothing of them is lost where the sound starts or starts over. */
+export const LEAD_S = 0.05;
 
 /** A stretch of the clip's sound from second `from` on, by channel. */
 export type Sound = { from: number; channels: Float32Array<ArrayBuffer>[] };
@@ -17,7 +19,7 @@ export function soundFrom(pcm: ArrayBuffer, from: number): Sound {
   return { from, channels: [channel(0), channel(1)] };
 }
 
-/** The samples of one round: the words of `span`, sample by sample from its start to its end, at `rate`, then the silence. */
+/** The samples of one round: `LEAD_S` of silence, the words of `span`, sample by sample from its start to its end, at `rate`, then the rest of the silence. */
 export function loopRound(sound: Sound, span: Span, rate: number): Float32Array<ArrayBuffer>[] {
   const first = Math.round((span.start - sound.from) * SAMPLE_RATE);
   const count = Math.round((span.end - span.start) * SAMPLE_RATE);
@@ -29,11 +31,38 @@ export function loopRound(sound: Sound, span: Span, rate: number): Float32Array<
   const fade = Math.round(FADE_S * SAMPLE_RATE);
   return stretch(words, rate).map((w) => {
     const round = new Float32Array(w.length + Math.round(LOOP_GAP_S * SAMPLE_RATE));
-    round.set(w);
+    const lead = Math.round(LEAD_S * SAMPLE_RATE);
+    round.set(w, lead);
     for (let i = 0; i < Math.min(fade, w.length / 2); i++) {
-      round[i] *= i / fade;
-      round[w.length - 1 - i] *= i / fade;
+      round[lead + i] *= i / fade;
+      round[lead + w.length - 1 - i] *= i / fade;
     }
     return round;
   });
+}
+
+/** The round in `channels`, `times` times in a row, as a WAV file for a media element. */
+export function wavOf(channels: readonly Float32Array[], times: number): ArrayBuffer {
+  const samples = channels[0].length;
+  const bytes = samples * channels.length * 2;
+  const file = new ArrayBuffer(44 + bytes * times);
+  const head = new DataView(file);
+  const text = (at: number, t: string) => [...t].forEach((c, i) => head.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF");
+  head.setUint32(4, 36 + bytes * times, true);
+  text(8, "WAVEfmt ");
+  head.setUint32(16, 16, true);
+  head.setUint16(20, 1, true); // PCM
+  head.setUint16(22, channels.length, true);
+  head.setUint32(24, SAMPLE_RATE, true);
+  head.setUint32(28, SAMPLE_RATE * channels.length * 2, true);
+  head.setUint16(32, channels.length * 2, true);
+  head.setUint16(34, 16, true);
+  text(36, "data");
+  head.setUint32(40, bytes * times, true);
+  const data = new Int16Array(file, 44);
+  const one = data.subarray(0, samples * channels.length);
+  channels.forEach((c, ch) => c.forEach((v, i) => (one[i * channels.length + ch] = Math.max(-32_768, Math.min(32_767, Math.round(v * 32_768))))));
+  for (let n = 1; n < times; n++) data.set(one, n * one.length);
+  return file;
 }

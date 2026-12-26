@@ -826,6 +826,3 @@ export const watchClipPlayhead = (page: Page, ms: number) =>
 /** The clip editor's button that loops the selected words, and whether it is pressed. */
 export const loopButton = button("Loop the selected words");
 export const loopIsOn = (page: Page) => page.js<boolean>(`return document.querySelector('button[aria-label="Loop the selected words"]')?.getAttribute("aria-pressed") === "true"`);
-
-/** Whether the clip's video makes no sound itself, whatever the volume button says. */
-export const clipVideoIsSilent = (page: Page) => page.js<boolean>(`const v = document.querySelector('section[aria-label="Player"] video'); return v.muted && v.volume === 0`);
