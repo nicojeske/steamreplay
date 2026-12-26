@@ -3,7 +3,7 @@
 
 import { type FireshareMock, sampleVideo } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { type Page, check, combo, sleep, until, ALT, CTRL, ENTER, ESC, KEYS, SHIFT } from "../ui-driver.ts";
+import { type Page, check, combo, sleep, typeAtOnce, until, ALT, CTRL, ENTER, ESC, KEYS, SHIFT } from "../ui-driver.ts";
 import {
   button,
   clipBar,
@@ -136,7 +136,16 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await loops("it goes on while a word is typed", 1.1, 1.6);
   await page.key("l");
   check("an L in the field is text", (await wordFieldText(page)) === "kl");
-  await page.key(ESC);
+  await typeAtOnce(page, "einer ganzer Satz");
+  await page.key(ENTER);
+  const typed = await until("the typed words on Fireshare", () => {
+    const words = fireshare.clips.get("c1")?.correction?.transcript.words ?? [];
+    const first = words.findIndex((w) => w.text === "kleiner");
+    return first >= 0 && words[first + 2]?.text === "Satz" && words.slice(first, first + 3);
+  });
+  await loops("words just typed are looped, all of them", typed[0].start, typed[2].end);
+  await combo(page, CTRL, "z");
+  await loops("an undo brings the loop back to the old word", 1.1, 1.6);
 
   for (let i = 0; i < 3; i++) await page.click(SPEED);
   await sleep(300);
@@ -145,9 +154,6 @@ async function steps(page: Page, fireshare: FireshareMock) {
   check(`at 0.5× the words take twice as long: ${JSON.stringify(slow)}`, slow.repeats === 2 && Math.abs(slow.to - 1.6) < 0.015);
   for (let i = 0; i < 2; i++) await page.click(SPEED);
 
-  await pointer(await at("knap"), ...press(2));
-  await page.click(menuItem("Play"));
-  await loops("Play this word is what the loop does", 1.1, 1.6);
   await page.key(ESC);
   await rests("without a selection nothing repeats");
   await click("war");
@@ -189,6 +195,17 @@ async function steps(page: Page, fireshare: FireshareMock) {
   });
   await see("why there is no loop", clipMessage("No loop: this clip has no sound that can be read"));
   await page.screenshot("no sound");
+
+  // At the end: after a right-click the driver holds the button down, and no word can be clicked any more.
+  await page.click(reviewEntry(SECOND, "From others"));
+  await opened(SECOND);
+  await click("war");
+  await combo(page, ALT, "l");
+  await sleep(300);
+  await page.key(" ");
+  await pointer(await at("war"), ...press(2));
+  await page.click(menuItem("Play these words"));
+  await loops("Play these words is what the loop does, also if it was paused", 0.8, 1.1);
 }
 
 export default {
