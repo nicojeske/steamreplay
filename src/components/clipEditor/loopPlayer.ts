@@ -38,8 +38,8 @@ export type LoopPlayer = ReturnType<typeof createLoopPlayer>;
 /**
  * Repeats the selected words while it is switched on: their stretch, a short silence, the stretch again. It has the
  * video to itself then (`owns`): the video element stops up to 25 ms late (#209), so the sound is the clip's own, decoded
- * (`loopSound.ts`), and the video stays paused, without a sound, and is moved to the playhead as fast as it can. New times or another selection start it again.
- * Without a selection it waits, and the video plays as ever.
+ * (`loopSound.ts`), and the video stays paused, without a sound, and is moved to the playhead as fast as it can. New
+ * times or another selection start it again. Without a selection it waits, and the video plays as ever.
  */
 export function createLoopPlayer({ sound, video, now, show }: Args) {
   let on = false;
