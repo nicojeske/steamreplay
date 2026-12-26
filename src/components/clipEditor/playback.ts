@@ -59,7 +59,7 @@ function followLoop() {
 }
 
 /** Runs `change` on the loop, if there is one, and follows it from then on. */
-function onLoop(change: (loop: LoopPlayer) => void) {
+function withLoop(change: (loop: LoopPlayer) => void) {
   if (!loop) return;
   change(loop);
   if (loop.playing) {
@@ -105,13 +105,13 @@ export function bindLoopSound(next: SoundSource | null) {
 export function setLoop(on: boolean) {
   if (on === useClipPlayback.getState().loop) return;
   useClipPlayback.setState({ loop: on });
-  onLoop((l) => l.switchTo(on));
+  withLoop((l) => l.switchTo(on));
 }
 
 /** The selected words' stretch as the tracks show it now, also while an edge is dragged; `null` without a selection. */
 export function setLoopSpan(span: Span | null) {
   loopSpan = span;
-  onLoop((l) => l.setSpan(span));
+  withLoop((l) => l.setSpan(span));
 }
 
 /** The loop is on and there is something to loop. */
@@ -144,7 +144,7 @@ export function cycleRate() {
   const { rate } = useClipPlayback.getState();
   useClipPlayback.setState({ rate: RATES[(RATES.indexOf(rate) + 1) % RATES.length] });
   if (video) applyRate(video);
-  onLoop((l) => l.setRate(useClipPlayback.getState().rate));
+  withLoop((l) => l.setRate(useClipPlayback.getState().rate));
 }
 
 /** The video has yet to report a seek of the app's own, which the lane has been told of already. */
@@ -153,7 +153,7 @@ let ownSeek = false;
 /** `word`: the word the seek selects, `byKey` if a key did (`laneSeek`). */
 export function seekClip(t: number, word?: Word, byKey = false) {
   const target = Math.max(0, t);
-  if (loop?.owns) onLoop((l) => l.seek(target));
+  if (loop?.owns) withLoop((l) => l.seek(target));
   else if (video) {
     ownSeek = true;
     video.currentTime = target;
@@ -182,7 +182,7 @@ export function videoSeeked(t: number) {
  */
 export function playSpan(a: number, b: number) {
   if (!spans || !video) return;
-  if (loop?.ready && loopSpan?.start === a && loopSpan.end === b) return onLoop((l) => l.restart());
+  if (loop?.ready && loopSpan?.start === a && loopSpan.end === b) return withLoop((l) => l.restart());
   loop?.lend();
   const start = Math.max(0, a);
   ownSeek = video.currentTime !== start;
@@ -198,7 +198,7 @@ export function playDropped(a: number, b: number) {
 
 /** Playback goes on in a video element that took over from another. */
 export function startClip() {
-  if (loop?.owns) onLoop((l) => l.restart());
+  if (loop?.owns) withLoop((l) => l.restart());
   else void video?.play().catch(() => {});
 }
 
@@ -206,7 +206,7 @@ export function startClip() {
 export function toggleClip() {
   if (!video) return;
   // Lent out, the video still plays something else.
-  if (loop?.owns || (loop?.ready && video.paused)) onLoop((l) => l.toggle());
+  if (loop?.owns || (loop?.ready && video.paused)) withLoop((l) => l.toggle());
   else if (video.paused) void video.play().catch(() => {});
   else video.pause();
 }

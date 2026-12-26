@@ -24,7 +24,7 @@ type Props = {
   autoPlay?: boolean;
   onUnplayable: (why: Unplayable) => void;
   /** Switches the loop on or off. */
-  onLoop: () => void;
+  onToggleLoop: () => void;
   /** Why the clip has no loop. */
   noLoop?: string;
 };
@@ -40,7 +40,7 @@ const preloadFor = (src: string) => (src.startsWith("blob:") ? "metadata" : "aut
 const decodedFrames = (el: HTMLVideoElement): number | null => el.getVideoPlaybackQuality?.().totalVideoFrames ?? null;
 
 /** The clip's video with a small transport; feeds `useClipPlayback`. */
-export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable, onLoop, noLoop }: Props) {
+export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable, onToggleLoop, noLoop }: Props) {
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
   const t = useClipPlayback((s) => s.t);
   const playing = useClipPlayback((s) => s.playing);
@@ -151,7 +151,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable, on
               {rate}×
             </button>
           </Tip>
-          <IconButton label="Loop the selected words" shortcut="clipLoop" unavailable={noLoop} icon={<Repeat size={16} />} active={loop} onClick={onLoop} />
+          <IconButton label="Loop the selected words" shortcut="clipLoop" unavailable={noLoop} icon={<Repeat size={16} />} active={loop} onClick={onToggleLoop} />
           <Volume shortcut="clipMute" />
         </div>
       </div>

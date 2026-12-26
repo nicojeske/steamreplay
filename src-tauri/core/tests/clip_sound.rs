@@ -1,20 +1,14 @@
 //! A stretch of a Clip file's sound, sample by sample: it has to start exactly where it was asked to.
 
+mod common;
+
 use std::path::Path;
 
 use steamreplay_core::media::audio::{EXCERPT_RATE, excerpt};
 use steamreplay_core::media::ffmpeg;
 use tokio_util::sync::CancellationToken;
 
-fn ffmpeg_or_skip() -> Option<ffmpeg::FfmpegPaths> {
-    match ffmpeg::locate(None) {
-        Ok(paths) => Some(paths),
-        Err(e) => {
-            eprintln!("ffmpeg not found, skipping ({e})");
-            None
-        }
-    }
-}
+use common::ffmpeg_or_skip;
 
 /// A 6 s MP4 Clip that is silent but for a tone from 4.0 to 4.1 s; its sound track starts `late` seconds after the video.
 fn make_clip(paths: &ffmpeg::FfmpegPaths, out: &Path, late: f64) {

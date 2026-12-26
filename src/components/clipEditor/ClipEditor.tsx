@@ -181,7 +181,7 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
                   </Callout>
                 </div>
               )}
-              <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} onLoop={toggleLoop} noLoop={noLoop} />
+              <ClipStage key={source.src} src={source.src} startAt={source.startAt} autoPlay={source.play} onUnplayable={onUnplayable} onToggleLoop={toggleLoop} noLoop={noLoop} />
             </>
           ) : source.kind === "failed" ? (
             <EmptyState icon={<VideoOff size={28} />} title="Cannot play the clip here">
