@@ -24,7 +24,7 @@ export function createLoopSound(load: (from: number, to: number) => Promise<Soun
   /** What was loaded last, or is being loaded. */
   let loaded: { from: number; to: number; sound: Promise<Sound>; ready: Sound | null } | null = null;
   /** The loop wanted now: how long a round is, where the first one starts, how much of the words it leaves out, whether the element has it, and whether it got to the words. */
-  let current: { roundS: number; from: number; skipped: number; url: string | null; begun: boolean; again: () => void } | null = null;
+  let current: { roundS: number; offset: number; skipped: number; url: string | null; begun: boolean; again: () => void } | null = null;
 
   const stop = () => {
     audio.pause();
@@ -39,14 +39,14 @@ export function createLoopSound(load: (from: number, to: number) => Promise<Soun
   audio.addEventListener("ended", () => current?.again());
 
   const player: ReturnType<typeof createLoopSound> = {
-    play(span, rate, from) {
+    play(span, rate, offset) {
       stop();
-      const inWords = from > 0 && from < (span.end - span.start) / rate;
-      const mine = (current = { roundS: 0, from, skipped: inWords ? from : 0, url: null as string | null, begun: false, again: () => player.play(span, rate, 0) });
+      const inWords = offset > 0 && offset < (span.end - span.start) / rate;
+      const mine = (current = { roundS: 0, offset, skipped: inWords ? offset : 0, url: null as string | null, begun: false, again: () => player.play(span, rate, 0) });
       const begin = (sound: Sound) => {
         const round = loopRound(sound, span, rate);
         mine.roundS = round[0].length / SAMPLE_RATE;
-        const rest = inWords ? loopRound(sound, { start: span.start + from * rate, end: span.end }, rate) : undefined;
+        const rest = inWords ? loopRound(sound, { start: span.start + offset * rate, end: span.end }, rate) : undefined;
         mine.url = URL.createObjectURL(new Blob([wavOf(round, Math.max(1, Math.floor(FILE_S / mine.roundS)), rest)], { type: "audio/wav" }));
         audio.loop = !rest;
         audio.src = mine.url;
@@ -70,10 +70,10 @@ export function createLoopSound(load: (from: number, to: number) => Promise<Soun
     stop,
     at() {
       if (!current) return 0;
-      const { roundS, from, skipped, url } = current;
+      const { roundS, offset, skipped, url } = current;
       const t = url ? audio.currentTime : 0;
       current.begun ||= t >= LOOP_GAP_S;
-      return current.begun ? (t - LOOP_GAP_S + skipped + roundS) % roundS : from;
+      return current.begun ? (t - LOOP_GAP_S + skipped + roundS) % roundS : offset;
     },
     dispose() {
       stop();

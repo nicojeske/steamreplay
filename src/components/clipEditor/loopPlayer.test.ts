@@ -5,15 +5,15 @@ import type { SpanVideo } from "./spanPlayer";
 /** A loop on a stand-in sound, video and clock. `time` is the clock, in seconds. */
 function setup({ loading = false } = {}) {
   let time = 100;
-  const heard = { plays: [] as { a: number; b: number; rate: number; from: number }[], since: null as number | null, loading };
+  const heard = { plays: [] as { a: number; b: number; rate: number; offset: number }[], since: null as number | null, loading };
   /** As the real one: the words and 0.4 s of silence, over and over. */
   const at = () => {
-    const { a, b, rate, from } = heard.plays[heard.plays.length - 1];
-    return (from + (heard.since === null || heard.loading ? 0 : time - heard.since)) % ((b - a) / rate + 0.4);
+    const { a, b, rate, offset } = heard.plays[heard.plays.length - 1];
+    return (offset + (heard.since === null || heard.loading ? 0 : time - heard.since)) % ((b - a) / rate + 0.4);
   };
   const sound: LoopSound = {
-    play: ({ start, end }, rate, from) => {
-      heard.plays.push({ a: start, b: end, rate, from });
+    play: ({ start, end }, rate, offset) => {
+      heard.plays.push({ a: start, b: end, rate, offset });
       heard.since = time;
     },
     stop: () => (heard.since = null),
@@ -75,7 +75,7 @@ describe("the loop on a selection", () => {
 
   it("plays the words, then 0.4 s of silence, then the words again", () => {
     const s = looping();
-    expect(s.last()).toEqual({ a: 2, b: 2.2, rate: 1, from: 0 });
+    expect(s.last()).toEqual({ a: 2, b: 2.2, rate: 1, offset: 0 });
     expect(s.shown.playing).toBe(true);
     s.wait(0.1);
     expect(s.shown.t).toBeCloseTo(2.1);
@@ -103,7 +103,7 @@ describe("the loop on a selection", () => {
     s.wait(0.15); // 0.9 s in: 0.1 s into the second round
     expect(s.shown.t).toBeCloseTo(2.05);
     s.loop.setRate(1);
-    expect(s.last()).toEqual({ a: 2, b: 2.2, rate: 1, from: 0 });
+    expect(s.last()).toEqual({ a: 2, b: 2.2, rate: 1, offset: 0 });
   });
 
   it("shows the start until the sound is there", () => {
@@ -136,11 +136,11 @@ describe("changing what is looped", () => {
     const s = looping();
     s.wait(0.1);
     s.loop.setSpan({ start: 2, end: 2.4 });
-    expect(s.last()).toEqual({ a: 2, b: 2.4, rate: 1, from: 0 });
+    expect(s.last()).toEqual({ a: 2, b: 2.4, rate: 1, offset: 0 });
     s.wait(0.75);
     expect(s.shown.t).toBeCloseTo(2.399, 5);
     s.loop.setSpan({ start: 1.9, end: 2.4 });
-    expect(s.last()).toEqual({ a: 1.9, b: 2.4, rate: 1, from: 0 });
+    expect(s.last()).toEqual({ a: 1.9, b: 2.4, rate: 1, offset: 0 });
     s.wait(0.1);
     expect(s.shown.t).toBeCloseTo(2);
   });
@@ -157,6 +157,22 @@ describe("changing what is looped", () => {
     expect(s.last().b).toBeCloseTo(2.8);
   });
 
+  it("starts other words at once, however soon after the last ones", () => {
+    const s = looping();
+    s.loop.setSpan(WORD, "a");
+    s.wait(1);
+    s.loop.setSpan(NEXT, "b");
+    s.wait(0.1);
+    s.loop.setSpan(WORD, "a");
+    expect([s.plays.length, s.last().a]).toEqual([3, 2]);
+    // The same words with new times wait, as during a drag.
+    s.wait(0.1);
+    s.loop.setSpan({ start: 2, end: 2.3 }, "a");
+    expect(s.plays.length).toBe(3);
+    s.wait(0.7);
+    expect([s.plays.length, s.last().b]).toEqual([4, 2.3]);
+  });
+
   it("doesn't start again for the same times", () => {
     const s = looping();
     s.wait(1);
@@ -169,7 +185,7 @@ describe("changing what is looped", () => {
     s.wait(1);
     s.loop.seek(3);
     s.loop.setSpan(NEXT);
-    expect(s.last()).toEqual({ a: 3, b: 3.5, rate: 1, from: 0 });
+    expect(s.last()).toEqual({ a: 3, b: 3.5, rate: 1, offset: 0 });
   });
 
   it("ends with the selection and leaves the playhead there; the switch stays on for the next one", () => {
@@ -179,7 +195,7 @@ describe("changing what is looped", () => {
     expect([s.sounds(), s.shown.playing, s.loop.owns, s.video.paused]).toEqual([false, false, false, true]);
     expect(s.video.currentTime).toBeCloseTo(2.1);
     s.loop.setSpan(NEXT);
-    expect(s.last()).toEqual({ a: 3, b: 3.5, rate: 1, from: 0 });
+    expect(s.last()).toEqual({ a: 3, b: 3.5, rate: 1, offset: 0 });
     expect(s.shown.playing).toBe(true);
   });
 
@@ -201,7 +217,7 @@ describe("pausing, seeking and switching off", () => {
     s.wait(1);
     expect(s.shown.t).toBeCloseTo(2.1);
     s.loop.toggle();
-    expect(s.last().from).toBeCloseTo(0.1);
+    expect(s.last().offset).toBeCloseTo(0.1);
     s.wait(0.05);
     expect(s.shown.t).toBeCloseTo(2.15);
   });
@@ -211,7 +227,7 @@ describe("pausing, seeking and switching off", () => {
     s.wait(0.4);
     s.loop.toggle();
     s.loop.toggle();
-    expect(s.last().from).toBe(0);
+    expect(s.last().offset).toBe(0);
   });
 
   it("stays paused when the times or the selection change, and then plays the new ones", () => {
@@ -221,7 +237,17 @@ describe("pausing, seeking and switching off", () => {
     s.loop.setSpan(NEXT);
     expect([s.sounds(), s.plays.length]).toEqual([false, 1]);
     s.loop.toggle();
-    expect(s.last()).toEqual({ a: 3, b: 3.5, rate: 1, from: 0 });
+    expect(s.last()).toEqual({ a: 3, b: 3.5, rate: 1, offset: 0 });
+  });
+
+  it("paused, has the playhead and the picture in the words it will play", () => {
+    const s = looping();
+    s.wait(0.18);
+    s.loop.toggle();
+    s.loop.setSpan({ start: 2, end: 2.1 });
+    expect([s.shown, s.video.currentTime, s.sounds()]).toEqual([{ t: 2, playing: false }, 2, false]);
+    s.loop.setSpan(NEXT);
+    expect([s.shown, s.video.currentTime]).toEqual([{ t: 3, playing: false }, 3]);
   });
 
   it("a selection after there was none plays, also if the loop was paused before", () => {
@@ -238,7 +264,7 @@ describe("pausing, seeking and switching off", () => {
     s.loop.switchTo(true, true);
     expect([s.sounds(), s.loop.owns]).toEqual([false, true]);
     s.loop.toggle();
-    expect(s.last()).toEqual({ a: 2, b: 2.2, rate: 1, from: 0 });
+    expect(s.last()).toEqual({ a: 2, b: 2.2, rate: 1, offset: 0 });
   });
 
   it("after a seek within the words plays them from there, then from their start", () => {
@@ -270,7 +296,7 @@ describe("pausing, seeking and switching off", () => {
     s.loop.seek(2.15);
     expect([s.shown.t, s.sounds(), s.video.currentTime]).toEqual([2.15, false, 2.15]);
     s.loop.toggle();
-    expect(s.last().from).toBeCloseTo(0.15);
+    expect(s.last().offset).toBeCloseTo(0.15);
   });
 
   it("switched off, it is quiet at once", () => {
@@ -300,7 +326,7 @@ describe("pausing, seeking and switching off", () => {
     expect([s.sounds(), s.loop.owns]).toEqual([true, true]);
     s.loop.lend();
     s.loop.toggle();
-    expect([s.sounds(), s.last().from]).toEqual([true, 0]);
+    expect([s.sounds(), s.last().offset]).toEqual([true, 0]);
   });
 
   it("disposed, it is quiet for good", () => {

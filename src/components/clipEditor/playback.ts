@@ -48,8 +48,9 @@ type SoundSource = { load: (from: number, to: number) => Promise<Sound>; onFail:
 
 let source: SoundSource | null = null;
 let loop: LoopPlayer | null = null;
-/** The selected words' stretch as the tracks show it. */
+/** The selected words' span as the tracks show it, and their ids. */
 let loopSpan: Span | null = null;
+let loopWords = "";
 let loopFrame = 0;
 
 /** Keeps the loop's playhead moving while it plays. */
@@ -88,7 +89,7 @@ function renewLoop() {
   const mine = createLoopPlayer({ sound, video: el, now: () => performance.now(), show: (at) => useClipPlayback.setState(at) });
   const { rate, loop: on } = useClipPlayback.getState();
   mine.setRate(rate);
-  mine.setSpan(loopSpan);
+  mine.setSpan(loopSpan, loopWords);
   // The video starts it when it can play (`startClip`).
   mine.switchTo(on, true);
   loop = mine;
@@ -112,10 +113,11 @@ export function setLoop(on: boolean) {
   withLoop((l) => l.switchTo(on));
 }
 
-/** The selected words' stretch as the tracks show it now, also while an edge is dragged; `null` without a selection. */
-export function setLoopSpan(span: Span | null) {
+/** The span of the selected words `ids` as the tracks show it now, also while an edge is dragged; `null` without a selection. */
+export function setLoopSpan(span: Span | null, ids = "") {
   loopSpan = span;
-  withLoop((l) => l.setSpan(span));
+  loopWords = ids;
+  withLoop((l) => l.setSpan(span, ids));
 }
 
 /** The loop is on and there is something to loop. */

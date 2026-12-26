@@ -114,13 +114,20 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.key(" ");
   await loops("Space goes on", 0.8, 0.98);
 
-  await click("Ja");
+  // One word right after another: the second doesn't wait, as changing times do. Waiting, its words would start and be cut off.
+  await pointer(await at("knap"), ...press(), { type: "pause", duration: 200 }, await at("Ja"), ...press());
+  const quick = (await watchClipPlayhead(page, 1_500)).map((s) => s.t);
+  const first = quick.slice(0, quick.findIndex((t) => t > 2.75) + 1);
+  check(
+    `its words start once and are heard to the end: ${[...new Set(first)].join(" ")}`,
+    first.length > 0 && first.every((t, i) => t >= 2.45 && (i === 0 || t >= first[i - 1] - 0.02)),
+  );
   await loops("another word is looped at once", 2.5, 2.8);
   const hold = (type: "keyDown" | "keyUp") => page.perform({ type: "key", id: "keys", actions: [{ type, value: SHIFT }] });
   await hold("keyDown");
   await click("Mann");
   await hold("keyUp");
-  await loops("several words are one stretch", 2.5, 3.2);
+  await loops("several words are one span", 2.5, 3.2);
   const last = await theWord("Mann");
   const lastEdge = last.x + last.width / 2 - 2;
   await pointer(moveTo({ x: lastEdge, y: last.y }, 0), buttonDown(), moveTo({ x: lastEdge + 0.35 * perSecond, y: last.y }, 200));
@@ -147,6 +154,34 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await loops("words just typed are looped, all of them", typed[0].start, typed[2].end);
   await combo(page, CTRL, "z");
   await loops("an undo brings the loop back to the old word", 1.1, 1.6);
+
+  // Paused near the end, then cut shorter: a playhead left past the word would be taken for the typed words' end.
+  const playhead = async () => (await watch(0)).from;
+  await until("the playhead near the word's end", async () => (await playhead()) >= 1.55);
+  await page.key(" ");
+  await rests("paused near the end");
+  const knap = await theWord("knap");
+  const knapEnd = knap.x + knap.width / 2 - 2;
+  await pointer(moveTo({ x: knapEnd, y: knap.y }, 0), buttonDown(), moveTo({ x: knapEnd - 0.4 * perSecond, y: knap.y }, 200), buttonUp());
+  await rests("the loop stays paused");
+  const after = await playhead();
+  check(`and the playhead is in the shorter word: ${after}`, after >= 1.1 && after <= 1.2);
+  await page.screenshot("paused, then shorter");
+  await page.key(ENTER);
+  await until("the word's field", () => wordField(page));
+  await page.key("a");
+  await typeAtOnce(page, " b c");
+  await page.key(ENTER);
+  const short = await until("the three words on Fireshare", () => {
+    const words = fireshare.clips.get("c1")?.correction?.transcript.words ?? [];
+    const first = words.findIndex((w, i) => w.text === "a" && words[i + 1]?.text === "b" && words[i + 2]?.text === "c");
+    return first >= 0 && words.slice(first, first + 3);
+  });
+  check(`typed over it, they don't run to where the loop was paused: ${short[2].end}`, short[2].end < 1.45);
+  await combo(page, CTRL, "z");
+  await combo(page, CTRL, "z");
+  await page.key(" ");
+  await loops("both undone, Space plays the old word", 1.1, 1.6);
 
   for (let i = 0; i < 3; i++) await page.click(SPEED);
   // The first round's silence.

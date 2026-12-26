@@ -1,4 +1,4 @@
-//! A stretch of a Clip file's sound, sample by sample: it has to start exactly where it was asked to.
+//! A span of a Clip file's sound, sample by sample: it has to start exactly where it was asked to.
 
 mod common;
 

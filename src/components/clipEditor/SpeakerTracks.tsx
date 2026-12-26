@@ -173,7 +173,7 @@ export function SpeakerTracks({
     const ids = retime && !retime.ids.some((id) => selected.has(id)) ? new Set(retime.ids) : selected;
     return shown.filter((w) => ids.has(w.id));
   }, [shown, retime, selected]);
-  useEffect(() => setLoopSpan(looped.length > 0 ? spanOfWords(looped) : null), [looped]);
+  useEffect(() => setLoopSpan(looped.length > 0 ? spanOfWords(looped) : null, looped.map((w) => w.id).sort().join()), [looped]);
   useEffect(() => () => setLoopSpan(null), []);
   /** The words a drag of a selection's outer edge stretches; none for one word's edge. */
   const stretched = retime && retime.ids.length > 1 ? retime.ids : [];
