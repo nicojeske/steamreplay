@@ -4,7 +4,7 @@
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, combo, until, ALT, CTRL, ESC, KEYS, SHIFT } from "../ui-driver.ts";
-import { button, clipBar, clipMessage, clipPlayhead, clipWords, reviewEntry, seer, shortcutText, tab, trackPoint, transcript } from "../ui-finders.ts";
+import { button, clipBar, clipMessage, clipPlayhead, clipWords, mouser, moveTo, press, reviewEntry, seer, shortcutText, tab, trackPoint, transcript, wordFinder } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
 const LENGTH_S = 6;
@@ -21,9 +21,9 @@ const TRANSCRIPT = {
 
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);
-  const pointer = (...actions: object[]) => page.perform({ type: "pointer", id: "mouse", actions });
-  const [down, up] = [{ type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }];
-  const to = (x: number, y: number) => ({ type: "pointerMove", x: Math.round(x), y: Math.round(y), duration: 80 });
+  const pointer = mouser(page);
+  const [down, up] = press();
+  const to = (x: number, y: number) => moveTo({ x, y }, 80);
   const shift = (type: "keyDown" | "keyUp") => page.perform({ type: "key", id: "keys", actions: [{ type, value: SHIFT }] });
 
   await see("To review", tab("To review"));
@@ -35,11 +35,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
 
   const [zero, end] = [await trackPoint(page, "Ana", 0, LENGTH_S), await trackPoint(page, "Ana", LENGTH_S, LENGTH_S)];
   const pxPerSecond = (end.x - zero.x) / LENGTH_S;
-  const find = async (text: string) => {
-    const found = (await clipWords(page)).find((w) => w.text === text);
-    if (!found) throw new Error(`no word "${text}"`);
-    return found;
-  };
+  const find = wordFinder(page);
   /** Start and end of Ana's words as they are drawn, in seconds; found by their order, as a dragged block says its times. */
   const drawn = async () =>
     (await clipWords(page))
@@ -110,9 +106,9 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await combo(page, CTRL, "z");
   await lie("one undo", BEFORE);
 
-  const nudgeEnd = () => page.perform({ type: "key", id: "keys", actions: [
+  const nudgeEnd = (presses = 8) => page.perform({ type: "key", id: "keys", actions: [
     ...[CTRL, ALT, SHIFT].map((value) => ({ type: "keyDown", value })),
-    ...Array.from({ length: 8 }, () => [{ type: "keyDown", value: KEYS.Right }, { type: "keyUp", value: KEYS.Right }, { type: "pause", duration: 60 }]).flat(),
+    ...Array.from({ length: presses }, () => [{ type: "keyDown", value: KEYS.Right }, { type: "keyUp", value: KEYS.Right }, { type: "pause", duration: 60 }]).flat(),
     ...[SHIFT, ALT, CTRL].map((value) => ({ type: "keyUp", value })),
   ] });
   await select("das", "war", "knapp");
@@ -121,6 +117,13 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await selects("das war knapp");
   await combo(page, CTRL, "z");
   await lie("one undo for all of them", BEFORE);
+
+  await select("das", "war", "knapp");
+  // 1.6 s of room, then three presses more.
+  await nudgeEnd(35);
+  await lie("a run of presses pushes on the neighbour it reaches", [[1, 1.84], [2.26, 3.09], [3.09, 4.35], [4.35, 4.8]]);
+  await combo(page, CTRL, "z");
+  await lie("one undo for the neighbour too", BEFORE);
 
   await select("das", "knapp");
   await nudgeEnd();
