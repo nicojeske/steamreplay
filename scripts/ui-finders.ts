@@ -681,6 +681,9 @@ export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//
 /** The time at the start of a transcript line: selects the line and seeks to it. */
 export const transcriptTime = (time: string) => `//*[@aria-label="Transcript"]//button[contains(@class,"transcript-turn-seek")][normalize-space(.)="${time}"]`;
 
+/** The transcript's "+ line" before its `n`th line, counted from 1. */
+export const addLineButton = (n: number) => `(//*[@aria-label="Transcript"]//button[@aria-label="Add a line here"])[${n}]`;
+
 /** The clip editor's tracks from top to bottom, those of the Speakers by name. */
 export const clipTracks = (page: Page) =>
   page.js<{ name: string; height: number }[]>(`return [...document.querySelectorAll('section[aria-label="Speaker tracks"] .track')].map((t) => ({
