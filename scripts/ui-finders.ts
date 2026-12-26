@@ -117,6 +117,20 @@ export const focusInShortcutSearch = (page: Page) => page.js<boolean>(`return do
 /** "1:02.5" as seconds. */
 export const seconds = (time: string) => time.split(":").reduce((t, part) => t * 60 + Number(part), 0);
 
+// --- The mouse, for what `page.click` can't do ---
+
+/** Runs pointer actions, one after the other; a button stays down until a `buttonUp`. */
+export const mouser = (page: Page) => (...actions: object[]) => page.perform({ type: "pointer", id: "mouse", actions });
+
+export const buttonDown = (button = 0) => ({ type: "pointerDown", button });
+export const buttonUp = (button = 0) => ({ type: "pointerUp", button });
+
+/** A click where the pointer is: 2 is the right button. */
+export const press = (button = 0) => [buttonDown(button), buttonUp(button)];
+
+/** The pointer to `x`, `y` in `duration` ms. */
+export const moveTo = ({ x, y }: { x: number; y: number }, duration = 100) => ({ type: "pointerMove", x: Math.round(x), y: Math.round(y), duration });
+
 // --- Top bar, rails, panels and dividers ---
 
 /** A tab of a panel. */
@@ -681,6 +695,9 @@ export const transcriptWord = (text: string) => `//*[@aria-label="Transcript"]//
 /** The time at the start of a transcript line: selects the line and seeks to it. */
 export const transcriptTime = (time: string) => `//*[@aria-label="Transcript"]//button[contains(@class,"transcript-turn-seek")][normalize-space(.)="${time}"]`;
 
+/** The transcript's "+ line" before its `n`th line, counted from 1. */
+export const addLineButton = (n: number) => `(//*[@aria-label="Transcript"]//button[@aria-label="Add a line here"])[${n}]`;
+
 /** The clip editor's tracks from top to bottom, those of the Speakers by name. */
 export const clipTracks = (page: Page) =>
   page.js<{ name: string; height: number }[]>(`return [...document.querySelectorAll('section[aria-label="Speaker tracks"] .track')].map((t) => ({
@@ -715,6 +732,13 @@ export const clipWords = (page: Page) =>
         speaker: tracks.find((t) => { const b = t.getBoundingClientRect(); return y >= b.top && y < b.bottom; })?.getAttribute("aria-label") ?? "",
         x: Math.round(r.left + r.width / 2), y, width: r.width };
     })`);
+
+/** The word `text` on the clip editor's tracks. */
+export const wordFinder = (page: Page) => async (text: string) => {
+  const found = (await clipWords(page)).find((w) => w.text === text);
+  if (!found) throw new Error(`no word "${text}"`);
+  return found;
+};
 
 /** The texts in word blocks that are cut off with "…". */
 export const cutBlockTexts = (page: Page) =>
@@ -806,3 +830,23 @@ export const addSpeakerHint = (page: Page) =>
 /** The playhead's time over the clip's tracks; `null` while the clip's length isn't known. */
 export const clipPlayhead = (page: Page) =>
   page.js<string | null>(`return document.querySelector('section[aria-label="Speaker tracks"] .timeline-clock')?.textContent ?? null`).then((t) => (t === null ? null : seconds(t)));
+
+/** What the clip's player shows for `ms` milliseconds: the playhead's time in seconds and whether it plays, frame by frame. */
+export const watchClipPlayhead = (page: Page, ms: number) =>
+  page
+    .js<{ at: string; playing: boolean }[]>(
+      `const player = document.querySelector('section[aria-label="Player"]'), seen = [], end = performance.now() + ${ms};
+      return new Promise((done) => {
+        const look = () => {
+          seen.push({ at: player.querySelector(".timecode").firstChild.textContent, playing: !!player.querySelector('button[aria-label="Pause"]') });
+          if (performance.now() < end) requestAnimationFrame(look);
+          else done(seen);
+        };
+        look();
+      })`,
+    )
+    .then((seen) => seen.map((s) => ({ t: seconds(s.at), playing: s.playing })));
+
+/** The clip editor's button that loops the selected words, and whether it is pressed. */
+export const loopButton = button("Loop the selected words");
+export const loopIsOn = (page: Page) => page.js<boolean>(`return document.querySelector('button[aria-label="Loop the selected words"]')?.getAttribute("aria-pressed") === "true"`);

@@ -18,7 +18,7 @@ type Props = {
   added: boolean;
   selected: boolean;
   current: boolean;
-  /** Its edge is being dragged. */
+  /** Its edge is being dragged, or it stretches with the selection. */
   retiming: boolean;
   /** Being dragged with its body: drawn above the others. */
   moving: boolean;

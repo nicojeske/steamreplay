@@ -5,9 +5,12 @@
 //! - `replay://localhost/thumb/<urlencoded id>.jpg`: the library thumbnail of a session (M9),
 //! - `replay://localhost/frame/<urlencoded id>/<k>.jpg`: the hover frame of chunk index `k` of an
 //!   open preview session (M13),
-//! - `replay://localhost/clip/<n>.mp4`: the local clip file the clip editor opened (`media/review_clip.rs`).
+//! - `replay://localhost/clip/<n>.mp4`: the local clip file the clip editor opened (`media/review_clip.rs`),
+//! - `replay://localhost/sound/<urlencoded path>/<from>-<to>.pcm`: the sound of a clip's file from ms `from` to `to`
+//!   (`steamreplay_core::media::audio::excerpt`), for the clip editor's loop.
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use percent_encoding::percent_decode_str;
 use tauri::http::{Request, Response, StatusCode, header};
@@ -63,6 +66,15 @@ pub fn parse_path(path: &str) -> Option<(String, u32)> {
     let s = file.strip_suffix(".mp4")?.parse().ok()?;
     let id = percent_decode_str(id).decode_utf8().ok()?.into_owned();
     (!id.is_empty()).then_some((id, s))
+}
+
+/// `/sound/<path>/<from>-<to>.pcm` → `(path, from, to)`, in ms.
+pub fn parse_sound_path(path: &str) -> Option<(PathBuf, u32, u32)> {
+    let (file, range) = path.strip_prefix("/sound/")?.rsplit_once('/')?;
+    let (from, to) = range.strip_suffix(".pcm")?.split_once('-')?;
+    let (from, to) = (from.parse().ok()?, to.parse().ok()?);
+    let file = percent_decode_str(file).decode_utf8().ok()?.into_owned();
+    (!file.is_empty() && from < to).then_some((file.into(), from, to))
 }
 
 /// `bytes=a-b`, `bytes=a-` or `bytes=-n` → inclusive `(start, end)` inside `len`.
@@ -160,6 +172,17 @@ async fn chunk(
     }
 }
 
+async fn sound(app: &AppHandle, file: PathBuf, from: u32, to: u32) -> Response<Cow<'static, [u8]>> {
+    match crate::commands::clip_sound(app, &file, f64::from(from) / 1000.0, f64::from(to) / 1000.0).await {
+        Ok(pcm) => response(StatusCode::OK, "application/octet-stream").body(Cow::Owned(pcm)).expect("valid response"),
+        Err(AppError::NotFound(m)) => error(StatusCode::NOT_FOUND, m),
+        Err(e) => {
+            log::warn!("sound of {}: {}", file.display(), e.full());
+            error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        }
+    }
+}
+
 pub async fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     if let Some(n) = crate::media::review_clip::parse_path(request.uri().path()) {
         return crate::media::review_clip::handle(&request, n).await;
@@ -169,6 +192,9 @@ pub async fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Cow<
     }
     if let Some((id, k)) = crate::media::thumbs::parse_frame_path(request.uri().path()) {
         return frame(app, id, k).await;
+    }
+    if let Some((file, from, to)) = parse_sound_path(request.uri().path()) {
+        return sound(app, file, from, to).await;
     }
     if let Some((id, file)) = parse_chunk_path(request.uri().path()) {
         return chunk(app, &request, id, file).await;
@@ -227,6 +253,27 @@ mod tests {
         assert_eq!(parse_chunk_path("/chunk/v/1.m4s"), None);
         // Files outside the session folder cannot be named.
         assert_eq!(parse_chunk_path("/chunk/x/v/..%2F..%2Fetc.m4s"), None);
+    }
+
+    #[test]
+    fn sound_paths() {
+        assert_eq!(
+            parse_sound_path("/sound/%2Fclips%2FB%C3%A4r%201.mp4/1500-2750.pcm"),
+            Some((PathBuf::from("/clips/Bär 1.mp4"), 1500, 2750))
+        );
+        assert_eq!(
+            parse_sound_path("/sound/C%3A%5Cclips%5Ca.mp4/0-10.pcm"),
+            Some((PathBuf::from("C:\\clips\\a.mp4"), 0, 10))
+        );
+        for wrong in [
+            "/sound/a.mp4/10-10.pcm",
+            "/sound/a.mp4/20-10.pcm",
+            "/sound//0-10.pcm",
+            "/sound/a.mp4/-1-10.pcm",
+            "/sound/a.mp4/0-10.wav",
+        ] {
+            assert_eq!(parse_sound_path(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

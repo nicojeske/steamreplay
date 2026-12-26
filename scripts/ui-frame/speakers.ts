@@ -20,6 +20,9 @@ import {
   highlightRow,
   menuItem,
   mergeSpeakerButton,
+  mouser,
+  moveTo as to,
+  press,
   openMenu,
   recording,
   recordingIsReady,
@@ -32,6 +35,7 @@ import {
   trackPoint,
   transcript,
   seer,
+  wordFinder,
 } from "../ui-finders.ts";
 
 const [FIRST, SECOND] = ["First seeded moment", "Second seeded moment"];
@@ -56,17 +60,12 @@ type Point = { x: number; y: number };
 
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);
-  const pointer = (...actions: object[]) => page.perform({ type: "pointer", id: "mouse", actions });
-  const [down, up] = [{ type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }];
-  const to = ({ x, y }: Point) => ({ type: "pointerMove", x, y, duration: 100 });
+  const pointer = mouser(page);
+  const [down, up] = press();
   const click = (at: Point) => pointer(to(at), down, up);
   const names = async () => (await clipTracks(page)).map((t) => t.name).join(", ");
   const tracksAre = (wanted: string) => until(`the tracks ${wanted}`, async () => (await names()) === wanted);
-  const theWord = async (text: string) => {
-    const found = (await clipWords(page)).find((w) => w.text === text);
-    if (!found) throw new Error(`no word "${text}"`);
-    return found;
-  };
+  const theWord = wordFinder(page);
 
   await page.click(recording(RECORDING_ID));
   await until("the recording", () => recordingIsReady(page));

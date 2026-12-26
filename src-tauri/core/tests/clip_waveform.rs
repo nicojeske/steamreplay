@@ -1,22 +1,16 @@
 //! The waveform of a single Clip file: decode into a pyramid, then load it from the cache.
 
+mod common;
+
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use steamreplay_core::media::{self, ffmpeg};
 use tokio_util::sync::CancellationToken;
 
-const CLIP_S: f64 = 2.5;
+use common::ffmpeg_or_skip;
 
-fn ffmpeg_or_skip() -> Option<ffmpeg::FfmpegPaths> {
-    match ffmpeg::locate(None) {
-        Ok(paths) => Some(paths),
-        Err(e) => {
-            eprintln!("ffmpeg not found, skipping ({e})");
-            None
-        }
-    }
-}
+const CLIP_S: f64 = 2.5;
 
 /// A short MP4 Clip: a sine tone over black video.
 fn make_clip(paths: &ffmpeg::FfmpegPaths, out: &Path) {

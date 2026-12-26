@@ -131,23 +131,25 @@ export function sampleTranscript(): Transcript {
   };
 }
 
-let sample: Buffer | undefined;
+const samples = new Map<boolean, Buffer>();
 
-/** An MP4 of 6 s, as long as the transcript above needs: a test picture and a soft tone that swells. Made with ffmpeg once. */
-export function sampleVideo(): Buffer {
-  if (sample) return sample;
+/** An MP4 of 6 s, as long as the transcript above needs: a test picture and, unless `sound` is false, a soft tone that swells. Made with ffmpeg once. */
+export function sampleVideo({ sound = true } = {}): Buffer {
+  const made = samples.get(sound);
+  if (made) return made;
   const dir = mkdtempSync(join(tmpdir(), "steamreplay-mock-"));
   try {
     const file = join(dir, "video.mp4");
     execFileSync("ffmpeg", [
       ..."-hide_banner -nostdin -v error".split(" "),
       ...["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=6"],
-      ...["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=6"],
-      ...["-af", "volume='0.1+0.1*sin(t*2)':eval=frame"],
+      ...(sound ? ["-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=6", "-af", "volume='0.1+0.1*sin(t*2)':eval=frame"] : []),
       ..."-c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart".split(" "),
       file,
     ]);
-    return (sample = readFileSync(file));
+    const video = readFileSync(file);
+    samples.set(sound, video);
+    return video;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

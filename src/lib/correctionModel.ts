@@ -3,10 +3,12 @@ import { roundS } from "./laneGeometry";
 
 /**
  * Pure correction model under the clip editor, a port of Fireshare's web editor model
- * (`correctionModel.js`). Its Crosstalk rules, turns and typed extras match Fireshare e0b3d6d9 (the
+ * (`correctionModel.js`). Its Crosstalk rules and turns match Fireshare e0b3d6d9 (the
  * spec #73 merge; main e982b5ff), see Fireshare's ADR-0001 "Crosstalk in Corrections": words of
  * different Speakers may overlap, one Speaker's own words never do. A doc is the Clip transcript
- * being corrected. Ops return a new doc and never mutate; an op that changes nothing returns the
+ * being corrected. Where typed words go differs from Fireshare on purpose (spec #206): it spreads them
+ * evenly over the free room, here they get natural lengths (`naturalLength`, `spread`), so the same edit
+ * gives other times there. Ops return a new doc and never mutate; an op that changes nothing returns the
  * doc it got. Times are seconds of the clip; words stay sorted by start.
  */
 
@@ -80,14 +82,14 @@ const sortByStart = <T extends { start: number }>(words: readonly T[]): T[] => [
 
 
 // Word lengths and gaps, in seconds.
-/** A word nobody timed: typed extras after the last word. */
+/** A word added at a point ("Add a word here"), before its text is known. */
 export const DEFAULT_WORD_S = 0.3;
 /** An added word never gets shorter. */
 const MIN_WORD_S = 0.02;
-/** An inserted line's words are never shorter than this. */
-const LINE_WORD_S = 0.2;
-/** A gap under this is no room: the edited word's own span is shared instead. */
+/** A gap under this is no room: words inserted after a word share its own span with it instead. */
 const MIN_GAP_S = 0.1;
+/** The playhead shows where typed words end only if it is further than this past the old word's end: a word that was played leaves it at about its end. */
+const PLAYHEAD_PAST_S = 0.1;
 /** Neighbours of one Speaker closer than this touch: they share an edge. */
 const TOUCH_S = 0.01;
 
@@ -190,58 +192,156 @@ const newWord = (doc: Doc, k: number, text: string, start: number, end: number, 
 
 const wordsOf = (text: string) => text.trim().split(/\s+/).filter(Boolean);
 
+// How long a typed text takes to say. Measured on 1144 words of 20 clips with Scribe's times (spec #206).
+
+/** Seconds per unit of `weightOf`, at pace 1. */
+const S_PER_WEIGHT = 0.063;
+/** From fewer of a Speaker's words there is no pace to tell. */
+const PACE_WORDS = 5;
+const PACE_MIN = 0.5;
+const PACE_MAX = 2;
+
 /**
- * Edits word `id` to `text`. The edited word keeps its timing; an empty text deletes it; extra
- * words are inserted after it. With a real gap up to the next word (of any Speaker) the extras
- * share that gap; with none (under 0.1 s) the edited word's own span is split evenly, it keeping
- * the first share. Extras after the last word get 0.3 s each. Extras never create Crosstalk. An
- * unsure word saved unchanged counts as checked: touched, so never unsure again.
+ * How long a word takes next to others: its syllables + half its letters, at least one of each. A group
+ * of vowels is one syllable (ei, äu, ie). Digits count as letters, punctuation doesn't count.
  */
-export function editWord(doc: Doc, id: string, text: string): Doc {
+function weightOf(text: string): number {
+  const letters = text.normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "");
+  const syllables = letters.match(/[aeiouy]+/gi)?.length ?? 0;
+  return Math.max(1, syllables) + Math.max(1, [...letters].length) / 2;
+}
+
+/**
+ * How fast Speaker `label` talks in this clip: the median of real to estimated length over their words,
+ * 1 being usual and more being slower. Words typed and not placed yet have only a guessed length.
+ */
+function paceOf(words: readonly Word[], label: string): number {
+  const ratios = words
+    .filter((w) => w.speaker === label && !w.added)
+    .map((w) => (w.end - w.start) / (weightOf(w.text) * S_PER_WEIGHT))
+    .sort((a, b) => a - b);
+  if (ratios.length < PACE_WORDS) return 1;
+  const half = ratios.length / 2;
+  const median = (ratios[Math.ceil(half) - 1] + ratios[Math.floor(half)]) / 2;
+  return Math.max(PACE_MIN, Math.min(PACE_MAX, median));
+}
+
+/** How long Speaker `label` takes to say `text`, in seconds, judged by its words and by the Speaker's other `words`. */
+export const naturalLength = (words: readonly Word[], label: string, text: string): number =>
+  wordsOf(text).reduce((sum, t) => sum + weightOf(t), 0) * S_PER_WEIGHT * paceOf(words, label);
+
+/** `texts` said one after the other over `from`..`to`: each gets time by its weight, without pauses and at least 20 ms. Runs past `to` only when there is no room for that. */
+function spread(texts: readonly string[], from: number, to: number): Span[] {
+  const end = Math.max(to, roundS(from + MIN_WORD_S * texts.length));
+  const weights = texts.map(weightOf);
+  const total = weights.reduce((a, b) => a + b, 0);
+  let start = from;
+  let said = 0;
+  return weights.map((weight, k) => {
+    said += weight;
+    const left = weights.length - 1 - k;
+    const share = Math.min(roundS(from + ((end - from) * said) / total), roundS(end - MIN_WORD_S * left));
+    const span = { start, end: left === 0 ? end : Math.max(share, roundS(start + MIN_WORD_S)) };
+    start = span.end;
+    return span;
+  });
+}
+
+/** Where Speaker `label`'s words end their free room after `w`: at the next one's start, or the clip's end. */
+const roomAfter = (doc: Doc, w: Word, duration: number): number =>
+  Math.max(w.end, doc.words.slice(doc.words.indexOf(w) + 1).find((u) => u.speaker === w.speaker)?.start ?? duration);
+
+/**
+ * The doc with the `typed` words, one Speaker's one after the other, of which the first can be there
+ * already. If they run past `limit`, the end of the Speaker's free room, that Speaker's later words are
+ * shifted later whole (same length, not touched); other Speakers' words stay where they are.
+ */
+function place(doc: Doc, typed: readonly Word[], limit: number): Doc {
+  const [first] = typed;
+  const edits = doc.words.some((w) => w.id === first.id);
+  const rest = edits ? doc.words.flatMap((w) => (w.id === first.id ? typed : [w])) : [...doc.words, ...typed];
+  const ids = new Set(typed.map((w) => w.id));
+  let at = typed[typed.length - 1].end;
+  const words = sortByStart(rest).map((w) => {
+    if (w.speaker !== first.speaker || ids.has(w.id) || w.start < limit || roundS(at - w.start) <= 0) return w;
+    const start = at;
+    at = roundS(start + w.end - w.start);
+    return { ...w, start, end: at };
+  });
+  return { ...doc, words: sortByStart(words), seq: doc.seq + typed.length - (edits ? 1 : 0) };
+}
+
+/** New words of Speaker `label`: `texts`, each at its span. */
+const wordsAt = (doc: Doc, texts: readonly string[], spans: readonly Span[], label: string): Word[] =>
+  spans.map(({ start, end }, k) => newWord(doc, k, texts[k], start, end, label));
+
+/** `texts` as new words of Speaker `label` over `from`..`to`. */
+const newWords = (doc: Doc, texts: readonly string[], label: string, from: number, to: number): Word[] =>
+  wordsAt(doc, texts, spread(texts, from, to), label);
+
+/**
+ * Edits word `id` to `text`. One word keeps the old one's timing; an empty text deletes it. Several share
+ * a range (`spread`) that starts where the old word did. It ends at the `playhead`, if that is past the
+ * old word and not implausibly far (twice the natural length); else at the old word's end, or later if the
+ * text naturally needs longer. It never runs into the Speaker's next word or past `duration`. All of them
+ * are `added` then, the first too: its end is as much a guess. An unsure word saved unchanged counts as
+ * checked: touched, so never unsure again.
+ */
+export function editWord(doc: Doc, id: string, text: string, duration = Infinity, playhead: number | null = null): Doc {
   const parts = wordsOf(text);
-  const i = doc.words.findIndex((w) => w.id === id);
-  if (i < 0) return doc;
+  const w = doc.words.find((u) => u.id === id);
+  if (!w) return doc;
   if (parts.length === 0) return deleteWords(doc, [id]);
-  const w = doc.words[i];
-  const [first, ...extra] = parts;
-  if (w.text === first && !w.unsure && extra.length === 0) return doc;
-  return withExtras(doc, i, w.text === first && !w.unsure ? w : touch(w, { text: first }), extra);
+  if (parts.length === 1) {
+    if (w.text === parts[0] && !w.unsure) return doc;
+    return { ...doc, words: doc.words.map((u) => (u === w ? touch(w, { text: parts[0] }) : u)) };
+  }
+  const natural = naturalLength(doc.words, w.speaker, text);
+  const shown = playhead !== null && roundS(playhead - w.end) > PLAYHEAD_PAST_S && roundS(playhead - w.start) <= roundS(2 * natural);
+  const end = shown ? playhead : Math.max(w.end, w.start + natural);
+  const limit = roomAfter(doc, w, duration);
+  const [first, ...more] = spread(parts, w.start, end < limit ? roundS(end) : limit);
+  return place(doc, [touch(w, { text: parts[0], ...first, added: true }), ...wordsAt(doc, parts.slice(1), more, w.speaker)], limit);
 }
 
-/** Word `i` (already `edited`) followed by the typed `extra` words, timed as `editWord` describes. */
-function withExtras(doc: Doc, i: number, edited: Word, extra: readonly string[]): Doc {
-  const w = doc.words[i];
-  const next = doc.words.slice(i + 1).find((u) => u.start >= w.end || u.speaker === w.speaker); // the next word of any Speaker
-  const gapEnd = next ? Math.max(w.end, next.start) : w.end + DEFAULT_WORD_S * extra.length;
-  const shareSpan = extra.length > 0 && roundS(gapEnd - w.end) < MIN_GAP_S;
-  // [from, to] is what the first share starts and the extras fill, split into equal steps
-  const from = shareSpan ? w.start : w.end;
-  const to = shareSpan ? w.end : gapEnd;
-  const offset = shareSpan ? 1 : 0;
-  const step = (to - from) / (extra.length + offset || 1);
-  const first = shareSpan ? { ...edited, end: roundS(from + step) } : edited;
-  const added = extra.map((t, k) => newWord(doc, k, t, roundS(from + (k + offset) * step), roundS(from + (k + offset + 1) * step), w.speaker));
-  return withInserted(doc, i, first, added, floorAdded(added, shareSpan ? first.end : w.end));
-}
-
-/** The id the next word an op adds to `doc` gets (a drawn word, the first typed extra). */
+/** The id the next word an op adds to `doc` gets. */
 export const nextWordId = (doc: Doc): string => `n${doc.seq}`;
 
 /**
- * "Insert word after" word `id`: the typed `text` becomes new words after it, timed like typed
- * extras (`editWord`); the word itself keeps its text. Empty text or an unknown word returns the
- * same doc.
+ * "Insert word after" word `id`: the typed `text` becomes new words from its end on, with their natural
+ * length, up to the Speaker's next word or `duration`. With no real gap there (under 0.1 s) they share
+ * the word's own span with it; the word keeps its text. Empty text or an unknown word returns the same doc.
  */
-export function insertAfter(doc: Doc, id: string, text: string): Doc {
-  const i = doc.words.findIndex((w) => w.id === id);
-  const extra = wordsOf(text);
-  return i < 0 || extra.length === 0 ? doc : withExtras(doc, i, doc.words[i], extra);
+export function insertAfter(doc: Doc, id: string, text: string, duration: number): Doc {
+  const w = doc.words.find((u) => u.id === id);
+  const parts = wordsOf(text);
+  if (!w || parts.length === 0) return doc;
+  const limit = roomAfter(doc, w, duration);
+  if (roundS(limit - w.end) >= MIN_GAP_S) {
+    const end = w.end + naturalLength(doc.words, w.speaker, text);
+    return place(doc, newWords(doc, parts, w.speaker, w.end, end < limit ? roundS(end) : limit), limit);
+  }
+  const [own, ...more] = spread([w.text, ...parts], w.start, w.end);
+  return place(doc, [{ ...w, ...own }, ...wordsAt(doc, parts, more, w.speaker)], limit);
 }
 
-/** Where the word "Insert word after" `id` adds will land, for its field to sit on before anything is typed; null for an unknown word. */
-export function insertAfterSpan(doc: Doc, id: string): Span | null {
-  const added = insertAfter(doc, id, "x").words.find((w) => w.id === nextWordId(doc));
+/** Stands for a word that is not typed yet: about 0.3 s. */
+const SOME_WORD = "wieder";
+
+/** About where the word "Insert word after" `id` adds will land, for its field to sit on before anything is typed; null for an unknown word. */
+export function insertAfterSpan(doc: Doc, id: string, duration: number): Span | null {
+  const added = insertAfter(doc, id, SOME_WORD, duration).words.find((w) => w.id === nextWordId(doc));
   return added ? { start: added.start, end: added.end } : null;
+}
+
+/**
+ * The selection of exactly the words a text edit from `before` to `after` typed: the new ones and the
+ * `edited` one, if there was one; null when none is there.
+ */
+export function typedRange(before: Doc, after: Doc, edited?: string): Range | null {
+  const had = new Set(before.words.map((w) => w.id));
+  const typed = after.words.filter((w) => w.id === edited || !had.has(w.id));
+  return typed.length > 0 ? rangeOf(typed) : null;
 }
 
 /** A word's span on the lane, in seconds. */
@@ -278,54 +378,15 @@ export function defaultSpan(words: readonly Word[], label: string, at: number, d
 }
 
 /**
- * A word drawn on Speaker `label`'s row over `start`..`end` (clamped as `drawSpan` says), with the
- * typed `text`. Nothing is added for an empty text, so a draw left empty leaves the doc as it was.
- * The first word of the text takes the span; extra words are inserted after it like typed extras.
- * The word is `added` until someone places it. Draw and text are one op, hence one undo step.
+ * Words drawn on Speaker `label`'s row over `start`..`end` (clamped as `drawSpan` says), with the typed
+ * `text`: they share exactly that span (`spread`). Nothing is added for an empty text, so a draw left
+ * empty leaves the doc as it was. They are `added` until someone places them. Draw and text are one op,
+ * hence one undo step.
  */
 export function drawWord(doc: Doc, label: string, start: number, end: number, duration: number, text: string): Doc {
   const parts = wordsOf(text);
   const span = drawSpan(doc.words, label, start, end, duration);
-  if (parts.length === 0 || !span) return doc;
-  const w = newWord(doc, 0, parts[0], span.start, span.end, label);
-  const drawn = { ...doc, words: sortByStart([...doc.words, w]), seq: doc.seq + 1 };
-  return parts.length > 1 ? editWord(drawn, w.id, parts.join(" ")) : drawn;
-}
-
-/**
- * Added words never get shorter than `MIN_WORD_S`: each starts no earlier than the word before it
- * ends (`prevEnd` for the first) and is stretched to the minimum if the even split left it shorter.
- */
-function floorAdded(added: readonly Word[], prevEnd: number): Word[] {
-  let at = prevEnd;
-  return added.map((a) => {
-    const start = Math.max(a.start, at);
-    const end = roundS(Math.max(a.end, start + MIN_WORD_S));
-    at = end;
-    return { ...a, start, end };
-  });
-}
-
-/**
- * `edited` and the `floored` added words replace word `i`. When the floor stretched the last added
- * word, the later words of the same Speaker it now overlaps are shifted later whole (same length,
- * not touched), so that Speaker never overlaps itself; other Speakers' words stay where they are.
- * The result is in start order.
- */
-function withInserted(doc: Doc, i: number, edited: Word, added: readonly Word[], floored: readonly Word[]): Doc {
-  const words = [...doc.words];
-  words.splice(i, 1, edited, ...floored);
-  const stretched = floored.length > 0 && floored[floored.length - 1].end > added[added.length - 1].end;
-  let at = stretched ? floored[floored.length - 1].end : -Infinity;
-  const base = floored.length > 0 ? floored[0].start : Infinity; // words starting before the extras stay
-  for (let j = i + floored.length + 1; j < words.length; j++) {
-    if (words[j].speaker !== edited.speaker || words[j].start < base) continue;
-    if (words[j].start >= at) break;
-    const shift = roundS(at - words[j].start);
-    words[j] = { ...words[j], start: roundS(words[j].start + shift), end: roundS(words[j].end + shift) };
-    at = words[j].end;
-  }
-  return { ...doc, words: sortByStart(words), seq: doc.seq + added.length };
+  return parts.length === 0 || !span ? doc : place(doc, newWords(doc, parts, label, span.start, span.end), span.end);
 }
 
 /**
@@ -346,31 +407,52 @@ export function deleteWords(doc: Doc, ids: readonly string[]): Doc {
 }
 
 /**
- * A new line of Speaker `label`, for words Scribe missed. The words of `text` share the span
- * `from`..`to` (the end of the line above to the start of the line below; the Clip's edges at the
- * ends) evenly, each at least 0.2 s, so a span too small runs past `to` over other Speakers. The
- * line never overlaps the Speaker's own words: when it does not fit where it would go, it moves
- * later to the first free stretch of theirs it fits. The words are `added`. Empty text returns the
- * same doc.
+ * A new line of Speaker `label`, for words Scribe missed: the words of `text` with their natural length,
+ * from `from` (the end of the line above, or the clip's start) on, over other Speakers if need be. It never
+ * overlaps the Speaker's own words: when it does not fit where it would go, it moves later to the first
+ * free stretch of theirs it fits. If none is left up to `duration`, it goes to the longest there is, from
+ * before `from` if that has room; without any, the words share the span of the Speaker's word there, like
+ * "Insert word after". The words are `added`. Empty text returns the same doc.
  */
-export function insertLine(doc: Doc, label: string, text: string, from: number, to: number): Doc {
+export function insertLine(doc: Doc, label: string, text: string, from: number, duration: number): Doc {
   const parts = wordsOf(text);
   if (parts.length === 0) return doc;
-  const each = Math.max(LINE_WORD_S, (to - from) / parts.length);
-  const total = each * parts.length;
-  // The last stretch has no end, so one always fits.
-  const gap = speakerGaps(doc.words, label, Infinity).find((g) => Math.max(from, g.lo) + total <= g.hi) as Gap;
-  const start = Math.max(from, gap.lo);
-  const added = parts.map((t, k) => newWord(doc, k, t, roundS(start + k * each), roundS(start + (k + 1) * each), label));
-  return withLabel({ ...doc, words: sortByStart([...doc.words, ...added]), seq: doc.seq + added.length }, label);
+  const natural = roundS(naturalLength(doc.words, label, text));
+  const gaps = speakerGaps(doc.words, label, duration).filter((g) => g.hi >= from);
+  const fits = gaps.find((g) => roundS(g.hi - Math.max(from, g.lo)) >= natural);
+  const room = (g: Gap) => Math.min(natural, roundS(g.hi - g.lo));
+  const gap = fits ?? gaps.reduce((best, g) => (room(g) > room(best) ? g : best), { lo: from, hi: from });
+  const own = sortByStart(doc.words.filter((w) => w.speaker === label));
+  const beside: Word | undefined = [...own].reverse().find((w) => w.start <= from) ?? own[0];
+  if (!fits && beside && room(gap) < MIN_GAP_S) return insertAfter(doc, beside.id, text, duration);
+  const start = roundS(Math.max(gap.lo, Math.min(Math.max(from, gap.lo), gap.hi - natural)));
+  return withLabel(place(doc, newWords(doc, parts, label, start, Math.min(gap.hi, roundS(start + natural))), gap.hi), label);
 }
 
 /** The ways a word is retimed: `move` shifts it whole, `start` / `end` drag one edge. */
 export const RETIME = { MOVE: "move", START: "start", END: "end" } as const;
 export type RetimeMode = (typeof RETIME)[keyof typeof RETIME];
+/** One end of a word, or of several stretched together. */
+export type Edge = Exclude<RetimeMode, "move">;
 
 /** What a retime changes: the word's new span, then a neighbour's whose shared edge moves along. */
 export type RetimePlan = { id: string; start: number; end: number }[];
+
+/**
+ * How far an `edge` at `now` can go towards `other`, the Speaker's neighbouring word on that side. One
+ * closer than 10 ms shares the edge and gives way, down to its minimum length.
+ */
+function edgeLimit(other: Word | undefined, edge: Edge, now: number, duration: number): number {
+  if (edge === RETIME.START) return !other ? 0 : roundS(now - other.end) < TOUCH_S ? other.start + MIN_WORD_S : other.end;
+  return !other ? duration : roundS(other.start - now) < TOUCH_S ? other.end - MIN_WORD_S : other.start;
+}
+
+/** What `other` gives way, in a plan: nothing, unless the `edge` now at `to` is inside it. */
+function givenWay(other: Word | undefined, edge: Edge, to: number): RetimePlan {
+  if (!other) return [];
+  if (edge === RETIME.START) return to < other.end ? [{ id: other.id, start: other.start, end: to }] : [];
+  return to > other.start ? [{ id: other.id, start: to, end: other.end }] : [];
+}
 
 /**
  * What retiming word `id` changes (neighbours are the word's own Speaker's: other Speakers' words
@@ -390,8 +472,6 @@ export function planRetime(words: readonly Word[], id: string, mode: RetimeMode,
   const i = mine.indexOf(w);
   const prev = mine[i - 1] as Word | undefined;
   const next = mine[i + 1] as Word | undefined;
-  const touchPrev = prev !== undefined && roundS(w.start - prev.end) < TOUCH_S;
-  const touchNext = next !== undefined && roundS(next.start - w.end) < TOUCH_S;
   const clamp = (lo: number, hi: number) => (lo > hi ? null : roundS(Math.max(lo, Math.min(hi, t))));
   let start = w.start;
   let end = w.end;
@@ -403,15 +483,15 @@ export function planRetime(words: readonly Word[], id: string, mode: RetimeMode,
     start = s;
     end = roundS(s + len);
   } else if (mode === RETIME.START) {
-    const s = clamp(touchPrev && prev ? prev.start + MIN_WORD_S : gap.lo, w.end - MIN_WORD_S);
+    const s = clamp(edgeLimit(prev, RETIME.START, w.start, duration), w.end - MIN_WORD_S);
     if (s === null) return [];
     start = s;
-    if (touchPrev && prev && s < prev.end) out.push({ id: prev.id, start: prev.start, end: s });
+    out.push(...givenWay(prev, RETIME.START, s));
   } else {
-    const e = clamp(w.start + MIN_WORD_S, touchNext && next ? next.end - MIN_WORD_S : gap.hi);
+    const e = clamp(w.start + MIN_WORD_S, edgeLimit(next, RETIME.END, w.end, duration));
     if (e === null) return [];
     end = e;
-    if (touchNext && next && e > next.start) out.push({ id: next.id, start: e, end: next.end });
+    out.push(...givenWay(next, RETIME.END, e));
   }
   if (start !== w.start || end !== w.end) out.unshift({ id: w.id, start, end });
   else if (out.length === 1 && out[0].id !== w.id) return [];
@@ -426,27 +506,94 @@ const touchPlaced = (w: Word, patch: Partial<Word>): Word => {
 };
 
 /**
- * Applies `plan` (from `planRetime`) for word `id`. A neighbour in the plan only has its shared edge
- * moved: it is not touched, so it keeps its unsure, logprob and added.
+ * The words with `plan` (from `planRetime` or `planStretch`) applied for the words `ids`. A neighbour in the plan only
+ * has its shared edge moved: it is not touched, so it keeps its unsure, logprob and added.
  */
-function applyPlan(doc: Doc, id: string, plan: RetimePlan): Doc {
-  if (plan.length === 0) return doc;
+export function planned(words: readonly Word[], ids: readonly string[], plan: RetimePlan): Word[] {
   const by = new Map(plan.map((c) => [c.id, c]));
-  const words = doc.words.map((w) => {
+  const out = words.map((w) => {
     const c = by.get(w.id);
     if (!c) return w;
-    return w.id === id ? touchPlaced(w, { start: c.start, end: c.end }) : { ...w, start: c.start, end: c.end };
+    return ids.includes(w.id) ? touchPlaced(w, { start: c.start, end: c.end }) : { ...w, start: c.start, end: c.end };
   });
-  return { ...doc, words: sortByStart(words) };
+  return sortByStart(out);
 }
+
+/** The doc with `plan` applied as `planned` says; the same doc for an empty plan. */
+const applyPlan = (doc: Doc, ids: readonly string[], plan: RetimePlan): Doc => (plan.length === 0 ? doc : { ...doc, words: planned(doc.words, ids, plan) });
 
 /** Moves word `id` so it starts at `start`, keeping its length (clamped as `planRetime` says). */
 export const moveWord = (doc: Doc, id: string, start: number, duration: number): Doc =>
-  applyPlan(doc, id, planRetime(doc.words, id, RETIME.MOVE, start, duration));
+  applyPlan(doc, [id], planRetime(doc.words, id, RETIME.MOVE, start, duration));
 
 /** Sets one edge of word `id` to `t` (clamped as `planRetime` says). */
-export const setEdge = (doc: Doc, id: string, edge: "start" | "end", t: number, duration: number): Doc =>
-  applyPlan(doc, id, planRetime(doc.words, id, edge, t, duration));
+export const setEdge = (doc: Doc, id: string, edge: Edge, t: number, duration: number): Doc =>
+  applyPlan(doc, [id], planRetime(doc.words, id, edge, t, duration));
+
+// Stretching: several words of one Speaker scaled together around one end, for the drag of a
+// selection's outer edge and the nudge of its end. Fireshare's editor has none of this.
+
+/**
+ * The words `ids` in time order when they can be stretched together: two or more, all of one Speaker,
+ * with none of that Speaker's other words between them. Else why not.
+ */
+export function stretchGroup(words: readonly Word[], ids: readonly string[]): readonly Word[] | "too few" | "several Speakers" | "word between" {
+  const group = sortByStart(words.filter((w) => ids.includes(w.id)));
+  if (group.length < 2) return "too few";
+  const { speaker } = group[0];
+  if (group.some((w) => w.speaker !== speaker)) return "several Speakers";
+  const mine = sortByStart(words.filter((w) => w.speaker === speaker));
+  return mine.indexOf(group[group.length - 1]) - mine.indexOf(group[0]) === group.length - 1 ? group : "word between";
+}
+
+/**
+ * The words that `edge` of word `id` retimes while the words `selected` are selected: all of them, in
+ * time order, when they can be stretched together and it is their outer edge; else the word alone.
+ */
+export function wordsOnEdge(words: readonly Word[], selected: readonly string[], id: string, edge: Edge): string[] {
+  const group = stretchGroup(words, selected);
+  if (typeof group === "string" || group[edge === RETIME.START ? 0 : group.length - 1].id !== id) return [id];
+  return group.map((w) => w.id);
+}
+
+/**
+ * What dragging the outer `edge` of the words `ids` to second `t` changes: the words in time order, then
+ * a touching neighbour that gave way; [] when nothing changes. One word is retimed as `planRetime` says.
+ * Several, if they can be stretched (`stretchGroup`), have all their times, pauses included, scaled
+ * around the opposite end, which stays where it is. The limits are those of a single edge: not past the
+ * Speaker's neighbouring word (one closer than 10 ms gives way, down to its minimum length), 0 or
+ * `duration`, and no word gets shorter than 20 ms (one that already is doesn't shrink).
+ *
+ * In a run of nudges `words` still have the selected words as they were before it, and `now` is where
+ * the edge got to: whether the neighbour gives way depends on that.
+ */
+export function planStretch(words: readonly Word[], ids: readonly string[], edge: Edge, t: number, duration: number, now?: number): RetimePlan {
+  if (ids.length === 1) return planRetime(words, ids[0], edge, t, duration);
+  const group = stretchGroup(words, ids);
+  if (typeof group === "string") return [];
+  const [first, last] = [group[0], group[group.length - 1]];
+  const mine = sortByStart(words.filter((w) => w.speaker === first.speaker));
+  const atStart = edge === RETIME.START;
+  const [fixed, from] = atStart ? [last.end, first.start] : [first.start, last.end];
+  if (fixed === from) return [];
+  const lengths = group.map((w) => w.end - w.start).filter((len) => len > 0);
+  const smallest = Math.min(1, Math.max(0, ...lengths.map((len) => MIN_WORD_S / len)));
+  // To the full ms on the side of the longer words, so that rounding takes none of them under the minimum.
+  const shortest = smallest === 1 ? from : fixed + (Math.ceil(Math.abs(from - fixed) * smallest * 1000 - 1e-6) / 1000) * (atStart ? -1 : 1);
+  const other = mine[mine.indexOf(atStart ? first : last) + (atStart ? -1 : 1)] as Word | undefined;
+  const limit = edgeLimit(other, edge, now ?? from, duration);
+  const to = roundS(atStart ? Math.max(Math.min(from, limit), Math.min(shortest, t)) : Math.min(Math.max(from, limit), Math.max(shortest, t)));
+  if (to === roundS(from)) return [];
+  const scale = (to - fixed) / (from - fixed);
+  // The same rounding for every time keeps the order. The nudge up settles halves that a float missed.
+  const scaled = (at: number) => (at === fixed ? at : at === from ? to : roundS(fixed + (at - fixed) * scale + 1e-9));
+  const out: RetimePlan = group.map((w) => ({ id: w.id, start: scaled(w.start), end: scaled(w.end) }));
+  return [...out, ...givenWay(other, edge, to)];
+}
+
+/** Drags the outer `edge` of words `ids` to `t` (as `planStretch` says): they count as placed by a person, the neighbour that gave way doesn't. */
+export const stretchWords = (doc: Doc, ids: readonly string[], edge: Edge, t: number, duration: number): Doc =>
+  applyPlan(doc, ids, planStretch(doc.words, ids, edge, t, duration));
 
 // Moving a group of words at once, for the nudge keys and the lane's drag: every word shifts by the
 // same seconds and keeps its relative timing, so the group is clamped as one.
@@ -702,17 +849,22 @@ export function neighbourWord(words: readonly Word[], from: string | number, dir
 /** A selection of exactly the words `ids` (a rectangle, Shift+clicks, a turn), spanning their times; null when none is there. */
 export function idsRange(words: readonly Word[], ids: readonly string[]): Range | null {
   const ws = words.filter((w) => ids.includes(w.id));
-  if (ws.length === 0) return null;
+  return ws.length === 0 ? null : naming(ws);
+}
+
+/** The range that names the words `ws`, spanning their times. */
+const naming = (ws: readonly Pick<Word, "id" | "start" | "end">[]): Range => {
   const { start, end } = spanOf(ws);
   return { a: start, b: end, ids: ws.map((w) => w.id) };
-}
+};
+
+/** The selection of exactly the words `ws` (in time order): one word is a `wordRange`, several name them all. */
+export const rangeOf = (ws: readonly Pick<Word, "id" | "start" | "end">[]): Range => (ws.length === 1 ? wordRange(ws[0]) : naming(ws));
 
 /** The selection of words `ids` after they all moved `shift` s: one word is a `wordRange`, several an `idsRange`; times to the millisecond. */
 export function shiftedRange(words: readonly Word[], ids: readonly string[], shift: number): Range {
   const moved = words.filter((w) => ids.includes(w.id)).map((w) => ({ ...w, start: roundS(w.start + shift), end: roundS(w.end + shift) }));
-  if (moved.length === 1) return wordRange(moved[0]);
-  const { start, end } = spanOf(moved);
-  return { a: start, b: end, ids: moved.map((w) => w.id) };
+  return rangeOf(moved);
 }
 
 /** Shift+click: the selection with word `w` added, or taken out when it is in it already; null when that empties it. */

@@ -4,10 +4,12 @@
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, until, ALT, CTRL, ENTER, ESC, SHIFT, TAB, combo } from "../ui-driver.ts";
-import { type WordLabel, cutWord, selectedWordAcross, transcriptFieldText, transcriptWord, clipTracks, clipTracksScroll, cutBlockTexts, draggedWordLabels, wordLabelsPastTheEnd, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField, wordFieldText } from "../ui-finders.ts";
+import { type WordLabel, cutWord, selectedWordAcross, transcriptFieldText, transcriptWord, clipTracks, clipTracksScroll, cutBlockTexts, draggedWordLabels, wordLabelsPastTheEnd, clipPlayhead, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField, wordFieldText, mouser, moveTo as to, press, wordFinder } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
 const LENGTH_S = 12;
+/** How long the mock's video really is. */
+const VIDEO_S = 6;
 const FAST = "das hab ich dir doch schon gesagt also echt jetzt";
 /** Ten words of 0.12 s in Ana's fast stretch, the fourth unsure; Ben talks over it. All but the last within the 6 s video. */
 const TRANSCRIPT = {
@@ -33,14 +35,9 @@ const TRANSCRIPT = {
 
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);
-  const pointer = (...actions: object[]) => page.perform({ type: "pointer", id: "mouse", actions });
-  const [down, up] = [{ type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }];
-  const to = ({ x, y }: { x: number; y: number }) => ({ type: "pointerMove", x: Math.round(x), y: Math.round(y), duration: 100 });
-  const theWord = async (text: string) => {
-    const found = (await clipWords(page)).find((w) => w.text === text);
-    if (!found) throw new Error(`no word "${text}"`);
-    return found;
-  };
+  const pointer = mouser(page);
+  const [down, up] = press();
+  const theWord = wordFinder(page);
   const label = async (text: string): Promise<WordLabel> => {
     const found = (await theWord(text)).wordLabel;
     if (!found) throw new Error(`"${text}" has no label`);
@@ -240,12 +237,15 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await until("Z to zoom in", async () => (await theWord("das")).width > out * 2);
   await combo(page, ALT, "j");
   await until("the next unsure word", async () => (await selected()) === "chicken");
+  // "chicken" lies past the end of the video, which stops there. Until the video has said so, the playhead is at
+  // the word, and Z, which goes back around the playhead if that has left the view, would end up at the clip's end.
+  await until("the playhead at the video's end", async () => (await clipPlayhead(page)) === VIDEO_S);
   await combo(page, ALT, "z");
   await until("Z after Alt+J to go back to the view before", async () => Math.abs((await theWord("das")).width - out) < 0.5);
   check(`Z goes back after the keys moved the lane (zoomed in, "das" was ${zoomed.toFixed(0)} px wide)`, true);
 
   // At the end: after a right-click, this driver sends no pointer presses and other keys, on blocks too.
-  await pointer(to(await label("eigentlich")), { type: "pointerDown", button: 2 }, { type: "pointerUp", button: 2 });
+  await pointer(to(await label("eigentlich")), ...press(2));
   await see("a right-click's menu", menuItem("Edit text", true));
   await selectedIs("eigentlich");
 }

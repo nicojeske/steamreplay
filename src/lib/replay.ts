@@ -30,3 +30,8 @@ export function frameUrl(id: string, k: number): string {
 export function reviewClipUrl(n: number): string {
   return `${BASE}clip/${n}.mp4`;
 }
+
+/** URL of the sound of the clip file at `path` from ms `from` to `to` (served by `media/preview/protocol.rs`). */
+export function clipSoundUrl(path: string, from: number, to: number): string {
+  return `${BASE}sound/${encodeURIComponent(path)}/${from}-${to}.pcm`;
+}
