@@ -56,10 +56,15 @@ async function steps(page: Page, fireshare: FireshareMock) {
   };
   /** The playhead goes from `from` to `end` and back, at least twice, with 0.4 s between. */
   const loops = async (what: string, from: number, end: number) => {
-    // New times count within a few frames.
-    await sleep(250);
-    const seen = await watch(2.6 * (end - from + 0.4) * 1000);
-    check(`${what}: ${JSON.stringify(seen)}`, seen.playing && seen.repeats >= 2 && seen.repeats <= 3 && Math.abs(seen.from - from) < 0.035 && Math.abs(seen.to - end) < 0.015);
+    const round = (end - from + 0.4) * 1000;
+    const within = (seen: { from: number; to: number }) => Math.abs(seen.from - from) < 0.035 && Math.abs(seen.to - end) < 0.015;
+    // The first round starts late: with a silence, after 0.7 s if the times changed just before, and on a busy PC the sound takes a second or two to read.
+    await until(`${what}: the first repeat`, async () => {
+      const seen = await watch(1.3 * round);
+      return seen.repeats > 0 && within(seen);
+    });
+    const seen = await watch(2.6 * round);
+    check(`${what}: ${JSON.stringify(seen)}`, seen.playing && seen.repeats >= 2 && seen.repeats <= 3 && within(seen));
   };
   const rests = async (what: string) => {
     const seen = await watch(700);
@@ -148,7 +153,8 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await loops("an undo brings the loop back to the old word", 1.1, 1.6);
 
   for (let i = 0; i < 3; i++) await page.click(SPEED);
-  await sleep(300);
+  // The first round's silence.
+  await sleep(800);
   // At 0.5× the words take 1 s, the silence 0.4 s as ever.
   const slow = await watch(3_000);
   check(`at 0.5× the words take twice as long: ${JSON.stringify(slow)}`, slow.repeats === 2 && Math.abs(slow.to - 1.6) < 0.015);
