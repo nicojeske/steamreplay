@@ -90,6 +90,9 @@ async function steps(page: Page, here: FireshareMock) {
     there.answer("DELETE /api/upload/token", { status: 401, body: { error: "Invalid API token." } });
     there.connect = "approved";
 
+    // The app hears of the approval when it next asks. Until then it lists what it read from the new server
+    // right after Connect; then it empties that list and reads it again, under whatever is clicked by then.
+    await see("the app to be connected", `//*[contains(@class,"toast-success")][contains(.,"Connected to Fireshare as ${there.username}")]`);
     await listed([["My clips", ["Mine there"]], [OTHERS, ["There"]]]);
     await gone("tim's name", clipBar("tim is reviewing"));
     check("no number is shown", !(await shows(page, clipBar("left to review"))));
