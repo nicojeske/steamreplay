@@ -473,6 +473,29 @@ pub async fn extract_file(
     Ok(bins)
 }
 
+/// What [`excerpt`] returns: samples per second, of two channels in turn, each a little-endian `i16`.
+pub const EXCERPT_RATE: u32 = 48_000;
+
+/// The sound of one media file (a Clip) from second `from_s` to `to_s`, as the player's clock counts them: silence
+/// stands where the sound track starts later than the video. Shorter than asked for past the end of the sound.
+/// The decoder needs a few ms to get going after a jump, so ask for some more on both sides of what has to be exact.
+pub async fn excerpt(
+    paths: &FfmpegPaths,
+    file: &Path,
+    from_s: f64,
+    to_s: f64,
+    cancel: &CancellationToken,
+) -> AppResult<Vec<u8>> {
+    let mut cmd = ffmpeg::ffmpeg_command(paths, false);
+    cmd.args(["-ss", &format!("{from_s:.6}"), "-t", &format!("{:.6}", (to_s - from_s).max(0.0))])
+        .arg("-i")
+        .arg(file)
+        .args(["-map", "0:a:0", "-vn", "-af", "aresample=async=1:first_pts=0", "-ac", "2", "-ar"])
+        .arg(EXCERPT_RATE.to_string())
+        .args(["-f", "s16le", "pipe:1"]);
+    ffmpeg::run(cmd, None, None, cancel).await
+}
+
 /// All audio of the inventory as mono samples at `rate`, starting at video time 0, placed
 /// exactly like [`extract`]. For the M14 experiment dump (models want 16 or 32 kHz).
 #[cfg(test)]

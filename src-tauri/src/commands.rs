@@ -35,7 +35,7 @@ use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use steamreplay_core::media::laughter::{self, LaughState};
 use steamreplay_core::media::pyramid::Samples;
 use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
-use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, chunks};
+use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, audio, chunks};
 use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
@@ -1781,6 +1781,13 @@ pub async fn open_review_clip_proxy(
     })
     .await?;
     Ok(review_clip::open(out))
+}
+
+/// The sound of a clip's file from second `from_s` to `to_s` for the `replay://` protocol, see `audio::excerpt`.
+pub async fn clip_sound(app: &AppHandle, path: &Path, from_s: f64, to_s: f64) -> AppResult<Vec<u8>> {
+    check_clip_file(app, path).await?;
+    let paths = ffmpeg_paths(app, &app.state::<MediaState>()).await?;
+    audio::excerpt(&paths, path, from_s, to_s, &CancellationToken::new()).await
 }
 
 /// Only the clip file of an upload SteamReplay lists or a video in the download folder may be played or
