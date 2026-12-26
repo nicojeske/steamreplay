@@ -125,10 +125,12 @@ describe("how Fireshare is doing", () => {
     expect(status()).toBe("connected");
   });
 
-  it("is not reachable after connecting to a server that doesn't answer", async () => {
+  it("is not reachable after connecting again to a server that doesn't answer, but is still connected when another one doesn't", async () => {
     mocks.fireshareConnectStart.mockReturnValue(fails("unreachable"));
-    mocks.getFireshareConfig.mockReturnValue(ok({ url: "https://other.example", hasToken: true }));
-    await expect(startConnect("other.example")).rejects.toMatchObject({ kind: "unreachable" });
+    mocks.getFireshareConfig.mockReturnValue(ok({ ...connected }));
+    await expect(startConnect("https://other.example")).rejects.toMatchObject({ kind: "unreachable" });
+    expect(status()).toBe("connected");
+    await expect(startConnect(SERVER)).rejects.toMatchObject({ kind: "unreachable" });
     expect(status()).toBe("unreachable");
   });
 });
@@ -183,14 +185,27 @@ describe("connecting", () => {
     expect(toasts()).toEqual([{ kind: "success", text: "Connected to Fireshare as nico" }]);
   });
 
-  it("knows the new server as the one asked while it waits, as Rust stored it at the start", async () => {
+  it("stays with the server before until another one is approved", async () => {
     const other = "https://other.example";
-    store().setConfig({ url: SERVER, hasToken: true });
+    store().setConfig(connected);
+    mocks.getFireshareConfig.mockReturnValue(ok({ ...connected }));
+    const { ended } = await connect(other);
+    expect(status()).toBe("connected");
+    expect(await askingItsServer(`${SERVER}/w/aa`, async () => "answer")).toBe("answer");
     mocks.getFireshareConfig.mockReturnValue(ok({ url: other, hasToken: true }));
-    await connect(other);
+    waits[0](await ok("nico"));
+    await ended;
     expect(store().config?.url).toBe(other);
     await expect(askingItsServer(`${SERVER}/w/aa`, async () => "answer")).rejects.toThrow("another server");
+  });
+
+  it("doesn't offer to connect again to the server before when another one fails", async () => {
+    store().setConfig(connected);
+    mocks.getFireshareConfig.mockReturnValue(ok({ ...connected }));
+    const { ended } = await connect("https://other.example");
     waits[0](expired);
+    await ended;
+    expect(store().check).toMatchObject({ ok: false, message: EXPIRED, reconnect: false });
   });
 
   it("ends in a toast with the sentence when it fails while the settings are closed", async () => {

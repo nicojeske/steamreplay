@@ -266,6 +266,9 @@ export const settingsText = (page: Page) => page.js<string>(`return document.que
 
 export const serverField = `//input[@aria-label="Fireshare server URL"]`;
 
+/** The heading in the Fireshare settings that opens the field for a token. */
+export const pasteTokenHeading = `//summary[contains(., "Advanced: paste an API token")]`;
+
 /** The code to approve in the browser, in the settings. */
 export const connectCode = (code: string) => `${dialog("Settings")}//strong[normalize-space(.)="${code}"]`;
 

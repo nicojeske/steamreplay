@@ -61,7 +61,7 @@ export function FireshareSection() {
   const save = async () => {
     setSaving(true);
     try {
-      // An empty token field keeps the stored token.
+      // An empty token field keeps the stored token, unless the address is another one.
       const c = await unwrap(commands.setFireshareConfig(url.trim() || null, token.trim() ? token : null));
       setConfig(c);
       setUrl(c.url ?? "");

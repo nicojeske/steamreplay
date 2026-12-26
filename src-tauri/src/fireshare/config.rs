@@ -37,12 +37,18 @@ pub fn get(app: &AppHandle) -> FireshareConfig {
     FireshareConfig { url: url(app), has_token: token(app).is_some() }
 }
 
-/// `url`: `None` or empty clears it. `token`: `None` keeps the stored one, `""` removes it.
+/// `url`: `None` or empty clears it. `token`: `None` keeps the stored one for the same `url`, `""` removes it.
+/// Another server never gets the token of the one before.
 pub fn set(app: &AppHandle, url: Option<String>, token: Option<String>) -> AppResult<FireshareConfig> {
     let url = match url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
         Some(u) => Some(client::normalize_url(u)?),
         None => None,
     };
+    let token = token.or_else(|| (url != self::url(app)).then(String::new));
+    // The old token goes before the new address comes, so that no call pairs them.
+    if token.is_some() {
+        write::<String>(app, TOKEN_KEY, None)?;
+    }
     write(app, URL_KEY, url)?;
     if let Some(t) = token {
         let t = t.trim().to_owned();
@@ -54,21 +60,23 @@ pub fn set(app: &AppHandle, url: Option<String>, token: Option<String>) -> AppRe
 /// The connection the user is approving in the browser. The device code stays in Rust.
 static PENDING: std::sync::Mutex<Option<connect::Pending>> = std::sync::Mutex::new(None);
 
-/// Starts connecting to the server at `url` and stores the URL. The user approves
-/// `verification_url` in the browser; [`connect_wait`] then collects the token.
+/// Starts connecting to the server at `url`. The user approves `verification_url` in the browser;
+/// [`connect_wait`] then collects the token. A server connected before stays the connected one until
+/// then: its token must not go to `url`. Without one, `url` is stored, also if the start failed.
 pub async fn connect_start(app: &AppHandle, url: &str) -> AppResult<ConnectInfo> {
     let url = client::normalize_url(url)?;
     let started = connect::start(&url, &connect::client_name()).await;
-    // Stored also if the start failed. Only now, so that until the app hears of it, its calls go to the server before.
-    write(app, URL_KEY, Some(url))?;
+    if token(app).is_none() {
+        write(app, URL_KEY, Some(url))?;
+    }
     let pending = started?;
     let info = ConnectInfo { user_code: pending.user_code.clone(), verification_url: pending.verification_url.clone() };
     *PENDING.lock().expect("connect lock") = Some(pending);
     Ok(info)
 }
 
-/// Waits for the approval of the started connection and stores the new token, replacing (and
-/// revoking) the old one. Returns the user name.
+/// Waits for the approval of the started connection and stores its server and token, replacing the
+/// ones before; the old token is revoked on its own server. Returns the user name.
 pub async fn connect_wait(app: &AppHandle, cancel: &CancellationToken) -> AppResult<String> {
     let pending = PENDING
         .lock()
@@ -82,6 +90,7 @@ pub async fn connect_wait(app: &AppHandle, cancel: &CancellationToken) -> AppRes
     {
         log::warn!("could not revoke the previous Fireshare token: {}", e.full());
     }
+    write::<String>(app, TOKEN_KEY, None)?;
     write(app, URL_KEY, Some(pending.base.clone()))?;
     write(app, TOKEN_KEY, Some(connected.secret))?;
     log::info!("connected to {} as {}", pending.base, connected.username);
