@@ -4,10 +4,12 @@
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, until, ALT, CTRL, ENTER, ESC, SHIFT, TAB, combo } from "../ui-driver.ts";
-import { type WordLabel, cutWord, selectedWordAcross, transcriptFieldText, transcriptWord, clipTracks, clipTracksScroll, cutBlockTexts, draggedWordLabels, wordLabelsPastTheEnd, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField, wordFieldText } from "../ui-finders.ts";
+import { type WordLabel, cutWord, selectedWordAcross, transcriptFieldText, transcriptWord, clipTracks, clipTracksScroll, cutBlockTexts, draggedWordLabels, wordLabelsPastTheEnd, clipPlayhead, clipWords, jobsTabs, menuItem, reviewEntry, tab, transcript, trackPoint, seer, wordField, wordFieldText } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
 const LENGTH_S = 12;
+/** How long the mock's video really is. */
+const VIDEO_S = 6;
 const FAST = "das hab ich dir doch schon gesagt also echt jetzt";
 /** Ten words of 0.12 s in Ana's fast stretch, the fourth unsure; Ben talks over it. All but the last within the 6 s video. */
 const TRANSCRIPT = {
@@ -240,6 +242,9 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await until("Z to zoom in", async () => (await theWord("das")).width > out * 2);
   await combo(page, ALT, "j");
   await until("the next unsure word", async () => (await selected()) === "chicken");
+  // "chicken" lies past the end of the video, which stops there. Until the video has said so, the playhead is at
+  // the word, and Z, which goes back around the playhead if that has left the view, would end up at the clip's end.
+  await until("the playhead at the video's end", async () => (await clipPlayhead(page)) === VIDEO_S);
   await combo(page, ALT, "z");
   await until("Z after Alt+J to go back to the view before", async () => Math.abs((await theWord("das")).width - out) < 0.5);
   check(`Z goes back after the keys moved the lane (zoomed in, "das" was ${zoomed.toFixed(0)} px wide)`, true);
