@@ -11,21 +11,22 @@ import {
   moveWords,
   neighbourWord,
   nextLabel,
-  nextWordId,
   planGroupMove,
   planStretch,
   rangeOf,
   shiftedRange,
   splitWords,
   stretchWords,
-  wordRange,
+  typedRange,
   type Clash,
+  type Doc,
   type Edge,
+  type Range,
   type Turn,
   type Word,
 } from "../../lib/correctionModel";
 import { wordCount } from "./speakers";
-import { playDropped, seekClip } from "./playback";
+import { playDropped, seekClip, useClipPlayback } from "./playback";
 import type { LaneField } from "./SpeakerTracks";
 import type { ClipSelection } from "./useClipSelection";
 import type { ClipReviewEditor } from "./useClipReview";
@@ -54,13 +55,35 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
   const { onRange, onSelectWord } = selection;
   /** A relabel refused because one Speaker's words would overlap: says which and where. */
   const onClash = useCallback((c: Clash) => setFlash(clashMessage(c, nameOf)), [setFlash, nameOf]);
-  const onEdit = useCallback((id: string, text: string) => apply((d) => editWord(d, id, text)), [apply]);
+  // An edit by typing (`edited`: the word typed over) selects exactly the words typed, which it returns; `null`: nothing changed or was typed.
+  const applyTyped = useCallback(
+    (op: (doc: Doc) => Doc, { edited, inTranscript }: { edited?: string; inTranscript: boolean }): Range | null => {
+      let typed = null as Range | null;
+      const changed = apply((d) => {
+        const next = op(d);
+        typed = typedRange(d, next, edited);
+        return next;
+      });
+      if (!changed) return null;
+      onRange(typed, inTranscript);
+      return typed;
+    },
+    [apply, onRange],
+  );
+  // The playhead, as it is now, can show where the typed words end.
+  const typeOver = useCallback(
+    (id: string, text: string, inTranscript: boolean) =>
+      applyTyped((d) => editWord(d, id, text, duration, useClipPlayback.getState().t), { edited: id, inTranscript }),
+    [applyTyped, duration],
+  );
+  const onEdit = useCallback((id: string, text: string) => void typeOver(id, text, true), [typeOver]);
   // A new line: label `null` is a new Speaker. Its words are `added`, so the lane marks them.
   const onInsertLine = useCallback(
-    (label: string | null, text: string, from: number, to: number) => {
-      if (apply((d) => insertLine(d, label ?? nextLabel(d), text, from, to))) seekClip(from);
+    (label: string | null, text: string, from: number) => {
+      const line = applyTyped((d) => insertLine(d, label ?? nextLabel(d), text, from, duration), { inTranscript: true });
+      if (line) seekClip(line.a);
     },
-    [apply],
+    [applyTyped, duration],
   );
   const onDeleteLine = useCallback((ids: string[]) => void apply((d) => deleteWords(d, ids)), [apply]);
   // Words `ids` to Speaker `label` (`null`: a new one), as one undo step; says what moved, or why not.
@@ -150,12 +173,8 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
       // The neighbour is picked before the edit, so words a save inserts are skipped.
       const to = step ? neighbourWord(words, f.kind === "word" ? f.id : f.start, step) : null;
       if (text !== null) {
-        if (f.kind === "word") apply((d) => editWord(d, f.id, text));
-        else {
-          const id = nextWordId(doc);
-          const added = apply((d) => (f.kind === "insert" ? insertAfter(d, f.after, text) : drawWord(d, f.label, f.start, f.end, duration, text)));
-          if (added) onRange(wordRange({ id, start: f.start, end: f.end }));
-        }
+        if (f.kind === "word") typeOver(f.id, text, false);
+        else applyTyped((d) => (f.kind === "insert" ? insertAfter(d, f.after, text, duration) : drawWord(d, f.label, f.start, f.end, duration, text)), { inTranscript: false });
       }
       // Selected as well: what is typed after Enter is about the word edited last.
       if (to) {
@@ -163,7 +182,7 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
         onSelectWord(to, false, true);
       }
     },
-    [field, doc, words, apply, duration, onRange, onSelectWord],
+    [field, doc, words, applyTyped, typeOver, duration, onSelectWord],
   );
 
   return { onClash, onEdit, onInsertLine, onDeleteLine, moveIds, onMoveTurn, onRetime, onMoveWords, deleteSelection, onBoundary, field, setField, editWordOnLane, onDraw, onFieldDone };

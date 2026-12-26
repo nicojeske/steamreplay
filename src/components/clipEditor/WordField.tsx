@@ -24,7 +24,7 @@ type Props = {
  * one set of rules (Fireshare's `WordField.js`, e0b3d6d9). Enter saves what was typed; leaving the
  * field (a click elsewhere) saves it only when it changed (`textOnBlur`), so typing is never dropped
  * and a stray blur is no check. Esc cancels. Tab / Shift+Tab save the way leaving does and ask for
- * the next / previous word. Ctrl+Enter, the key for the next clip, does nothing here. An empty text deletes the word, extra words go after it (`editWord`).
+ * the next / previous word. Ctrl+Enter, the key for the next clip, does nothing here. An empty text deletes the word, several words take its place (`editWord`).
  */
 export function WordField({ text, typed, onDone, label = "Edit word", className = "transcript-word-input", style }: Props) {
   const done = useRef(false);

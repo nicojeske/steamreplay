@@ -6,8 +6,8 @@ import { stretch } from "./timeStretch";
 export const SAMPLE_RATE = 48_000;
 /** The words fade in and out for this long, as a hard cut would click. */
 const FADE_S = 0.002;
-/** This much of the silence stands before the words, so that nothing of them is lost where the sound starts or starts over. */
-export const LEAD_S = 0.05;
+/** This much of the silence stands before the words, so that nothing of them is lost where the sound starts or starts over: WebKitGTK was seen to skip 50 ms there. */
+export const LEAD_S = 0.1;
 
 /** A stretch of the clip's sound from second `from` on, by channel. */
 export type Sound = { from: number; channels: Float32Array<ArrayBuffer>[] };

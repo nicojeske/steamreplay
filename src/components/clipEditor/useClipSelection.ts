@@ -8,13 +8,13 @@ export type ClipSelection = {
   selected: ReadonlySet<string>;
   /** What is selected: words, or a time range (which may be empty); `null`: nothing. */
   range: Range | null;
-  /** Sets the selection: a time range, or `null` to clear it. */
-  onRange: (range: Range | null) => void;
+  /** Sets the selection, or clears it with `null`; `inTranscript`: words typed there. */
+  onRange: (range: Range | null, inTranscript?: boolean) => void;
   /** Selects the turn's own words (never another Speaker's Crosstalk) and seeks to it. */
   onSelectTurn: (turn: Turn) => void;
   /** A click on a word, on the lane or (`inTranscript`) in the transcript, or (`byKey`) Tab onto it: selects it and seeks to it. */
   onSelectWord: (word: Word, inTranscript?: boolean, byKey?: boolean) => void;
-  /** The selection is the word clicked in the transcript: Enter edits it there, not on the lane. */
+  /** The selection is the word clicked, or the words typed, in the transcript: Enter edits it there, not on the lane. */
   inTranscript: boolean;
   /** Shift+click: adds the word to the selection or takes it out. */
   onToggleWord: (word: Word) => void;
@@ -24,7 +24,7 @@ export type ClipSelection = {
 
 export function useClipSelection(words: readonly Word[]): ClipSelection {
   const [{ range: rawRange, inTranscript }, setState] = useState<{ range: Range | null; inTranscript: boolean }>({ range: null, inTranscript: false });
-  const setRawRange = useCallback((range: Range | null) => setState({ range, inTranscript: false }), []);
+  const setRawRange = useCallback((range: Range | null, inTranscript = false) => setState({ range, inTranscript }), []);
   const selected = useMemo(() => selectedIds(words, rawRange), [words, rawRange]);
   // A selection of words that are gone (an undo, a delete) is none; a time range may be empty.
   const range = rawRange && (rawRange.id !== undefined || rawRange.ids) && !selected.size ? null : rawRange;

@@ -11,7 +11,7 @@ const excerpt = () => {
   return soundFrom(pcm.buffer, 10);
 };
 /** Where the words start in a round. */
-const LEAD = 2400;
+const LEAD = 4800;
 /** The seconds of the clip heard `at` seconds into the words. */
 const clipTime = (round: Float32Array[], at: number) => 10 + round[0][LEAD + Math.round(at * 48_000)] * 2;
 /** Whether the round is silent but for the `count` samples of the words. */

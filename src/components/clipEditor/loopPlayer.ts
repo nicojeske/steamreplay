@@ -4,8 +4,8 @@ import type { SpanVideo } from "./spanPlayer";
 /** The silence between two repeats, whatever the speed. */
 export const LOOP_GAP_S = 0.4;
 
-/** While its times keep changing (an edge is dragged), the loop starts again at most this often: else only its first moment would be heard. */
-const RESTART_MS = 120;
+/** While its times keep changing (an edge is dragged), the loop starts again at most this often: else nothing but its first moment would be heard. */
+const RESTART_MS = 300;
 
 /** During the silence the playhead stands this much before the words' end, still on the last of them. */
 const END_S = 0.001;

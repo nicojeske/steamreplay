@@ -152,9 +152,9 @@ describe("changing what is looped", () => {
       s.loop.setSpan({ start: 2, end: 2.2 + i / 100 });
       s.wait(1 / 60);
     }
-    expect(s.plays.length).toBeGreaterThan(4);
-    expect(s.plays.length).toBeLessThan(12);
-    s.wait(0.2);
+    expect(s.plays.length).toBeGreaterThan(3);
+    expect(s.plays.length).toBeLessThan(6);
+    s.wait(0.3);
     expect(s.last().b).toBeCloseTo(2.8);
   });
 

@@ -57,7 +57,7 @@ export function useLaneMenu({ doc, words, labels, nameOf, editable, duration, se
     move: ({ ids }, item) => item && moveIds(ids, item.speaker),
     insert: ({ ids }) => {
       const after = words.find((w) => w.id === ids[0]);
-      const sp = doc && after ? insertAfterSpan(doc, after.id) : null;
+      const sp = doc && after ? insertAfterSpan(doc, after.id, duration) : null;
       if (after && sp) setField({ kind: "insert", label: after.speaker, ...sp, after: after.id });
       else noRoom();
     },

@@ -99,7 +99,7 @@ const DEFS = [
   { id: "laneToggle", keys: "Shift+click", action: "Add a word to the selection or take it out", group: "Clip editor", match: widgetKeys },
   { id: "laneDoubleClick", keys: "Double-click a word", action: "Edit its text, on its track or in the transcript", group: "Clip editor", match: widgetKeys },
   { id: "laneRightClick", keys: "Right-click", action: "Menu on a word, a selection or empty row space: Edit text, Delete, Move to Speaker, Insert word after, Play these words, Add word here", group: "Clip editor", match: widgetKeys },
-  { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, extra words are inserted after it); Tab / Shift+Tab: the next / previous word; Esc cancels", group: "Clip editor", match: widgetKeys },
+  { id: "editWord", keys: "Enter", action: "In a word's field: save it (empty deletes it, several words share its place); Tab / Shift+Tab: the next / previous word; Esc cancels", group: "Clip editor", match: widgetKeys },
   { id: "playPause", keys: "Space", action: "Play / pause", group: "Playback", match: plain(" ") },
   { id: "pause", keys: "K", action: "Pause", group: "Playback", match: plain("k") },
   { id: "playForward", keys: "L", action: "Play; again for faster (1×, 2×, 4×)", group: "Playback", match: plain("l") },
