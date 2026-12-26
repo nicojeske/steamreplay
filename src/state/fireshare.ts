@@ -150,7 +150,7 @@ export const useFireshare = create<FireshareState>((set, get) => ({
     try {
       if (earlier) await unwrap(commands.cancelJob(CONNECT_JOB));
       const info = await startConnect(url);
-      // The URL is stored from now on, and what is asked goes there: nothing about an open clip must.
+      // Without a server connected before, the URL is stored from now on.
       await get().loadConfig();
       if (mine !== connectTry) return false;
       set({ connecting: info });
@@ -162,10 +162,10 @@ export const useFireshare = create<FireshareState>((set, get) => ({
       get().setConfig(connected);
       end = { ok: true, user };
     } catch (e) {
-      // The URL was stored by the start.
+      // The start may have stored the URL.
       await get().loadConfig().catch(() => undefined);
       const cancelled = e instanceof IpcError && e.kind === "cancelled";
-      end = cancelled ? null : { ok: false, ...told(e), reconnect: stillRejected || otherServer };
+      end = cancelled ? null : { ok: false, ...told(e), reconnect: stillRejected };
     }
     if (mine !== connectTry) return false;
     set({ connecting: null });
@@ -245,13 +245,15 @@ export async function checkFireshare(): Promise<TokenCheck> {
   return found;
 }
 
-/** Starts connecting to the server at `url`, which is the stored one from then on, also when this fails. */
+/** Starts connecting to the server at `url`. A server connected before stays the connected one until the approval. */
 export async function startConnect(url: string): Promise<ConnectInfo> {
+  const before = useFireshare.getState().config;
   try {
     return await unwrap(commands.fireshareConnectStart(url));
   } catch (e) {
     await useFireshare.getState().loadConfig().catch(() => undefined);
-    if (mayWorkLater(e)) noteEnd()(e.kind);
+    // Another server not answering says nothing about the connected one.
+    if (mayWorkLater(e) && url.trim() === before?.url) noteEnd()(e.kind);
     throw e;
   }
 }

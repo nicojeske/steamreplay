@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, RECORDING_ID, check, openedLinks, until, combo, sleep, CTRL, ESC } from "../ui-driver.ts";
-import { buttonIn, connectCode, dialog, dialogSaying, goner, recording, recordingIsReady, seer, settingsTab, settingsText, shows, themeButton, toast, toastTexts } from "../ui-finders.ts";
+import { buttonIn, connectCode, dialog, dialogSaying, goner, pasteTokenHeading, recording, recordingIsReady, seer, serverField, settingsTab, settingsText, shows, themeButton, toast, toastTexts } from "../ui-finders.ts";
 
 const SETTINGS = dialog("Settings");
 const QUESTION = "Disconnect from Fireshare?";
@@ -110,6 +110,19 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("the question", dialog(QUESTION));
   await sleep(300); // It fades in.
   await page.screenshot("disconnect question light 960x600");
+  await page.key(ESC);
+  await gone("the question", dialog(QUESTION));
+
+  // Another address saved by hand, without a token for it.
+  await page.click(serverField);
+  for (const letter of "/other") await page.key(letter);
+  await page.click(pasteTokenHeading);
+  await page.click(buttonIn("Settings", "Save"));
+  await gone("Disconnect", buttonIn("Settings", "Disconnect"));
+  await see("Connect to be offered", buttonIn("Settings", "Connect"));
+  await sleep(500);
+  const asked = fireshare.requests.filter((r) => r.path.startsWith("/other")).map((r) => `${r.method} ${r.path}`);
+  check(`the other address never gets the stored token: ${asked}`, asked.length === 0);
 }
 
 export default { fireshare: {}, steps } satisfies Part;

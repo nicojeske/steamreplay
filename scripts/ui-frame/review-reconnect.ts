@@ -83,17 +83,21 @@ async function steps(page: Page, here: FireshareMock) {
     await until("the code", () => there.requestsTo("POST /api/connect/token").length > 0);
     await closeSettings();
     await see("the transcript", transcript("knap"));
+    const named = () => there.requests.filter((r) => JSON.stringify([r.path, r.body]).includes("abad1dea")).map((r) => `${r.method} ${r.path}`);
+    // Two more polls, so that whatever Connect set off has been asked by now.
+    const polls = there.requestsTo("POST /api/connect/token").length;
+    await until("the app to ask again", () => there.requestsTo("POST /api/connect/token").length > polls + 1);
+    const early = there.requests.map((r) => `${r.method} ${r.path}`).filter((r) => !r.startsWith("POST /api/connect/"));
+    check(`while the new server waits for approval, it hears of nothing else, so never the old token: ${early}`, early.length === 0);
+    check("the clip's own server is still the connected one", await shows(page, clipBar("2 left to review")));
+    there.connect = "approved";
+
+    await see("the app to be connected", toast(`Connected to Fireshare as ${there.username}`));
+    const revoked = (server: FireshareMock) => server.requestsTo("DELETE /api/upload/token").length;
+    check("the old token is revoked on its own server, not on the new one", revoked(here) === 1 && revoked(there) === 0);
     await page.click(transcriptWord("knap"));
     await page.key(DELETE);
     await see("why the edit is not saved", clipNotice("Fireshare is connected to another server than this clip's"));
-    const named = () => there.requests.filter((r) => JSON.stringify([r.path, r.body]).includes("abad1dea")).map((r) => `${r.method} ${r.path}`);
-    check(`while the new server waits for approval, it hears nothing of the clip: ${named()}`, named().length === 0);
-    there.answer("DELETE /api/upload/token", { status: 401, body: { error: "Invalid API token." } });
-    there.connect = "approved";
-
-    // The app hears of the approval when it next asks. Until then it lists what it read from the new server
-    // right after Connect; then it empties that list and reads it again, under whatever is clicked by then.
-    await see("the app to be connected", toast(`Connected to Fireshare as ${there.username}`));
     await listed([["My clips", ["Mine there"]], [OTHERS, ["There"]]]);
     await gone("tim's name", clipBar("tim is reviewing"));
     check("no number is shown", !(await shows(page, clipBar("left to review"))));
