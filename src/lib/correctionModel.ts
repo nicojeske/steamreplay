@@ -338,7 +338,7 @@ export function insertAfterSpan(doc: Doc, id: string, duration: number): Span | 
 export function typedRange(before: Doc, after: Doc, edited?: string): Range | null {
   const had = new Set(before.words.map((w) => w.id));
   const typed = after.words.filter((w) => w.id === edited || !had.has(w.id));
-  return typed.length === 1 ? wordRange(typed[0]) : idsRange(after.words, typed.map((w) => w.id));
+  return typed.length > 0 ? rangeOf(typed) : null;
 }
 
 /** A word's span on the lane, in seconds. */
@@ -429,6 +429,8 @@ export function insertLine(doc: Doc, label: string, text: string, from: number, 
 /** The ways a word is retimed: `move` shifts it whole, `start` / `end` drag one edge. */
 export const RETIME = { MOVE: "move", START: "start", END: "end" } as const;
 export type RetimeMode = (typeof RETIME)[keyof typeof RETIME];
+/** One end of a word, or of several stretched together. */
+export type Edge = Exclude<RetimeMode, "move">;
 
 /** What a retime changes: the word's new span, then a neighbour's whose shared edge moves along. */
 export type RetimePlan = { id: string; start: number; end: number }[];
@@ -487,27 +489,101 @@ const touchPlaced = (w: Word, patch: Partial<Word>): Word => {
 };
 
 /**
- * Applies `plan` (from `planRetime`) for word `id`. A neighbour in the plan only has its shared edge
- * moved: it is not touched, so it keeps its unsure, logprob and added.
+ * The words with `plan` (from `planRetime` or `planStretch`) applied for the words `ids`. A neighbour in the plan only
+ * has its shared edge moved: it is not touched, so it keeps its unsure, logprob and added.
  */
-function applyPlan(doc: Doc, id: string, plan: RetimePlan): Doc {
-  if (plan.length === 0) return doc;
+export function planned(words: readonly Word[], ids: readonly string[], plan: RetimePlan): Word[] {
   const by = new Map(plan.map((c) => [c.id, c]));
-  const words = doc.words.map((w) => {
+  const out = words.map((w) => {
     const c = by.get(w.id);
     if (!c) return w;
-    return w.id === id ? touchPlaced(w, { start: c.start, end: c.end }) : { ...w, start: c.start, end: c.end };
+    return ids.includes(w.id) ? touchPlaced(w, { start: c.start, end: c.end }) : { ...w, start: c.start, end: c.end };
   });
-  return { ...doc, words: sortByStart(words) };
+  return sortByStart(out);
 }
+
+/** The doc with `plan` applied as `planned` says; the same doc for an empty plan. */
+const applyPlan = (doc: Doc, ids: readonly string[], plan: RetimePlan): Doc => (plan.length === 0 ? doc : { ...doc, words: planned(doc.words, ids, plan) });
 
 /** Moves word `id` so it starts at `start`, keeping its length (clamped as `planRetime` says). */
 export const moveWord = (doc: Doc, id: string, start: number, duration: number): Doc =>
-  applyPlan(doc, id, planRetime(doc.words, id, RETIME.MOVE, start, duration));
+  applyPlan(doc, [id], planRetime(doc.words, id, RETIME.MOVE, start, duration));
 
 /** Sets one edge of word `id` to `t` (clamped as `planRetime` says). */
-export const setEdge = (doc: Doc, id: string, edge: "start" | "end", t: number, duration: number): Doc =>
-  applyPlan(doc, id, planRetime(doc.words, id, edge, t, duration));
+export const setEdge = (doc: Doc, id: string, edge: Edge, t: number, duration: number): Doc =>
+  applyPlan(doc, [id], planRetime(doc.words, id, edge, t, duration));
+
+// Stretching: several words of one Speaker scaled together around one end, for the drag of a
+// selection's outer edge and the nudge of its end. Fireshare's editor has none of this.
+
+/**
+ * The words `ids` in time order when they can be stretched together: two or more, all of one Speaker,
+ * with none of that Speaker's other words between them. Else why not.
+ */
+export function stretchGroup(words: readonly Word[], ids: readonly string[]): readonly Word[] | "too few" | "several Speakers" | "word between" {
+  const group = sortByStart(words.filter((w) => ids.includes(w.id)));
+  if (group.length < 2) return "too few";
+  const { speaker } = group[0];
+  if (group.some((w) => w.speaker !== speaker)) return "several Speakers";
+  const mine = sortByStart(words.filter((w) => w.speaker === speaker));
+  return mine.indexOf(group[group.length - 1]) - mine.indexOf(group[0]) === group.length - 1 ? group : "word between";
+}
+
+/**
+ * The words that `edge` of word `id` retimes while the words `selected` are selected: all of them, in
+ * time order, when they can be stretched together and it is their outer edge; else the word alone.
+ */
+export function wordsOnEdge(words: readonly Word[], selected: readonly string[], id: string, edge: Edge): string[] {
+  const group = stretchGroup(words, selected);
+  if (typeof group === "string" || group[edge === RETIME.START ? 0 : group.length - 1].id !== id) return [id];
+  return group.map((w) => w.id);
+}
+
+/**
+ * What dragging the outer `edge` of the words `ids` to second `t` changes: the words in time order, then
+ * a touching neighbour that gave way; [] when nothing changes. One word is retimed as `planRetime` says.
+ * Several, if they can be stretched (`stretchGroup`), have all their times, pauses included, scaled
+ * around the opposite end, which stays where it is. The limits are those of a single edge: not past the
+ * Speaker's neighbouring word (one closer than 10 ms gives way, down to its minimum length), 0 or
+ * `duration`, and no word gets shorter than 20 ms (one that already is doesn't shrink).
+ */
+export function planStretch(words: readonly Word[], ids: readonly string[], edge: Edge, t: number, duration: number): RetimePlan {
+  if (ids.length === 1) return planRetime(words, ids[0], edge, t, duration);
+  const group = stretchGroup(words, ids);
+  if (typeof group === "string") return [];
+  const [first, last] = [group[0], group[group.length - 1]];
+  const mine = sortByStart(words.filter((w) => w.speaker === first.speaker));
+  const atStart = edge === RETIME.START;
+  const [fixed, from] = atStart ? [last.end, first.start] : [first.start, last.end];
+  if (fixed === from) return [];
+  const lengths = group.map((w) => w.end - w.start).filter((len) => len > 0);
+  const smallest = Math.min(1, Math.max(0, ...lengths.map((len) => MIN_WORD_S / len)));
+  // To the full ms on the side of the longer words, so that rounding takes none of them under the minimum.
+  const shortest = smallest === 1 ? from : fixed + (Math.ceil(Math.abs(from - fixed) * smallest * 1000 - 1e-6) / 1000) * (atStart ? -1 : 1);
+  const other = mine[mine.indexOf(atStart ? first : last) + (atStart ? -1 : 1)] as Word | undefined;
+  let to: number;
+  if (atStart) {
+    const touches = other !== undefined && roundS(from - other.end) < TOUCH_S;
+    const least = Math.min(from, !other ? 0 : touches ? other.start + MIN_WORD_S : other.end);
+    to = roundS(Math.max(least, Math.min(shortest, t)));
+  } else {
+    const touches = other !== undefined && roundS(other.start - from) < TOUCH_S;
+    const most = Math.max(from, !other ? duration : touches ? other.end - MIN_WORD_S : other.start);
+    to = roundS(Math.min(most, Math.max(shortest, t)));
+  }
+  if (to === roundS(from)) return [];
+  const scale = (to - fixed) / (from - fixed);
+  // The same rounding for every time keeps the order. The nudge up settles halves that a float missed.
+  const scaled = (at: number) => (at === fixed ? at : at === from ? to : roundS(fixed + (at - fixed) * scale + 1e-9));
+  const out: RetimePlan = group.map((w) => ({ id: w.id, start: scaled(w.start), end: scaled(w.end) }));
+  if (other && atStart && to < other.end) out.push({ id: other.id, start: other.start, end: to });
+  if (other && !atStart && to > other.start) out.push({ id: other.id, start: to, end: other.end });
+  return out;
+}
+
+/** Drags the outer `edge` of words `ids` to `t` (as `planStretch` says): they count as placed by a person, the neighbour that gave way doesn't. */
+export const stretchWords = (doc: Doc, ids: readonly string[], edge: Edge, t: number, duration: number): Doc =>
+  applyPlan(doc, ids, planStretch(doc.words, ids, edge, t, duration));
 
 // Moving a group of words at once, for the nudge keys and the lane's drag: every word shifts by the
 // same seconds and keeps its relative timing, so the group is clamped as one.
@@ -768,12 +844,17 @@ export function idsRange(words: readonly Word[], ids: readonly string[]): Range 
   return { a: start, b: end, ids: ws.map((w) => w.id) };
 }
 
+/** The selection of exactly the words `ws` (in time order): one word is a `wordRange`, several name them all. */
+export const rangeOf = (ws: readonly Pick<Word, "id" | "start" | "end">[]): Range => {
+  if (ws.length === 1) return wordRange(ws[0]);
+  const { start, end } = spanOf(ws);
+  return { a: start, b: end, ids: ws.map((w) => w.id) };
+};
+
 /** The selection of words `ids` after they all moved `shift` s: one word is a `wordRange`, several an `idsRange`; times to the millisecond. */
 export function shiftedRange(words: readonly Word[], ids: readonly string[], shift: number): Range {
   const moved = words.filter((w) => ids.includes(w.id)).map((w) => ({ ...w, start: roundS(w.start + shift), end: roundS(w.end + shift) }));
-  if (moved.length === 1) return wordRange(moved[0]);
-  const { start, end } = spanOf(moved);
-  return { a: start, b: end, ids: moved.map((w) => w.id) };
+  return rangeOf(moved);
 }
 
 /** Shift+click: the selection with word `w` added, or taken out when it is in it already; null when that empties it. */

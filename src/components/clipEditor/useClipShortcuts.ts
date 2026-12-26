@@ -1,10 +1,10 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { moveWords, spanOf, splitWords, unsureWord, wordNear, wordRange, type OnClash, type Word } from "../../lib/correctionModel";
 import { useShortcut } from "../../lib/shortcuts";
 import { useClipEditor } from "../../state/clipEditor";
 import { whyNotReviewable } from "../../state/clipTranscript";
 import { revealWordInLane, toggleLaneZoom } from "./laneView";
-import { nudge } from "./nudge";
+import { nudge, type StretchRun } from "./nudge";
 import { seekClip, toggleClip, useClipPlayback } from "./playback";
 import { wordCount } from "./speakers";
 import type { ClipReviewEditor } from "./useClipReview";
@@ -95,13 +95,16 @@ export function useClipShortcuts(args: Args) {
     },
     editable,
   );
+  const stretchRun = useRef<StretchRun | undefined>(undefined);
   // Taken even with nothing to nudge, so Alt+← never navigates the webview back.
   const nudgeKey = (e: KeyboardEvent) => {
     if (!editable) return;
-    const n = nudge(words, [...selected], { dir: e.key === "ArrowLeft" ? -1 : 1, big: e.shiftKey, endOnly: e.ctrlKey }, duration);
+    const n = nudge(words, [...selected], { dir: e.key === "ArrowLeft" ? -1 : 1, big: e.shiftKey, endOnly: e.ctrlKey }, duration, stretchRun.current);
     if (!n) return;
     if ("flash" in n) return setFlash(n.flash);
-    if (apply(n.op, n.mergeKey)) setRange(n.range);
+    if (!apply(n.op, n.mergeKey)) return;
+    stretchRun.current = n.run;
+    setRange(n.range);
   };
   useShortcut("nudgeWords", nudgeKey);
   useShortcut("nudgeWordEnd", nudgeKey);

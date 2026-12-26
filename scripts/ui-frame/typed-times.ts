@@ -4,7 +4,7 @@
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, combo, typeAtOnce, until, CTRL, ENTER, ESC, TAB } from "../ui-driver.ts";
-import { addLineButton, clipPlayhead, clipWords, menuItem, reviewEntry, seer, tab, trackPoint, transcript, transcriptFieldText, transcriptWord, wordField, wordFieldText } from "../ui-finders.ts";
+import { addLineButton, clipPlayhead, clipVideoShows, clipWords, menuItem, reviewEntry, seer, tab, trackPoint, transcript, transcriptFieldText, transcriptWord, wordField, wordFieldText } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
 const LENGTH_S = 6;
@@ -25,13 +25,11 @@ async function steps(page: Page, fireshare: FireshareMock) {
   /** The words `typed` as Fireshare has them, once all of `speaker`'s are there. */
   const saved = async (typed: string, speaker: string) => {
     const wanted = typed.split(" ");
-    const words = await until(`"${typed}" on Fireshare`, () => {
+    return until(`"${typed}" on Fireshare`, () => {
       const own = fireshare.clips.get("c1")!.correction?.transcript.words.filter((w) => w.speaker === speaker) ?? [];
       const from = own.findIndex((_, i) => wanted.every((text, k) => own[i + k]?.text === text));
       return from >= 0 && own.slice(from, from + wanted.length);
     });
-    console.log(`    ${words.map((w) => `${w.text} ${w.start}–${w.end}`).join(", ")}`);
-    return words;
   };
   const near = (a: number, b: number, tolerance = 0.002) => Math.abs(a - b) <= tolerance;
   const undone = async () => {
@@ -39,13 +37,12 @@ async function steps(page: Page, fireshare: FireshareMock) {
     await until("one undo to take it back", async () => (await texts()) === BEFORE);
   };
 
-  await until("the clip in To review", async () => {
-    await page.click(tab("To review"));
-    return true;
-  });
+  await see("To review", tab("To review"));
+  await page.click(tab("To review"));
   await page.click(reviewEntry("Typed", "From others"));
   await see("the transcript", transcript("knap"));
   await until("the tracks", async () => (await texts()) === BEFORE);
+  await until("the clip's video", () => clipVideoShows(page), 30_000);
 
   // Over "Mann" (2.8 to 3.2), after listening on past its end.
   await pointer(to(await theWord("Mann")), ...press(0));
@@ -69,6 +66,20 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const length = (w: { start: number; end: number }) => w.end - w.start;
   check("a long word gets more time than a short one", near(length(over[3]) / length(over[0]), 6 / 2.5, 0.05));
   await page.screenshot("typed over a word");
+
+  // Selected as they are, their outer edge stretches them together.
+  const last = await theWord("knapp");
+  const edge = { x: last.x + last.width / 2 - 2, y: last.y };
+  const [zero, whole] = [await trackPoint(page, "Ana", 0, LENGTH_S), await trackPoint(page, "Ana", LENGTH_S, LENGTH_S)];
+  const second = (whole.x - zero.x) / LENGTH_S;
+  await pointer(to(edge), { type: "pointerDown", button: 0 }, to({ x: edge.x + second / 2, y: edge.y }), to({ x: edge.x + second, y: edge.y }), { type: "pointerUp", button: 0 });
+  await until("the stretched words on Fireshare", async () => (await saved(sentence, "speaker_1"))[5].end > over[5].end + 0.9);
+  const stretched = await saved(sentence, "speaker_1");
+  const scale = (stretched[5].end - 2.8) / (over[5].end - 2.8);
+  check("dragging the end of the last one stretches all of them", stretched[0].start === 2.8 && stretched.every((w, i) => near(length(w), length(over[i]) * scale)));
+  await selectedIs(sentence);
+  await combo(page, CTRL, "z");
+  await until("one undo to take only the stretch back", async () => near((await theWord("knapp")).width, last.width, 0.5) && (await texts()) !== BEFORE);
   await undone();
   await selectedIs("Mann");
 
