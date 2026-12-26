@@ -137,7 +137,7 @@ describe("changing what is looped", () => {
     s.wait(0.1);
     s.loop.setSpan({ start: 2, end: 2.4 });
     expect(s.last()).toEqual({ a: 2, b: 2.4, rate: 1, from: 0 });
-    s.wait(0.6);
+    s.wait(0.75);
     expect(s.shown.t).toBeCloseTo(2.399, 5);
     s.loop.setSpan({ start: 1.9, end: 2.4 });
     expect(s.last()).toEqual({ a: 1.9, b: 2.4, rate: 1, from: 0 });
@@ -145,16 +145,15 @@ describe("changing what is looped", () => {
     expect(s.shown.t).toBeCloseTo(2);
   });
 
-  it("during a drag restarts a few times a second, and ends up with the last times", () => {
+  it("during a drag restarts now and then, so that the words are heard, and ends up with the last times", () => {
     const s = looping();
     s.wait(1);
     for (let i = 1; i <= 60; i++) {
       s.loop.setSpan({ start: 2, end: 2.2 + i / 100 });
       s.wait(1 / 60);
     }
-    expect(s.plays.length).toBeGreaterThan(3);
-    expect(s.plays.length).toBeLessThan(6);
-    s.wait(0.3);
+    expect(s.plays.length).toBe(3);
+    s.wait(0.7);
     expect(s.last().b).toBeCloseTo(2.8);
   });
 
@@ -260,7 +259,7 @@ describe("pausing, seeking and switching off", () => {
     expect(s.shown).toEqual({ t: 5, playing: true });
     s.wait(0.2);
     expect(s.shown.t).toBeCloseTo(2.1);
-    expect(s.video.currentTime).toBeCloseTo(2.1);
+    expect(Math.abs(s.video.currentTime - 2.1)).toBeLessThan(0.05);
     s.wait(0.2); // the next silence is an ordinary one
     expect(s.shown.t).toBeCloseTo(2.199, 5);
   });

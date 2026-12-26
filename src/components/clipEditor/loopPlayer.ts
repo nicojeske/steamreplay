@@ -4,19 +4,22 @@ import type { SpanVideo } from "./spanPlayer";
 /** The silence between two repeats, whatever the speed. */
 export const LOOP_GAP_S = 0.4;
 
-/** While its times keep changing (an edge is dragged), the loop starts again at most this often: else nothing but its first moment would be heard. */
-const RESTART_MS = 300;
+/** While its times keep changing (an edge is dragged), the loop starts again at most this often: else nothing but the silence before the words would be heard. */
+const RESTART_MS = 700;
+
+/** The picture may be this far from the sound: a seek for every frame would only keep the PC busy. */
+const PICTURE_S = 0.04;
 
 /** During the silence the playhead stands this much before the words' end, still on the last of them. */
 const END_S = 0.001;
 
 /** The sound of a loop. Its clock, not the video's, says where the loop is. */
 export type LoopSound = {
-  /** Plays the clip's `span` at `rate`, then `LOOP_GAP_S` of silence, over and over; the first time from `from` seconds into that round. Replaces what plays. */
+  /** Plays `LOOP_GAP_S` of silence, then the clip's `span` at `rate`, over and over; the first time from `from` seconds into the words. Replaces what plays. */
   play: (span: Span, rate: number, from: number) => void;
   /** Quiet at once. */
   stop: () => void;
-  /** The second of the round that is heard; `from` while the sound is on its way. */
+  /** The second heard, counted from the start of the words, with the silence after them; `from` until the first words sound. */
   at: () => number;
 };
 
@@ -58,7 +61,7 @@ export function createLoopPlayer({ sound, video, now, show }: Args) {
   const wordsS = (s: Span) => (s.end - s.start) / rate;
   /** The picture at the playhead. One seek after the other: a slow one would never end if the next replaced it. */
   const followPicture = () => {
-    if (!video.seeking && Math.abs(video.currentTime - t) > 0.01) video.currentTime = t;
+    if (!video.seeking && Math.abs(video.currentTime - t) > PICTURE_S) video.currentTime = t;
   };
 
   /** Plays the round from second `at` of the clip; from its silence if that isn't in the words. */
