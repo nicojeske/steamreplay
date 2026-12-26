@@ -8,20 +8,19 @@ import {
   insertLine,
   moveGroup,
   moveBoundary,
-  moveWord,
   moveWords,
   neighbourWord,
   nextLabel,
   nextWordId,
   planGroupMove,
-  planRetime,
-  RETIME,
-  setEdge,
+  planStretch,
+  rangeOf,
   shiftedRange,
   splitWords,
+  stretchWords,
   wordRange,
   type Clash,
-  type RetimeMode,
+  type Edge,
   type Turn,
   type Word,
 } from "../../lib/correctionModel";
@@ -75,20 +74,21 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
     [apply, words, nameOf, onClash, setFlash],
   );
   const onMoveTurn = useCallback((tu: Turn, label: string | null) => moveIds(tu.words.map((w) => w.id), label), [moveIds]);
-  // Retimes word `id` (MOVE: `t` is the new start; START / END: the new edge), clamped, as one undo
-  // step. The word becomes the selection and its new span plays once (the drop audition). A drop that
-  // changes nothing selects the word and seeks, like a click.
+  // Drags the `edge` of words `ids` to `t`, clamped, as one undo step: one word is retimed, several
+  // stretch together. They become the selection and their new span plays once (`playDropped`). A
+  // drop that changes nothing selects a single word and seeks, like a click.
   const onRetime = useCallback(
-    (id: string, mode: RetimeMode, t: number) => {
-      const change = planRetime(words, id, mode, t, duration).find((c) => c.id === id);
-      if (!change) {
-        const w = words.find((u) => u.id === id);
-        if (w) onSelectWord(w);
+    (ids: string[], edge: Edge, t: number) => {
+      const changes = planStretch(words, ids, edge, t, duration).filter((c) => ids.includes(c.id));
+      if (!changes.length) {
+        const one = ids.length === 1 ? words.find((u) => u.id === ids[0]) : undefined;
+        if (one) onSelectWord(one);
         return;
       }
-      if (!apply((d) => (mode === RETIME.MOVE ? moveWord(d, id, t, duration) : setEdge(d, id, mode, t, duration)))) return;
-      onRange(wordRange(change));
-      playDropped(change.start, change.end);
+      if (!apply((d) => stretchWords(d, ids, edge, t, duration))) return;
+      const range = rangeOf(changes);
+      onRange(range);
+      playDropped(range.a, range.b);
     },
     [apply, words, duration, onSelectWord, onRange],
   );

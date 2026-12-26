@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Laugh, UserRoundPlus } from "lucide-react";
 import type { Laughter } from "../../bindings";
-import { addSpeaker, planGroupMove, planRetime, spanOf as spanOfWords, turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
+import { addSpeaker, planGroupMove, planStretch, spanOf as spanOfWords, turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
 import { formatTimecode } from "../../lib/format";
 import {
   addRowHeights,
@@ -156,10 +156,10 @@ export function SpeakerTracks({
 
   const boundaries = useMemo(() => turnBoundaries(turns), [turns]);
   const current = new Set(useCurrentWordIds(words));
-  /** The words as they are drawn. While a block is dragged: with the times and Speakers they would get, or `blocked` with no room. */
+  /** The words as they are drawn. While a block or an edge is dragged: with the times and Speakers they would get, or `blocked` with no room. */
   const { shown, blocked } = useMemo(() => {
     if (retime) {
-      const spans = new Map(planRetime(words, retime.id, retime.mode, retime.t, duration).map((c) => [c.id, c]));
+      const spans = new Map(planStretch(words, retime.ids, retime.edge, retime.t, duration).map((c) => [c.id, c]));
       return { shown: words.map((w) => ({ ...w, ...spans.get(w.id) })), blocked: false };
     }
     if (!moving) return { shown: words, blocked: false };
@@ -169,9 +169,14 @@ export function SpeakerTracks({
     return { shown: words.map((w) => (moving.ids.includes(w.id) ? move(w) : w)), blocked: shift === null };
   }, [words, labels, duration, retime, moving]);
   // The loop plays the selection as it is drawn. An edge dragged on another word is about that one, which the drop selects.
-  const looped = useMemo(() => shown.filter((w) => (retime && !selected.has(retime.id) ? w.id === retime.id : selected.has(w.id))), [shown, retime, selected]);
+  const looped = useMemo(() => {
+    const ids = retime && !retime.ids.some((id) => selected.has(id)) ? new Set(retime.ids) : selected;
+    return shown.filter((w) => ids.has(w.id));
+  }, [shown, retime, selected]);
   useEffect(() => setLoopSpan(looped.length > 0 ? spanOfWords(looped) : null), [looped]);
   useEffect(() => () => setLoopSpan(null), []);
+  /** The words a drag of a selection's outer edge stretches; none for one word's edge. */
+  const stretched = retime && retime.ids.length > 1 ? retime.ids : [];
   const measure = useTextMeasure();
   const wordLabels = useMemo(
     () => (far || pxPerSecond === 0 ? new Map<string, never>() : placeWordLabels(shown, { pxPerSecond, duration }, measure)),
@@ -282,13 +287,14 @@ export function SpeakerTracks({
                     left={pct(tu.start)}
                     width={pct(Math.max(TURN_MIN_S, tu.end - tu.start))}
                     top={rows.rowTop(rowOf(tu.speaker))}
-                    showText={far && (tu.end - tu.start) * pxPerSecond >= TURN_TEXT_PX && !(moving && tu.words.some((w) => moving.ids.includes(w.id)))}
+                    showText={far && (tu.end - tu.start) * pxPerSecond >= TURN_TEXT_PX && !tu.words.some((w) => stretched.includes(w.id) || moving?.ids.includes(w.id))}
                   />
                 ))}
                 {shown.map((w) => {
                   const row = shownRow(w.speaker);
                   const lifted = moving?.ids.includes(w.id) === true;
                   const retiming = retime?.id === w.id;
+                  const raised = retiming || stretched.includes(w.id);
                   return (
                     <WordBlock
                       key={w.id}
@@ -299,13 +305,13 @@ export function SpeakerTracks({
                       left={(w.start / duration) * 100}
                       width={((w.end - w.start) / duration) * 100}
                       {...blockBox(row)}
-                      inside={!far || lifted || retiming ? wordBlockText(w, (w.end - w.start) * pxPerSecond, measure, retiming) : null}
+                      inside={!far || lifted || raised ? wordBlockText(w, (w.end - w.start) * pxPerSecond, measure, retiming) : null}
                       color={row < labels.length ? speakerColor(labels[row]) : NEW_SPEAKER_COLOR}
                       unsure={w.unsure}
                       added={w.added === true}
                       selected={selected.has(w.id)}
                       current={current.has(w.id)}
-                      retiming={retiming}
+                      retiming={raised}
                       moving={lifted}
                       blocked={lifted && blocked}
                     />
