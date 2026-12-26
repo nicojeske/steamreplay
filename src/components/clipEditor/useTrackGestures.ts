@@ -1,5 +1,5 @@
 import { useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { drawSpan, RETIME, type RetimeMode, type Span, type Turn, type Word } from "../../lib/correctionModel";
+import { drawSpan, RETIME, wordsOnEdge, type Edge, type Span, type Turn, type Word } from "../../lib/correctionModel";
 import { gestureFor, menuTargetFor, pxToTime, rowAtY, wordsInRect, zoneAt, type Gesture, type LaneZone, type MenuTarget, type SpeakerRows } from "../../lib/laneGeometry";
 import { useClipLaneView } from "./laneView";
 import type { ClipSelection } from "./useClipSelection";
@@ -14,8 +14,8 @@ export type LaneMenuRequest = { x: number; y: number; target: MenuTarget; word?:
 
 /** What the gestures lead to. */
 export type TrackEdits = {
-  /** An edge handle of word `id` was dropped: `mode` is the edge, `t` where it was dropped (unclamped). */
-  onRetime: (id: string, mode: RetimeMode, t: number) => void;
+  /** An edge handle was dropped at `t` (unclamped): the `edge` of one word, or the outer one of the selected words `ids`, which stretch. */
+  onRetime: (ids: string[], edge: Edge, t: number) => void;
   /** A block's body was dropped: words `ids` (the selection it is in) moved `dt` s (unclamped), to Speaker row `row` (one past the last: a new Speaker) or `null` to keep each Speaker. */
   onMoveWords: (ids: string[], dt: number, row: number | null) => void;
   /** A drag on empty space in Speaker `label`'s row drew `start`..`end` (clamped to its free gap). */
@@ -48,7 +48,7 @@ type Args = TrackEdits & {
 type Drag = { move: (ev: PointerEvent) => void; up: (ev: PointerEvent, moved: boolean) => void };
 
 /** What the press hit. */
-type Hit = { t0: number; y0: number; word?: Word; handle?: RetimeMode; boundary?: number; turn?: number };
+type Hit = { t0: number; y0: number; word?: Word; handle?: Edge; boundary?: number; turn?: number };
 
 /**
  * The pointer over the clip editor's tracks, as handlers for their `TrackFrame`, and what a drag
@@ -56,7 +56,7 @@ type Hit = { t0: number; y0: number; word?: Word; handle?: RetimeMode; boundary?
  * - a block's body drags freely, in time and across rows (below the last: a new Speaker), with the
  *   selection it is in; a click selects the word and seeks; Shift+click toggles it; a double-click
  *   edits its text;
- * - a block's edge handle retimes that edge;
+ * - a block's edge handle retimes that edge; the outer edge of a selection stretches it (`wordsOnEdge`);
  * - a drag on empty space in a row (or over a turn's background) draws a word (`drawSpan`), whose
  *   text field then opens; under 20 ms it is a click: a turn's background selects the turn, empty
  *   space clears the selection, and both seek;
@@ -73,8 +73,8 @@ export function useTrackGestures(args: Args) {
   const { selected, onRange, onSelectTurn, onSelectWord, onToggleWord, onSelectIds } = selection;
   /** A boundary being dragged: its index and where it is now. */
   const [boundary, setBoundary] = useState<{ i: number; t: number } | null>(null);
-  /** A word edge being dragged: the word, the edge and where it is now. */
-  const [retime, setRetime] = useState<{ id: string; mode: RetimeMode; t: number } | null>(null);
+  /** The edge of word `id` being dragged: the words it retimes, which edge and where it is now. */
+  const [retime, setRetime] = useState<{ id: string; ids: string[]; edge: Edge; t: number } | null>(null);
   /** Blocks being dragged freely: their ids, the shift so far and the row under the pointer (`null`: each keeps its own). */
   const [moving, setMoving] = useState<{ ids: string[]; dt: number; row: number | null } | null>(null);
   /** The span a draw would make. */
@@ -163,18 +163,20 @@ export function useTrackGestures(args: Args) {
       },
     };
   };
-  // An edge handle retimes that edge: the dragged edge's new time, unclamped (planRetime clamps).
+  // An edge handle retimes that edge, with the selection when it is its outer one: the dragged edge's
+  // new time, unclamped (planStretch clamps).
   const retimeGesture = (h: Hit): Drag => {
     const word = h.word as Word;
-    const mode = h.handle as RetimeMode;
+    const edge = h.handle as Edge;
     if (!editable) return click(() => onSelectWord(word));
-    const edgeAt = (ev: PointerEvent) => (mode === RETIME.END ? word.end : word.start) + timeAt(ev.clientX) - h.t0;
+    const ids = wordsOnEdge(words, [...selected], word.id, edge);
+    const edgeAt = (ev: PointerEvent) => (edge === RETIME.END ? word.end : word.start) + timeAt(ev.clientX) - h.t0;
     return {
-      move: (ev) => setRetime({ id: word.id, mode, t: edgeAt(ev) }),
+      move: (ev) => setRetime({ id: word.id, ids, edge, t: edgeAt(ev) }),
       up: (ev, moved) => {
         setRetime(null);
         if (ev.type !== "pointerup") return;
-        if (moved) onRetime(word.id, mode, edgeAt(ev));
+        if (moved) onRetime(ids, edge, edgeAt(ev));
         else onSelectWord(word);
       },
     };
@@ -230,7 +232,7 @@ export function useTrackGestures(args: Args) {
     const turn = el.closest<HTMLElement>("[data-turn]")?.dataset.turn;
     const word = wordAt(el);
     pressedWord.current = word?.id;
-    const handle = word ? (el.dataset.handle as RetimeMode | undefined) : undefined;
+    const handle = word ? (el.dataset.handle as Edge | undefined) : undefined;
     const kind = gestureFor({
       zone: zone(el, yc),
       shift: e.shiftKey,
