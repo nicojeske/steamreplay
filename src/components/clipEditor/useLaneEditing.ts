@@ -26,7 +26,7 @@ import {
   type Word,
 } from "../../lib/correctionModel";
 import { wordCount } from "./speakers";
-import { playSpan, seekClip, useClipPlayback } from "./playback";
+import { playDropped, seekClip, useClipPlayback } from "./playback";
 import type { LaneField } from "./SpeakerTracks";
 import type { ClipSelection } from "./useClipSelection";
 import type { ClipReviewEditor } from "./useClipReview";
@@ -98,7 +98,7 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
   );
   const onMoveTurn = useCallback((tu: Turn, label: string | null) => moveIds(tu.words.map((w) => w.id), label), [moveIds]);
   // Drags the `edge` of words `ids` to `t`, clamped, as one undo step: one word is retimed, several
-  // stretch together. They become the selection and their new span plays once (the drop audition). A
+  // stretch together. They become the selection and their new span plays once (`playDropped`). A
   // drop that changes nothing selects a single word and seeks, like a click.
   const onRetime = useCallback(
     (ids: string[], edge: Edge, t: number) => {
@@ -111,7 +111,7 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
       if (!apply((d) => stretchWords(d, ids, edge, t, duration))) return;
       const range = rangeOf(changes);
       onRange(range);
-      playSpan(range.a, range.b);
+      playDropped(range.a, range.b);
     },
     [apply, words, duration, onSelectWord, onRange],
   );
@@ -141,7 +141,7 @@ export function useLaneEditing({ ed, words, labels, nameOf, duration, setFlash, 
       const range = shiftedRange(words, ids, shift ?? 0);
       onRange(range);
       if (label !== null && words.some((u) => ids.includes(u.id) && u.speaker !== label)) setFlash(`${wordCount(ids.length)} → ${nameOf(label)}`);
-      playSpan(range.a, range.b);
+      playDropped(range.a, range.b);
     },
     [doc, labels, words, duration, apply, onClash, onSelectWord, onRange, nameOf, setFlash],
   );

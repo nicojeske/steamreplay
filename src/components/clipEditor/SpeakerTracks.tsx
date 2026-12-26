@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Laugh, UserRoundPlus } from "lucide-react";
 import type { Laughter } from "../../bindings";
-import { addSpeaker, planGroupMove, planStretch, turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
+import { addSpeaker, planGroupMove, planStretch, spanOf as spanOfWords, turnBoundaries, type Turn, type Word } from "../../lib/correctionModel";
 import { formatTimecode } from "../../lib/format";
 import {
   addRowHeights,
@@ -28,9 +28,8 @@ import { TrackFrame } from "../tracks/TrackFrame";
 import { TrackStrip } from "../tracks/TrackStrip";
 import { Wave } from "../tracks/Wave";
 import { laneFollowTick, lanePlaying, panLane, resetLane, revealHiddenWord, scrollLaneTo, setLaneSize, useClipLaneView, zoomLaneAround } from "./laneView";
-import { useClipPlayback, useCurrentWordIds } from "./playback";
+import { isLooping, setLoopSpan, useClipPlayback, useCurrentWordIds } from "./playback";
 import { SpeakerHeader, type SpeakerHeaderProps } from "./SpeakerHeader";
-import { useShownWords } from "./shownWords";
 import { NEW_SPEAKER, speakerColor } from "./speakers";
 import type { ClipSelection } from "./useClipSelection";
 import { useTrackGestures, type TrackEdits } from "./useTrackGestures";
@@ -138,12 +137,19 @@ export function SpeakerTracks({
     else zoomLaneAround(intent.zoom, pxToTime({ start, end }, width, x));
   };
 
+  const dragged = useRef(false);
+  useLayoutEffect(() => {
+    dragged.current = retime !== null || moving !== null;
+  }, [retime, moving]);
   // Playing resumes following, and the view pages along with the playhead.
   useEffect(
     () =>
       useClipPlayback.subscribe((s, prev) => {
         if (s.playing && !prev.playing) lanePlaying();
-        if (s.playing && s.t !== prev.t) laneFollowTick(s.t);
+        if (!s.playing || s.t === prev.t) return;
+        const looping = isLooping();
+        // The view stays put under an edge that is dragged while its word repeats.
+        if (!looping || !dragged.current) laneFollowTick(s.t, looping);
       }),
     [],
   );
@@ -162,9 +168,13 @@ export function SpeakerTracks({
     const move = (w: Word) => ({ ...w, start: w.start + (shift ?? 0), end: w.end + (shift ?? 0), speaker: label ?? w.speaker });
     return { shown: words.map((w) => (moving.ids.includes(w.id) ? move(w) : w)), blocked: shift === null };
   }, [words, labels, duration, retime, moving]);
-  // Not cleared between two moves of a drag, or whoever follows it would see the old times in between.
-  useLayoutEffect(() => useShownWords.setState({ words: retime ? shown : null }), [retime, shown]);
-  useLayoutEffect(() => () => useShownWords.setState({ words: null }), []);
+  // The loop plays the selection as it is drawn. An edge dragged on another word is about that one, which the drop selects.
+  const looped = useMemo(() => {
+    const ids = retime && !retime.ids.some((id) => selected.has(id)) ? new Set(retime.ids) : selected;
+    return shown.filter((w) => ids.has(w.id));
+  }, [shown, retime, selected]);
+  useEffect(() => setLoopSpan(looped.length > 0 ? spanOfWords(looped) : null), [looped]);
+  useEffect(() => () => setLoopSpan(null), []);
   /** The words a drag of a selection's outer edge stretches; none for one word's edge. */
   const stretched = retime && retime.ids.length > 1 ? retime.ids : [];
   const measure = useTextMeasure();

@@ -71,6 +71,7 @@ type Def = {
 const DEFS = [
   { id: "clipPlayPause", keys: "Space", action: "Play / pause the clip", group: "Clip editor", match: inClipEditor(plain(" ")) },
   { id: "typeOverWord", keys: "Any letter", action: "With one word selected: type over its text, on its track or in the transcript", group: "Clip editor", match: (e) => typesOverWord(useClipEditor.getState()) && anyLetter(e) },
+  { id: "clipLoop", action: "Loop the selected words on / off: they repeat with a short silence, also while you change them", ...clipLetter("L") },
   { id: "clipMute", action: "Mute / unmute", ...clipLetter("M") },
   { id: "nextUnsure", action: "Next unsure word: select it and seek to just before it", ...clipLetter("J") },
   { id: "prevUnsure", action: "Previous unsure word", ...clipLetter("K") },

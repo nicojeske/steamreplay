@@ -105,10 +105,14 @@ export function lanePlaying() {
   setLaneFollow(true);
 }
 
-/** The playhead moved to `t` while playing: pages the view along when following. */
-export function laneFollowTick(t: number) {
+/**
+ * The playhead moved to `t` while playing: pages the view along when following. In a loop (`looping`) only once `t` is
+ * out of view: it comes back at once, and the view would jump to and fro.
+ */
+export function laneFollowTick(t: number, looping = false) {
   if (!get().follow) return;
   const v = current();
+  if (looping && t >= v.start && t <= v.end) return;
   const next = followView(v, t, limits());
   if (next !== v) show(next);
 }

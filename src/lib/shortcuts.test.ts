@@ -11,8 +11,8 @@ const open = (selectedWords = 0, editable = true) => useClipEditor.setState({ en
 const meaning = (keys: string[], held?: Held) => keys.map((k) => shortcutFor(press(k, held)));
 
 /** The letters of the clip editor and what each does. */
-const LETTERS = ["m", "j", "k", "n", "r", "f", "z"];
-const DOES = ["clipMute", "nextUnsure", "prevUnsure", "splitSpeaker", "markReviewed", "clipFollow", "clipZoomWords"];
+const LETTERS = ["l", "m", "j", "k", "n", "r", "f", "z"];
+const DOES = ["clipLoop", "clipMute", "nextUnsure", "prevUnsure", "splitSpeaker", "markReviewed", "clipFollow", "clipZoomWords"];
 const TYPES = LETTERS.map(() => "typeOverWord");
 
 afterEach(() => useClipEditor.setState({ entry: null, selectedWords: 0, editable: false }));
@@ -25,8 +25,16 @@ describe("the shortcut table while the clip editor is open", () => {
   });
 
   it("leaves the letters to the recording editor while it is closed", () => {
-    expect(meaning(["m", "j", "k", "r", "f", "z"])).toEqual(["mute", "playBackward", "pause", undefined, "follow", "zoomSelection"]);
+    expect(meaning(["l", "m", "j", "k", "r", "f", "z"])).toEqual(["playForward", "mute", "playBackward", "pause", undefined, "follow", "zoomSelection"]);
     expect(meaning(LETTERS, { alt: true })).toEqual(LETTERS.map(() => undefined));
+  });
+
+  it("leaves Ctrl+L to the recording timeline's own loop", () => {
+    expect(shortcutFor(press("l", { ctrl: true }))).toBe("loop");
+    for (const selected of [0, 1, 2]) {
+      open(selected);
+      expect(shortcutFor(press("l", { ctrl: true }))).toBe("loop");
+    }
   });
 
   it("opens the next clip with Ctrl+Enter, and the selected word with Enter", () => {
@@ -191,7 +199,7 @@ describe("the letters in the ? overlay", () => {
 
   it("say the rule before the keys it is about", () => {
     const ids = rows().map((x) => x.id);
-    expect(rows().find((x) => x.id === "typeOverWord")?.action).toContain("M, J, K, N, R, Z and F need Alt then");
+    expect(rows().find((x) => x.id === "typeOverWord")?.action).toContain("L, M, J, K, N, R, Z and F need Alt then");
     expect(DOES.every((id) => ids.indexOf(id as (typeof ids)[number]) > ids.indexOf("typeOverWord"))).toBe(true);
   });
 
