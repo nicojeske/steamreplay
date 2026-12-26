@@ -271,9 +271,13 @@ function place(doc: Doc, typed: readonly Word[], limit: number): Doc {
   return { ...doc, words: sortByStart(words), seq: doc.seq + typed.length - (edits ? 1 : 0) };
 }
 
+/** New words of Speaker `label`: `texts`, each at its span. */
+const wordsAt = (doc: Doc, texts: readonly string[], spans: readonly Span[], label: string): Word[] =>
+  spans.map(({ start, end }, k) => newWord(doc, k, texts[k], start, end, label));
+
 /** `texts` as new words of Speaker `label` over `from`..`to`. */
 const newWords = (doc: Doc, texts: readonly string[], label: string, from: number, to: number): Word[] =>
-  spread(texts, from, to).map(({ start, end }, k) => newWord(doc, k, texts[k], start, end, label));
+  wordsAt(doc, texts, spread(texts, from, to), label);
 
 /**
  * Edits word `id` to `text`. One word keeps the old one's timing; an empty text deletes it. Several share
@@ -297,8 +301,7 @@ export function editWord(doc: Doc, id: string, text: string, duration = Infinity
   const end = shown ? playhead : Math.max(w.end, w.start + natural);
   const limit = roomAfter(doc, w, duration);
   const [first, ...more] = spread(parts, w.start, end < limit ? roundS(end) : limit);
-  const extra = more.map((sp, k) => newWord(doc, k, parts[k + 1], sp.start, sp.end, w.speaker));
-  return place(doc, [touch(w, { text: parts[0], ...first, added: true }), ...extra], limit);
+  return place(doc, [touch(w, { text: parts[0], ...first, added: true }), ...wordsAt(doc, parts.slice(1), more, w.speaker)], limit);
 }
 
 /** The id the next word an op adds to `doc` gets. */
@@ -319,7 +322,7 @@ export function insertAfter(doc: Doc, id: string, text: string, duration: number
     return place(doc, newWords(doc, parts, w.speaker, w.end, end < limit ? roundS(end) : limit), limit);
   }
   const [own, ...more] = spread([w.text, ...parts], w.start, w.end);
-  return place(doc, [{ ...w, ...own }, ...more.map((sp, k) => newWord(doc, k, parts[k], sp.start, sp.end, w.speaker))], limit);
+  return place(doc, [{ ...w, ...own }, ...wordsAt(doc, parts, more, w.speaker)], limit);
 }
 
 /** Stands for a word that is not typed yet: about 0.3 s. */
@@ -436,6 +439,22 @@ export type Edge = Exclude<RetimeMode, "move">;
 export type RetimePlan = { id: string; start: number; end: number }[];
 
 /**
+ * How far an `edge` at `now` can go towards `other`, the Speaker's neighbouring word on that side. One
+ * closer than 10 ms shares the edge and gives way, down to its minimum length.
+ */
+function edgeLimit(other: Word | undefined, edge: Edge, now: number, duration: number): number {
+  if (edge === RETIME.START) return !other ? 0 : roundS(now - other.end) < TOUCH_S ? other.start + MIN_WORD_S : other.end;
+  return !other ? duration : roundS(other.start - now) < TOUCH_S ? other.end - MIN_WORD_S : other.start;
+}
+
+/** What `other` gives way, in a plan: nothing, unless the `edge` now at `to` is inside it. */
+function givenWay(other: Word | undefined, edge: Edge, to: number): RetimePlan {
+  if (!other) return [];
+  if (edge === RETIME.START) return to < other.end ? [{ id: other.id, start: other.start, end: to }] : [];
+  return to > other.start ? [{ id: other.id, start: to, end: other.end }] : [];
+}
+
+/**
  * What retiming word `id` changes (neighbours are the word's own Speaker's: other Speakers' words
  * can be run over, Crosstalk), the word first, then a touching neighbour whose shared edge moves
  * along; [] when nothing changes. `mode` MOVE: `t` is the new start, the length kept; START or END:
@@ -453,8 +472,6 @@ export function planRetime(words: readonly Word[], id: string, mode: RetimeMode,
   const i = mine.indexOf(w);
   const prev = mine[i - 1] as Word | undefined;
   const next = mine[i + 1] as Word | undefined;
-  const touchPrev = prev !== undefined && roundS(w.start - prev.end) < TOUCH_S;
-  const touchNext = next !== undefined && roundS(next.start - w.end) < TOUCH_S;
   const clamp = (lo: number, hi: number) => (lo > hi ? null : roundS(Math.max(lo, Math.min(hi, t))));
   let start = w.start;
   let end = w.end;
@@ -466,15 +483,15 @@ export function planRetime(words: readonly Word[], id: string, mode: RetimeMode,
     start = s;
     end = roundS(s + len);
   } else if (mode === RETIME.START) {
-    const s = clamp(touchPrev && prev ? prev.start + MIN_WORD_S : gap.lo, w.end - MIN_WORD_S);
+    const s = clamp(edgeLimit(prev, RETIME.START, w.start, duration), w.end - MIN_WORD_S);
     if (s === null) return [];
     start = s;
-    if (touchPrev && prev && s < prev.end) out.push({ id: prev.id, start: prev.start, end: s });
+    out.push(...givenWay(prev, RETIME.START, s));
   } else {
-    const e = clamp(w.start + MIN_WORD_S, touchNext && next ? next.end - MIN_WORD_S : gap.hi);
+    const e = clamp(w.start + MIN_WORD_S, edgeLimit(next, RETIME.END, w.end, duration));
     if (e === null) return [];
     end = e;
-    if (touchNext && next && e > next.start) out.push({ id: next.id, start: e, end: next.end });
+    out.push(...givenWay(next, RETIME.END, e));
   }
   if (start !== w.start || end !== w.end) out.unshift({ id: w.id, start, end });
   else if (out.length === 1 && out[0].id !== w.id) return [];
@@ -546,8 +563,11 @@ export function wordsOnEdge(words: readonly Word[], selected: readonly string[],
  * around the opposite end, which stays where it is. The limits are those of a single edge: not past the
  * Speaker's neighbouring word (one closer than 10 ms gives way, down to its minimum length), 0 or
  * `duration`, and no word gets shorter than 20 ms (one that already is doesn't shrink).
+ *
+ * In a run of nudges `words` still have the selected words as they were before it, and `now` is where
+ * the edge got to: whether the neighbour gives way depends on that.
  */
-export function planStretch(words: readonly Word[], ids: readonly string[], edge: Edge, t: number, duration: number): RetimePlan {
+export function planStretch(words: readonly Word[], ids: readonly string[], edge: Edge, t: number, duration: number, now?: number): RetimePlan {
   if (ids.length === 1) return planRetime(words, ids[0], edge, t, duration);
   const group = stretchGroup(words, ids);
   if (typeof group === "string") return [];
@@ -561,24 +581,14 @@ export function planStretch(words: readonly Word[], ids: readonly string[], edge
   // To the full ms on the side of the longer words, so that rounding takes none of them under the minimum.
   const shortest = smallest === 1 ? from : fixed + (Math.ceil(Math.abs(from - fixed) * smallest * 1000 - 1e-6) / 1000) * (atStart ? -1 : 1);
   const other = mine[mine.indexOf(atStart ? first : last) + (atStart ? -1 : 1)] as Word | undefined;
-  let to: number;
-  if (atStart) {
-    const touches = other !== undefined && roundS(from - other.end) < TOUCH_S;
-    const least = Math.min(from, !other ? 0 : touches ? other.start + MIN_WORD_S : other.end);
-    to = roundS(Math.max(least, Math.min(shortest, t)));
-  } else {
-    const touches = other !== undefined && roundS(other.start - from) < TOUCH_S;
-    const most = Math.max(from, !other ? duration : touches ? other.end - MIN_WORD_S : other.start);
-    to = roundS(Math.min(most, Math.max(shortest, t)));
-  }
+  const limit = edgeLimit(other, edge, now ?? from, duration);
+  const to = roundS(atStart ? Math.max(Math.min(from, limit), Math.min(shortest, t)) : Math.min(Math.max(from, limit), Math.max(shortest, t)));
   if (to === roundS(from)) return [];
   const scale = (to - fixed) / (from - fixed);
   // The same rounding for every time keeps the order. The nudge up settles halves that a float missed.
   const scaled = (at: number) => (at === fixed ? at : at === from ? to : roundS(fixed + (at - fixed) * scale + 1e-9));
   const out: RetimePlan = group.map((w) => ({ id: w.id, start: scaled(w.start), end: scaled(w.end) }));
-  if (other && atStart && to < other.end) out.push({ id: other.id, start: other.start, end: to });
-  if (other && !atStart && to > other.start) out.push({ id: other.id, start: to, end: other.end });
-  return out;
+  return [...out, ...givenWay(other, edge, to)];
 }
 
 /** Drags the outer `edge` of words `ids` to `t` (as `planStretch` says): they count as placed by a person, the neighbour that gave way doesn't. */
@@ -839,17 +849,17 @@ export function neighbourWord(words: readonly Word[], from: string | number, dir
 /** A selection of exactly the words `ids` (a rectangle, Shift+clicks, a turn), spanning their times; null when none is there. */
 export function idsRange(words: readonly Word[], ids: readonly string[]): Range | null {
   const ws = words.filter((w) => ids.includes(w.id));
-  if (ws.length === 0) return null;
-  const { start, end } = spanOf(ws);
-  return { a: start, b: end, ids: ws.map((w) => w.id) };
+  return ws.length === 0 ? null : naming(ws);
 }
 
-/** The selection of exactly the words `ws` (in time order): one word is a `wordRange`, several name them all. */
-export const rangeOf = (ws: readonly Pick<Word, "id" | "start" | "end">[]): Range => {
-  if (ws.length === 1) return wordRange(ws[0]);
+/** The range that names the words `ws`, spanning their times. */
+const naming = (ws: readonly Pick<Word, "id" | "start" | "end">[]): Range => {
   const { start, end } = spanOf(ws);
   return { a: start, b: end, ids: ws.map((w) => w.id) };
 };
+
+/** The selection of exactly the words `ws` (in time order): one word is a `wordRange`, several name them all. */
+export const rangeOf = (ws: readonly Pick<Word, "id" | "start" | "end">[]): Range => (ws.length === 1 ? wordRange(ws[0]) : naming(ws));
 
 /** The selection of words `ids` after they all moved `shift` s: one word is a `wordRange`, several an `idsRange`; times to the millisecond. */
 export function shiftedRange(words: readonly Word[], ids: readonly string[], shift: number): Range {

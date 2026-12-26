@@ -15,11 +15,11 @@ const END_S = 0.001;
 
 /** The sound of a loop. Its clock, not the video's, says where the loop is. */
 export type LoopSound = {
-  /** Plays `LOOP_GAP_S` of silence, then the clip's `span` at `rate`, over and over; the first time from `from` seconds into the words. Replaces what plays. */
-  play: (span: Span, rate: number, from: number) => void;
+  /** Plays `LOOP_GAP_S` of silence, then the clip's `span` at `rate`, over and over; the first time from `offset` seconds into the words. Replaces what plays. */
+  play: (span: Span, rate: number, offset: number) => void;
   /** Quiet at once. */
   stop: () => void;
-  /** The second heard, counted from the start of the words, with the silence after them; `from` until the first words sound. */
+  /** The second heard, counted from the start of the words, with the silence after them; play's `offset` until the first words sound. */
   at: () => number;
 };
 
@@ -39,7 +39,7 @@ type Mode = "playing" | "paused" | "lent";
 export type LoopPlayer = ReturnType<typeof createLoopPlayer>;
 
 /**
- * Repeats the selected words while it is switched on: their stretch, a short silence, the stretch again. It has the
+ * Repeats the selected words while it is switched on: their span, a short silence, the span again. It has the
  * video to itself then (`owns`): the video element stops up to 25 ms late (#209), so the sound is the clip's own, decoded
  * (`loopSound.ts`), and the video stays paused, without a sound, and is moved to the playhead as fast as it can. New
  * times or another selection start it again. Without a selection it waits, and the video plays as ever.
@@ -47,6 +47,8 @@ export type LoopPlayer = ReturnType<typeof createLoopPlayer>;
 export function createLoopPlayer({ sound, video, now, show }: Args) {
   let on = false;
   let span: Span | null = null;
+  /** Names the words of `span`. */
+  let words = "";
   let rate = 1;
   let mode: Mode = "playing";
   /** Where the playhead is, or would go on from. */
@@ -111,8 +113,10 @@ export function createLoopPlayer({ sound, video, now, show }: Args) {
       } else if (mode === "playing") restart();
       else t = video.currentTime;
     },
-    /** The selected words' stretch as it is shown now, `null` without any. */
-    setSpan(next: Span | null) {
+    /** The selected words' span as it is shown now, `null` without any; `of` names the words. */
+    setSpan(next: Span | null, of = "") {
+      const same = of === words;
+      words = of;
       if (next?.start === span?.start && next?.end === span?.end) return;
       const owned = owns();
       span = next;
@@ -123,10 +127,12 @@ export function createLoopPlayer({ sound, video, now, show }: Args) {
         return;
       }
       if (mode === "paused") {
+        // Not left where it was: typed words would take a playhead past them for their end.
         t = next.start;
+        halt();
         return;
       }
-      if (owned && now() - restarted < RESTART_MS) {
+      if (same && owned && now() - restarted < RESTART_MS) {
         due = true;
         return;
       }

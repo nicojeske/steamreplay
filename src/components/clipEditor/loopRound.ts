@@ -6,7 +6,7 @@ import { stretch } from "./timeStretch";
 export const SAMPLE_RATE = 48_000;
 /** The words fade in and out for this long, as a hard cut would click. */
 const FADE_S = 0.002;
-/** A stretch of the clip's sound from second `from` on, by channel. */
+/** A span of the clip's sound from second `from` on, by channel. */
 export type Sound = { from: number; channels: Float32Array<ArrayBuffer>[] };
 
 /** The backend's answer: 16-bit samples, left and right in turn. */

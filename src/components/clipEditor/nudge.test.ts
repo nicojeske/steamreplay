@@ -56,6 +56,26 @@ describe("nudge (Alt+←/→ in the clip editor)", () => {
     for (let i = 0; i < 200; i++) press(-1);
     expect([span(d, "a"), span(d, "b")]).toEqual([span(before, "a"), span(before, "b")]);
   });
+  it("pushes on a neighbour that a run of stretches reaches over a gap, and gets the selected words back", () => {
+    let d: Doc = { ...doc, words: [w("a", "s0", 0.5, 0.8), w("b", "s0", 0.8, 1), w("c", "s0", 1.015, 1.4)] };
+    const before = d;
+    let run: StretchRun | undefined;
+    const press = (dir: 1 | -1) => {
+      const n = nudge(d.words, ["a", "b"], { dir, big: false, endOnly: true }, 10, run);
+      if (!n || "flash" in n) throw new Error("expected a nudge");
+      d = n.op(d);
+      run = n.run;
+    };
+    for (let i = 0; i < 5; i++) press(1);
+    // As one word would: to the neighbour, then it gives way.
+    expect([span(d, "a"), span(d, "b"), span(d, "c")]).toEqual([
+      [0.5, 0.83],
+      [0.83, 1.05],
+      [1.05, 1.4],
+    ]);
+    for (let i = 0; i < 5; i++) press(-1);
+    expect([span(d, "a"), span(d, "b"), span(d, "c")]).toEqual([span(before, "a"), span(before, "b"), [1.05, 1.4]]);
+  });
   it("starts a new run for another selection of the same words' times", () => {
     const three = { ...doc, words: [w("a", "s0", 1, 2), w("b", "s0", 2, 3), w("d", "s0", 3, 4)] };
     const end = { dir: 1, big: true, endOnly: true } as const;

@@ -48,8 +48,9 @@ type SoundSource = { load: (from: number, to: number) => Promise<Sound>; onFail:
 
 let source: SoundSource | null = null;
 let loop: LoopPlayer | null = null;
-/** The selected words' stretch as the tracks show it. */
+/** The selected words' span as the tracks show it, and their ids. */
 let loopSpan: Span | null = null;
+let loopWords = "";
 let loopFrame = 0;
 
 /** Keeps the loop's playhead moving while it plays. */
@@ -61,7 +62,7 @@ function followLoop() {
 }
 
 /** Runs `change` on the loop, if there is one, and follows it from then on. */
-function onLoop(change: (loop: LoopPlayer) => void) {
+function withLoop(change: (loop: LoopPlayer) => void) {
   if (!loop) return;
   if (!loop.owns) picture?.cover();
   change(loop);
@@ -88,7 +89,7 @@ function renewLoop() {
   const mine = createLoopPlayer({ sound, video: el, now: () => performance.now(), show: (at) => useClipPlayback.setState(at) });
   const { rate, loop: on } = useClipPlayback.getState();
   mine.setRate(rate);
-  mine.setSpan(loopSpan);
+  mine.setSpan(loopSpan, loopWords);
   // The video starts it when it can play (`startClip`).
   mine.switchTo(on, true);
   loop = mine;
@@ -109,13 +110,14 @@ export function bindLoopSound(next: SoundSource | null) {
 export function setLoop(on: boolean) {
   if (on === useClipPlayback.getState().loop) return;
   useClipPlayback.setState({ loop: on });
-  onLoop((l) => l.switchTo(on));
+  withLoop((l) => l.switchTo(on));
 }
 
-/** The selected words' stretch as the tracks show it now, also while an edge is dragged; `null` without a selection. */
-export function setLoopSpan(span: Span | null) {
+/** The span of the selected words `ids` as the tracks show it now, also while an edge is dragged; `null` without a selection. */
+export function setLoopSpan(span: Span | null, ids = "") {
   loopSpan = span;
-  onLoop((l) => l.setSpan(span));
+  loopWords = ids;
+  withLoop((l) => l.setSpan(span, ids));
 }
 
 /** The loop is on and there is something to loop. */
@@ -150,7 +152,7 @@ export function cycleRate() {
   const { rate } = useClipPlayback.getState();
   useClipPlayback.setState({ rate: RATES[(RATES.indexOf(rate) + 1) % RATES.length] });
   if (video) applyRate(video);
-  onLoop((l) => l.setRate(useClipPlayback.getState().rate));
+  withLoop((l) => l.setRate(useClipPlayback.getState().rate));
 }
 
 /** The video has yet to report a seek of the app's own, which the lane has been told of already. */
@@ -159,7 +161,7 @@ let ownSeek = false;
 /** `word`: the word the seek selects, `byKey` if a key did (`laneSeek`). */
 export function seekClip(t: number, word?: Word, byKey = false) {
   const target = Math.max(0, t);
-  if (loop?.owns) onLoop((l) => l.seek(target));
+  if (loop?.owns) withLoop((l) => l.seek(target));
   else if (video) {
     ownSeek = true;
     video.currentTime = target;
@@ -188,7 +190,7 @@ export function videoSeeked(t: number) {
  */
 export function playSpan(a: number, b: number) {
   if (!spans || !video) return;
-  if (loop?.ready && loopSpan?.start === a && loopSpan.end === b) return onLoop((l) => l.restart());
+  if (loop?.ready && loopSpan?.start === a && loopSpan.end === b) return withLoop((l) => l.restart());
   loop?.lend();
   const start = Math.max(0, a);
   ownSeek = video.currentTime !== start;
@@ -204,7 +206,7 @@ export function playDropped(a: number, b: number) {
 
 /** Playback goes on in a video element that took over from another. */
 export function startClip() {
-  if (loop?.owns) onLoop((l) => l.restart());
+  if (loop?.owns) withLoop((l) => l.restart());
   else void video?.play().catch(() => {});
 }
 
@@ -212,7 +214,7 @@ export function startClip() {
 export function toggleClip() {
   if (!video) return;
   // Lent out, the video still plays something else.
-  if (loop?.owns || (loop?.ready && video.paused)) onLoop((l) => l.toggle());
+  if (loop?.owns || (loop?.ready && video.paused)) withLoop((l) => l.toggle());
   else if (video.paused) void video.play().catch(() => {});
   else video.pause();
 }

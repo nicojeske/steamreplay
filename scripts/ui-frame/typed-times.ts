@@ -4,7 +4,7 @@
 import type { FireshareMock } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, combo, typeAtOnce, until, CTRL, ENTER, ESC, TAB } from "../ui-driver.ts";
-import { addLineButton, clipPlayhead, clipVideoShows, clipWords, menuItem, reviewEntry, seer, tab, trackPoint, transcript, transcriptFieldText, transcriptWord, wordField, wordFieldText } from "../ui-finders.ts";
+import { addLineButton, clipPlayhead, clipVideoShows, clipWords, menuItem, reviewEntry, seer, tab, trackPoint, transcript, transcriptFieldText, transcriptWord, wordField, wordFieldText, buttonDown, buttonUp, mouser, moveTo as to, press, wordFinder } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
 const LENGTH_S = 6;
@@ -12,14 +12,8 @@ const BEFORE = "Das war knap Ja Mann";
 
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);
-  const pointer = (...actions: object[]) => page.perform({ type: "pointer", id: "mouse", actions });
-  const press = (button: number) => [{ type: "pointerDown", button }, { type: "pointerUp", button }];
-  const to = ({ x, y }: { x: number; y: number }) => ({ type: "pointerMove", x: Math.round(x), y: Math.round(y), duration: 100 });
-  const theWord = async (text: string) => {
-    const found = (await clipWords(page)).find((w) => w.text === text);
-    if (!found) throw new Error(`no word "${text}"`);
-    return found;
-  };
+  const pointer = mouser(page);
+  const theWord = wordFinder(page);
   const texts = async () => (await clipWords(page)).map((w) => w.text).join(" ");
   const selectedIs = (wanted: string) => until(`exactly "${wanted}" to be selected`, async () => (await clipWords(page)).filter((w) => w.selected).map((w) => w.text).join(" ") === wanted);
   /** The words `typed` as Fireshare has them, once all of `speaker`'s are there. */
@@ -45,7 +39,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await until("the clip's video", () => clipVideoShows(page), 30_000);
 
   // Over "Mann" (2.8 to 3.2), after listening on past its end.
-  await pointer(to(await theWord("Mann")), ...press(0));
+  await pointer(to(await theWord("Mann")), ...press());
   await selectedIs("Mann");
   await page.key(" ");
   await until("the clip to play past the word", async () => ((await clipPlayhead(page)) ?? 0) >= 3.8);
@@ -72,7 +66,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const edge = { x: last.x + last.width / 2 - 2, y: last.y };
   const [zero, whole] = [await trackPoint(page, "Ana", 0, LENGTH_S), await trackPoint(page, "Ana", LENGTH_S, LENGTH_S)];
   const second = (whole.x - zero.x) / LENGTH_S;
-  await pointer(to(edge), { type: "pointerDown", button: 0 }, to({ x: edge.x + second / 2, y: edge.y }), to({ x: edge.x + second, y: edge.y }), { type: "pointerUp", button: 0 });
+  await pointer(to(edge), buttonDown(), to({ x: edge.x + second / 2, y: edge.y }), to({ x: edge.x + second, y: edge.y }), buttonUp());
   await until("the stretched words on Fireshare", async () => (await saved(sentence, "speaker_1"))[5].end > over[5].end + 0.9);
   const stretched = await saved(sentence, "speaker_1");
   const scale = (stretched[5].end - 2.8) / (over[5].end - 2.8);
@@ -84,7 +78,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await selectedIs("Mann");
 
   // With the playhead at the word, as after a click. Tab goes on to the next word.
-  await pointer(to(await theWord("knap")), ...press(0));
+  await pointer(to(await theWord("knap")), ...press());
   await selectedIs("knap");
   await typeAtOnce(page, "richtig knapp ne");
   await page.key(TAB);
@@ -97,7 +91,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
 
   // A block of a second on Ana's track, over Ben's words.
   const [from, end] = [await trackPoint(page, "Ana", 2.1, LENGTH_S), await trackPoint(page, "Ana", 3.1, LENGTH_S)];
-  await pointer(to(from), { type: "pointerDown", button: 0 }, to({ x: (from.x + end.x) / 2, y: from.y }), to(end), { type: "pointerUp", button: 0 });
+  await pointer(to(from), buttonDown(), to({ x: (from.x + end.x) / 2, y: from.y }), to(end), buttonUp());
   await until("the block's field", () => wordField(page));
   await typeAtOnce(page, "also mein ja");
   await page.key(ENTER);

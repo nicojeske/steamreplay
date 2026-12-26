@@ -29,9 +29,12 @@ function nudgeStretch(words: readonly Word[], ids: readonly string[], d: number,
   const { end } = group[group.length - 1];
   const mergeKey = `nudge:${[...ids].sort().join(",")}:${RETIME.END}`;
   const from = run?.mergeKey === mergeKey && run.to === words ? run.from : [...words];
-  const plan = planStretch(from, ids, RETIME.END, end + d, duration);
+  // The selected words as they were before the run, the others as they are now: a neighbour it pushed stays pushed.
+  const before = new Map(from.map((w) => [w.id, w]));
+  const base = words.map((w) => (ids.includes(w.id) ? before.get(w.id)! : w));
+  const plan = planStretch(base, ids, RETIME.END, end + d, duration, end);
   // No plan: back where the run began.
-  const to = plan.length ? planned(from, ids, plan) : from;
+  const to = plan.length ? planned(base, ids, plan) : base;
   const range = rangeOf(to.filter((w) => ids.includes(w.id)));
   if (range.b === end) return null;
   return {

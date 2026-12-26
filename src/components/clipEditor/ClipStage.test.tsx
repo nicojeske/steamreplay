@@ -6,7 +6,7 @@ import { ClipStage } from "./ClipStage";
 const videoTag = (src: string) => {
   const html = renderToStaticMarkup(
     <Tooltip.Provider>
-      <ClipStage src={src} onUnplayable={() => {}} onLoop={() => {}} />
+      <ClipStage src={src} onUnplayable={() => {}} onToggleLoop={() => {}} />
     </Tooltip.Provider>,
   );
   return /<video[^>]*>/.exec(html)?.[0];
