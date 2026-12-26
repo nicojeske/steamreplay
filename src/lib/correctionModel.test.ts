@@ -47,6 +47,7 @@ import {
   setEdge,
   setPerson,
   speakerLabels,
+  naturalLength,
   neighbourWord,
   speakerSpan,
   spanOf,
@@ -57,6 +58,7 @@ import {
   suggestionsOf,
   toggleWord,
   toSave,
+  typedRange,
   trimSelfOverlaps,
   turnBoundaries,
   undo,
@@ -87,6 +89,7 @@ const transcript: ClipTranscript = {
 
 const doc = fromTranscript(transcript);
 const texts = (d: Doc) => d.words.map((w) => w.text);
+const lastOf = <T,>(list: T[]) => list[list.length - 1];
 const ms = (t: number) => Math.round(t * 1000) / 1000;
 
 describe("fromTranscript / toSave", () => {
@@ -128,26 +131,29 @@ describe("editWord", () => {
   it("deletes the word when the text is empty", () => {
     expect(texts(editWord(doc, "w1", "  "))).toEqual(["hello", "hi"]);
   });
-  it("inserts extra words into the gap after the word, sharing it evenly", () => {
+  it("puts several words in the old one's place, by how long they take to say, not over the whole gap", () => {
     const d = editWord(doc, "w1", "world and more");
     expect(toSave(d).words).toEqual([
       { text: "hello", start: 0, end: 0.5, speaker: "speaker_0", logprob: -0.1 },
-      { text: "world", start: 0.6, end: 1, speaker: "speaker_0", logprob: null },
-      { text: "and", start: 1, end: 2, speaker: "speaker_0", logprob: null },
-      { text: "more", start: 2, end: 3, speaker: "speaker_0", logprob: null },
+      { text: "world", start: 0.6, end: 0.821, speaker: "speaker_0", logprob: null },
+      { text: "and", start: 0.821, end: 0.978, speaker: "speaker_0", logprob: null },
+      { text: "more", start: 0.978, end: 1.23, speaker: "speaker_0", logprob: null },
       { text: "hi", start: 3, end: 3.4, speaker: "speaker_1", logprob: -0.2 },
     ]);
     expect(d.words.filter((w) => w.unsure)).toEqual([]);
     expect(new Set(d.words.map((w) => w.id)).size).toBe(5);
   });
-  it("gives inserted words after the last word 0.3 s each", () => {
+  it("does the same with the last word", () => {
     const d = editWord(doc, "w2", "hi there");
-    expect(toSave(d).words[3]).toEqual({ text: "there", start: 3.4, end: 3.7, speaker: "speaker_1", logprob: null });
+    expect(toSave(d).words.slice(2)).toEqual([
+      { text: "hi", start: 3, end: 3.126, speaker: "speaker_1", logprob: null },
+      { text: "there", start: 3.126, end: 3.41, speaker: "speaker_1", logprob: null },
+    ]);
   });
-  it("keeps the edited word untouched when only words are added after it", () => {
-    const d = editWord(doc, "w0", "hello there");
-    expect(toSave(d).words[0]).toEqual({ text: "hello", start: 0, end: 0.5, speaker: "speaker_0", logprob: -0.1 });
-    expect(toSave(d).words[1]).toEqual({ text: "there", start: 0.5, end: 0.6, speaker: "speaker_0", logprob: null });
+  it("makes no difference between keeping the old word as the first and typing another", () => {
+    const spans = (text: string) => editWord(doc, "w0", text).words.map((w) => [w.start, w.end]);
+    expect(spans("hello there")).toEqual(spans("hallo there"));
+    expect(spans("hello there").slice(0, 2)).toEqual([[0, 0.284], [0.284, 0.567]]);
   });
   it("gives every inserted word an id of its own, also over several edits", () => {
     const d = editWord(editWord(doc, "w0", "hello there"), "w2", "hi you");
@@ -164,7 +170,7 @@ describe("editWord", () => {
         { text: "b", start: b[0], end: b[1], speaker: "speaker_0", logprob: null, unsure: false },
       ],
     });
-  it("shares the edited word's own span when no real gap follows it", () => {
+  it("shares the old word's span when it is long enough", () => {
     const d = editWord(two([0, 1], [1.05, 2]), "w0", "x y z");
     expect(toSave(d).words.map((w) => [w.text, w.start, w.end])).toEqual([
       ["x", 0, 0.333],
@@ -176,7 +182,7 @@ describe("editWord", () => {
   it("never makes an added word zero-length", () => {
     for (const d0 of [two([0, 1], [1, 2]), two([0, 1], [1.02, 2]), doc]) {
       const d = editWord(d0, "w0", "p q r s");
-      expect(d.words.filter((w) => w.added).length).toBe(3);
+      expect(d.words.filter((w) => w.added).length).toBe(4);
       for (const w of d.words) expect(w.end).toBeGreaterThan(w.start);
     }
   });
@@ -189,22 +195,22 @@ describe("editWord", () => {
     ]) {
       const d = editWord(two([0, end], [nextStart, nextStart + 1]), "w0", "x y z");
       const added = d.words.filter((w) => w.added);
-      expect(added).toHaveLength(2);
+      expect(added).toHaveLength(3);
       for (const w of added) expect(ms(w.end - w.start)).toBeGreaterThanOrEqual(0.02);
       expect(texts(d).slice(0, 3)).toEqual(["x", "y", "z"]);
       for (let i = 1; i < d.words.length; i++) expect(d.words[i].start).toBeGreaterThanOrEqual(d.words[i - 1].end);
     }
   });
-  it("flags the words it creates as added, in every insert case", () => {
+  it("flags all words typed over one as added, as the first one's length is a guess, too", () => {
     for (const [id, text] of [
       ["w0", "hello there"],
       ["w1", "world and more"],
       ["w2", "hi there"],
     ]) {
       const d = editWord(doc, id, text);
-      expect(d.words.filter((w) => w.added).map((w) => w.text)).toEqual(text.split(" ").slice(1));
-      expect(d.words.find((w) => w.id === id)?.added).toBeUndefined();
+      expect(d.words.filter((w) => w.added).map((w) => w.text)).toEqual(text.split(" "));
     }
+    expect(editWord(doc, "w1", "world").words[1].added).toBeUndefined();
   });
   it("leaves added out of the save body, and a loaded doc has none", () => {
     const d = editWord(doc, "w1", "world and more");
@@ -214,15 +220,16 @@ describe("editWord", () => {
 });
 
 describe("editWord typed extras with Crosstalk", () => {
-  it("stop at the next word of any Speaker", () => {
-    const d = cdoc(cw("a1", "speaker_0", 0, 1), cw("b1", "speaker_1", 2, 2.5), cw("a2", "speaker_0", 4, 5));
-    const e = editWord(d, "a1", "a1 x y");
-    const extras = e.words.filter((x) => x.added);
-    expect(extras.length).toBe(2);
-    for (const x of extras) expect(x.end).toBeLessThanOrEqual(2);
-    expect(firstClash(e.words)).toBe(null);
+  it("run over another Speaker's words, and stop at the next one of their own", () => {
+    const d = cdoc(cw("a1", "speaker_0", 0, 0.1), cw("b1", "speaker_1", 0.2, 0.5), cw("a2", "speaker_0", 4, 5));
+    const e = editWord(d, "a1", "ja mein mein ja");
+    expect(lastOf(e.words.filter((x) => x.added))).toMatchObject({ text: "ja", start: 0.504, end: 0.63 });
+    expect(at(e, "b1")).toBe(at(d, "b1"));
+    const close = editWord(cdoc(...d.words.slice(0, 2), cw("a2", "speaker_0", 0.4, 5)), "a1", "ja mein mein ja");
+    expect(lastOf(close.words.filter((x) => x.added))).toMatchObject({ text: "ja", start: 0.32, end: 0.4 });
+    for (const x of [e, close]) expect(firstClash(x.words)).toBe(null);
   });
-  it("fill the gap even when a later-sorted word of another Speaker overlaps the edited one", () => {
+  it("don't clash even when a later-sorted word of another Speaker overlaps the edited one", () => {
     const d = cdoc(cw("a1", "speaker_0", 0, 1), cw("b1", "speaker_1", 0.5, 1.2), cw("a2", "speaker_0", 3, 4));
     expect(firstClash(editWord(d, "a1", "a1 x").words)).toBe(null);
   });
@@ -749,35 +756,44 @@ describe("insertLine", () => {
   const added = (d: Doc) => d.words.filter((w) => w.added);
   const span = (w: Word) => [w.start, w.end];
 
-  it("spreads the words over a roomy gap, marked added and touched, in start order", () => {
-    const d = insertLine(base(), "speaker_2", "hey you there", 1, 4);
-    expect(added(d).map((w) => w.text)).toEqual(["hey", "you", "there"]);
-    expect(added(d).map(span)).toEqual([[1, 2], [2, 3], [3, 4]]);
+  it("starts at the end of the line above with natural lengths, marked added and touched, in start order", () => {
+    const d = insertLine(base(), "speaker_2", "ja mein ja", 1, 10);
+    expect(added(d).map((w) => w.text)).toEqual(["ja", "mein", "ja"]);
+    expect(added(d).map(span)).toEqual([[1, 1.126], [1.126, 1.315], [1.315, 1.441]]);
     expect(added(d).every((w) => w.speaker === "speaker_2" && w.touched && w.logprob === null && !w.unsure)).toBe(true);
     expect(d.words.map((w) => w.start)).toEqual([...d.words.map((w) => w.start)].sort((x, y) => x - y));
     expect(new Set(d.words.map((w) => w.id)).size).toBe(d.words.length);
     expect(d.seq).toBe(6);
   });
 
-  it("gives each word at least 0.2 s when the gap is too small, running over other Speakers", () => {
-    const d = insertLine(base(), "speaker_2", "a b c", 2, 2.1);
-    expect(added(d).map(span)).toEqual([[2, 2.2], [2.2, 2.4], [2.4, 2.6]]);
+  it("runs over other Speakers between two close lines", () => {
+    const d = insertLine(base(), "speaker_2", "ja mein", 1.9, 10);
+    expect(added(d).map(span)).toEqual([[1.9, 2.026], [2.026, 2.215]]);
+    expect(at(d, "c")).toMatchObject({ start: 2, end: 3 });
     expect(firstClash(d.words)).toBe(null);
   });
 
   it("never overlaps the chosen Speaker's own words: a line that does not fit moves later to a gap that does", () => {
-    const tight = insertLine(base(), "speaker_0", "x y", 0.9, 1);
-    expect(firstClash(tight.words)).toBe(null);
-    expect(added(tight)[0].start).toBeGreaterThanOrEqual(1);
-    // 4 words at 1.025 s each do not fit between 1 and 5 once squeezed: they go after the last word
-    const long = insertLine(base(), "speaker_0", "x y z w", 1, 5.1);
-    expect(firstClash(long.words)).toBe(null);
-    expect(added(long)[0].start).toBeGreaterThanOrEqual(6);
+    expect(added(insertLine(base(), "speaker_0", "ja mein", 0.9, 10)).map(span)).toEqual([[1, 1.126], [1.126, 1.315]]);
+    expect(added(insertLine(base(), "speaker_0", "ja mein", 4.8, 10)).map(span)).toEqual([[6, 6.126], [6.126, 6.315]]);
   });
 
-  it("works before the first line and after the last, up to the clip's edges", () => {
-    expect(added(insertLine(base(), "speaker_1", "start", 0, 0.5)).map(span)).toEqual([[0, 0.5]]);
-    expect(added(insertLine(base(), "speaker_1", "end", 6, 8)).map(span)).toEqual([[6, 8]]);
+  it("goes to the clip's start before the first line, and ends with the clip after the last", () => {
+    expect(added(insertLine(base(), "speaker_1", "ja mein", 0, 6)).map(span)).toEqual([[0, 0.126], [0.126, 0.315]]);
+    expect(added(insertLine(base(), "speaker_1", "ja mein", 6, 8)).map(span)).toEqual([[6, 6.126], [6.126, 6.315]]);
+    // Too late for its whole length: another Speaker can talk over the last line.
+    expect(added(insertLine(base(), "speaker_1", "ja mein", 6, 6.1)).map(span)).toEqual([[5.785, 5.911], [5.911, 6.1]]);
+  });
+
+  it("takes the longest stretch the Speaker has left if it fits nowhere up to the clip's end", () => {
+    expect(added(insertLine(base(), "speaker_0", "ja mein", 6, 6.2)).map(span)).toEqual([[6, 6.08], [6.08, 6.2]]);
+    expect(added(insertLine(base(), "speaker_0", "ja mein", 4.8, 6.1)).map(span)).toEqual([[4.685, 4.811], [4.811, 5]]);
+  });
+
+  it("shares the Speaker's last word with it if that ends with the clip", () => {
+    const d = insertLine(base(), "speaker_0", "ja mein", 6, 6);
+    expect(span(at(d, "b"))).toEqual([5, 5.231]); // "b" weighs 1.5, "ja" 2, "mein" 3
+    expect(added(d).map(span)).toEqual([[5.231, 5.538], [5.538, 6]]);
   });
 
   it("remembers a new Speaker's label, so deleting its line never lets the label be used again", () => {
@@ -1144,9 +1160,18 @@ describe("drawing words", () => {
     expect(drawWord(d, "speaker_0", 2.2, 2.6, 10, "   ")).toBe(d);
     expect(record(startSession(d), drawWord(d, "speaker_0", 2.2, 2.6, 10, "")).history).toHaveLength(0);
   });
-  it("puts extra typed words after the drawn one, never as Crosstalk", () => {
-    const next = drawWord(d, "speaker_0", 2.2, 2.6, 10, "um yes right");
-    expect(next.words.filter((w) => w.added).map((w) => w.text)).toEqual(["um", "yes", "right"]);
+  it("shares exactly the block between several words, however long or short it is", () => {
+    const drawn = (end: number, text: string) => drawWord(d, "speaker_0", 2.2, end, 10, text).words.filter((w) => w.added).map((w) => [w.start, w.end]);
+    expect(drawn(2.95, "ja mein")).toEqual([[2.2, 2.5], [2.5, 2.95]]);
+    expect(drawn(2.3, "ja mein")).toEqual([[2.2, 2.24], [2.24, 2.3]]);
+    expect(drawn(2.26, "ja Donaudampfschifffahrt ja")).toEqual([[2.2, 2.22], [2.22, 2.24], [2.24, 2.26]]);
+    expect(drawn(2.3, "ja Donaudampfschifffahrt ja")).toEqual([[2.2, 2.22], [2.22, 2.28], [2.28, 2.3]]);
+  });
+  it("runs past a block without 20 ms for each word, shifting the Speaker's next word if it must", () => {
+    const next = drawWord(d, "speaker_0", 2.98, 3, 10, "um yes");
+    expect(next.words.filter((w) => w.added).map((w) => [w.start, w.end])).toEqual([[2.98, 3], [3, 3.02]]);
+    expect(at(next, "a3")).toMatchObject({ start: 3.02, end: 4.02 });
+    expect(at(next, "b1")).toBe(at(d, "b1"));
     expect(firstClash(next.words)).toBe(null);
   });
   it("draw plus typing is one undo step", () => {
@@ -1166,26 +1191,41 @@ describe("defaultSpan", () => {
 
 describe('insertAfter ("Insert word after", the right-click menu)', () => {
   const d = cdoc(cw("a1", "speaker_0", 0, 1), cw("a2", "speaker_0", 3, 4));
-  it("adds the typed word after it with typed-extras timing, marked added, in one step", () => {
-    const e = insertAfter(d, "a1", "neu");
-    expect(e.words.find((x) => x.text === "neu")).toMatchObject({ speaker: "speaker_0", start: 1, end: 3, added: true });
+  it("adds the typed word after it with its natural length, marked added, in one step", () => {
+    const e = insertAfter(d, "a1", "neu", 10);
+    expect(e.words.find((x) => x.text === "neu")).toMatchObject({ speaker: "speaker_0", start: 1, end: 1.158, added: true });
     expect(e.words.map((x) => x.text)).toEqual(["a1", "neu", "a2"]);
     expect(at(e, "a1")).toBe(at(d, "a1"));
     expect(undo(record(startSession(d), e)).doc).toBe(d);
   });
-  it("shares a tight gap's word span like a typed extra", () => {
-    const tight = cdoc(cw("a1", "speaker_0", 0, 1), cw("a2", "speaker_0", 1.05, 2));
-    const e = insertAfter(tight, "a1", "x");
-    expect(at(e, "a1")).toMatchObject({ start: 0, end: 0.5 });
-    expect(e.words.find((w) => w.text === "x")).toMatchObject({ start: 0.5, end: 1 });
+  const gapOf = (gap: number) => cdoc(cw("a1", "speaker_0", 0, 1), cw("b1", "speaker_1", 1, 1.05), cw("a2", "speaker_0", 1 + gap, 4));
+  const typed = (d: Doc) => d.words.filter((w) => w.added).map((w) => [w.start, w.end]);
+  it("fills a gap shorter than that, over another Speaker's words", () => {
+    expect(typed(insertAfter(gapOf(2), "a1", "ja mein", 10))).toEqual([[1, 1.126], [1.126, 1.315]]);
+    expect(typed(insertAfter(gapOf(0.2), "a1", "ja mein", 10))).toEqual([[1, 1.08], [1.08, 1.2]]);
+  });
+  it("shares the word's own span, by weight, where there is no real gap", () => {
+    for (const gap of [0, 0.05]) {
+      const e = insertAfter(gapOf(gap), "a1", "ja mein", 10); // "a1" weighs 2, "ja" 2, "mein" 3
+      expect(at(e, "a1")).toMatchObject({ text: "a1", start: 0, end: 0.286 });
+      expect(typed(e)).toEqual([[0.286, 0.571], [0.571, 1]]);
+    }
+  });
+  it("stays inside the clip after the last word", () => {
+    const last = cdoc(cw("a1", "speaker_0", 0, 1));
+    expect(typed(insertAfter(last, "a1", "ja mein", 1.2))).toEqual([[1, 1.08], [1.08, 1.2]]);
+    expect(lastOf(typed(insertAfter(last, "a1", "ja mein", 1)))).toEqual([0.571, 1]);
   });
   it("leaves the doc as it was for an empty text or an unknown word", () => {
-    expect(insertAfter(d, "a1", "  ")).toBe(d);
-    expect(insertAfter(d, "nope", "x")).toBe(d);
+    expect(insertAfter(d, "a1", "  ", 10)).toBe(d);
+    expect(insertAfter(d, "nope", "x", 10)).toBe(d);
   });
-  it("shows where the word will land before anything is typed", () => {
-    expect(insertAfterSpan(d, "a1")).toEqual({ start: 1, end: 3 });
-    expect(insertAfterSpan(d, "nope")).toBe(null);
+  it("shows about where the word will land before anything is typed", () => {
+    const sp = insertAfterSpan(d, "a1", 10)!;
+    expect(sp.start).toBe(1);
+    expect(sp.end).toBeCloseTo(1.3, 1);
+    expect(insertAfterSpan(gapOf(0.15), "a1", 10)).toEqual({ start: 1, end: 1.15 });
+    expect(insertAfterSpan(d, "nope", 10)).toBe(null);
   });
 });
 
@@ -1240,5 +1280,128 @@ describe("speakerSpan (a drag across words selects one Speaker)", () => {
     expect(speakerSpan(d.words, 0, 2).map((w) => w.id)).toEqual(["a1", "a2"]);
     expect(speakerSpan(d.words, 3, 1).map((w) => w.id)).toEqual(["a2", "a3"]);
     expect(speakerSpan(d.words, 1, 1).map((w) => w.id)).toEqual(["b1"]);
+  });
+});
+
+// How long typed words take (spec #206). Not in Fireshare's model.
+describe("naturalLength", () => {
+  const alone = (text: string) => naturalLength([], "s", text);
+  it("is 0.063 s for each syllable and each two letters", () => {
+    expect(alone("ja")).toBeCloseTo(0.126, 6); // 1 syllable, 2 letters
+    expect(alone("Nierenwerte")).toBeCloseTo(9.5 * 0.063, 6); // Nie-ren-wer-te, 11 letters
+    expect(alone("ja Nierenwerte")).toBeCloseTo(11.5 * 0.063, 6);
+  });
+  it("takes a double vowel for one syllable, umlauts and ß for letters", () => {
+    expect(alone("Häuser")).toBeCloseTo(5 * 0.063, 6); // Häu-ser
+    expect(alone("Größe")).toBeCloseTo(4.5 * 0.063, 6); // Grö-ße
+    expect(alone("Größe".normalize("NFD"))).toBeCloseTo(4.5 * 0.063, 6);
+    for (const one of ["mein", "Baum", "neun", "viel", "good", "Haar"]) expect(alone(one)).toBeCloseTo(3 * 0.063, 6);
+  });
+  it("doesn't count punctuation", () => {
+    expect(alone("„ja!?“")).toBeCloseTo(alone("ja"), 6);
+    expect(alone("geht's")).toBeCloseTo(alone("gehts"), 6);
+  });
+  it("gives every word at least one syllable and one letter, and counts digits as letters", () => {
+    expect(alone("hm")).toBeCloseTo(2 * 0.063, 6);
+    expect(alone("2026")).toBeCloseTo(3 * 0.063, 6);
+    expect(alone("…")).toBeCloseTo(1.5 * 0.063, 6);
+  });
+
+  // "ja" takes 0.126 s at pace 1.
+  const said = (lengths: number[], more: Partial<Word> = {}) => lengths.map((s, i): Word => ({ ...cw(`p${i}`, "s", i * 5, i * 5 + s), text: "ja", ...more }));
+  const pace = (words: Word[]) => naturalLength(words, "s", "ja") / 0.126;
+  it("follows the Speaker's pace, the median of their words", () => {
+    expect(pace(said([0.189, 0.189, 0.189, 0.189, 4]))).toBeCloseTo(1.5, 6);
+    expect(pace(said([0.063, 0.0882, 0.0882, 0.0882, 0.0882]))).toBeCloseTo(0.7, 6);
+    expect(pace(said([0.126, 0.126, 0.126, 0.189, 0.189, 0.189]))).toBeCloseTo(1.25, 6);
+  });
+  it("keeps the pace within 0.5 to 2", () => {
+    expect(pace(said([1, 1, 1, 1, 1]))).toBe(2);
+    expect(pace(said([0.02, 0.02, 0.02, 0.02, 0.02]))).toBe(0.5);
+  });
+  it("knows no pace from fewer than five words, other Speakers' words or words nobody placed yet", () => {
+    expect(pace(said([0.189, 0.189, 0.189, 0.189]))).toBe(1);
+    expect(pace(said([0.189, 0.189, 0.189, 0.189, 0.189], { speaker: "t" }))).toBe(1);
+    expect(pace([...said([0.189, 0.189, 0.189, 0.189]), { ...said([0.189])[0], id: "typed", start: 90, end: 90.189, added: true }])).toBe(1);
+  });
+});
+
+describe("several words typed over one: where they end", () => {
+  // "ja mein mein ja" weighs 2 + 3 + 3 + 2: 0.63 s.
+  const TEXT = "ja mein mein ja";
+  const es = (start: number, end: number, next = 5) => cdoc(cw("es", "speaker_0", start, end), cw("n", "speaker_0", next, next + 1), cw("x", "speaker_1", 1.1, 1.5));
+  const typed = (d: Doc) => d.words.filter((w) => w.added);
+  const range = (d: Doc) => [typed(d)[0].start, lastOf(typed(d)).end];
+  const replace = (d: Doc, playhead: number | null = null, duration = 10) => editWord(d, "es", TEXT, duration, playhead);
+
+  it("at their natural length, each by its own, when the old word was much shorter", () => {
+    const d = replace(es(1, 1.05));
+    expect(typed(d).map((w) => [w.text, w.start, w.end])).toEqual([["ja", 1, 1.126], ["mein", 1.126, 1.315], ["mein", 1.315, 1.504], ["ja", 1.504, 1.63]]);
+    expect(d.words.map((w) => w.start)).toEqual(d.words.map((w) => w.start).sort((a, b) => a - b));
+  });
+  it("at the old word's end when that is later", () => {
+    expect(typed(replace(es(1, 3))).map((w) => [w.start, w.end])).toEqual([[1, 1.4], [1.4, 2], [2, 2.6], [2.6, 3]]);
+  });
+  it("at a playhead past the old word, whether that is more or less than the text needs", () => {
+    expect(range(replace(es(1, 1.2), 2))).toEqual([1, 2]);
+    expect(range(replace(es(1, 1.2), 1.4))).toEqual([1, 1.4]);
+    expect(range(replace(es(1, 3), 3.2))).toEqual([1, 3]); // 2.2 s are too long for them
+    expect(range(replace(es(1, 2), 2.2))).toEqual([1, 2.2]);
+  });
+  it("without the playhead when it is before the word, inside it or where the word's playback stopped", () => {
+    for (const playhead of [0, 0.99, 1, 1.1, 1.2, 1.25, 1.3]) expect(range(replace(es(1, 1.2), playhead))).toEqual([1, 1.63]);
+    expect(range(replace(es(1, 1.2), 1.301))).toEqual([1, 1.301]);
+  });
+  it("without the playhead when it is over twice the natural length away", () => {
+    expect(range(replace(es(1, 1.2), 2.26))).toEqual([1, 2.26]);
+    for (const playhead of [2.27, 4, 9]) expect(range(replace(es(1, 1.2), playhead))).toEqual([1, 1.63]);
+  });
+  it("at the Speaker's next word at the latest, wherever the playhead is", () => {
+    for (const playhead of [null, 1.9]) {
+      const d = replace(es(1, 1.2, 1.4), playhead);
+      expect(range(d)).toEqual([1, 1.4]);
+      expect(at(d, "n")).toMatchObject({ start: 1.4, end: 2.4 });
+    }
+  });
+  it("at the clip's end at the latest", () => {
+    expect(range(replace(cdoc(cw("es", "speaker_0", 9.5, 9.7)), null, 10))).toEqual([9.5, 10]);
+  });
+  it("20 ms for each word later when there is no room at all, shifting only the Speaker's next words", () => {
+    const d = replace(cdoc(cw("es", "speaker_0", 1, 1.05), cw("n", "speaker_0", 1.05, 1.25), cw("m", "speaker_0", 1.26, 1.5), cw("far", "speaker_0", 2, 3), cw("x", "speaker_1", 1.06, 1.5)));
+    expect(typed(d).map((w) => [w.start, w.end])).toEqual([[1, 1.02], [1.02, 1.04], [1.04, 1.06], [1.06, 1.08]]);
+    expect(at(d, "n")).toMatchObject({ start: 1.08, end: 1.28 });
+    expect(at(d, "m")).toMatchObject({ start: 1.28, end: 1.52 });
+    for (const [id, start] of [["far", 2], ["x", 1.06]] as const) expect(at(d, id).start).toBe(start);
+    expect(firstClash(d.words)).toBe(null);
+  });
+  it("later for a slow Speaker", () => {
+    const slow = [6, 7, 8, 9, 10].map((t) => ({ ...cw(`s${t}`, "speaker_0", t, t + 0.189), text: "ja" }));
+    expect(range(replace(cdoc(cw("es", "speaker_0", 1, 1.05), ...slow), null, 20))[1]).toBeCloseTo(1.945, 3);
+  });
+  it("where the old word did when it is only one", () => {
+    expect(at(editWord(es(1, 1.05), "es", "Nierenwerte", 10, 1.4), "es")).toMatchObject({ text: "Nierenwerte", start: 1, end: 1.05 });
+  });
+});
+
+describe("typedRange (what is selected after typing)", () => {
+  const d = cdoc(cw("a1", "speaker_0", 1, 2), cw("b1", "speaker_1", 1.1, 1.3), cw("a2", "speaker_0", 5, 6));
+  const texts = (after: Doc, edited?: string) => {
+    const ids = selectedIds(after.words, typedRange(d, after, edited));
+    return after.words.filter((w) => ids.has(w.id)).map((w) => w.text).join(" ");
+  };
+  it("is exactly the new words after each of the four edits, not another Speaker's among them", () => {
+    expect(texts(editWord(d, "a1", "ja mein ja"), "a1")).toBe("ja mein ja");
+    expect(texts(editWord(d, "a1", "ja"), "a1")).toBe("ja");
+    expect(texts(insertAfter(d, "a1", "ja mein", 10))).toBe("ja mein");
+    expect(texts(insertAfter(d, "a1", "ja", 10))).toBe("ja");
+    expect(texts(drawWord(d, "speaker_0", 3, 4, 10, "ja mein"))).toBe("ja mein");
+    expect(texts(insertLine(d, "speaker_1", "ja mein", 2, 10))).toBe("ja mein");
+  });
+  it("is none when the word was deleted", () => {
+    expect(typedRange(d, editWord(d, "a1", ""), "a1")).toBe(null);
+  });
+  it("goes with one undo", () => {
+    for (const next of [editWord(d, "a1", "ja mein"), insertAfter(d, "a1", "ja mein", 10), drawWord(d, "speaker_0", 3, 4, 10, "ja mein"), insertLine(d, "speaker_1", "ja mein", 2, 10)])
+      expect(undo(record(startSession(d), next)).doc).toBe(d);
   });
 });

@@ -225,7 +225,6 @@ export function ClipEditor({ entry, sessions, backTo }: Props) {
                   setEditing={setTranscriptField}
                   onMoveTurn={editing.onMoveTurn}
                   onEdit={editing.onEdit}
-                  clipEnd={duration}
                   onInsertLine={editing.onInsertLine}
                   onDeleteLine={editing.onDeleteLine}
                   onPlay={playSpan}

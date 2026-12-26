@@ -25,12 +25,10 @@ type Props = {
   setEditing: (word: EditedWord | null) => void;
   /** Moves the turn's words to Speaker `label`, or to a new Speaker with `null`. */
   onMoveTurn: (turn: Turn, label: string | null) => void;
-  /** Enter in a word's field: an empty text deletes the word, extra words are inserted after it. */
+  /** Enter in a word's field: an empty text deletes the word, several words take its place. */
   onEdit: (id: string, text: string) => void;
-  /** The clip's end: a line added after the last line fills up to it (before the first, from second 0). */
-  clipEnd: number;
-  /** A new line of Speaker `label` (`null`: a new Speaker) spread over `from`..`to`. */
-  onInsertLine: (label: string | null, text: string, from: number, to: number) => void;
+  /** A new line of Speaker `label` (`null`: a new Speaker) from second `from` on: the end of the line above. */
+  onInsertLine: (label: string | null, text: string, from: number) => void;
   onDeleteLine: (ids: string[]) => void;
   /** Plays the clip from `from` to `to`. */
   onPlay: (from: number, to: number) => void;
@@ -55,7 +53,6 @@ export function TranscriptPanel({
   setEditing,
   onMoveTurn,
   onEdit,
-  clipEnd,
   onInsertLine,
   onDeleteLine,
   onPlay,
@@ -68,7 +65,7 @@ export function TranscriptPanel({
   const inPanelOrder = useMemo(() => turns.flatMap((tu) => tu.words), [turns]);
   const boxRef = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
-  const [adding, setAdding] = useState<{ index: number; from: number; to: number } | null>(null); // where a new line is being added
+  const [adding, setAdding] = useState<{ index: number; from: number } | null>(null); // where a new line is being added
 
   const scrollTo = (id: string | null) => {
     const box = boxRef.current;
@@ -98,14 +95,13 @@ export function TranscriptPanel({
           onCancel={() => setAdding(null)}
           onDone={(label, text) => {
             setAdding(null);
-            onInsertLine(label, text, adding.from, adding.to);
+            onInsertLine(label, text, adding.from);
           }}
         />
       );
     }
     const from = k === 0 ? 0 : turns[k - 1].end;
-    const to = k === turns.length ? clipEnd : turns[k].start;
-    return <AddLineBar onClick={() => setAdding({ index: k, from, to: Math.max(from, to) })} />;
+    return <AddLineBar onClick={() => setAdding({ index: k, from })} />;
   };
 
   if (words.length === 0) return <p className="muted transcript-empty">No words in this transcript.</p>;
