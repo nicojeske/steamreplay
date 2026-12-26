@@ -453,7 +453,7 @@ export const setEdge = (doc: Doc, id: string, edge: Edge, t: number, duration: n
   applyPlan(doc, [id], planRetime(doc.words, id, edge, t, duration));
 
 // Stretching: several words of one Speaker scaled together around one end, for the drag of a
-// selection's outer edge and the nudge of its end.
+// selection's outer edge and the nudge of its end. Fireshare's editor has none of this.
 
 /**
  * The words `ids` in time order when they can be stretched together: two or more, all of one Speaker,
