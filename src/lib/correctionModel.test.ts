@@ -39,6 +39,7 @@ import {
   overlapIndexes,
   planGroupMove,
   planRetime,
+  planStretch,
   RETIME,
   record,
   redo,
@@ -51,6 +52,8 @@ import {
   speakerSpan,
   spanOf,
   splitWords,
+  stretchGroup,
+  stretchWords,
   textOnBlur,
   startSession,
   suggestionFor,
@@ -58,6 +61,7 @@ import {
   toggleWord,
   toSave,
   trimSelfOverlaps,
+  wordsOnEdge,
   turnBoundaries,
   undo,
   unsureWord,
@@ -990,6 +994,116 @@ describe("planRetime with Crosstalk", () => {
   });
   it("keeps words sorted by start after a move over another Speaker", () => {
     expect(moveWord(talkingOver(), "b1", 2.2, 10).words.map((x) => x.id)).toEqual(["a1", "a2", "b1", "a3"]);
+  });
+});
+
+// Stretching a selection: a (1-1.4), a pause, b (1.5-2) and c (2-2.2) of s0, with x (0-0.5) well before
+// them and y (3-4) after; s1's t talks over them.
+const sentence = (...more: Word[]): Doc =>
+  cdoc(cw("x", "s0", 0, 0.5), cw("a", "s0", 1, 1.4), cw("b", "s0", 1.5, 2), cw("t", "s1", 1.8, 2.6), cw("c", "s0", 2, 2.2), ...(more.length ? more : [cw("y", "s0", 3, 4)]));
+const ABC = ["a", "b", "c"];
+const spans = (d: Doc, ...ids: string[]) => ids.map((id) => [at(d, id).start, at(d, id).end]);
+
+describe("stretchWords (the outer edge of several selected words)", () => {
+  it("stretches and shrinks by the end, pauses too, and leaves the start and everyone else alone", () => {
+    const longer = stretchWords(sentence(), ABC, "end", 2.8, 10); // 1.2 s become 1.8 s
+    expect(spans(longer, ...ABC)).toEqual([[1, 1.6], [1.75, 2.5], [2.5, 2.8]]);
+    expect(spans(longer, "x", "t", "y")).toEqual([[0, 0.5], [1.8, 2.6], [3, 4]]);
+    expect(spans(stretchWords(sentence(), ABC, "end", 1.6, 10), ...ABC)).toEqual([[1, 1.2], [1.25, 1.5], [1.5, 1.6]]);
+  });
+  it("stretches and shrinks by the start, and leaves the end alone", () => {
+    expect(spans(stretchWords(sentence(), ABC, "start", 0.7, 10), ...ABC)).toEqual([[0.7, 1.2], [1.325, 1.95], [1.95, 2.2]]);
+    expect(spans(stretchWords(sentence(), ABC, "start", 1.6, 10), ...ABC)).toEqual([[1.6, 1.8], [1.85, 2.1], [2.1, 2.2]]);
+  });
+  it("takes the words in any order", () => {
+    expect(stretchWords(sentence(), ["c", "a", "b"], "end", 2.8, 10)).toEqual(stretchWords(sentence(), ABC, "end", 2.8, 10));
+  });
+  it("stops at a neighbour with a gap, over other Speakers' words", () => {
+    expect(spans(stretchWords(sentence(), ABC, "end", 9, 10), "c", "y")).toEqual([[2.667, 3], [3, 4]]);
+    expect(spans(stretchWords(sentence(), ABC, "start", 0, 10), "x", "a")[0]).toEqual([0, 0.5]);
+    expect(at(stretchWords(sentence(), ABC, "start", 0, 10), "a").start).toBe(0.5);
+  });
+  it("pushes the edge of a touching neighbour along, to its minimum length", () => {
+    const d = sentence(cw("y", "s0", 2.205, 3));
+    expect(spans(stretchWords(d, ABC, "end", 2.5, 10), "c", "y")).toEqual([[2.25, 2.5], [2.5, 3]]);
+    expect(at(stretchWords(d, ABC, "end", 9, 10), "y")).toMatchObject({ start: 2.98, end: 3 });
+    expect(spans(stretchWords(sentence(), ["b", "c"], "start", 1.3, 10), "a", "b")).toEqual([[1, 1.4], [1.4, 1.971]]);
+    expect(spans(stretchWords(d, ["c", "y"], "start", 1.8, 10), "b", "c")).toEqual([[1.5, 1.8], [1.8, 2.04]]);
+    expect(at(stretchWords(d, ["c", "y"], "start", 0, 10), "b")).toMatchObject({ start: 1.5, end: 1.52 });
+  });
+  it("leaves a touching neighbour alone when it shrinks away from it", () => {
+    const d = sentence(cw("y", "s0", 2.205, 3));
+    expect(at(stretchWords(d, ABC, "end", 2, 10), "y")).toEqual(at(d, "y"));
+  });
+  it("stops at the clip's start and end", () => {
+    const d = cdoc(cw("a", "s0", 1, 2), cw("b", "s0", 2, 3));
+    expect(spans(stretchWords(d, ["a", "b"], "start", -5, 4), "a", "b")).toEqual([[0, 1.5], [1.5, 3]]);
+    expect(spans(stretchWords(d, ["a", "b"], "end", 50, 4), "a", "b")).toEqual([[1, 2.5], [2.5, 4]]);
+  });
+  it("shrinks until the shortest word has 20 ms", () => {
+    // c has 0.2 s, so a tenth of the length is the least
+    expect(spans(stretchWords(sentence(), ABC, "end", 0, 10), ...ABC)).toEqual([[1, 1.04], [1.05, 1.1], [1.1, 1.12]]);
+    expect(spans(stretchWords(sentence(), ABC, "start", 9, 10), ...ABC)).toEqual([[2.08, 2.12], [2.13, 2.18], [2.18, 2.2]]);
+  });
+  it("lets a word that is shorter already grow only, and one without a length stay so", () => {
+    const d = cdoc(cw("a", "s0", 1, 1.01), cw("b", "s0", 1.01, 2));
+    expect(stretchWords(d, ["a", "b"], "end", 1.5, 10)).toBe(d);
+    expect(spans(stretchWords(d, ["a", "b"], "end", 3, 10), "a", "b")).toEqual([[1, 1.02], [1.02, 3]]);
+    const none = cdoc(cw("a", "s0", 1, 1), cw("b", "s0", 1, 2));
+    expect(spans(stretchWords(none, ["a", "b"], "end", 1.5, 10), "a", "b")).toEqual([[1, 1], [1, 1.5]]);
+  });
+  it("never makes the Speaker overlap itself, whatever is rounded", () => {
+    const words = [31, 47, 20, 113, 29, 71, 20, 53].reduce<Word[]>((ws, ms, i) => {
+      const start = (ws.length ? Math.round(ws[ws.length - 1].end * 1000) : 1000) + (i % 3);
+      return [...ws, cw(`w${i}`, "s0", start / 1000, (start + ms) / 1000)];
+    }, []);
+    const ids = words.map((w) => w.id);
+    const d = cdoc(cw("p", "s0", 0.5, words[0].start), ...words, cw("q", "s0", words[7].end, 3));
+    for (let ms = 400; ms < 3100; ms += 1) {
+      for (const edge of ["start", "end"] as const) {
+        const next = stretchWords(d, ids, edge, ms / 1000, 10);
+        expect(firstClash(next.words)).toBeNull();
+        expect(next.words.map((w) => w.id)).toEqual(d.words.map((w) => w.id));
+        expect(Math.min(...next.words.map((w) => Math.round((w.end - w.start) * 1000)))).toBeGreaterThanOrEqual(20);
+        if (edge === "end") expect(at(next, "w0").start).toBe(words[0].start);
+        else expect(at(next, "w7").end).toBe(words[7].end);
+      }
+    }
+  });
+  it("counts the words as placed by a person, but not the neighbour that gave way", () => {
+    const raw = { unsure: true, logprob: -2, added: true };
+    const d = cdoc({ ...cw("a", "s0", 1, 2), ...raw }, { ...cw("b", "s0", 2, 3), ...raw }, { ...cw("y", "s0", 3, 4), ...raw });
+    const next = stretchWords(d, ["a", "b"], "end", 3.5, 10);
+    for (const id of ["a", "b"]) {
+      expect(at(next, id)).toMatchObject({ touched: true, unsure: false, logprob: null });
+      expect(at(next, id)).not.toHaveProperty("added");
+    }
+    expect(at(next, "y")).toEqual({ ...at(d, "y"), start: 3.5 });
+  });
+  it("is the retiming of one word for one word, and nothing where words can't be stretched", () => {
+    expect(planStretch(sentence().words, ["a"], "end", 1.45, 10)).toEqual(planRetime(sentence().words, "a", "end", 1.45, 10));
+    const d = sentence();
+    for (const ids of [[], ["a", "t"], ["a", "c"]]) expect(stretchWords(d, ids, "end", 2.8, 10)).toBe(d);
+    expect(stretchWords(d, ABC, "end", 2.2, 10)).toBe(d);
+  });
+});
+
+describe("which words an edge stretches", () => {
+  it("is all selected ones at their outer edges, one word at an edge between them or outside", () => {
+    const { words } = sentence();
+    expect(wordsOnEdge(words, ["c", "a", "b"], "a", "start")).toEqual(ABC);
+    expect(wordsOnEdge(words, ABC, "c", "end")).toEqual(ABC);
+    expect(wordsOnEdge(words, ABC, "a", "end")).toEqual(["a"]);
+    expect(wordsOnEdge(words, ABC, "b", "start")).toEqual(["b"]);
+    expect(wordsOnEdge(words, ABC, "c", "start")).toEqual(["c"]);
+    expect(wordsOnEdge(words, ABC, "y", "end")).toEqual(["y"]);
+  });
+  it("is one word when one is selected, two Speakers are, or a word between them isn't", () => {
+    const { words } = sentence();
+    expect(wordsOnEdge(words, ["c"], "c", "end")).toEqual(["c"]);
+    expect(wordsOnEdge(words, ["b", "c", "t"], "c", "end")).toEqual(["c"]);
+    expect(wordsOnEdge(words, ["a", "c"], "c", "end")).toEqual(["c"]);
+    expect([["c"], ["b", "t"], ["a", "c"]].map((ids) => stretchGroup(words, ids))).toEqual(["too few", "several Speakers", "word between"]);
   });
 });
 
