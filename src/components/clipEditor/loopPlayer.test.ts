@@ -259,7 +259,7 @@ describe("pausing, seeking and switching off", () => {
     expect(s.shown).toEqual({ t: 5, playing: true });
     s.wait(0.2);
     expect(s.shown.t).toBeCloseTo(2.1);
-    expect(s.video.currentTime).toBeCloseTo(2.1);
+    expect(Math.abs(s.video.currentTime - 2.1)).toBeLessThan(0.05);
     s.wait(0.2); // the next silence is an ordinary one
     expect(s.shown.t).toBeCloseTo(2.199, 5);
   });

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pause, Play, Repeat } from "lucide-react";
 import { createDecodeWatch } from "../../lib/decodeWatch";
 import { formatTimecode } from "../../lib/format";
@@ -42,6 +42,7 @@ const decodedFrames = (el: HTMLVideoElement): number | null => el.getVideoPlayba
 /** The clip's video with a small transport; feeds `useClipPlayback`. */
 export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable, onLoop, noLoop }: Props) {
   const [el, setEl] = useState<HTMLVideoElement | null>(null);
+  const loopPicture = useRef<HTMLCanvasElement>(null);
   const t = useClipPlayback((s) => s.t);
   const playing = useClipPlayback((s) => s.playing);
   const duration = useClipPlayback((s) => s.duration);
@@ -50,7 +51,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable, on
 
   useEffect(() => {
     if (!el) return;
-    bindClipVideo(el);
+    bindClipVideo(el, loopPicture.current);
     let frame = 0;
     let reported = false;
     const unplayable = (kind: Unplayable["kind"], reason: string) => {
@@ -132,6 +133,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable, on
     <div className="player">
       <div className="video-frame" ref={videoAreaRef}>
         <video ref={setEl} preload={preloadFor(src)} playsInline onClick={toggleClip} />
+        <canvas ref={loopPicture} className="loop-picture" hidden />
       </div>
       <div className="transport">
         <div className="transport-group">

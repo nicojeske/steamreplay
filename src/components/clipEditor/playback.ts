@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { currentWordIds, type Span, type Word } from "../../lib/correctionModel";
 import { applyVolume, followVolume } from "../../state/volume";
 import { laneSeek } from "./laneView";
+import { createLoopPicture } from "./loopPicture";
 import { createLoopPlayer, type LoopPlayer } from "./loopPlayer";
 import type { Sound } from "./loopRound";
 import { createLoopSound } from "./loopSound";
@@ -37,6 +38,7 @@ let video: HTMLVideoElement | null = null;
 // The transport's volume and mute.
 followVolume(() => video);
 let spans: SpanPlayer | null = null;
+let picture: ReturnType<typeof createLoopPicture> | null = null;
 
 // The playhead reaching the end of a span being played pauses the video.
 useClipPlayback.subscribe((s) => spans?.tick(s.t));
@@ -61,7 +63,9 @@ function followLoop() {
 /** Runs `change` on the loop, if there is one, and follows it from then on. */
 function onLoop(change: (loop: LoopPlayer) => void) {
   if (!loop) return;
+  if (!loop.owns) picture?.cover();
   change(loop);
+  if (!loop.owns) picture?.release();
   if (loop.playing) {
     spans?.cancel();
     followLoop();
@@ -117,9 +121,11 @@ export function setLoopSpan(span: Span | null) {
 /** The loop is on and there is something to loop. */
 export const isLooping = () => loop?.owns === true;
 
-/** The video element the editor plays; `null` when it goes away. */
-export function bindClipVideo(el: HTMLVideoElement | null) {
+/** The video element the editor plays, and the canvas over it for the loop's picture; `null` when it goes away. */
+export function bindClipVideo(el: HTMLVideoElement | null, canvas: HTMLCanvasElement | null = null) {
   spans?.dispose();
+  picture?.dispose();
+  picture = el && canvas && createLoopPicture(el, canvas, isLooping);
   video = el;
   ownSeek = false;
   spans = el ? createSpanPlayer(el) : null;
