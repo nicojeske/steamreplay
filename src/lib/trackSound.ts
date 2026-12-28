@@ -93,8 +93,13 @@ export class TrackSound {
     this.applyVolumes();
   }
 
-  /** The video was sent to `t`. */
+  /** The video was sent to `t`. Whatever was put right before, where it lands can be put right too. */
   seek(t: number) {
+    this.fixes = this.fixes.slice(1 - MAX_FIXES);
+    this.move(t);
+  }
+
+  private move(t: number) {
     if (this.failed) return;
     this.settle();
     for (const { player } of this.tracks) player.seek(t);
@@ -145,7 +150,7 @@ export class TrackSound {
   private onSeeking = () => {
     const t = this.video.currentTime;
     // Not where `seek` already sent them.
-    if (this.tracks.some(({ el, player }) => !player.seeking && Math.abs(el.currentTime - t) > EARLY_S / 2)) this.seek(t);
+    if (this.tracks.some(({ el, player }) => !player.seeking && Math.abs(el.currentTime - t) > EARLY_S / 2)) this.move(t);
     this.follow();
   };
 
@@ -163,7 +168,7 @@ export class TrackSound {
   private together() {
     const t = this.video.currentTime;
     this.opts.main.seek(t);
-    this.seek(t);
+    this.move(t);
   }
 
   /** Something else than this paused a Track, as a media key does: the video pauses with it. */

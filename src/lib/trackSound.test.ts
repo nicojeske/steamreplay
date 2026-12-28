@@ -232,6 +232,25 @@ describe("the Tracks and the picture", () => {
     expect(main.seek).toHaveBeenCalledTimes(3);
   });
 
+  it("are put right after a jump, however often they were before", () => {
+    start();
+    void video.play();
+    const runOff = () => {
+      for (let i = 0; i < 30; i++) {
+        players.forEach(({ el }) => (el.currentTime = video.currentTime + 0.1));
+        run(100);
+      }
+    };
+    runOff();
+    runOff();
+    runOff();
+    expect(main.seek).toHaveBeenCalledTimes(3);
+    video.currentTime = 40;
+    sound.seek(40);
+    runOff();
+    expect(main.seek).toHaveBeenCalledTimes(4);
+  });
+
   it("start a new speed together with the video", () => {
     start();
     void video.play();

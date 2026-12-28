@@ -180,6 +180,8 @@ async function steps(page: Page) {
   await page.key("i");
   await seek(page, 14);
   await page.key("o");
+  // From the out point itself it would play on.
+  await seek(page, 12);
 
   await page.click(button("Loop the selection"));
   await page.key(" ");
