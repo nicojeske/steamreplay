@@ -504,14 +504,34 @@ export const exportsTrackPoint = (page: Page, t: number) => trackPoint(page, "Ex
 /** True once something is on the Exports track. */
 export const hasExportsTrack = (page: Page) => page.js<boolean>(`return !!document.querySelector('[aria-label="Exports"] .block')`);
 
-export type Track = { name: string; count: string; height: number };
+/** `note`: why a thin one has nothing on it, such as "silent". */
+export type Track = { name: string; count: string; note: string; height: number };
 
 /** The timeline's tracks from top to bottom; a hidden or empty one is 18 px high. */
 export const tracks = (page: Page) =>
   page.js<Track[]>(`return [...document.querySelectorAll('[aria-label="Timeline"] .track')].map((t) => ({
     name: t.getAttribute("aria-label"),
     count: t.querySelector(".track-count")?.textContent ?? "",
+    note: t.querySelector(".track-note")?.textContent ?? "",
     height: Math.round(t.getBoundingClientRect().height) }))`);
+
+/** The button of the timeline's toolbar that switches the Track lanes off and on. */
+export const lanesButton = `//button[starts-with(@aria-label, "Track lanes")]`;
+/** "true" or "false" as that button is pressed or not; `null`: there is none. */
+export const lanesPressed = (page: Page) =>
+  page.js<string | null>(`return document.querySelector('button[aria-label^="Track lanes"]')?.getAttribute("aria-pressed") ?? null`);
+
+/** The area of the timeline's rows: its height, how much of them is out of sight below, and how high they are together, px. */
+export const rowsRoom = (page: Page) =>
+  page.js<{ height: number; scrolls: number; used: number }>(
+    `const el = document.querySelector('[aria-label="Timeline"] .tracks-scroll');
+     const used = [...el.querySelectorAll('.track')].reduce((sum, t) => sum + t.getBoundingClientRect().height, 0);
+     return { height: el.clientHeight, scrolls: el.scrollHeight - el.clientHeight, used: Math.round(used) }`,
+  );
+
+/** How much of the timeline's toolbar is free, px. */
+export const toolbarSpare = (page: Page) =>
+  page.js<number>(`return Math.round(document.querySelector(".timeline-toolbar .spacer").getBoundingClientRect().width)`);
 
 /** The point at `t` seconds on a track by its name, or on a strip ("Whole recording", "Whole clip"). For a track, all of the recording or clip, `shown` seconds long, must be in sight. */
 export const trackPoint = (page: Page, name: string, t: number, shown = SHOWN_S) =>
@@ -522,6 +542,67 @@ export const trackPoint = (page: Page, name: string, t: number, shown = SHOWN_S)
     t,
     shown,
   );
+
+/** What is written on a track of the timeline, such as why it could not be read, and its Retry. */
+export const laneText = (page: Page, name: string) =>
+  page.js<string>(`return document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] .track-lane').innerText`, name);
+export const retryOnTrack = (name: string) => `//*[@aria-label="Timeline"]//*[@aria-label="${name}"]//button[normalize-space(.)="Retry"]`;
+
+/** How high the waveform is drawn on a track of the timeline between two times, px: its highest column. As in `trackPoint`, `shown` seconds are in sight. */
+export const waveHeight = (page: Page, name: string, from: number, to: number, shown = SHOWN_S) =>
+  page.js<number>(
+    `const canvas = document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] canvas');
+     if (!canvas) return 0;
+     const { width, height } = canvas;
+     const [x0, x1] = [arguments[1], arguments[2]].map((t) => Math.round(width * t / arguments[3]));
+     const { data } = canvas.getContext("2d").getImageData(x0, 0, x1 - x0, height);
+     let highest = 0;
+     for (let x = 0; x < x1 - x0; x++) {
+       let drawn = 0;
+       for (let y = 0; y < height; y++) if (data[(y * (x1 - x0) + x) * 4 + 3] > 0) drawn++;
+       highest = Math.max(highest, drawn);
+     }
+     return highest * canvas.getBoundingClientRect().height / height`,
+    name,
+    from,
+    to,
+    shown,
+  );
+
+/** What the header of each track that has one says about how loud it is set, such as "50 %", or "", from top to bottom. */
+export const lanePercentages = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll('[aria-label="Timeline"] .track')].filter((t) => ["Game", "Mic", "Voice", "Other"].includes(t.getAttribute("aria-label")))
+    .map((t) => t.querySelector(".track-percent")?.textContent ?? "")`);
+
+/** Whether every header of the timeline with a percentage holds all of it and of the name. */
+export const headersFit = (page: Page) =>
+  page.js<boolean>(`return [...document.querySelectorAll('[aria-label="Timeline"] .track-percent')].every((p) => {
+    const head = p.closest(".track-head"), name = head.querySelector(".track-name");
+    return p.getBoundingClientRect().right <= head.getBoundingClientRect().right - 4 && name.scrollWidth <= name.clientWidth;
+  })`);
+
+/** How opaque the waveform of a track of the timeline is drawn, 0 to 1. */
+export const waveOpacity = (page: Page, name: string) =>
+  page.js<number>(`return Number(getComputedStyle(document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] canvas')).opacity)`, name);
+
+/** The pixel columns of a track's waveform that have pink in them: the colour of moments, at any strength. */
+export const pinkColumns = (page: Page, name: string) =>
+  page.js<number[]>(
+    `const canvas = document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] canvas');
+     if (!canvas) return [];
+     const { width, height } = canvas;
+     const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
+     const pink = (i) => data[i + 3] > 0 && data[i] - data[i + 1] > 40;
+     return [...Array(width).keys()].filter((x) => [...Array(height).keys()].some((y) => pink((y * width + x) * 4)));`,
+    name,
+  );
+
+/** How many things lie on a track of the timeline beside its waveform, such as a number or something with a tooltip. */
+export const onTrackBesideWave = (page: Page, name: string) =>
+  page.js<number>(`return document.querySelectorAll('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] .track-lane *:not(canvas)').length`, name);
+
+/** The width of the timeline's lanes, px. */
+export const laneWidth = (page: Page) => page.js<number>(`return document.querySelector('[aria-label="Timeline"] .tracks-measure').getBoundingClientRect().width`);
 
 export type TrackBlock = { label: string; title: string; selected: boolean; width: number };
 

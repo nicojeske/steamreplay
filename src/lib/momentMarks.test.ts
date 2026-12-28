@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { coloured, numbers } from "./momentMarks";
+import { coloured, laneTints, momentTints, numbers, movedMoments } from "./momentMarks";
 
 /** `n` moments of 4 s, one each minute; the best is the first. */
 const everyMinute = (n: number) => Array.from({ length: n }, (_, i) => ({ startS: i * 60, endS: i * 60 + 4 }));
@@ -73,4 +73,37 @@ test("the number of a moment that starts before the view stays in sight as long 
   expect(at(20)).toBe(0);
   expect(at(39.5)).toBeLessThan(0);
   expect(at(50)).toBeUndefined();
+});
+
+/** Three moments: a plain one, a clipped one and the selected one. */
+const three = momentTints(everyMinute(3), [0, 1, 2], { clipped: [null, ["a clip"], null], selected: 2 });
+
+test("the strongest pink lies on top: clipped moments are paler, the selected one is full", () => {
+  expect(three).toEqual([
+    { startS: 60, endS: 64, outer: 0.25, inner: 0.45 },
+    { startS: 0, endS: 4, outer: 0.55, inner: 1 },
+    { startS: 120, endS: 124, outer: 1, inner: 1 },
+  ]);
+});
+
+test("with laughs, Mic and Voice are pink where the Moments row is, Game and Other aren't", () => {
+  expect(laneTints("mic", true, three)).toBe(three);
+  expect(laneTints("voice", true, three)).toBe(three);
+  expect(laneTints("game", true, three)).toEqual([]);
+  expect(laneTints("other", true, three)).toEqual([]);
+});
+
+test("with loud moments no lane is pink", () => {
+  for (const track of ["game", "mic", "voice", "other"] as const) expect(laneTints(track, false, three)).toEqual([]);
+});
+
+const found = (startS: number) => ({ startS, endS: startS + 4, peakS: startS + 1, score: 7 });
+
+test("moments are earlier by what was trimmed since they were found, and those that went with it are dropped", () => {
+  expect(movedMoments([found(20), found(2), found(4)], 6)).toEqual([found(14), found(-2)]);
+});
+
+test("moments stay where nothing was trimmed", () => {
+  const moments = [found(20)];
+  expect(movedMoments(moments, 0)).toBe(moments);
 });

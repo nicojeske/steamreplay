@@ -39,6 +39,9 @@
 /* Clipped, not hidden: it must not scroll when the keyboard goes to an item that is partly out of sight. */
 .track-lane { position: relative; width: var(--track-lane); min-width: 0; overflow: clip; cursor: crosshair; }
 .track-lane canvas { display: block; }
+/* A Track turned off: its lane stays, pale. */
+.track.is-off .track-lane canvas { opacity: 0.4; }
+.track-note { position: absolute; inset: 0 auto 0 var(--space-2); display: flex; align-items: center; color: var(--faint); }
 .track-strip .track-lane { cursor: grab; touch-action: none; }
 .track-strip .track-lane:active { cursor: grabbing; }
 

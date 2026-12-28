@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use steamreplay_core::media;
 use steamreplay_core::media::audio::{Block, stream_placed};
 use steamreplay_core::media::ffmpeg::FfmpegPaths;
 use steamreplay_core::media::laughter::{self, Files, model::Model};
@@ -73,13 +74,43 @@ async fn each_sound_has_its_own_tracks_and_no_others() {
     let d = detail(dir.path(), &r);
     for (listen, tracks) in [
         (Listen::Mix, &Track::ALL[..]),
+        (Listen::Game, &[Track::Game]),
         (Listen::Mic, &[Track::Mic]),
         (Listen::Voice, &[Track::Voice]),
+        (Listen::Other, &[Track::Other]),
         (Listen::MicAndVoice, &[Track::Mic, Track::Voice]),
     ] {
         let samples = heard(&ff, &d, listen).await;
         // The middle: the tones neither start nor end there.
         assert_eq!(tones(&samples[SAMPLE_RATE as usize..11 * SAMPLE_RATE as usize]), tracks, "{listen:?}");
+    }
+}
+
+/// Heard only in second `at`.
+fn beep(at: u32) -> Sound {
+    Sound::Lavfi(format!("aevalsrc='0.5*sin(2*PI*440*t)*between(t,{at},{at}+1)':s=48000"))
+}
+
+#[tokio::test]
+async fn the_waveform_of_a_track_has_its_own_sound_and_no_others() {
+    let Some(ff) = common::ffmpeg_or_skip() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let sounds = Sounds { game: beep(1), mic: beep(3), voice: beep(5), other: beep(7) };
+    let r = nightcap::make(&ff.ffmpeg, dir.path(), Spec { chunks: 3, sounds, ..Default::default() });
+    let d = detail(dir.path(), &r);
+    // One folder for all, as in the app.
+    let cache = dir.path().join("cache");
+    for (listen, beeps) in [
+        (Listen::Mix, &[1, 3, 5, 7][..]),
+        (Listen::Game, &[1]),
+        (Listen::Mic, &[3]),
+        (Listen::Voice, &[5]),
+        (Listen::Other, &[7]),
+    ] {
+        let a = media::analyze(&ff, &cache, &d, listen, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        // The middle half of each second: the sound starts a little after the picture.
+        let loud = |s: &usize| a.pyramid.level0()[s * 100 + 25..s * 100 + 75].iter().all(|b| b[1] > 0.1);
+        assert_eq!((0..9).filter(loud).collect::<Vec<_>>(), beeps, "{listen:?}");
     }
 }
 
@@ -133,7 +164,11 @@ async fn laughter_is_found_on_mic_and_voice_but_not_on_other() {
         let peak = async |listen: Listen| {
             let (dir, progress, cancel) = (&d.summary.dir, Arc::new(|_| {}), CancellationToken::new());
             let cache = tempfile::tempdir().unwrap();
-            let files = Files { laugh: cache.path().join("laugh/x"), sounds: cache.path().join("sounds/x") };
+            let files = Files {
+                laugh: cache.path().join("laugh/x"),
+                sounds: cache.path().join("sounds/x"),
+                read_at: d.read_at,
+            };
             let model = model.clone();
             let made =
                 laughter::analyze_sounds(&ff, dir, &d.chunks, 3.0, listen, &files, model, 2, progress, &cancel).await;
@@ -180,4 +215,39 @@ async fn the_laughter_of_mic_and_voice_only_listens_to_what_is_new() {
         assert!((got - want).abs() <= 0.01, "second {i}: {got} instead of {want}");
     }
     assert!(grown.iter().any(|v| *v > DEFAULT_LAUGH_THRESHOLD));
+}
+
+#[tokio::test]
+async fn a_tracks_reference_level_is_that_of_most_of_its_sound_not_of_one_bump() {
+    let Some(ff) = common::ffmpeg_or_skip() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let lavfi = |source: &str| Sound::Lavfi(source.into());
+    let sounds = Sounds {
+        game: Sound::Silence,
+        // Like speech: syllables at -30 dBFS with silence between the sentences, and one hit against the microphone.
+        mic: lavfi(
+            "aevalsrc='0.0316*sin(2*PI*180*t)*sin(2*PI*3*t)*lt(mod(t,4),2.5)+0.8*sin(2*PI*180*t)*between(t,10.1,10.16)':s=48000",
+        ),
+        // A quiet tone: -40 dBFS.
+        voice: lavfi("aevalsrc='0.01*sin(2*PI*440*t)':s=48000"),
+        // Steady noise at about -70 dBFS: not silence, but hardly a sound either.
+        other: lavfi("anoisesrc=r=48000:a=0.000316"),
+    };
+    let r = nightcap::make(&ff.ffmpeg, dir.path(), Spec { chunks: 10, sounds, ..Default::default() });
+    let d = detail(dir.path(), &r);
+    let cache = dir.path().join("cache");
+    let meta = async |listen| {
+        let a = media::analyze(&ff, &cache, &d, listen, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        a.meta()
+    };
+
+    let silent = meta(Listen::Game).await;
+    assert_eq!((silent.peak, silent.reference_level), (0.0, 0.0));
+    let tone = meta(Listen::Voice).await;
+    assert!((0.009..0.012).contains(&tone.reference_level), "{}", tone.reference_level);
+    let speech = meta(Listen::Mic).await;
+    assert!(speech.peak > 0.5, "the bump: {}", speech.peak);
+    assert!((0.025..0.04).contains(&speech.reference_level), "the speech: {}", speech.reference_level);
+    let noise = meta(Listen::Other).await;
+    assert!(noise.peak >= 1e-4 && noise.reference_level < 0.001, "{} {}", noise.peak, noise.reference_level);
 }

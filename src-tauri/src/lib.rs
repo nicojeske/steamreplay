@@ -117,6 +117,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
         ])
         .constant("ORIGINAL_OPTS", media::export::ORIGINAL_OPTS)
         .constant("CROSSFADE_S", media::export::CROSSFADE_S)
+        .constant("SILENT_PEAK", steamreplay_core::media::SILENT_PEAK)
 }
 
 /// Where the app and `cargo test` keep the frontend's bindings current.

@@ -44,7 +44,7 @@ use steamreplay_core::steam::nightcap;
 use steamreplay_core::steam::recordings::{self, ChunkInventory, SessionDetail, SessionSummary};
 use steamreplay_core::steam::zone;
 use steamreplay_core::stored_ranges;
-use steamreplay_core::tracks::TrackVolumes;
+use steamreplay_core::tracks::{Track, TrackVolumes};
 
 use crate::settings::{read as read_setting, write as write_setting};
 
@@ -208,24 +208,31 @@ async fn capabilities(state: &MediaState, paths: &FfmpegPaths) -> Arc<Capabiliti
     caps
 }
 
-/// The loaded analysis, or the one in the disk cache. Never decodes.
-async fn loaded(app: &AppHandle, state: &MediaState, id: &str) -> AppResult<Arc<Analysis>> {
-    if let Some(a) = state.get(id, None) {
+/// The loaded analysis of `listen`, or the one in the disk cache. Never decodes.
+async fn loaded(app: &AppHandle, state: &MediaState, id: &str, listen: Listen) -> AppResult<Arc<Analysis>> {
+    let key = listen.cache_id(id);
+    if let Some(a) = state.get(&key, None) {
         return Ok(a);
     }
     let (app, id_owned) = (app.clone(), id.to_owned());
     let a = blocking(move || {
         let detail = session(&app, &id_owned)?;
-        media::load_cached(&waveform_cache_dir()?, &detail)
+        media::load_cached(&waveform_cache_dir()?, &detail, listen)
             .ok_or_else(|| AppError::NotFound(format!("{id_owned} has not been analysed yet")))
     })
     .await?;
     let a = Arc::new(a);
-    state.put(id, a.clone());
+    state.put(&key, a.clone());
     Ok(a)
 }
 
-/// Decodes the audio (or loads it from the cache) and returns the waveform layout.
+/// The sound a waveform is made of: `track`, or without one the Mix.
+fn sound_of(track: Option<Track>) -> Listen {
+    track.map_or(Listen::Mix, Listen::from)
+}
+
+/// Decodes the audio (or loads it from the cache) and returns the waveform layout: of the Mix, or of
+/// `track` in a Recording that has separate Tracks.
 /// `job_id` is chosen by the frontend, so it can call `cancel_job` while this runs.
 #[tauri::command]
 #[specta::specta]
@@ -233,23 +240,29 @@ pub async fn analyze_audio(
     app: AppHandle,
     state: State<'_, MediaState>,
     id: String,
+    track: Option<Track>,
     job_id: String,
     progress: Channel<Progress>,
 ) -> AppResult<WaveformMeta> {
+    let listen = sound_of(track);
     // First of all, so that a cancel during the steps before the decode counts too.
     let job = state.start_job(&job_id);
     let detail = {
         let (app, id) = (app.clone(), id.clone());
         blocking(move || session(&app, &id)).await?
     };
-    let range = (detail.chunks.first, detail.chunks.last);
-    if let Some(a) = state.get(&id, Some(range)) {
+    if track.is_some() && !detail.separate_tracks {
+        return Err(AppError::NotFound(format!("{id} has no separate Tracks")));
+    }
+    let key = listen.cache_id(&id);
+    let listed = ((detail.chunks.first, detail.chunks.last), detail.read_at);
+    if let Some(a) = state.get(&key, Some(listed)) {
         return Ok(a.meta());
     }
     let cache_dir = waveform_cache_dir()?;
     let cached = {
         let (dir, d) = (cache_dir.clone(), detail.clone());
-        blocking(move || Ok(media::load_cached(&dir, &d))).await?
+        blocking(move || Ok(media::load_cached(&dir, &d, listen))).await?
     };
     let analysis = match cached {
         Some(a) => a,
@@ -258,36 +271,41 @@ pub async fn analyze_audio(
             let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
                 let _ = progress.send(Progress { fraction });
             });
-            match media::analyze(&paths, &cache_dir, &detail, on_progress.clone(), &job.token).await {
+            match media::analyze(&paths, &cache_dir, &detail, listen, on_progress.clone(), &job.token).await {
                 Err(e @ AppError::Cancelled) => return Err(e),
                 Err(e) => {
                     // Steam may have pruned chunks while we read them: retry once with a fresh inventory.
                     log::warn!("audio analysis failed, retrying with a fresh inventory: {}", e.full());
                     let (app, id) = (app.clone(), id.clone());
                     let detail = blocking(move || session(&app, &id)).await?;
-                    media::analyze(&paths, &cache_dir, &detail, on_progress, &job.token).await?
+                    media::analyze(&paths, &cache_dir, &detail, listen, on_progress, &job.token).await?
                 }
                 Ok(a) => a,
             }
         }
     };
     let analysis = Arc::new(analysis);
-    state.put(&id, analysis.clone());
+    state.put(&key, analysis.clone());
     Ok(analysis.meta())
 }
 
-/// Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin`.
+/// Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin`, of the Mix or of `track`. `first_chunk` is
+/// the layout's: bins count from there, so an analysis of a Recording trimmed since has other ones.
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)]
 pub async fn get_waveform(
     app: AppHandle,
     state: State<'_, MediaState>,
     id: String,
+    track: Option<Track>,
+    first_chunk: u32,
     level: u8,
     start_bin: u32,
     count: u32,
 ) -> AppResult<Samples> {
-    loaded(&app, &state, &id).await?.pyramid.slice(level.into(), start_bin as usize, count as usize)
+    let analysis = loaded(&app, &state, &id, sound_of(track)).await?;
+    analysis.bins(first_chunk, level.into(), start_bin as usize, count as usize)
 }
 
 /// The waveform of an uploaded Clip's file: the loaded one, the disk cache, or (`decode`) a fresh
@@ -367,7 +385,7 @@ pub async fn get_spikes(
     id: String,
     params: Option<SpikeParams>,
 ) -> AppResult<Vec<Spike>> {
-    let a = loaded(&app, &state, &id).await?;
+    let a = loaded(&app, &state, &id, Listen::Mix).await?;
     let p = params.unwrap_or_default().clamped();
     blocking(move || {
         let t = std::time::Instant::now();
@@ -393,7 +411,7 @@ pub async fn get_loudness(
     start_bin: u32,
     count: u32,
 ) -> AppResult<Samples> {
-    let a = loaded(&app, &state, &id).await?;
+    let a = loaded(&app, &state, &id, Listen::Mix).await?;
     blocking(move || {
         let c = a.cached_curves().unwrap_or_else(|| {
             let d = SpikeParams::default();
@@ -1024,23 +1042,21 @@ async fn preview_backend(
     if let Some(b) = read_setting::<Backend>(app, PREVIEW_BACKEND_KEY) {
         return b;
     }
-    if let Some(b) = *preview.detected.lock().expect("detected lock") {
-        return b;
-    }
-    if let Some(b) = read_setting::<Backend>(app, PREVIEW_DETECTED_KEY) {
-        *preview.detected.lock().expect("detected lock") = Some(b);
-        return b;
-    }
-    let cancel = CancellationToken::new();
-    let caps = capabilities(media, paths).await;
-    // Not the first one: that is deleted next, and a failed try would settle for software.
-    let chunk = thumbs::middle_chunk(inv).unwrap_or(inv.first);
-    let b = preview::transcode::detect(paths, &caps, dir, chunk, &preview.cache.tmp_dir(), &cancel).await;
-    *preview.detected.lock().expect("detected lock") = Some(b);
-    if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
-        log::warn!("could not store the preview backend: {}", e.full());
-    }
-    b
+    let detect = async {
+        if let Some(b) = read_setting::<Backend>(app, PREVIEW_DETECTED_KEY) {
+            return b;
+        }
+        let cancel = CancellationToken::new();
+        let caps = capabilities(media, paths).await;
+        // Not the first one: that is deleted next, and a failed try would settle for software.
+        let chunk = thumbs::middle_chunk(inv).unwrap_or(inv.first);
+        let b = preview::transcode::detect(paths, &caps, dir, chunk, &preview.cache.tmp_dir(), &cancel).await;
+        if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
+            log::warn!("could not store the preview backend: {}", e.full());
+        }
+        b
+    };
+    preview.detect_once(detect).await
 }
 
 /// Opens the preview of a session. When the original video may be played (`PreviewInfo::direct`),

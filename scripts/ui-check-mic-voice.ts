@@ -7,20 +7,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type Page, check, dataDir, root as repo, runDir, until, withApp, withFakeOpeners } from "./ui-driver.ts";
 import { highlightsText, laughsFilter, recording, recordingIsReady, shows, statusText, tab } from "./ui-finders.ts";
-import { makeNightcap, pointAt } from "./ui-nightcap.ts";
-
-/** 9 s that the model takes for laughter, from `at` seconds on; `laugh()` in `src-tauri/core/tests/listen.rs` says what it is made of. */
-function laugh(at: number) {
-  const bout = "mod(t,1.4)";
-  const ha = `mod(${bout}*5.5,1)`;
-  const voiced = `lt(${ha},0.5)*sin(PI*${ha}/0.5)`;
-  const breath = `gte(${ha},0.5)*sin(PI*(${ha}-0.5)/0.5)`;
-  const phase = `(550*${bout}-75*${bout}*${bout}+6*sin(2*PI*5.5*${bout})/6.283)`;
-  const buzz = `${voiced}*(pow(1-mod(${phase},1),3)-0.25)`;
-  const noise = `0.12*${breath}*(random(0)-0.5)+0.03*${voiced}*(random(1)-0.5)`;
-  const vowel = [[800, 150, 22], [1250, 180, 18], [2800, 300, 14], [3700, 400, 8]].map(([f, w, g]) => `equalizer=f=${f}:t=h:w=${w}:g=${g}`).join();
-  return { lavfi: `aevalsrc='(1-0.4*${bout}/1.4)*(${buzz}+${noise})':s=48000:d=9,${vowel},lowpass=f=7000,highpass=f=150,volume=0.35,alimiter=limit=0.7,adelay=${at * 1000}:all=1` };
-}
+import { laugh, makeNightcap, pointAt } from "./ui-nightcap.ts";
 
 const root = join(runDir, "nightcap");
 let id = "";

@@ -1,18 +1,15 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Spike } from "../../bindings";
 import { clippedText } from "../../lib/clipped";
 import { formatTimecode } from "../../lib/format";
 import { spanOf, timeToPx, type LaneView } from "../../lib/laneGeometry";
-import { coloured, numbers } from "../../lib/momentMarks";
+import { numbers } from "../../lib/momentMarks";
 import type { WaveformTiles } from "../../lib/waveform";
 import type { ClippedMoments } from "../../state/clippedMoments";
-import { selectMoment, useView, zoomToRange } from "../../state/view";
-import { Wave, type WaveTint } from "../tracks/Wave";
+import { selectMoment, zoomToRange } from "../../state/view";
+import { Wave } from "../tracks/Wave";
+import { useMomentTints } from "./useMomentTints";
 
-/** How strong a moment's pink is. The selected one also has a ground of its own (timeline.css). */
-const PLAIN = { outer: 0.55, inner: 1 };
-const CLIPPED = { outer: 0.25, inner: 0.45 };
-const SELECTED = { outer: 1, inner: 1 };
 /** A moment is found by the pointer at least this wide. */
 const MIN_HOVER_PX = 5;
 
@@ -26,11 +23,12 @@ type Props = {
   finding: boolean;
   view: LaneView;
   width: number;
+  /** How much of the waveform's start was trimmed since it was made, s. */
+  goneS: number;
 };
 
 /** The waveform, pink where a moment is, with the moments' ranks. A double-click on a moment selects it and zooms to it. */
-export function MomentsLane({ tiles, spikes, clipped, finding, view, width }: Props) {
-  const selected = useView((s) => s.selectedSpike);
+export function MomentsLane({ tiles, spikes, clipped, finding, view, width, goneS }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
@@ -41,16 +39,7 @@ export function MomentsLane({ tiles, spikes, clipped, finding, view, width }: Pr
     return () => ro.disconnect();
   }, []);
 
-  const spanS = spanOf(view);
-  const shown = useMemo(() => coloured(spikes.length, { finding, spanS, selected }), [spikes, finding, spanS, selected]);
-  const tints = useMemo(() => {
-    const tint = (i: number): WaveTint => {
-      const strength = i === selected ? SELECTED : clipped[i] ? CLIPPED : PLAIN;
-      return { startS: spikes[i].startS, endS: spikes[i].endS, ...strength };
-    };
-    // The stronger ones last, so that they show where two overlap.
-    return shown.map(tint).sort((a, b) => a.outer - b.outer);
-  }, [spikes, clipped, shown, selected]);
+  const { selected, shown, tints } = useMomentTints(spikes, clipped, finding, spanOf(view));
 
   const toX = (t: number) => timeToPx(view, width, t);
   return (
@@ -75,7 +64,7 @@ export function MomentsLane({ tiles, spikes, clipped, finding, view, width }: Pr
           />
         );
       })}
-      <Wave tiles={tiles} view={view} width={width} height={height} tints={tints} />
+      <Wave tiles={tiles} view={view} width={width} height={height} tints={tints} tilesFromS={goneS} />
       {numbers(spikes, shown, { view, width, clipped, selected }).map(({ index, x, label }) => (
         <span key={index} className="moment-number num" style={{ left: x }}>
           {label}

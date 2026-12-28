@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { WaveformMeta } from "../bindings";
-import { TILE_BINS, WaveformTiles, type FetchBins } from "./waveform";
+import { TILE_BINS, WaveformTiles, isSilent, type FetchBins } from "./waveform";
 
 /** 2 s of 10 ms bins, one level. */
-const meta: WaveformMeta = { binMs: 10, levels: [{ bins: 200, binMs: 10 }], durationS: 2, gaps: [] };
+const meta: WaveformMeta = { binMs: 10, levels: [{ bins: 200, binMs: 10 }], firstChunk: 1, durationS: 2, gaps: [], peak: 0.2, referenceLevel: 0.2 };
 
 /** Bin `i` is `[-i/1000, i/1000, i/1000]`. */
 function ramp(start: number, count: number): number[] {
@@ -35,4 +35,23 @@ describe("WaveformTiles", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("has nothing before its start and after its end, where footage was trimmed or added since", async () => {
+    // The coarser level's only bin reaches past the end.
+    const coarse = { ...meta, levels: [...meta.levels, { bins: 1, binMs: 2560 }] };
+    const tiles = new WaveformTiles("x", coarse, (level, start, count) => Promise.resolve(level === 0 ? ramp(start, count) : [-0.2, 0.2, 0.2]));
+    await tick();
+    expect(tiles.summarize(0, 1.9, 2.1)).not.toBeNull();
+    expect(tiles.summarize(0, -0.5, -0.4)).toBeNull();
+    expect(tiles.summarize(0, 2, 2.1)).toBeNull();
+    expect(tiles.summarize(0, -0.1, 0.1)).not.toBeNull();
+  });
+});
+
+describe("isSilent", () => {
+  it("is a sound that stays below -80 dBFS", () => {
+    expect(isSilent({ ...meta, peak: 0 })).toBe(true);
+    expect(isSilent({ ...meta, peak: 0.000099 })).toBe(true);
+    expect(isSilent({ ...meta, peak: 0.0001 })).toBe(false);
+    expect(isSilent({ ...meta, peak: 0.02 })).toBe(false);
+  });
 });

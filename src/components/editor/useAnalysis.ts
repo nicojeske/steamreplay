@@ -9,7 +9,9 @@ import {
   type WaveformMeta,
 } from "../../bindings";
 import { IpcError, errorMessage, unwrap } from "../../lib/ipc";
+import { movedMoments } from "../../lib/momentMarks";
 import { paramsEqual } from "../../lib/spikeTuning";
+import { goneSince } from "../../lib/trackLanes";
 import { recordingTiles } from "../../lib/waveform";
 import { toast } from "../../state/toasts";
 import { useView } from "../../state/view";
@@ -53,7 +55,8 @@ export function useAnalysis(detail: SessionDetail) {
   const [status, setStatus] = useState<AnalysisStatus>({ kind: "running", fraction: null });
   const [attempt, setAttempt] = useState(0);
   const [params, setParams] = useState<SpikeParams | null>(null);
-  const [spikes, setSpikes] = useState<Spike[]>([]);
+  /** The moments as they were found, and the first chunk of the Mix they were found in: its time 0. */
+  const [found, setFound] = useState<{ spikes: Spike[]; firstChunk: number }>({ spikes: [], firstChunk: first });
   const [busy, setBusy] = useState(false);
   const cacheSeq = useView((s) => s.cacheSeq);
   /** Ends the audio analysis under way. */
@@ -83,14 +86,14 @@ export function useAnalysis(detail: SessionDetail) {
     };
     const progress = new Channel<Progress>();
     progress.onmessage = (p) => active && setStatus({ kind: "running", fraction: p.fraction });
-    unwrap(commands.analyzeAudio(id, jobId, progress))
+    unwrap(commands.analyzeAudio(id, null, jobId, progress))
       .then(async (meta) => {
         const p = await unwrap(commands.getSpikeParams(appId));
-        const found = await unwrap(commands.getSpikes(id, p));
+        const spikes = await unwrap(commands.getSpikes(id, p));
         if (!active) return;
         useView.getState().setDuration(meta.durationS);
         setParams(p);
-        setSpikes(found);
+        setFound({ spikes, firstChunk: meta.firstChunk });
         setStatus({ kind: "ready", meta });
       })
       .catch((e: unknown) => {
@@ -122,11 +125,11 @@ export function useAnalysis(detail: SessionDetail) {
     unwrap(commands.analyzeLaughter(id, jobId, progress))
       .then(async () => {
         const p = paramsRef.current ?? (await unwrap(commands.getSpikeParams(appId)));
-        const found = await unwrap(commands.getLaughs(id, p));
+        const spikes = await unwrap(commands.getLaughs(id, p));
         if (!active) return;
         // The ranks changed; the old index would point at another moment.
         useView.getState().selectSpike(null);
-        setSpikes(found);
+        setFound({ spikes, firstChunk: audioMeta.firstChunk });
         set({ kind: "ready" });
       })
       .catch((e: unknown) => {
@@ -159,7 +162,8 @@ export function useAnalysis(detail: SessionDetail) {
         unwrap(request)
           .then((found) => {
             if (n !== reqSeq.current) return; // a newer request is on its way
-            setSpikes(found);
+            // Of the same analysis as the ones before: a new one brings its own.
+            setFound((before) => ({ ...before, spikes: found }));
             setBusy(false);
             // The ranks changed; the old index would point at another region.
             useView.getState().selectSpike(null);
@@ -248,6 +252,10 @@ export function useAnalysis(detail: SessionDetail) {
   );
 
   const tiles = useMemo(() => (status.kind === "ready" ? recordingTiles(id, status.meta) : null), [id, status]);
+
+  // After a trim they are of the old footage until the Mix is analysed again, which can also fail or be cancelled.
+  const segS = detail.mpd?.segmentDurationS ?? 3;
+  const spikes = useMemo(() => movedMoments(found.spikes, goneSince(found, { first }, segS)), [found, first, segS]);
 
   return {
     status,

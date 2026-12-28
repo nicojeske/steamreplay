@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { settingsAppId } from "../lib/appId";
 import type { ListSort } from "../lib/gagList";
+import type { TrackKey } from "../lib/tracks";
 import type { Columns } from "../lib/windowFit";
 
 export type Theme = "system" | "dark" | "light";
@@ -13,8 +14,8 @@ export type KindFilter = "all" | "background" | "clip";
 export type MomentsFilter = "all" | "loud" | "markers";
 export type MomentsSort = "rank" | "time";
 export type HighlightsSort = ListSort;
-/** The recording's timeline tracks that can be hidden; `curve` is Laughter or Loudness. */
-export type TrackId = "highlights" | "moments" | "exports" | "markers" | "curve";
+/** The rows of the recording's timeline that can be hidden: `curve` is Laughter or Loudness, a `TrackKey` a Track's lane. */
+export type RowId = "highlights" | "moments" | "exports" | "markers" | "curve" | TrackKey;
 
 /**
  * Layout and view preferences of this machine. Kept in `localStorage`; the defaults must work without it.
@@ -50,8 +51,10 @@ type Prefs = {
   hideShort: boolean;
   detectionOpen: boolean;
   loudnessLane: boolean;
+  /** The timeline's lanes of a Nightcap Recording's Tracks; off, none is read either. */
+  trackLanes: boolean;
   /** The timeline tracks hidden with their eye: a thin line each. */
-  hiddenTracks: readonly TrackId[];
+  hiddenTracks: readonly RowId[];
   momentsFilter: MomentsFilter;
   momentsSort: MomentsSort;
   highlightsSort: HighlightsSort;
@@ -108,6 +111,7 @@ const DEFAULTS: Prefs = {
   hideShort: true,
   detectionOpen: false,
   loudnessLane: false,
+  trackLanes: true,
   hiddenTracks: [],
   momentsFilter: "all",
   momentsSort: "rank",

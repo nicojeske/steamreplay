@@ -1,18 +1,31 @@
-import { commands, type WaveformMeta } from "../bindings";
+import { commands, SILENT_PEAK, type WaveformMeta } from "../bindings";
 import { unwrap } from "./ipc";
+import type { TrackKey } from "./tracks";
 
 /** Bins per tile; tiles are fetched and cached per level. */
 export const TILE_BINS = 4096;
 
 export type Summary = { min: number; max: number; rms: number };
 
+/** A stretch of a waveform in the colour of moments: how strong its outer and its inner part are, 0 to 1. */
+export type WaveTint = { startS: number; endS: number; outer: number; inner: number };
+
 /** Reads `count` bins of `level` from `start` as flat `[min, max, rms]*`. */
 export type FetchBins = (level: number, start: number, count: number) => Promise<number[]>;
 
-/** The waveform of a Recording, analysed with `analyzeAudio`. */
-export function recordingTiles(sessionId: string, meta: WaveformMeta): WaveformTiles {
-  return new WaveformTiles(sessionId, meta, (level, start, count) =>
-    unwrap(commands.getWaveform(sessionId, level, start, count)),
+/** Whether there is no sound in all of the Recording. */
+export const isSilent = ({ peak }: WaveformMeta) => peak < SILENT_PEAK;
+
+/**
+ * Where a sample is drawn, from -1 to 1 of half the height: enlarged by `boost` and cut off at the edge,
+ * then multiplied by `gain`, so that half a volume halves what was cut off too.
+ */
+export const drawnLevel = (sample: number, boost = 1, gain = 1) => Math.max(-1, Math.min(1, sample * boost)) * gain;
+
+/** The waveform of a Recording's Mix, or of one of its Tracks, analysed with `analyzeAudio`. */
+export function recordingTiles(sessionId: string, meta: WaveformMeta, track: TrackKey | null = null): WaveformTiles {
+  return new WaveformTiles(track ? `${sessionId}|${track}` : sessionId, meta, (level, start, count) =>
+    unwrap(commands.getWaveform(sessionId, track, meta.firstChunk, level, start, count)),
   );
 }
 
@@ -32,7 +45,7 @@ export class WaveformTiles {
   private tiles = new Map<string, Float32Array>();
   private pending = new Set<string>();
   private listeners = new Set<() => void>();
-  /** Names the source: a Recording's session id, or `clip:<path>`. */
+  /** Names the source: a Recording's session id, for a Track with `|<track>` behind it, or `clip:<path>`. */
   readonly key: string;
   readonly meta: WaveformMeta;
   private readonly fetch: FetchBins;
@@ -82,9 +95,10 @@ export class WaveformTiles {
 
   /**
    * Min, max and RMS over `[t0, t1)` seconds at `level`. Returns `null` while nothing covering
-   * the range is loaded yet.
+   * the range is loaded yet, and where the waveform has no part of it.
    */
   summarize(level: number, t0: number, t1: number): Summary | null {
+    if (t1 <= 0 || t0 >= this.meta.durationS) return null;
     for (let l = level; l < this.meta.levels.length; l++) {
       const r = this.summarizeLevel(l, t0, t1, l === level);
       if (r) return r;
