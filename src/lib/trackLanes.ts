@@ -7,8 +7,8 @@ import { isSilent, type WaveformTiles } from "./waveform";
 
 /** How far the waveform of one Track is. */
 export type TrackWave =
-  /** Being read, or waiting for its turn. */
-  | { kind: "reading" }
+  /** Being read, or waiting for its turn. `retried`: read on its own, whatever the Mix does. */
+  | { kind: "reading"; retried?: boolean }
   /** Of all the footage there was when it was read. */
   | { kind: "ready"; tiles: WaveformTiles }
   /** `retry` reads this Track again. */

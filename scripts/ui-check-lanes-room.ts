@@ -145,7 +145,7 @@ async function steps(page: Page) {
   const resumed = await lanes(page);
   check(
     `switching off stopped the reading, and what was read stayed: ${resumed.map((l) => `${l.name} ${l.note || "read"}`).join(", ")}`,
-    resumed.find((l) => l.name === "Mic")!.note === "" && ["Game", "Other"].every((name) => resumed.find((l) => l.name === name)!.note === "reading…"),
+    resumed.find((l) => l.name === "Mic")!.note === "" && ["Game", "Voice", "Other"].every((name) => resumed.find((l) => l.name === name)!.note === "reading…"),
   );
   slowDecodes(false);
   check("switched on, what is missing is read", (await lanesAreRead(page)).every((l) => l.height >= LANE));

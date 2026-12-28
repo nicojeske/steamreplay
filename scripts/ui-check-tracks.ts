@@ -224,12 +224,21 @@ async function steps(page: Page) {
   check("another Recording opens at 100 %", (await trackSliderValues(page)).join() === "100,100,100,100");
   await setTrack(page, "Other", KEYS.Home);
   await page.click(button("Save as default"));
-  const settings = () => JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")) as { trackVolumes?: { other: number }; youAre?: { name: string } };
-  await until("the default to be stored", () => settings().trackVolumes?.other === 0);
-  check("“You are” is still set then", settings().youAre?.name === YOU.name);
+  type Stored = { trackVolumes?: { other: number }; youAre?: { name: string } };
+  /** The app may be writing the file just then: read again. */
+  const settings = () =>
+    until("the settings file", async (): Promise<Stored | false> => {
+      try {
+        return JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")) as Stored;
+      } catch {
+        return false;
+      }
+    });
+  await until("the default to be stored", async () => (await settings()).trackVolumes?.other === 0);
+  check("“You are” is still set then", (await settings()).youAre?.name === YOU.name);
   await page.js(`return window.__TAURI_INTERNALS__.invoke("set_you_are", { person: null })`);
-  await until("“You are” to be nobody", () => !settings().youAre);
-  check("and the default volumes stay when that changes", settings().trackVolumes?.other === 0);
+  await until("“You are” to be nobody", async () => !(await settings()).youAre);
+  check("and the default volumes stay when that changes", (await settings()).trackVolumes?.other === 0);
   await page.key(ESC);
   await open(page, idOf(first));
   await page.click(button("Track volumes"));

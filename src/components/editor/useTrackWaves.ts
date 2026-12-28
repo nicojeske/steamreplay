@@ -31,7 +31,7 @@ export function useTrackWaves(detail: SessionDetail, mix: WaveformMeta | null): 
     const jobs = new Map<TrackKey, string>();
     const started = new Set<TrackKey>();
     const set = (track: TrackKey, wave: TrackWave) => active && setWaves((all) => ({ ...all, [track]: wave }));
-    const read = async (track: TrackKey) => {
+    const read = async (track: TrackKey, reading?: TrackWave) => {
       const jobId = crypto.randomUUID();
       started.add(track);
       jobs.set(track, jobId);
@@ -39,15 +39,20 @@ export function useTrackWaves(detail: SessionDetail, mix: WaveformMeta | null): 
         const meta = await unwrap(commands.analyzeAudio(id, track, jobId, new Channel()));
         set(track, { kind: "ready", tiles: recordingTiles(id, meta, track) });
       } catch (e) {
-        if (e instanceof IpcError && e.kind === "cancelled") return;
+        if (e instanceof IpcError && e.kind === "cancelled") {
+          // A stopped retry is read by no one now: it waits like the others. Unless it is read anew already.
+          if (reading) setWaves((all) => (all[track] === reading ? { ...all, [track]: READING } : all));
+          return;
+        }
         set(track, { kind: "failed", message: errorMessage(e), retry: () => retry.current(track) });
       } finally {
         jobs.delete(track);
       }
     };
     retry.current = (track) => {
-      set(track, READING);
-      if (!jobs.has(track)) void read(track);
+      const reading: TrackWave = { kind: "reading", retried: true };
+      set(track, reading);
+      if (!jobs.has(track)) void read(track, reading);
     };
     void (async () => {
       if (!mix) return;
