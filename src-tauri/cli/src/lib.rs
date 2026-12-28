@@ -25,7 +25,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 use steamreplay_core::app;
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::steam::locate;
+use steamreplay_core::steam::{locate, nightcap};
 
 /// Everything the CLI takes from the machine besides its arguments and stdin.
 /// Tests build their own; `main` uses [`Env::from_system`].
@@ -37,6 +37,8 @@ pub struct Env {
     pub cache_root: PathBuf,
     /// Steam install folders to look in, not checked for existence.
     pub steam_candidates: Vec<PathBuf>,
+    /// Nightcap's pointer file, not checked for existence.
+    pub nightcap_pointer: Option<PathBuf>,
     /// The current local time.
     pub now: DateTime<FixedOffset>,
     /// How long one Speaker-guess request to Fireshare may take.
@@ -50,6 +52,7 @@ impl Env {
             data_dir: app::data_dir()?,
             cache_root: app::cache_root()?,
             steam_candidates: locate::candidate_roots(),
+            nightcap_pointer: nightcap::pointer_file(),
             now: millis(chrono::Local::now().fixed_offset()),
             fireshare_timeout: steamreplay_core::speakers::DEFAULT_TIMEOUT,
         })

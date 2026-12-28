@@ -644,6 +644,8 @@ export type DirectInfo = {
 export type DiscoveryInfo = {
 	checkedRoots: RootCheck[],
 	steamRoots: string[],
+	/**  The root Nightcap's pointer file names; `null` without that file. */
+	nightcap: RootCheck | null,
 	accounts: SteamAccount[],
 	recordingsRootOverride: string | null,
 };
@@ -1220,7 +1222,7 @@ export type ReviewStates = {
 	clips: ClipReviewState[],
 };
 
-/**  A Steam root candidate and what was found there (for the empty state and diagnostics). */
+/**  A Steam root candidate, or Nightcap's root, and what was found there (for the empty state and diagnostics). */
 export type RootCheck = {
 	path: string,
 	exists: boolean,
@@ -1258,6 +1260,12 @@ export type SessionDetail = {
 	timelineLeadS: number | null,
 	/**  Timeline `endtime` in seconds since the timeline start. */
 	timelineEndS: number | null,
+	/**
+	 *  Whether the Game, Mic, Voice and Other Tracks (streams 2 to 5) can be used. Without them the
+	 *  recording has its one sound, stream 1: Steam's, and Nightcap's with another format version
+	 *  than ours in `nightcap.json` or without that file.
+	 */
+	separateTracks: boolean,
 };
 
 export type SessionKind = "background" | "clip";
@@ -1335,7 +1343,9 @@ export type StatusCounts = {
 	ignored: number,
 };
 
+/**  One source of recordings: a Steam account, the folder override, or Nightcap's root. */
 export type SteamAccount = {
+	/**  Steam's number, `custom` or [`nightcap::ACCOUNT_ID`]. */
 	accountId: string,
 	recordingsRoot: string,
 	exportDir: string | null,

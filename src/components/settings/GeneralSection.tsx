@@ -64,7 +64,7 @@ export function GeneralSection({ info, onChanged }: { info: DiscoveryInfo | null
           info?.recordingsRootOverride ? (
             <span className="break">{info.recordingsRootOverride}</span>
           ) : (
-            "Found automatically in Steam's folders. Choose one if Steam records somewhere else."
+            "Found automatically: Steam's folders and Nightcap's. Choose one to use only that, for example if Steam records somewhere else."
           )
         }
       >

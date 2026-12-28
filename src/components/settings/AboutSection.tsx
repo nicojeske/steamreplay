@@ -4,6 +4,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Check, X } from "lucide-react";
 import { commands, type DiscoveryInfo } from "../../bindings";
 import { unwrap } from "../../lib/ipc";
+import { NIGHTCAP, checkedFolders } from "../../lib/nightcap";
 import { checkForUpdate, updaterSupported, type Update } from "../../lib/updater";
 import { toast } from "../../state/toasts";
 import { Button } from "../ui/Button";
@@ -78,9 +79,9 @@ export function AboutSection({
         <Button onClick={() => void copyDiagnostics()}>Copy diagnostics</Button>
       </Field>
 
-      <h4 className="subheading">Steam folders</h4>
+      <h4 className="subheading">Checked folders</h4>
       <ul className="checks">
-        {info?.checkedRoots.map((c) => (
+        {info && checkedFolders(info).map((c) => (
           <li key={c.path} className={c.exists ? "" : "faint"}>
             {c.exists ? <Check size={14} className="ok" /> : <X size={14} />}
             <span className="break">{c.path}</span>
@@ -88,18 +89,18 @@ export function AboutSection({
           </li>
         ))}
       </ul>
-      <h4 className="subheading">Accounts</h4>
+      <h4 className="subheading">Recordings from</h4>
       {info?.accounts.length ? (
         <ul className="checks">
           {info.accounts.map((a) => (
             <li key={a.accountId + a.recordingsRoot}>
-              <span>{a.accountId}</span>
+              <span>{a.accountId === NIGHTCAP ? "Nightcap" : `Account ${a.accountId}`}</span>
               <span className="faint break">{a.recordingsRoot}</span>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="muted">No account with recordings found.</p>
+        <p className="muted">No folder with recordings found.</p>
       )}
     </>
   );

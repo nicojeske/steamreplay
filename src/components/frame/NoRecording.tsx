@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { Check, FolderSearch, FolderX, MousePointerClick, X } from "lucide-react";
+import { checkedFolders } from "../../lib/nightcap";
 import { SHORTCUTS } from "../../lib/shortcuts";
 import { openRecording, useRecordings } from "../../state/recordings";
 import { Button } from "../ui/Button";
@@ -30,8 +31,8 @@ export function NoRecording({ onChooseFolder }: { onChooseFolder: () => void }) 
   } else if (sessions.length === 0) {
     content = (
       <CheckedFolders icon={<FolderSearch size={30} />} title="No recordings found" onChoose={onChooseFolder}>
-        SteamReplay lists Steam's background recordings and saved clips. Turn on background recording in Steam (Settings → Game Recording), play a
-        bit, then refresh.
+        SteamReplay lists Steam's background recordings and saved clips, and Nightcap's recordings. Turn on background recording in Steam (Settings →
+        Game Recording) or start Nightcap, play a bit, then refresh.
       </CheckedFolders>
     );
   } else if (selectedId !== null && recording?.kind === "failed") {
@@ -79,9 +80,9 @@ function CheckedFolders({ icon, title, onChoose, children }: { icon: ReactNode; 
       <p className="muted">{children}</p>
       {info ? (
         <>
-          <h4 className="subheading">Checked these Steam folders</h4>
+          <h4 className="subheading">Checked these folders</h4>
           <ul className="checks">
-            {info.checkedRoots.map((c) => (
+            {checkedFolders(info).map((c) => (
               <li key={c.path} className={c.exists ? "" : "faint"}>
                 {c.exists ? <Check size={14} className="ok" /> : <X size={14} />}
                 <span className="break">{c.path}</span>

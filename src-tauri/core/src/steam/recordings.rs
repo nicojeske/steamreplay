@@ -11,6 +11,7 @@ use specta::Type;
 
 use super::locate::{SteamAccount, game_name};
 use super::mpd::{MpdInfo, read_mpd};
+use super::nightcap;
 use super::timeline::{Marker, NAME_TS_FORMAT, Timeline, parse_timeline_filename, read_timeline};
 use crate::error::{AppError, AppResult};
 
@@ -112,6 +113,10 @@ pub struct SessionDetail {
     /// Timeline `endtime` in seconds since the timeline start.
     #[specta(type = Option<specta_typescript::Number>)]
     pub timeline_end_s: Option<f64>,
+    /// Whether the Game, Mic, Voice and Other Tracks (streams 2 to 5) can be used. Without them the
+    /// recording has its one sound, stream 1: Steam's, and Nightcap's with another format version
+    /// than ours in `nightcap.json` or without that file.
+    pub separate_tracks: bool,
 }
 
 /// `115461900/bg/bg_1445790_…` → `115461900__bg__bg_1445790_…`: a recording id as a file name.
@@ -246,7 +251,8 @@ fn subdirs(dir: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-fn candidates(root: &Path) -> Vec<Candidate> {
+fn candidates(account: &SteamAccount) -> Vec<Candidate> {
+    let root = &account.recordings_root;
     let mut out = Vec::new();
     let timelines = timelines_in(&root.join("timelines"));
 
@@ -255,7 +261,10 @@ fn candidates(root: &Path) -> Vec<Candidate> {
             log::warn!("skipping unexpected folder {}", dir.display());
             continue;
         };
-        let timeline = match_timeline(&timelines, appid, bg_ts);
+        // Nightcap's belongs to the Recording with the same time. One without a Marker has none, and
+        // must not get that of the Recording before it.
+        let timeline =
+            match_timeline(&timelines, appid, bg_ts).filter(|(ts, _)| !account.is_nightcap() || *ts == bg_ts);
         out.push(Candidate { kind: SessionKind::Background, id_name: name, appid, bg_ts, dir, timeline });
     }
 
@@ -322,12 +331,14 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
         None => (Vec::new(), 0, None, None),
     };
 
+    let nightcap = if account.is_nightcap() { nightcap::read_info(&c.dir) } else { nightcap::Info::default() };
+
     let summary = SessionSummary {
         id: format!("{}/{}/{}", account.account_id, c.kind.tag(), c.id_name),
         kind: c.kind,
         account_id: account.account_id.clone(),
         app_id: c.appid.to_string(),
-        game_name: game_name(names, c.appid),
+        game_name: nightcap.game.unwrap_or_else(|| game_name(names, c.appid)),
         started_at: started_at.format("%Y-%m-%dT%H:%M:%S").to_string(),
         started: started_at,
         duration_s,
@@ -346,15 +357,14 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
         timeline_file: c.timeline.map(|(_, p)| p),
         timeline_lead_s,
         timeline_end_s,
+        separate_tracks: nightcap.known_format,
     }
 }
 
 /// All sessions of all accounts, newest first.
 pub fn list_sessions(accounts: &[SteamAccount], names: &HashMap<u64, String>) -> Vec<SessionSummary> {
-    let mut out: Vec<_> = accounts
-        .iter()
-        .flat_map(|a| candidates(&a.recordings_root).into_iter().map(move |c| scan(a, c, names).summary))
-        .collect();
+    let mut out: Vec<_> =
+        accounts.iter().flat_map(|a| candidates(a).into_iter().map(move |c| scan(a, c, names).summary)).collect();
     out.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| a.id.cmp(&b.id)));
     out
 }
@@ -367,7 +377,7 @@ pub fn get_session(accounts: &[SteamAccount], names: &HashMap<u64, String>, id: 
         .ok_or_else(|| AppError::NotFound(format!("account {account_id} not found")))?;
     let (kind_tag, name) = rest.split_once('/').ok_or_else(|| AppError::NotFound(format!("bad session id '{id}'")))?;
     let kind = SessionKind::from_tag(kind_tag);
-    candidates(&account.recordings_root)
+    candidates(account)
         .into_iter()
         .filter(|c| c.id_name == name)
         .find(|c| Some(c.kind) == kind)

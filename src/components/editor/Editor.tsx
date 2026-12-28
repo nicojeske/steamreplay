@@ -32,7 +32,7 @@ export function Editor({ detail }: { detail: SessionDetail }) {
           <Player id={detail.summary.id} onInfo={setPreview} />
         ) : (
           <EmptyState icon={<VideoOff size={28} />} title="This recording is empty">
-            <p className="muted">Steam has no video chunks for it on disk (any more). Info shows what is left.</p>
+            <p className="muted">There are no video chunks for it on disk (any more). Info shows what is left.</p>
           </EmptyState>
         )
       }

@@ -1,11 +1,11 @@
 # SteamReplay
 
-Finds the good moments in Steam Game Recording footage and turns them into clips.
+Finds the good moments in footage from Steam Game Recording and Nightcap and turns them into clips.
 
 ## Language
 
 **Recording**:
-One Steam Game Recording session (background recording or saved clip) as Steam stores it on disk.
+One session of a game being recorded, as Steam (a background recording or a saved clip) or Nightcap stores it on disk.
 _Avoid_: Session (in user-facing text), video, footage
 
 **Moment**:
@@ -25,7 +25,7 @@ The Person whose Voice Profile best matches one line of a **Recording transcript
 _Avoid_: Speaker (that is Fireshare's per-clip voice in a **Clip transcript**), voice match, diarization
 
 **Marker**:
-A point in a recording's timeline that Steam itself stores, such as a game event or a user bookmark.
+A point in a recording's timeline that Steam or Nightcap itself stores, such as an achievement, a game event, or a point the player marked with a hotkey while playing.
 _Avoid_: Bookmark, event
 
 **Highlight**:
