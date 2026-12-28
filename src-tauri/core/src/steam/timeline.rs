@@ -59,7 +59,7 @@ pub fn read_timeline(path: &Path) -> AppResult<Timeline> {
     parse_timeline(&json).map_err(|e| AppError::Parse(format!("{}: {e}", path.display()).into()))
 }
 
-/// `timeline_<appid><YYYYMMDD_HHMMSS>.json` → `(appid, local start time)`.
+/// `timeline_<appid><YYYYMMDD_HHMMSS>.json` → `(appid, UTC start time)`.
 /// There is no separator between appid and date, so the last 15 characters are the date.
 pub fn parse_timeline_filename(name: &str) -> Option<(u64, NaiveDateTime)> {
     let lower = name.to_ascii_lowercase();

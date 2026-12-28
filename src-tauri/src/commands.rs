@@ -40,6 +40,7 @@ use steamreplay_core::steam::appid;
 use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
+use steamreplay_core::steam::zone;
 
 use crate::settings::{read as read_setting, write as write_setting};
 
@@ -95,7 +96,7 @@ pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        let sessions = recordings::list_sessions(&info.accounts, &names);
+        let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
         if let Err(e) = migrate_game_settings(&app, &sessions) {
             log::warn!("could not key the per-game settings by appid: {}", e.full());
         }
@@ -129,7 +130,7 @@ pub async fn get_session(app: AppHandle, id: String) -> AppResult<SessionDetail>
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, false);
-        recordings::get_session(&info.accounts, &names, &id)
+        recordings::get_session(&info.accounts, &names, &id, zone::this_pc)
     })
     .await
 }
@@ -159,7 +160,7 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        let sessions = recordings::list_sessions(&info.accounts, &names);
+        let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
         let report = diagnostics::report(
             &info.checked_roots,
             &info.steam_roots,
@@ -175,7 +176,7 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
 fn session(app: &AppHandle, id: &str) -> AppResult<recordings::SessionDetail> {
     let info = discover(app)?;
     let names = locate::game_names(&info.steam_roots, false);
-    recordings::get_session(&info.accounts, &names, id)
+    recordings::get_session(&info.accounts, &names, id, zone::this_pc)
 }
 
 fn waveform_cache_dir() -> AppResult<PathBuf> {
