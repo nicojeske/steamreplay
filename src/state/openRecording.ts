@@ -10,6 +10,8 @@ import { useView } from "./view";
 
 /** The recording shown last. Read again, or back from the clip editor, it is no new one. */
 let shownId: string | null = null;
+/** Its `offsetS` when it was last read here: the view's times are at that, whoever else read it since. */
+let shownOffsetS = 0;
 
 /**
  * Highlights if recording `id` has any, else Moments. The Library's counts tell, but they leave out
@@ -35,7 +37,9 @@ export async function readRecording(id: string): Promise<{ detail: SessionDetail
     shownId === id ? null : openingTab(id),
   ]);
   const show = () => {
-    const byS = setVideoStart(id, detail.offsetS);
+    setVideoStart(id, detail.offsetS);
+    const byS = shownOffsetS - detail.offsetS;
+    shownOffsetS = detail.offsetS;
     if (shownId === id) {
       if (byS !== 0) useView.getState().moveTimes(byS, detail.summary.durationS);
       return;
