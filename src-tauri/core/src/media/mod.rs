@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use audio::{BIN_MS, Bin, Gap};
 use ffmpeg::{FfmpegPaths, ProgressFn};
+use listen::Listen;
 use pyramid::{Earlier, FACTOR, Pyramid};
 use spikes::Curves;
 
@@ -219,26 +220,26 @@ pub fn round_s(seconds: f64) -> f64 {
     (seconds * 100.0).round() / 100.0
 }
 
-pub fn cache_file(cache_dir: &Path, detail: &SessionDetail) -> PathBuf {
-    pyramid::cache_path(cache_dir, &detail.summary.id, detail.chunks.first, detail.chunks.last)
+pub fn cache_file(cache_dir: &Path, detail: &SessionDetail, listen: Listen) -> PathBuf {
+    pyramid::cache_path(cache_dir, &listen.cache_id(&detail.summary.id), detail.chunks.first, detail.chunks.last)
 }
 
 fn finish(detail: &SessionDetail, level0: Vec<Bin>, gaps: Vec<Gap>) -> Analysis {
     Analysis::new(Pyramid::build(level0), gaps, detail.chunks.first, detail.chunks.last)
 }
 
-/// Loads the analysis from the disk cache. Blocking.
-pub fn load_cached(cache_dir: &Path, detail: &SessionDetail) -> Option<Analysis> {
+/// Loads the analysis of `listen` from the disk cache. Blocking.
+pub fn load_cached(cache_dir: &Path, detail: &SessionDetail, listen: Listen) -> Option<Analysis> {
     if detail.chunks.count == 0 {
         return None;
     }
-    let level0 = pyramid::load(&cache_file(cache_dir, detail))?;
+    let level0 = pyramid::load(&cache_file(cache_dir, detail, listen))?;
     let seg = segment_s(detail);
     if level0.len() != audio::total_bins(&detail.chunks, seg) {
         return None;
     }
     // Gaps are not stored in the file; the inventory gives them again.
-    let gaps = audio::gaps(&audio::plan_runs(&detail.summary.dir, &detail.chunks), &detail.chunks, seg);
+    let gaps = audio::gaps(&audio::plan_runs(&detail.summary.dir, &detail.chunks, listen), &detail.chunks, seg);
     Some(finish(detail, level0, gaps))
 }
 
@@ -246,17 +247,18 @@ pub fn load_cached(cache_dir: &Path, detail: &SessionDetail) -> Option<Analysis>
 /// chunk can be in the next one.
 const SEAM_S: f64 = 0.5;
 
-/// The waveform of the session: what the cache has of an earlier chunk range, and the rest decoded.
+/// The waveform of `listen`, a sound of one stream: what the cache has of an earlier chunk range, and the rest decoded.
 /// Writes the cache once it is complete.
 pub async fn analyze(
     paths: &FfmpegPaths,
     cache_dir: &Path,
     detail: &SessionDetail,
+    listen: Listen,
     on_progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Analysis> {
     let (dir, inv, seg) = (&detail.summary.dir, &detail.chunks, segment_s(detail));
-    let path = cache_file(cache_dir, detail);
+    let path = cache_file(cache_dir, detail, listen);
     let total = audio::total_bins(inv, seg);
     let known = Earlier::beside(&path).and_then(|e| {
         let trimmed = (f64::from(inv.first - e.first) * seg * audio::BINS_PER_S).round() as usize;
@@ -272,14 +274,14 @@ pub async fn analyze(
         known => {
             let (mut bins, from) = known.unwrap_or((Vec::new(), inv.first));
             if from > inv.first {
-                log::info!("waveform of {}: only chunks {from}–{} are new", detail.summary.id, inv.last);
+                log::info!("waveform of {}, {listen:?}: only chunks {from}–{} are new", detail.summary.id, inv.last);
             }
-            let new = audio::extract(paths, dir, inv, seg, from, on_progress, cancel).await?;
+            let new = audio::extract(paths, dir, inv, seg, listen, from, on_progress, cancel).await?;
             bins.extend_from_slice(&new[bins.len()..]);
             bins
         }
     };
-    let gaps = audio::gaps(&audio::plan_runs(dir, inv), inv, seg);
+    let gaps = audio::gaps(&audio::plan_runs(dir, inv, listen), inv, seg);
     save_and_build(path, level0, gaps, (inv.first, inv.last)).await
 }
 
@@ -407,7 +409,9 @@ mod tests {
         let t_samples = t.elapsed();
         write_wav(&out.join("audio.wav"), &samples, RATE);
         let level0 =
-            audio::extract(&paths, &dir, &inv, DEFAULT_SEGMENT_S, inv.first, Arc::new(|_| {}), &cancel).await.unwrap();
+            audio::extract(&paths, &dir, &inv, DEFAULT_SEGMENT_S, Listen::Mix, inv.first, Arc::new(|_| {}), &cancel)
+                .await
+                .unwrap();
 
         // Alignment check: the first audible sample and bin must agree to within a bin.
         let first_sample = samples.iter().position(|s| s.abs() > 1e-3).unwrap_or(0) as f64 / f64::from(RATE);
@@ -442,10 +446,19 @@ mod tests {
         let (inv, _) = inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let t = Instant::now();
-        let level0 = audio::extract(&paths, &dir, &inv, 3.0, inv.first, Arc::new(|_| {}), &CancellationToken::new())
-            .await
-            .unwrap();
-        let gaps = audio::gaps(&audio::plan_runs(&dir, &inv), &inv, 3.0);
+        let level0 = audio::extract(
+            &paths,
+            &dir,
+            &inv,
+            3.0,
+            Listen::Mix,
+            inv.first,
+            Arc::new(|_| {}),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let gaps = audio::gaps(&audio::plan_runs(&dir, &inv, Listen::Mix), &inv, 3.0);
         let t_extract = t.elapsed();
         let t = Instant::now();
         let p = Pyramid::build(level0);

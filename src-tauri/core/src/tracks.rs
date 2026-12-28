@@ -13,6 +13,16 @@ pub const OTHER_STREAM: u8 = 5;
 /// The Tracks, in stream order.
 pub const TRACK_STREAMS: [u8; 4] = [GAME_STREAM, MIC_STREAM, VOICE_STREAM, OTHER_STREAM];
 
+/// One of the four Tracks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Track {
+    Game,
+    Mic,
+    Voice,
+    Other,
+}
+
 /// The volumes of the four Tracks in percent, 100 being the Track as it was recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

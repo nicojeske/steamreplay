@@ -18,12 +18,11 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::chunks::{AUDIO_INIT, audio_chunk, is_gone, probe_start, probe_video_start, stream_chunk, stream_init};
+use super::chunks::{is_gone, probe_start, probe_video_start, stream_chunk, stream_init};
 use super::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use super::listen::Listen;
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::ChunkInventory;
-use crate::tracks::MIX_STREAM;
 
 pub const SAMPLE_RATE: u32 = 8000;
 pub const BIN_MS: u16 = 10;
@@ -50,18 +49,14 @@ pub struct Gap {
     pub end_s: f64,
 }
 
-/// Gap-free runs inside `[inv.first, inv.last]`. A missing video or audio chunk ends a run.
-pub fn plan_runs(dir: &Path, inv: &ChunkInventory) -> Vec<Run> {
-    plan_runs_of(dir, inv, Listen::Mix)
-}
-
 /// Whether chunk `n` of every stream of `listen` is there.
 fn has_chunk(dir: &Path, listen: Listen, n: u32) -> bool {
     listen.streams().iter().all(|&s| dir.join(stream_chunk(s, n)).is_file())
 }
 
-/// Like [`plan_runs`] for another sound: a chunk missing in any of its streams ends a run.
-fn plan_runs_of(dir: &Path, inv: &ChunkInventory, listen: Listen) -> Vec<Run> {
+/// Gap-free runs of `listen` inside `[inv.first, inv.last]`. A missing video chunk, or one missing in any
+/// stream of the sound, ends a run.
+pub fn plan_runs(dir: &Path, inv: &ChunkInventory, listen: Listen) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     if inv.count == 0 {
         return runs;
@@ -354,14 +349,14 @@ async fn decode_run<R: Send + 'static>(
     Ok(out)
 }
 
-/// Bytes `decode_run` will feed for all runs, for progress.
-fn input_bytes(dir: &Path, runs: &[Run]) -> AppResult<u64> {
-    let init = dir.join(AUDIO_INIT);
+/// Bytes `decode_run` will feed of `stream` for all runs, for progress.
+fn input_bytes(dir: &Path, stream: u8, runs: &[Run]) -> AppResult<u64> {
+    let init = dir.join(stream_init(stream));
     let init_len = std::fs::metadata(&init).map_err(|e| AppError::io(init.display(), e))?.len();
     Ok(runs
         .iter()
         .flat_map(|r| r.first..=r.last)
-        .map(|n| std::fs::metadata(dir.join(audio_chunk(n))).map_or(0, |m| m.len()))
+        .map(|n| std::fs::metadata(dir.join(stream_chunk(stream, n))).map_or(0, |m| m.len()))
         .sum::<u64>()
         + init_len * runs.len() as u64)
 }
@@ -390,7 +385,7 @@ impl<'a> Runs<'a> {
         from: u32,
         cancel: &CancellationToken,
     ) -> AppResult<Self> {
-        let todo: VecDeque<Run> = plan_runs_of(dir, inv, listen)
+        let todo: VecDeque<Run> = plan_runs(dir, inv, listen)
             .into_iter()
             .filter(|r| r.last >= from)
             .map(|r| Run { first: r.first.max(from), ..r })
@@ -463,22 +458,24 @@ fn no_audio_left(dir: &Path) -> AppError {
     AppError::NotFound(format!("no audio left in {}", dir.display()))
 }
 
-/// Decodes every run at `rate` and copies the output into a buffer of `total` items that starts
-/// at video time 0. Missing chunks, and all before chunk `from`, stay `Item::default()`.
+/// Decodes every run of `listen`, a sound of one stream, at `rate` and copies the output into a buffer of
+/// `total` items that starts at video time 0. Missing chunks, and all before chunk `from`, stay `Item::default()`.
 #[allow(clippy::too_many_arguments)]
 async fn decode_placed<S: Sink>(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    listen: Listen,
     from: u32,
     rate: u32,
     total: usize,
     on_progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<S::Item>> {
-    let mut runs = Runs::plan(paths, dir, inv, Listen::Mix, segment_s, from, cancel).await?;
-    let total_bytes = input_bytes(dir, runs.todo.make_contiguous())?;
+    let &[stream] = listen.streams() else { unreachable!("{listen:?} is no sound of one stream") };
+    let mut runs = Runs::plan(paths, dir, inv, listen, segment_s, from, cancel).await?;
+    let total_bytes = input_bytes(dir, stream, runs.todo.make_contiguous())?;
     let written = Arc::new(AtomicU64::new(0));
     let mut out = vec![S::Item::default(); total];
     let mut decoded = false;
@@ -487,21 +484,9 @@ async fn decode_placed<S: Sink>(
         let gone = Gone::new();
         let (written, on_progress) = (written.clone(), on_progress.clone());
         let read = |out| tokio::spawn(read_into(out, S::starting_at(at)));
-        let items = decode_run(
-            paths,
-            dir,
-            MIX_STREAM,
-            &run,
-            &gone,
-            rate,
-            written,
-            on_progress,
-            total_bytes,
-            cancel,
-            None,
-            read,
-        )
-        .await?;
+        let items =
+            decode_run(paths, dir, stream, &run, &gone, rate, written, on_progress, total_bytes, cancel, None, read)
+                .await?;
         let gone = gone.get();
         let offset = at.div_euclid(S::SAMPLES as i64);
         log::info!("audio run {}–{}: {} items at {offset}", run.first, run.last, items.len());
@@ -523,7 +508,7 @@ async fn decode_placed<S: Sink>(
     Ok(out)
 }
 
-/// Like [`decode_placed`], but for the sound `listen`, and sends the samples to `tx` instead of collecting them: a
+/// Like [`decode_placed`], but for any `listen`, and sends the samples to `tx` instead of collecting them: a
 /// [`Block::Run`] with each run's start index (samples at `rate` from video time 0), then its
 /// samples, through the ffmpeg audio `filter` if any. `from` is the first chunk to decode, `inv.first`
 /// for all; the times count from `inv.first` anyway. Memory stays small however long the session is.
@@ -659,19 +644,21 @@ pub fn total_samples(inv: &ChunkInventory, segment_s: f64, rate: u32) -> usize {
     }
 }
 
-/// Decodes the audio of the inventory from chunk `from` on into level-0 bins that start at video time 0.
+/// Decodes `listen`, a sound of one stream, from chunk `from` of the inventory on into level-0 bins that start at video time 0.
 /// Missing chunks, and all before `from`, become silent (zero) bins.
+#[allow(clippy::too_many_arguments)]
 pub async fn extract(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    listen: Listen,
     from: u32,
     on_progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<Bin>> {
     let total = total_bins(inv, segment_s);
-    decode_placed::<Binner>(paths, dir, inv, segment_s, from, SAMPLE_RATE, total, on_progress, cancel).await
+    decode_placed::<Binner>(paths, dir, inv, segment_s, listen, from, SAMPLE_RATE, total, on_progress, cancel).await
 }
 
 /// Length of a media file in seconds per ffprobe, or `None` if it can't tell.
@@ -757,7 +744,19 @@ pub async fn extract_samples(
     cancel: &CancellationToken,
 ) -> AppResult<Vec<f32>> {
     let total = total_samples(inv, segment_s, rate);
-    decode_placed::<RawSamples>(paths, dir, inv, segment_s, inv.first, rate, total, Arc::new(|_| {}), cancel).await
+    decode_placed::<RawSamples>(
+        paths,
+        dir,
+        inv,
+        segment_s,
+        Listen::Mix,
+        inv.first,
+        rate,
+        total,
+        Arc::new(|_| {}),
+        cancel,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -846,11 +845,11 @@ mod tests {
     fn runs_and_gaps() {
         let dir = tempfile::tempdir().unwrap();
         for n in [10, 11, 12, 14, 16, 17] {
-            fs::write(dir.path().join(audio_chunk(n)), b"a").unwrap();
+            fs::write(dir.path().join(stream_chunk(1, n)), b"a").unwrap();
         }
         // 13: both missing; 15: video exists, audio missing; 18: audio missing at the end.
         let inv = ChunkInventory { first: 10, last: 18, count: 8, missing: vec![13] };
-        let runs = plan_runs(dir.path(), &inv);
+        let runs = plan_runs(dir.path(), &inv, Listen::Mix);
         assert_eq!(runs, vec![Run { first: 10, last: 12 }, Run { first: 14, last: 14 }, Run { first: 16, last: 17 }]);
         assert_eq!(
             gaps(&runs, &inv, 3.0),
@@ -861,7 +860,7 @@ mod tests {
             ]
         );
         assert_eq!(total_bins(&inv, 3.0), 2700);
-        assert!(plan_runs(dir.path(), &ChunkInventory::default()).is_empty());
+        assert!(plan_runs(dir.path(), &ChunkInventory::default(), Listen::Mix).is_empty());
     }
 
     /// Needs ffmpeg/ffprobe on PATH. Audio-only copy of the 2-chunk sample clip.
@@ -872,7 +871,9 @@ mod tests {
         let paths = ffmpeg::locate(None).unwrap();
         let inv = ChunkInventory { first: 1, last: 2, count: 2, missing: vec![] };
         // The fixture has no video chunks, so the video probe fails and runs use nominal times.
-        let bins = extract(&paths, &dir, &inv, 3.0, 1, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        let bins = extract(&paths, &dir, &inv, 3.0, Listen::Mix, 1, Arc::new(|_| {}), &CancellationToken::new())
+            .await
+            .unwrap();
         assert_eq!(bins.len(), 600);
         let silent_tail = bins.iter().rev().take_while(|b| b[2] == 0.0).count();
         assert!(silent_tail <= 3, "decoded audio should cover ≈6 s, {silent_tail} empty bins at the end");
