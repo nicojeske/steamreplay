@@ -358,6 +358,7 @@ pub(crate) mod tests {
             timeline_lead_s: None,
             timeline_end_s: None,
             separate_tracks: false,
+            tracks_note: None,
         }
     }
 

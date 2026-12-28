@@ -144,9 +144,10 @@ pub struct SessionDetail {
     #[specta(type = Option<specta_typescript::Number>)]
     pub timeline_end_s: Option<f64>,
     /// Whether the Game, Mic, Voice and Other Tracks (streams 2 to 5) can be used. Without them the
-    /// recording has its one sound, stream 1: Steam's, and Nightcap's with another format version
-    /// than ours in `nightcap.json` or without that file.
+    /// recording has its one sound, stream 1: Steam's, and Nightcap's with a [`Self::tracks_note`].
     pub separate_tracks: bool,
+    /// Why a Recording of Nightcap's has no separate Tracks; `None` with them, and for Steam's.
+    pub tracks_note: Option<nightcap::TracksNote>,
 }
 
 fn seconds(s: f64) -> TimeDelta {
@@ -389,14 +390,16 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>, zone
         None => (Vec::new(), 0, None, None),
     };
 
-    let nightcap = if account.is_nightcap() { nightcap::read_info(&c.dir) } else { nightcap::Info::default() };
+    let info = account.is_nightcap().then(|| nightcap::read_info(&c.dir));
+    let separate_tracks = info.as_ref().is_some_and(|i| i.note.is_none());
+    let (name, tracks_note) = info.map_or((None, None), |i| (i.game, i.note));
 
     let summary = SessionSummary {
         id: format!("{}/{}/{}", account.account_id, c.kind.tag(), c.id_name),
         kind: c.kind,
         account_id: account.account_id.clone(),
         app_id: c.appid.to_string(),
-        game_name: nightcap.game.unwrap_or_else(|| game_name(names, c.appid)),
+        game_name: name.unwrap_or_else(|| game_name(names, c.appid)),
         started_at: started_at.format("%Y-%m-%dT%H:%M:%S").to_string(),
         started: started_at,
         started_utc,
@@ -419,7 +422,8 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>, zone
         timeline_file: c.timeline.map(|(_, p)| p),
         timeline_lead_s,
         timeline_end_s,
-        separate_tracks: nightcap.known_format,
+        separate_tracks,
+        tracks_note,
     }
 }
 

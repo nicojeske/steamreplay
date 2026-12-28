@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, Discovery};
+use steamreplay_core::steam::nightcap::TracksNote;
 use steamreplay_core::steam::recordings::{SessionDetail, get_session, list_sessions};
 use steamreplay_core::steam::zone::Zone;
 use steamreplay_testkit::nightcap::{self, MarkerSpec, Spec};
@@ -96,6 +97,8 @@ fn the_tracks_need_a_format_we_know() {
     assert_eq!((newer.separate_tracks, newer.summary.game_name.as_str()), (false, "Nightcap Fake Game"));
     let without = detail(Spec { appid: 6, format: None, ..Default::default() });
     assert_eq!((without.separate_tracks, without.summary.game_name.as_str()), (false, "Steam's Name"));
+    assert_eq!((newer.tracks_note, without.tracks_note), (Some(TracksNote::OtherFormat), Some(TracksNote::NoInfo)));
+    assert_eq!(m.detail(STEAM_ID).tracks_note, None, "Steam's have no note");
 }
 
 #[test]
