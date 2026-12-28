@@ -11,6 +11,8 @@ mod review_video;
 pub(crate) mod test_server;
 pub mod you;
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use steamreplay_core::highlights::Kind;
@@ -71,6 +73,8 @@ pub struct UploadMeta {
 /// What SteamReplay knows of a Clip by itself and tells Fireshare with its upload. Each is optional.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipFacts {
+    /// The "You are" Person's id on this server, for a Clip with Tracks: who is on its Mic.
+    pub recorder_id: Option<u32>,
     /// When the first frame was recorded ([`steamreplay_core::steam::recordings::recorded_at`]).
     pub recorded_at: Option<String>,
     /// Why it was picked, Fireshare's Source Note: a Highlight's own, of a gag video only the reason.
@@ -81,12 +85,13 @@ pub struct ClipFacts {
 
 impl ClipFacts {
     /// The form fields, by the names Fireshare gives them; what is unknown or blank is left out.
-    pub fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+    pub fn fields(&self) -> impl Iterator<Item = (&'static str, Cow<'_, str>)> {
         [
-            ("recordedAt", self.recorded_at.as_deref()),
-            ("kind", self.kind.map(Kind::name)),
-            ("reason", self.reason.as_deref()),
-            ("quote", self.quote.as_deref()),
+            ("recorder_id", self.recorder_id.map(|id| Cow::from(id.to_string()))),
+            ("recordedAt", self.recorded_at.as_deref().map(Cow::from)),
+            ("kind", self.kind.map(|kind| Cow::from(kind.name()))),
+            ("reason", self.reason.as_deref().map(Cow::from)),
+            ("quote", self.quote.as_deref().map(Cow::from)),
         ]
         .into_iter()
         .filter_map(|(name, value)| Some((name, value.filter(|v| !v.trim().is_empty())?)))
