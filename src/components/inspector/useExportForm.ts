@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commands, type EncodeOpts, type ExportFolder, type ExportPreset, type SessionDetail, type VideoCodec } from "../../bindings";
 import { joinedLength } from "../../lib/cuts";
-import { MIN_VIDEO_KBPS, PRESETS, presetLabel, videoKbps } from "../../lib/exportPresets";
+import { MIN_VIDEO_KBPS, PRESETS, presetLabel, soundKbps, videoKbps } from "../../lib/exportPresets";
 import { fileName } from "../../lib/format";
 import { errorMessage, unwrap } from "../../lib/ipc";
 import { useShortcut } from "../../lib/shortcuts";
@@ -112,7 +112,7 @@ export function useExportForm(detail: SessionDetail) {
 
   const hasSelection = segments !== null;
   const durS = segments ? joinedLength(segments) : 0;
-  const kbps = opts.target.kind === "maxSizeMb" ? videoKbps(opts.target.mb, durS) : null;
+  const kbps = opts.target.kind === "maxSizeMb" ? videoKbps(opts.target.mb, durS, soundKbps(detail.separateTracks)) : null;
   const tooLong = hasSelection && kbps !== null && kbps < MIN_VIDEO_KBPS;
   const codecMissing = codecs !== null && !codecs.includes(opts.codec);
   const canExport = hasSelection && !tooLong && !codecMissing;

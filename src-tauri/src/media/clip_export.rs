@@ -1216,6 +1216,41 @@ pub(crate) mod tests {
             assert_eq!(tags[0], tags[1]);
         }
 
+        #[tokio::test]
+        async fn a_size_limited_clip_with_tracks_stays_below_its_limit() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            // Noise, which takes every bit it is given, and a picture big enough to take its share too.
+            let noise = |seed: u8| nightcap::Sound::Lavfi(format!("anoisesrc=a=0.2:r=48000:seed={seed}"));
+            let sounds = nightcap::Sounds { game: noise(1), mic: noise(2), voice: noise(3), other: noise(4) };
+            let spec = nightcap::Spec { sounds, chunks: 28, width: 640, height: 360, ..Default::default() };
+            let mut detail = nightcap(&paths, root.path(), spec);
+            detail.chunks = ChunkInventory { first: 1, last: 28, count: 28, missing: vec![] };
+            detail.summary.duration_s = 84.0;
+            let deps = real_deps(paths.clone()).await;
+            let out = root.path().join("clip.mp4");
+            // The Discord preset.
+            let discord = EncodeOpts {
+                codec: VideoCodec::H264,
+                max_height: Some(720),
+                fps: Some(60),
+                crop_16x9: false,
+                target: Quality::MaxSizeMb { mb: 10 },
+            };
+            let request =
+                |segments| Request { segments, opts: discord, target: Target::File { path: &out, title: "Ace" } };
+
+            // 1:20 is the longest there is for 10 MB with 640 kbit/s of sound.
+            let longer = [Segment { start_s: 0.0, end_s: 81.0 }];
+            let refused = export(&deps, &detail, &request(&longer), &job(root.path())).await;
+            assert!(matches!(refused, Err(AppError::Refused(_))));
+            let longest = [Segment { start_s: 0.0, end_s: 80.0 }];
+            let clip = export(&deps, &detail, &request(&longest), &job(root.path())).await.unwrap();
+            assert_eq!(audio_streams(&paths, &out, "codec_name").await, ["aac"; 5]);
+            assert!(clip.has_tracks);
+            assert!(clip.result.size_bytes < 10_000_000, "{} bytes", clip.result.size_bytes);
+        }
+
         /// As Nightcap's in a format that isn't known: the streams are there, but what they hold isn't.
         #[tokio::test]
         async fn a_recording_without_separate_tracks_gives_a_clip_with_one_sound() {

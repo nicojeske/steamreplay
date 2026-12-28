@@ -3,7 +3,7 @@ import { Collapsible } from "radix-ui";
 import { Brackets, ChevronDown, CloudUpload, FolderOpen, Scissors } from "lucide-react";
 import type { EncodeOpts, ExportFolder, ExportPreset, SessionDetail, StreamInfo, VideoCodec } from "../../bindings";
 import { cutsLabel } from "../../lib/cuts";
-import { CODEC_LABELS, PRESET_ORDER, isWiderThan16x9, maxLengthS, presetLabel } from "../../lib/exportPresets";
+import { CODEC_LABELS, PRESET_ORDER, isWiderThan16x9, maxLengthS, presetLabel, soundKbps } from "../../lib/exportPresets";
 import { formatDuration, formatTimecode } from "../../lib/format";
 import { shortcutKeys } from "../../lib/shortcuts";
 import { useConnectedServer } from "../../state/fireshare";
@@ -126,7 +126,7 @@ export function ExportTab({ detail, form }: { detail: SessionDetail; form: Expor
           )}
           {form.tooLong && opts.target.kind === "maxSizeMb" && (
             <Callout tone="warn">
-              At most {formatDuration(maxLengthS(opts.target.mb))} fits in {opts.target.mb} MB. Shorten the selection.
+              At most {formatDuration(maxLengthS(opts.target.mb, soundKbps(detail.separateTracks)))} fits in {opts.target.mb} MB. Shorten the selection.
             </Callout>
           )}
           {form.codecsError !== null && (
