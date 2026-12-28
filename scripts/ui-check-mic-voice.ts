@@ -3,9 +3,9 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-mic-voice.ts [--visible]
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { type Page, check, dataDir, runDir, until, withApp, withFakeOpeners } from "./ui-driver.ts";
+import { type Page, check, dataDir, root as repo, runDir, until, withApp, withFakeOpeners } from "./ui-driver.ts";
 import { highlightsText, laughsFilter, recording, recordingIsReady, shows, statusText, tab } from "./ui-finders.ts";
 import { makeNightcap, pointAt } from "./ui-nightcap.ts";
 
@@ -53,4 +53,6 @@ async function steps(page: Page) {
   check("the one on Other isn't", !near(46));
 }
 
-await withApp(steps, { seed });
+// Without the laughter model no laughs are found at all.
+if (existsSync(join(repo, "src-tauri/resources/models/mn10_as.onnx"))) await withApp(steps, { seed });
+else console.log("--  skipped: the laughter model is missing (run `pnpm fetch-model`)");

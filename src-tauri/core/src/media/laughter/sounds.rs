@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use super::{SoundCurves, model_id};
 use crate::error::AppResult;
-use crate::media::listen::Listen;
 use crate::steam::recordings::SessionDetail;
 
 const MAGIC: &[u8; 4] = b"SRSO";
@@ -36,8 +35,7 @@ pub fn cache_path(dir: &Path, session_id: &str, first: u32, last: u32) -> PathBu
 
 /// The sounds cache of a recording in `dir`, for the sound they are found in.
 pub fn cache_file(dir: &Path, detail: &SessionDetail) -> PathBuf {
-    let id = Listen::for_sounds(detail).cache_id(&detail.summary.id);
-    cache_path(dir, &id, detail.chunks.first, detail.chunks.last)
+    super::cache_file(dir, detail)
 }
 
 fn encode(s: &Sounds, model: &[u8], class_groups: u16) -> Vec<u8> {

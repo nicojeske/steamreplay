@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use steamreplay_core::error::AppError;
 use steamreplay_core::media::ffmpeg::FfmpegPaths;
+use steamreplay_core::media::frames;
 use steamreplay_core::media::laughter::{self, SoundCurves, model::Model, sounds};
 use steamreplay_core::media::listen::Listen;
-use steamreplay_core::media::frames;
 use steamreplay_core::media::{self, Analysis};
 use steamreplay_core::steam::locate::SteamAccount;
 use steamreplay_core::steam::recordings::{SessionDetail, get_session};

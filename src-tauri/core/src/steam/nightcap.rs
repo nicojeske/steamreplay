@@ -7,6 +7,9 @@ use serde::Serialize;
 use serde_json::Value;
 use specta::Type;
 
+use crate::media::chunks::stream_init;
+use crate::tracks::TRACK_STREAMS;
+
 /// The account id of Nightcap's root. Steam's are numbers, and `custom` is the folder override's.
 pub const ACCOUNT_ID: &str = "nightcap";
 
@@ -81,7 +84,7 @@ pub fn read_info(dir: &Path) -> Info {
     } else if format.as_u64() != Some(FORMAT) {
         Some(TracksNote::OtherFormat)
     } else {
-        let has_tracks = (2..=5).all(|stream| dir.join(format!("init-stream{stream}.m4s")).is_file());
+        let has_tracks = TRACK_STREAMS.iter().all(|&stream| dir.join(stream_init(stream)).is_file());
         (!has_tracks).then_some(TracksNote::Incomplete)
     };
     Info { game, note }

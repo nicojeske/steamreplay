@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Part } from "../ui-check-frame.ts";
-import { close, seek, type Segment } from "../ui-cutting.ts";
+import { clickTimeline, close, seek, type Segment } from "../ui-cutting.ts";
 import { type Page, bin, check, combo, CTRL, dataDir, highlightsFile, profile, runDir, storedRecords, until } from "../ui-driver.ts";
 import {
   button,
@@ -27,7 +27,6 @@ import {
   toastTexts,
   shows,
   trackBlocks,
-  trackPoint,
 } from "../ui-finders.ts";
 import { makeNightcap, trackLevels } from "../ui-nightcap.ts";
 
@@ -80,13 +79,7 @@ async function steps(page: Page) {
 
   await page.click(highlightRow(KEPT));
   await selected(30, 38);
-  await page.key("k");
-  const at = await trackPoint(page, "Markers", 32, LENGTH_S);
-  await page.perform({
-    type: "pointer",
-    id: "mouse",
-    actions: [{ type: "pointerMove", ...at }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }],
-  });
+  await clickTimeline(page, 32, LENGTH_S);
   await until("the playhead at 32 s", async () => close(await playheadSeconds(page), 32, 0.2));
   await page.key("i");
   await selected(32, 38);

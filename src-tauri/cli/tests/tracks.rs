@@ -177,7 +177,8 @@ fn analyze_listens_to_the_mix_for_crashes_when_that_cache_is_missing() {
     let cache = |dir: &str| t.env.cache_root.join(dir).read_dir().unwrap().count();
     assert_eq!(cache(SOUNDS_CACHE_DIR), 2);
     let detail = t.detail(&id);
-    let mix = sounds::cache_path(&t.env.cache_root.join(SOUNDS_CACHE_DIR), &id, detail.chunks.first, detail.chunks.last);
+    let mix =
+        sounds::cache_path(&t.env.cache_root.join(SOUNDS_CACHE_DIR), &id, detail.chunks.first, detail.chunks.last);
     std::fs::remove_file(&mix).unwrap();
     let step = |t: &TestEnv| t.run(&["analyze", "--recording", &id]).ok()["steps"]["sounds"]["cached"].clone();
     assert_eq!(step(&t), json!(false));

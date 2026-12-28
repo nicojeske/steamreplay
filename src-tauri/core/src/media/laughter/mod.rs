@@ -314,11 +314,9 @@ impl Files {
 
     /// The files of a pass over `listen`.
     pub fn heard_in(cache_root: &Path, detail: &SessionDetail, listen: Listen) -> Self {
-        let id = listen.cache_id(&detail.summary.id);
-        let (first, last) = (detail.chunks.first, detail.chunks.last);
         Self {
-            laugh: cache_path(&cache_root.join(LAUGHTER_CACHE_DIR), &id, first, last),
-            sounds: sounds::cache_path(&cache_root.join(SOUNDS_CACHE_DIR), &id, first, last),
+            laugh: cache_file_of(&cache_root.join(LAUGHTER_CACHE_DIR), detail, listen),
+            sounds: cache_file_of(&cache_root.join(SOUNDS_CACHE_DIR), detail, listen),
         }
     }
 
@@ -536,8 +534,12 @@ pub fn cache_path(dir: &Path, session_id: &str, first: u32, last: u32) -> PathBu
 
 /// The laughter cache of a recording in `dir`, for the sound its laughter is found in.
 pub fn cache_file(dir: &Path, detail: &SessionDetail) -> PathBuf {
-    let id = Listen::for_sounds(detail).cache_id(&detail.summary.id);
-    cache_path(dir, &id, detail.chunks.first, detail.chunks.last)
+    cache_file_of(dir, detail, Listen::for_sounds(detail))
+}
+
+/// The cache in `dir` of a pass over `listen`: the laughter file and the sounds file are named alike.
+fn cache_file_of(dir: &Path, detail: &SessionDetail, listen: Listen) -> PathBuf {
+    cache_path(dir, &listen.cache_id(&detail.summary.id), detail.chunks.first, detail.chunks.last)
 }
 
 fn encode(curve: &[f32]) -> Vec<u8> {

@@ -61,7 +61,7 @@ use crate::highlights::{Gag, HighlightRecord, Kind, Status};
 use crate::signals::{BIN_S, Event, Signal, Signals};
 use crate::speakers::{RECORDER, Speakers};
 use crate::steam::recordings::file_stem;
-use crate::transcript::{Track, Transcript, Word};
+use crate::transcript::{SpokenTrack, Transcript, Word};
 
 /// A page's length in seconds.
 pub const PAGE_S: f64 = 30.0 * 60.0;
@@ -328,7 +328,7 @@ fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) 
         text.push_str(entry);
         text.push('\n');
     }
-    if rec.transcript.segments.iter().any(|s| s.track == Some(Track::Mic)) {
+    if rec.transcript.segments.iter().any(|s| s.track == Some(SpokenTrack::Mic)) {
         text.push_str(&mic_legend(&one_line(rec.speakers.recorder())));
         text.push('\n');
     }
@@ -374,8 +374,8 @@ pub fn line_groups<'a>(words: &[&'a Word]) -> Vec<Vec<&'a Word>> {
 }
 
 /// The lines of `transcript`: [`line_groups`] of each of its Tracks, or of all its words without Tracks.
-pub fn spoken_lines(transcript: &Transcript) -> Vec<(Option<Track>, Vec<&Word>)> {
-    [None, Some(Track::Mic), Some(Track::Voice)]
+pub fn spoken_lines(transcript: &Transcript) -> Vec<(Option<SpokenTrack>, Vec<&Word>)> {
+    [None, Some(SpokenTrack::Mic), Some(SpokenTrack::Voice)]
         .into_iter()
         .flat_map(|track| {
             let segments = transcript.segments.iter().filter(|s| s.track == track);

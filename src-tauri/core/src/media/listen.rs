@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use crate::steam::recordings::SessionDetail;
+use crate::tracks::{MIC_STREAM, MIX_STREAM, VOICE_STREAM};
 
 /// A sound of a recording, made of one or more of its streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,10 +38,10 @@ impl Listen {
     /// The numbers of its streams.
     pub fn streams(self) -> &'static [u8] {
         match self {
-            Self::Mix => &[1],
-            Self::Mic => &[3],
-            Self::Voice => &[4],
-            Self::MicAndVoice => &[3, 4],
+            Self::Mix => &[MIX_STREAM],
+            Self::Mic => &[MIC_STREAM],
+            Self::Voice => &[VOICE_STREAM],
+            Self::MicAndVoice => &[MIC_STREAM, VOICE_STREAM],
         }
     }
 
