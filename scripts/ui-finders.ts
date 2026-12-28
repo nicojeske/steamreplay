@@ -592,6 +592,13 @@ export const pinkColumns = (page: Page, name: string) =>
     name,
   );
 
+/** How many things lie on a track of the timeline beside its waveform, such as a number or something with a tooltip. */
+export const onTrackBesideWave = (page: Page, name: string) =>
+  page.js<number>(`return document.querySelectorAll('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] .track-lane *:not(canvas)').length`, name);
+
+/** The width of the timeline's lanes, px. */
+export const laneWidth = (page: Page) => page.js<number>(`return document.querySelector('[aria-label="Timeline"] .tracks-measure').getBoundingClientRect().width`);
+
 export type TrackBlock = { label: string; title: string; selected: boolean; width: number };
 
 /** The blocks in sight on the Highlights or Exports track. `label` says title, kind, status and times; `title` is what stands in or beside the block. */
