@@ -665,6 +665,14 @@ export const exportButtonsInSight = (page: Page) =>
       return r.height > 0 && r.top >= panel.top && r.bottom <= Math.min(panel.bottom, innerHeight) && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
     }).map((b) => b.textContent)`);
 
+/** Chooses the preset `name` in the Export form as its menu does, which WebDriver can't press. */
+export const choosePreset = (page: Page, name: string) =>
+  page.js(
+    `const s = [...document.querySelectorAll(".export-row")].find((r) => r.firstElementChild.textContent === "Preset").querySelector("select");
+     s.value = [...s.options].find((o) => o.text === arguments[0]).value; s.dispatchEvent(new Event("change", { bubbles: true }))`,
+    name,
+  );
+
 /** A notice of the Export form that says `saying`. */
 export const exportNotice = (saying: string) => `//*[contains(@class,"export-notices")]//*[contains(@class,"callout")][contains(.,"${saying}")]`;
 

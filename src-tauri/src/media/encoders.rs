@@ -114,18 +114,18 @@ pub fn choose(backend: Backend, codec: VideoCodec, caps: &Capabilities) -> Optio
 }
 
 /// Video bitrate in kbit/s that keeps `mb` megabytes for `duration_s`, with 5 % headroom for the
-/// container and the audio track subtracted.
-pub fn size_kbps(mb: u32, duration_s: f64) -> f64 {
-    f64::from(mb) * 8.0 * 1000.0 * 0.95 / duration_s.max(0.001) - f64::from(AUDIO_KBPS)
+/// container and `audio_kbps` for the sound subtracted.
+pub fn size_kbps(mb: u32, duration_s: f64, audio_kbps: u32) -> f64 {
+    f64::from(mb) * 8.0 * 1000.0 * 0.95 / duration_s.max(0.001) - f64::from(audio_kbps)
 }
 
-/// Rate control and preset options for `encoder`.
-pub fn rate_args(encoder: &str, target: Quality, duration_s: f64) -> AppResult<Vec<String>> {
+/// Rate control and preset options for `encoder`. `audio_kbps` is what all of the sound takes of a size limit.
+pub fn rate_args(encoder: &str, target: Quality, duration_s: f64, audio_kbps: u32) -> AppResult<Vec<String>> {
     let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
     let nvenc = encoder.ends_with("_nvenc");
     let mut a = match target {
         Quality::MaxSizeMb { mb } => {
-            let kbps = size_kbps(mb, duration_s);
+            let kbps = size_kbps(mb, duration_s, audio_kbps);
             if kbps < f64::from(MIN_VIDEO_KBPS) {
                 return Err(AppError::Refused(format!(
                     "the selection is too long for {mb} MB ({:.0} kbit/s video); shorten it",
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn rate_control() {
-        let j = |e: &str, t: Quality| rate_args(e, t, 30.0).unwrap().join(" ");
+        let j = |e: &str, t: Quality| rate_args(e, t, 30.0, AUDIO_KBPS).unwrap().join(" ");
         // 10 MB over 30 s: 10·8000·0.95/30 − 160 = 2373 kbit/s.
         let size = Quality::MaxSizeMb { mb: 10 };
         assert_eq!(j("h264_nvenc", size), "-rc vbr -b:v 2373k -maxrate 2373k -bufsize 4746k -preset p5");
@@ -237,8 +237,13 @@ mod tests {
         assert_eq!(j("hevc_vaapi", crf), "-qp 22");
         assert_eq!(j("av1_amf", crf), "-rc cqp -qp_i 22 -qp_p 22");
         // 10 MB over 5 minutes: 253 − 160 < 300 kbit/s.
-        assert!(matches!(rate_args("libx264", size, 300.0), Err(AppError::Refused(_))));
-        assert!(rate_args("libx264", Quality::Crf { q: 22 }, 3600.0).is_ok());
+        assert!(matches!(rate_args("libx264", size, 300.0, AUDIO_KBPS), Err(AppError::Refused(_))));
+        assert!(rate_args("libx264", Quality::Crf { q: 22 }, 3600.0, AUDIO_KBPS).is_ok());
+        // The longest that fits 10 MB: 2:45 with one sound, 1:20 with the five of a Clip with Tracks.
+        for (audio, longest) in [(AUDIO_KBPS, 165.0), (5 * TRACK_KBPS, 80.0)] {
+            assert!(rate_args("libx264", size, longest, audio).is_ok(), "{longest} s");
+            assert!(matches!(rate_args("libx264", size, longest + 1.0, audio), Err(AppError::Refused(_))));
+        }
     }
 
     #[test]

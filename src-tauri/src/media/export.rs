@@ -166,6 +166,14 @@ pub enum ClipSound {
 }
 
 impl ClipSound {
+    /// The bitrate of all its streams together.
+    fn kbps(self) -> u32 {
+        match self {
+            Self::Mix => AUDIO_KBPS,
+            Self::Tracks => TRACK_KBPS * CLIP_STREAM_NAMES.len() as u32,
+        }
+    }
+
     /// The streams of a Recording that it is cut from, in the order the Clip has them.
     fn streams(self) -> &'static [u8] {
         match self {
@@ -250,7 +258,11 @@ pub fn encode_args(
     args.push("-vf".into());
     args.push(filter_chain(enc.src, &enc.opts, encoders::pix_fmt(encoder)).into());
     args.extend(["-c:v".into(), encoder.into()]);
-    args.extend(encoders::rate_args(encoder, enc.opts.target, range.duration_s)?.into_iter().map(OsString::from));
+    args.extend(
+        encoders::rate_args(encoder, enc.opts.target, range.duration_s, enc.sound.kbps())?
+            .into_iter()
+            .map(OsString::from),
+    );
     output_args(&mut args, enc, title, out);
     Ok(args)
 }
@@ -385,7 +397,9 @@ pub fn join_args(
         args.extend(["-map".into(), format!("[{a}s{k}]").into()]);
     }
     args.extend(["-c:v".into(), encoder.into()]);
-    args.extend(encoders::rate_args(encoder, enc.opts.target, length)?.into_iter().map(OsString::from));
+    args.extend(
+        encoders::rate_args(encoder, enc.opts.target, length, enc.sound.kbps())?.into_iter().map(OsString::from),
+    );
     output_args(&mut args, enc, title, out);
     Ok(args)
 }
