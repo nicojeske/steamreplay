@@ -279,9 +279,11 @@ pub struct JoinSound {
 }
 
 impl JoinInput {
-    /// `duration_s` seconds from `start_s` of one file with both picture and sound, its first one.
-    pub fn of_file(file: &Path, start_s: f64, duration_s: f64) -> Self {
-        let sounds = vec![JoinSound { file: file.to_owned(), stream: 0, start_s }];
+    /// `duration_s` seconds from `start_s` of the Clip `file`, for a joined clip with `sound`: the first audio
+    /// stream, its Mix, and with Tracks the four after it too.
+    pub fn of_file(file: &Path, sound: ClipSound, start_s: f64, duration_s: f64) -> Self {
+        let sounds =
+            (0..sound.streams().len()).map(|stream| JoinSound { file: file.to_owned(), stream, start_s }).collect();
         Self { video: file.to_owned(), video_start_s: start_s, sounds, duration_s }
     }
 }
