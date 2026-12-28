@@ -3,9 +3,14 @@ import { followVolume, setVolumeShare } from "../state/volume";
 import { MsePlayer, trackSource } from "./msePlayer";
 import { isMix, trackGain, TRACKS, type TrackKey } from "./tracks";
 
-/** Sound this far ahead of the picture, or this far behind it, is put right (s of listening). People notice early sound sooner. */
-const EARLY_S = 0.045;
-const LATE_S = 0.09;
+/**
+ * Sound this far ahead of the picture, or this far behind it, is put right (s of listening). People notice early sound
+ * sooner, from 45 ms on; but WebKitGTK starts sound in steps of 42 ms, so a tighter limit would put it right for ever.
+ */
+const EARLY_S = 0.06;
+const LATE_S = 0.12;
+/** A Track this far off (s of listening) doesn't run at the speed it was given. */
+const WRONG_SPEED_S = 0.5;
 /** How often the Tracks are compared with the picture (ms), and how many of the last times count: a single one can be 50 ms wrong. */
 const CHECK_MS = 200;
 const CHECKS = 5;
@@ -56,6 +61,8 @@ export class TrackSound {
   /** When it was put right lately (`performance.now()`). */
   private fixes: number[] = [];
   private pausedAt = -Infinity;
+  /** The speed changed: video and Tracks have to be sent to one time once they run at it. */
+  private newRate = false;
 
   constructor(
     private readonly video: HTMLVideoElement,
@@ -155,18 +162,24 @@ export class TrackSound {
   };
 
   private onRate = () => {
+    this.giveRate();
+    // One pipeline takes longer over a new speed than another, and it stays that way. Not at once: with a seek
+    // right behind the new speed, WebKitGTK can leave a Track at the old one (see `check`).
+    this.newRate = this.running;
+  };
+
+  private giveRate() {
     for (const { el } of this.tracks) {
       el.defaultPlaybackRate = this.video.playbackRate;
       el.playbackRate = this.video.playbackRate;
     }
     this.settle();
-    // One pipeline takes longer over a new speed than another, and it stays that way.
-    if (this.heard && this.running && !this.video.seeking) this.together();
-  };
+  }
 
   /** Sends the video and the Tracks to where the picture is. */
   private together() {
     const t = this.video.currentTime;
+    this.newRate = false;
     this.opts.main.seek(t);
     this.move(t);
   }
@@ -224,13 +237,28 @@ export class TrackSound {
     if (performance.now() < this.settledAt) return;
     // What is still off is put right while they are heard: better than no sound until then.
     this.hear();
+    if (this.newRate) {
+      if (this.tracks.some(({ el }) => el.playbackRate !== this.video.playbackRate)) this.giveRate();
+      else this.together();
+      return;
+    }
     const t = this.video.currentTime;
     const offs = this.tracks.map((track) => (this.covered(track) && !track.el.paused ? (track.el.currentTime - t) / this.video.playbackRate : 0));
+    const now = performance.now();
+    this.fixes = this.fixes.filter((at) => now - at < FIX_PAUSE_MS);
+    if (offs.some((off) => Math.abs(off) > WRONG_SPEED_S) && this.fixes.length < MAX_FIXES) {
+      // The speed it says it has isn't given to it again; so another one, and with the next comparison the right one.
+      this.tracks.forEach(({ el }, i) => {
+        if (Math.abs(offs[i]) > WRONG_SPEED_S) el.playbackRate = this.video.playbackRate * 0.9;
+      });
+      this.newRate = true;
+      this.fixes.push(now);
+      this.settle();
+      return;
+    }
     this.offs = [...this.offs, offs].slice(-CHECKS);
     if (this.offs.length < CHECKS) return;
     const off = this.tracks.map((_, i) => middle(this.offs.map((o) => o[i])));
-    const now = performance.now();
-    this.fixes = this.fixes.filter((at) => now - at < FIX_PAUSE_MS);
     if ((Math.max(...off) > EARLY_S || Math.min(...off) < -LATE_S) && this.fixes.length < MAX_FIXES) {
       this.fixes.push(now);
       this.together();

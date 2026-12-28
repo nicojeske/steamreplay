@@ -251,13 +251,34 @@ describe("the Tracks and the picture", () => {
     expect(main.seek).toHaveBeenCalledTimes(4);
   });
 
-  it("start a new speed together with the video", () => {
+  it("are sent to one time with the video once they run at a new speed, not along with it", () => {
     start();
     void video.play();
     run(1000);
     video.playbackRate = 2;
     video.dispatchEvent(new Event("ratechange"));
+    expect(players.map((p) => p.el.playbackRate)).toEqual([2, 2, 2, 2]);
+    run(300);
+    expect(main.seek).not.toHaveBeenCalled();
+    run(3000);
     expect(main.seek).toHaveBeenCalledTimes(1);
+  });
+
+  it("a Track that stayed at the old speed is given the new one again", () => {
+    start();
+    void video.play();
+    run(1000);
+    const { el } = players[2];
+    // It says 1x and runs at 4x until it gets another speed than the one it has.
+    let rate = 1;
+    let real = 4;
+    Object.defineProperty(el, "playbackRate", { get: () => rate, set: (r: number) => { if (r !== rate) real = r; rate = r; } });
+    for (let i = 0; i < 100; i++) {
+      run(50);
+      if (!el.paused) el.currentTime += 0.05 * (real - rate);
+    }
+    expect([rate, real]).toEqual([1, 1]);
+    expect(Math.abs(el.currentTime - video.currentTime)).toBeLessThan(0.02);
   });
 
   it("a Track behind a gap in its sound waits there for the picture", () => {
