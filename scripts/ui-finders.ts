@@ -289,6 +289,9 @@ export const libraryText = (page: Page) => page.js<string>(`return document.quer
 /** A recording in the Library; part of its id is enough. */
 export const recording = (id: string) => `//*[@role="option"][contains(@data-id,"${id}")]`;
 
+/** That recording in the Library while it is the open one. */
+export const recordingIsOpen = (id: string) => `${recording(id)}[@aria-selected="true"]`;
+
 /** Gives the Library's first recording the keyboard, without a click, which would open it. False without one. */
 export const focusFirstRecording = (page: Page) =>
   page.js<boolean>(`const card = document.querySelector('[role="option"][data-row]'); card?.focus(); return !!card && document.activeElement === card`);
@@ -910,6 +913,19 @@ export const catchTracks = (page: Page) =>
   page.js(`const Real = window.Audio; window.caughtTracks = [];
     window.Audio = function (...args) { const el = new Real(...args); window.caughtTracks.push(el); return el; }; return null`);
 
+/** What the page says about the video and each Track's element, for a failure to show. */
+export const trackStates = (page: Page) =>
+  page.js<string>(`const of = (m) => m && { t: Math.round(m.currentTime * 100) / 100, paused: m.paused, ended: m.ended, seeking: m.seeking,
+      ready: m.readyState, volume: m.volume, muted: m.muted, rate: m.playbackRate,
+      buffered: Array.from({ length: m.buffered.length }, (_, i) => m.buffered.start(i).toFixed(1) + "-" + m.buffered.end(i).toFixed(1)).join(",") };
+    return JSON.stringify({ video: of(document.querySelector(".player video")), tracks: window.caughtTracks.slice(-4).map(of) })`);
+
+/** Each Track's element reports silence, as WebKitGTK does when an old volume of it arrives late. */
+export const dropTrackVolumes = (page: Page) => page.js(`for (const t of window.caughtTracks.slice(-4)) t.volume = 0`);
+
 /** How far the sound of each Track is ahead of the picture (ms). */
 export const trackOffsets = (page: Page) =>
   page.js<number[]>(`const v = document.querySelector(".player video"); return window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);
+
+/** The outline of the panel with the Track sliders, `none` when it has no ring. */
+export const trackPanelOutline = (page: Page) => page.js<string>(`return getComputedStyle(document.querySelector(".track-volumes")).outlineStyle`);

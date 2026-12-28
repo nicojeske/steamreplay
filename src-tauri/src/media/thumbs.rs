@@ -148,7 +148,13 @@ pub async fn frame(
     }
     tokio::fs::create_dir_all(&folder).await.map_err(|e| AppError::io(folder.display(), e))?;
     let t = std::time::Instant::now();
-    let jpeg = extract_jpeg(paths, session_dir, n, &format!("scale=-2:{FRAME_HEIGHT}")).await?;
+    let jpeg = match extract_jpeg(paths, session_dir, n, &format!("scale=-2:{FRAME_HEIGHT}")).await {
+        // Deleted since the preview was opened: no picture, which the hover card does without.
+        Err(_) if chunks::is_gone(&session_dir.join(chunks::video_chunk(n))) => {
+            return Err(AppError::NotFound(format!("chunk {n} of {id} is no longer there")));
+        }
+        made => made?,
+    };
     log::debug!("hover frame {n} of {id}: {:?}", t.elapsed());
     write_atomic(&out, &jpeg).await?;
     Ok(out)
@@ -177,6 +183,16 @@ mod tests {
         assert_eq!(parse_frame_path("/frame/x/-1.jpg"), None);
         assert_eq!(parse_frame_path("/frame/x/1.png"), None);
         assert_eq!(parse_frame_path("/thumb/x.jpg"), None);
+    }
+
+    #[tokio::test]
+    async fn the_frame_of_footage_that_is_gone_is_not_found() {
+        let Ok(paths) = ffmpeg::locate(None) else { return eprintln!("ffmpeg not found, skipping") };
+        let (session, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(session.path().join(VIDEO_INIT), b"init").unwrap();
+        let inv = ChunkInventory { first: 1, last: 3, count: 3, missing: vec![] };
+        let got = frame(&paths, cache.path(), "test/bg", session.path(), &inv, 0).await;
+        assert!(matches!(got, Err(AppError::NotFound(_))), "{got:?}");
     }
 
     #[test]

@@ -8,6 +8,18 @@ Finds the good moments in footage from Steam Game Recording and Nightcap and tur
 One session of a game being recorded, as Steam (a background recording or a saved clip) or Nightcap stores it on disk.
 _Avoid_: Session (in user-facing text), video, footage
 
+**Recording's start**:
+The first second a Recording ever had, also when that footage has been deleted since. Times that are stored count from it.
+_Avoid_: Origin, zero
+
+**Video time**:
+Seconds from the first footage of a Recording that is still on disk: what the app shows and plays. When the oldest footage is deleted, the same moment has a smaller video time.
+_Avoid_: Timeline time, playback time
+
+**Offset**:
+The seconds from the **Recording's start** to video time 0: how much of the oldest footage is gone. 0 while nothing was deleted.
+_Avoid_: Shift, drift
+
 **Moment**:
 A candidate time range in a recording that a detector proposes as possibly good, such as a laugh or a loud part, with a guess at its highlight kind. A moment has not been chosen by anyone yet.
 _Avoid_: Spike (code-only legacy name), highlight, candidate

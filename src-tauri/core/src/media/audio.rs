@@ -23,9 +23,7 @@ use super::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use super::listen::Listen;
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::ChunkInventory;
-
-/// The stream of the Mix, which the waveform shows.
-const MIX: u8 = 1;
+use crate::tracks::MIX_STREAM;
 
 pub const SAMPLE_RATE: u32 = 8000;
 pub const BIN_MS: u16 = 10;
@@ -489,9 +487,21 @@ async fn decode_placed<S: Sink>(
         let gone = Gone::new();
         let (written, on_progress) = (written.clone(), on_progress.clone());
         let read = |out| tokio::spawn(read_into(out, S::starting_at(at)));
-        let items =
-            decode_run(paths, dir, MIX, &run, &gone, rate, written, on_progress, total_bytes, cancel, None, read)
-                .await?;
+        let items = decode_run(
+            paths,
+            dir,
+            MIX_STREAM,
+            &run,
+            &gone,
+            rate,
+            written,
+            on_progress,
+            total_bytes,
+            cancel,
+            None,
+            read,
+        )
+        .await?;
         let gone = gone.get();
         let offset = at.div_euclid(S::SAMPLES as i64);
         log::info!("audio run {}–{}: {} items at {offset}", run.first, run.last, items.len());

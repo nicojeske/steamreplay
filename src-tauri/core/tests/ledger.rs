@@ -300,6 +300,19 @@ fn recent_orders_by_the_moment_not_by_the_text_of_the_time() {
 }
 
 #[test]
+fn recent_in_video_time_is_by_the_offset_of_each_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    ledger::record(dir.path(), BG, 0.0, &ExportedClip { in_s: 30.0, out_s: 40.0, ..finished("a.mp4", 1) }).unwrap();
+    let times = |starts: &[(&str, f64)]| {
+        let starts = starts.iter().map(|&(id, s)| (id.to_owned(), s)).collect();
+        let entry = ledger::recent_at(dir.path(), &starts).unwrap().remove(0).entry;
+        (entry.in_s, entry.out_s)
+    };
+    assert_eq!(times(&[]), (30.0, 40.0));
+    assert_eq!(times(&[(BG, 9.0)]), (21.0, 31.0));
+}
+
+#[test]
 fn recent_carries_the_game_and_link_and_whether_the_file_exists() {
     let dir = tempfile::tempdir().unwrap();
     let present = dir.path().join("here.mp4");

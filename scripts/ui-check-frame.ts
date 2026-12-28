@@ -33,6 +33,10 @@ await withApp(async (_, again) => {
       else if (!("fireshare" in part)) await part.steps(page);
     } catch (e) {
       console.error(`FAILED ${name}: ${e instanceof Error ? e.message : e}`);
+      // Only seen with --visible, while the person at the desktop works in another window.
+      if (!(await page.js<boolean>("return document.hasFocus()").catch(() => true))) {
+        console.error(`The app's window isn't the active one, where \`:focus\` matches nothing: a step with keys fails then (dialogs, clip-keys, gags, clip-loop). Run ${name} without --visible.`);
+      }
       await page.screenshot(`failed ${name}`);
       failed.push(name);
     } finally {

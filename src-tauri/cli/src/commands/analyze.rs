@@ -141,11 +141,23 @@ impl Work<'_> {
         )
     }
 
-    /// The laugh, shout and crash curves. Cached only when both the laughter file and the sounds
-    /// file are valid; otherwise one pass rewrites both.
+    /// The laugh, shout and crash curves. Where the crashes are looked for elsewhere than the laughs
+    /// ([`Listen::for_crashes`]), that takes a second pass.
     pub(super) fn sounds(&self) -> Result<Cached<SoundCurves>, AppError> {
+        let mut sounds = self.sound_pass(Listen::for_sounds(&self.detail))?;
+        if let Some(listen) = Listen::for_crashes(&self.detail) {
+            let crashes = self.sound_pass(listen)?;
+            sounds.value.crash = crashes.value.crash;
+            sounds.cached &= crashes.cached;
+        }
+        Ok(sounds)
+    }
+
+    /// The curves of one pass over `listen`. Cached only when both the laughter file and the sounds file
+    /// are valid; otherwise one pass rewrites both.
+    fn sound_pass(&self, listen: Listen) -> Result<Cached<SoundCurves>, AppError> {
         let detail = &self.detail;
-        let files = laughter::Files::of(&self.env.cache_root, detail);
+        let files = laughter::Files::heard_in(&self.env.cache_root, detail, listen);
         let make = || {
             let model_path = app::find_model_in(laughter::MODEL_FILE, self.models_dir.as_deref())?;
             let model = Arc::new(Model::load(&model_path)?);
@@ -155,7 +167,7 @@ impl Work<'_> {
                 &detail.summary.dir,
                 &detail.chunks,
                 media::segment_s(detail),
-                Listen::for_sounds(detail),
+                listen,
                 &files,
                 model,
                 self.threads,

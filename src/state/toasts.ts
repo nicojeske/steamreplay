@@ -45,6 +45,8 @@ export const toast = {
     return id;
   },
   info: (text: string, actions?: ToastAction[]) => push("info", text, actions),
+  /** A hint that two steps in a row can each have reason to give: not said a second time while it stands. */
+  infoOnce: (text: string) => useToasts.getState().toasts.find((t) => t.kind === "info" && t.text === text)?.id ?? push("info", text),
   dismiss: (id: number) => useToasts.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   /** Calls `then` once toast `id` is gone: its time is up, it was closed, or one of its actions was pressed (which runs first). */
   whenGone: (id: number, then: () => void) => {

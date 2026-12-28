@@ -1440,12 +1440,13 @@ pub async fn get_logged_clips(id: String, offset_s: f64) -> AppResult<Vec<Recent
 }
 
 /// The newest 20 exported clips of all recordings, newest first, with whether each file still exists.
-/// Their times count from their recording's start: video time with offset 0.
+/// `offsets` holds the `offsetS` of each recording the app has read; times of the others count from their
+/// recording's start.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_recent_exports() -> AppResult<Vec<RecentEntry>> {
+pub async fn get_recent_exports(offsets: HashMap<String, f64>) -> AppResult<Vec<RecentEntry>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || ledger::recent(&dir)).await
+    blocking(move || ledger::recent_at(&dir, &offsets)).await
 }
 
 /// Hides an exported clip from Recent exports; it stays in its recording's export log.

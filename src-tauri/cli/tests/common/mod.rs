@@ -302,6 +302,22 @@ impl TestEnv {
         laugh::save(&laugh::cache_file(&root.join(app::LAUGHTER_CACHE_DIR), &detail), &c.laugh).unwrap();
         let s = sounds::Sounds { shout: c.shout.clone(), crash: c.crash.clone() };
         sounds::save(&sounds::cache_file(&root.join(app::SOUNDS_CACHE_DIR), &detail), &s).unwrap();
+        // With separate Tracks the crash curve is the Mix's, from a pass of its own.
+        if detail.separate_tracks {
+            self.place_mix_curves(id, c);
+        }
+    }
+
+    /// Writes the laughter and sounds caches made from the Mix of recording `id` from `c`.
+    pub fn place_mix_curves(&self, id: &str, c: &Curves) {
+        use steamreplay_core::app;
+        use steamreplay_core::media::laughter::{self as laugh};
+        let detail = self.detail(id);
+        let (first, last) = (detail.chunks.first, detail.chunks.last);
+        let root = &self.env.cache_root;
+        laugh::save(&laugh::cache_path(&root.join(app::LAUGHTER_CACHE_DIR), id, first, last), &c.laugh).unwrap();
+        let s = sounds::Sounds { shout: c.shout.clone(), crash: c.crash.clone() };
+        sounds::save(&sounds::cache_path(&root.join(app::SOUNDS_CACHE_DIR), id, first, last), &s).unwrap();
     }
 
     /// Quiet waveform, laughter and sounds caches for recording `id` (see [`Self::quiet_curves`]).

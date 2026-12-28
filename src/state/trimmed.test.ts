@@ -215,10 +215,16 @@ describe("the exports of a trimmed recording", () => {
     expect(mocks.runExportJob.mock.calls[0][0].export).toMatchObject({ offsetS: 30, segments: [seg(270, 280)] });
   });
 
-  it("show the recent ones, stored from the recording's start, in its times", async () => {
+  it("ask for the recent ones in the times of each recording that was read", async () => {
     await trim(30);
-    const entry = (recording: string) => ({ recording, exists: true, entry: clip(200, 210) });
-    mocks.getRecentExports.mockImplementation(() => ok([entry(REC), entry("1/bg/gone")]));
+    // As the backend does: what it isn't given an offset for is in the stored times.
+    mocks.getRecentExports.mockImplementation((offsets: Record<string, number>) => {
+      const entry = (recording: string) => {
+        const by = offsets[recording] ?? 0;
+        return { recording, exists: true, entry: clip(200 - by, 210 - by) };
+      };
+      return ok([entry(REC), entry("1/bg/gone")]);
+    });
     await loadRecentExports();
     expect(useRecentExports.getState().recent.map((r) => r.entry.inS)).toEqual([170, 200]);
     await trim(40);

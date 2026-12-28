@@ -3,6 +3,16 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+/// The stream numbers of a Recording's sounds: the Mix, which is a Steam Recording's only one, and
+/// Nightcap's four Tracks. `TrackStream` in `src/lib/tracks.ts` is the same.
+pub const MIX_STREAM: u8 = 1;
+pub const GAME_STREAM: u8 = 2;
+pub const MIC_STREAM: u8 = 3;
+pub const VOICE_STREAM: u8 = 4;
+pub const OTHER_STREAM: u8 = 5;
+/// The Tracks, in stream order.
+pub const TRACK_STREAMS: [u8; 4] = [GAME_STREAM, MIC_STREAM, VOICE_STREAM, OTHER_STREAM];
+
 /// The volumes of the four Tracks in percent, 100 being the Track as it was recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -27,7 +37,8 @@ impl TrackVolumes {
 
     /// The stream of each Track, with the factor its samples are multiplied by.
     pub fn gains(self) -> [(u8, f64); 4] {
-        [(2, gain(self.game)), (3, gain(self.mic)), (4, gain(self.voice)), (5, gain(self.other))]
+        let [game, mic, voice, other] = TRACK_STREAMS;
+        [(game, gain(self.game)), (mic, gain(self.mic)), (voice, gain(self.voice)), (other, gain(self.other))]
     }
 }
 

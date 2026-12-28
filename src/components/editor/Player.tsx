@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { RotateCcw, VideoOff } from "lucide-react";
 import { commands, type PreviewInfo } from "../../bindings";
 import { errorMessage, Failure, unwrap } from "../../lib/ipc";
@@ -20,6 +20,11 @@ type Props = {
   id: string;
   /** The preview opened (for the Info tab). */
   onInfo: (info: PreviewInfo | null) => void;
+  /**
+   * Set when this player goes while it plays. `Editor`'s next one for the recording then goes on playing: it makes
+   * another one when footage was added or deleted. Whatever takes the `Editor` itself away takes this with it.
+   */
+  playingOn: RefObject<boolean>;
 };
 
 /** Playhead updates from the video, at most this often. */
@@ -34,7 +39,7 @@ type Load = { kind: "opening" } | { kind: "ready"; info: PreviewInfo } | { kind:
 const fellBack = new Set<string>();
 
 /** The preview video, synced with the playhead, with the transport bar below it. */
-export function Player({ id, onInfo }: Props) {
+export function Player({ id, onInfo, playingOn }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<MsePlayer | null>(null);
   const trackSoundRef = useRef<TrackSound | null>(null);
@@ -49,6 +54,14 @@ export function Player({ id, onInfo }: Props) {
   useEffect(() => {
     onInfoRef.current = onInfo;
   });
+
+  // Before the effect below, so that its cleanup still finds the player. Not on a Retry, which is the same player.
+  useEffect(
+    () => () => {
+      if (playerRef.current?.playing) playingOn.current = true;
+    },
+    [playingOn],
+  );
 
   // Open the preview and create the player: the original video when the webview can decode it,
   // else (or after it failed to play) the transcoded preview.
@@ -75,7 +88,8 @@ export function Player({ id, onInfo }: Props) {
       });
       playerRef.current = player;
       player.seek(useView.getState().playheadS);
-      if (useView.getState().playSeq !== playedSeq) player.play();
+      if (useView.getState().playSeq !== playedSeq || playingOn.current) player.play();
+      playingOn.current = false;
       setLoad({ kind: "ready", info });
       onInfoRef.current(info);
     };
@@ -110,7 +124,7 @@ export function Player({ id, onInfo }: Props) {
       onInfoRef.current(null);
       void commands.previewClose(id);
     };
-  }, [id, attempt]);
+  }, [id, attempt, playingOn]);
 
   // Volume and mute from the transport. Properties of the element, so they survive a new MsePlayer.
   useEffect(() => followVolume(() => videoRef.current), []);
@@ -227,7 +241,8 @@ export function Player({ id, onInfo }: Props) {
     schedule();
     return () => {
       cancelAnimationFrame(handle);
-      if (!playerRef.current?.seeking) useView.getState().setPlayhead(video.currentTime);
+      // Not from a player that is gone: its video is empty at 0 s then, and the playhead is where the next one starts.
+      if (playerRef.current && !playerRef.current.seeking) useView.getState().setPlayhead(video.currentTime);
     };
   }, [playing, id, load]);
 

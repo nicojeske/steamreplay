@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { commands, type Person, type You } from "../../bindings";
-import { errorMessage, unwrap } from "../../lib/ipc";
+import { errorMessage, IpcError, unwrap } from "../../lib/ipc";
 import { fireshareCall, useConnectedServer, useFireshare } from "../../state/fireshare";
 import { toast } from "../../state/toasts";
 import { Field } from "../ui/Field";
@@ -8,7 +8,7 @@ import { Field } from "../ui/Field";
 const NOBODY = "";
 
 /** The Persons of one connection, or why it gave none. */
-type Listed = { connection: number; persons: Person[] | null; problem: string | null };
+type Listed = { connection: number; persons: Person[] | null; problem: string | null; rejected?: boolean };
 
 /** The Person on Fireshare who records on this PC. A choice stays, with its last known name, while Fireshare isn't connected. */
 export function YouAre() {
@@ -30,7 +30,8 @@ export function YouAre() {
         show(await unwrap(commands.getYouAre()));
         if (current) setAnswer({ connection, persons, problem: null });
       } catch (e) {
-        if (current) setAnswer({ connection, persons: null, problem: errorMessage(e) });
+        const rejected = e instanceof IpcError && e.kind === "tokenRejected";
+        if (current) setAnswer({ connection, persons: null, problem: errorMessage(e), rejected });
       }
     };
     load().catch(toast.error);
@@ -57,6 +58,8 @@ export function YouAre() {
   let note: string | null = null;
   if (!server) note = you ? "Connect to Fireshare to choose someone else." : "Connect to Fireshare to choose.";
   else if (!listed) note = "Loading the people on Fireshare…";
+  // The connection's box above says that the token was rejected, and why.
+  else if (listed.rejected) note = you ? "Connect again to choose someone else." : "Connect again to choose.";
   else if (listed.problem) note = listed.problem;
   else if (missing) note = `${missing.name} is no longer a person on this Fireshare. Your lines keep the name until you choose someone else.`;
   else if (persons.length === 0) note = "There are no people on this Fireshare yet.";

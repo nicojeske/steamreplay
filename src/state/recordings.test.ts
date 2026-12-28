@@ -15,6 +15,7 @@ vi.spyOn(Date.prototype, "toLocaleTimeString").mockReturnValue("20:15");
 const { loadRecordings, openRecording, useRecordings } = await import("./recordings");
 const { useToasts } = await import("./toasts");
 const { useUi } = await import("./ui");
+const { useView } = await import("./view");
 
 const ok = (data: unknown) => ({ status: "ok", data });
 const failed = (message: string) => ({ status: "error", error: { kind: "io", message } });
@@ -32,7 +33,7 @@ function later() {
 beforeEach(() => {
   mocks.listSessions.mockResolvedValue(ok([summary("a"), summary("b")]));
   mocks.getDiscoveryInfo.mockResolvedValue(ok(folders));
-  mocks.getSession.mockImplementation((id: string) => Promise.resolve(ok({ summary: summary(id) })));
+  mocks.getSession.mockImplementation((id: string) => Promise.resolve(ok({ summary: summary(id), offsetS: 0 })));
   mocks.getHighlights.mockResolvedValue(ok({ records: [] }));
   mocks.getHighlightCounts.mockResolvedValue(ok({}));
   useRecordings.setState(useRecordings.getInitialState(), true);
@@ -176,5 +177,20 @@ describe("opening a recording", () => {
     mocks.listSessions.mockResolvedValue(ok([]));
     await loadRecordings();
     expect(state()).toMatchObject({ sessions: [], selectedId: null, recording: null });
+  });
+
+  it("moves the selection when the recording shown before a failed open is read again, trimmed meanwhile", async () => {
+    await loadRecordings();
+    await openRecording("a");
+    useView.getState().setSelection(30, 40);
+    mocks.getSession.mockResolvedValue(failed("chunk folder is gone"));
+    await openRecording("b");
+    // The oldest 9 s of "a" are deleted, and the Library is read again with "b" still picked.
+    mocks.listSessions.mockResolvedValue(ok([{ ...summary("a"), offsetS: 9, durationS: 51 }, summary("b")]));
+    await loadRecordings();
+    await vi.waitFor(() => expect(state().reading).toBe(false));
+    mocks.getSession.mockResolvedValue(ok({ summary: { ...summary("a"), durationS: 51 }, offsetS: 9 }));
+    await openRecording("a");
+    expect(useView.getState()).toMatchObject({ inS: 21, outS: 31 });
   });
 });

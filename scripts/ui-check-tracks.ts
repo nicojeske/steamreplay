@@ -22,6 +22,9 @@ import {
   trackOffsets,
   trackSlider,
   trackSliderValues,
+  dropTrackVolumes,
+  recordingIsOpen,
+  trackStates,
   trackVolumesButton,
   videoStandsStill,
 } from "./ui-finders.ts";
@@ -64,7 +67,11 @@ function seed(): NodeJS.ProcessEnv {
 }
 
 const open = async (page: Page, id: string) => {
-  await page.click(recording(id));
+  // A click while the Library is read again can miss its row, which moves; the recording before it would pass for ready.
+  await until("it to be the open one", async () => {
+    if (!(await shows(page, recordingIsOpen(id)))) await page.click(recording(id));
+    return shows(page, recordingIsOpen(id));
+  });
   await until("the recording", () => recordingIsReady(page), 30_000);
 };
 
@@ -78,10 +85,15 @@ const there = (db: number) => Math.abs(db + 18) < 3;
 const gone = (db: number) => db < -60;
 const say = (l: Levels) => JSON.stringify(l);
 
+/** What the page says of the Tracks, set once there is a page. */
+let states: () => Promise<string>;
+
 async function listen(what: string, ok: (l: Levels) => boolean) {
   if (!canListen) return console.log(`--  not listened to (no PipeWire): ${what}`);
   await sleep(300);
+  const before = await states();
   const levels = heardLevels();
+  if (!ok(levels)) console.log(`the page before listening: ${before}\nand after: ${await states()}`);
   check(`${what}: ${say(levels)}`, ok(levels));
 }
 const all = (l: Levels) => Object.values(l).every(there);
@@ -120,6 +132,7 @@ async function exportClip(page: Page, from: number, to: number, meanwhile?: () =
 }
 
 async function steps(page: Page) {
+  states = () => trackStates(page);
   await until("the recordings", () => shows(page, recording(idOf(first))), 30_000);
   await catchTracks(page);
   await open(page, idOf(first));
@@ -168,6 +181,8 @@ async function steps(page: Page) {
   await listen("muted, nothing is heard", (l) => Object.values(l).every(gone));
   await page.key("m");
   await listen("and unmuted, the Tracks as before", allButGame);
+  await dropTrackVolumes(page);
+  await listen("a late report of an old silence doesn't silence them", allButGame);
   await page.key("k");
   await until("the video to stop", () => videoStandsStill(page));
   await listen("paused, nothing is heard", (l) => Object.values(l).every(gone));
@@ -217,7 +232,7 @@ async function steps(page: Page) {
   check("and the default volumes stay when that changes", settings().trackVolumes?.other === 0);
   await page.key(ESC);
   await open(page, idOf(first));
-  await page.click(button("Track volumes (changed)"));
+  await page.click(button("Track volumes"));
   check("the next Recording opens with the saved volumes, and without the change made there before", (await trackSliderValues(page)).join() === "100,100,100,0");
   await page.key(ESC);
 
@@ -290,7 +305,7 @@ async function steps(page: Page) {
   await seek(page, 5);
   await page.key(" ");
   await listen("a Recording whose Tracks can't be played plays the Mix", all);
-  await page.click(button("Track volumes (changed)"));
+  await page.click(trackVolumesButton);
   await page.screenshot("cannot be played");
   await page.key(ESC);
   await page.key("k");

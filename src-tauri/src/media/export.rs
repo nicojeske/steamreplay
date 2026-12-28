@@ -17,7 +17,7 @@ use steamreplay_core::highlights::{Segment, moved_segments};
 use steamreplay_core::media::chunks::{stream_chunk, stream_init};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::ChunkInventory;
-use steamreplay_core::tracks::TrackVolumes;
+use steamreplay_core::tracks::{MIX_STREAM, TrackVolumes};
 
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -163,7 +163,7 @@ pub const ORIGINAL_OPTS: EncodeOpts = EncodeOpts {
 pub type SoundStreams = [(u8, f64)];
 
 /// The Mix as it is.
-pub const MIX: &SoundStreams = &[(1, 1.0)];
+pub const MIX: &SoundStreams = &[(MIX_STREAM, 1.0)];
 
 /// The same for files: they are played together, each with its factor.
 #[derive(Debug, Clone, PartialEq)]

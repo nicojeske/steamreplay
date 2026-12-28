@@ -572,7 +572,7 @@ function selectGone(r: HighlightRecord) {
   useView.getState().clearSelection();
   leaveMoment();
   useHighlights.setState({ selectedId: r.id, selectedGagId: null, draft: null, approvingId: null });
-  toast.info(TRIMMED);
+  toast.infoOnce(TRIMMED);
 }
 
 /** Makes the suggestion, as the dev left it, the in/out selection, seeks to its start and plays. */
@@ -599,7 +599,7 @@ export function selectSegment(r: HighlightRecord, i: number) {
   // Those whose footage is gone are the first ones.
   const active = i - (shown.length - segments.length);
   const segment = segments[active];
-  if (!segment) return void toast.info(TRIMMED);
+  if (!segment) return void toast.infoOnce(TRIMMED);
   enter(r);
   review(r, segments, active);
   const view = useView.getState();
@@ -680,7 +680,7 @@ export function mergeSegments(r: HighlightRecord) {
 export function restoreSegments(r: HighlightRecord) {
   const { segments } = madeOf(r);
   const stored = onFootage(r.segments);
-  if (stored.length === 0) return void toast.info(TRIMMED);
+  if (stored.length === 0) return void toast.infoOnce(TRIMMED);
   editSegments(r, stored);
   playOn(segments, stored);
 }
@@ -833,7 +833,7 @@ export function openApproveFor(r: HighlightRecord | undefined): boolean {
   const { id: recording, selectedId } = useHighlights.getState();
   if (!recording || !r || r.status === "kept" || isInFlight(recording, r.id)) return false;
   if (isGone(r)) {
-    toast.info(TRIMMED);
+    toast.infoOnce(TRIMMED);
     return true;
   }
   const { inS, outS } = useView.getState();

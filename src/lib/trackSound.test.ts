@@ -247,8 +247,11 @@ describe("the Tracks and the picture", () => {
     expect(main.seek).toHaveBeenCalledTimes(3);
     video.currentTime = 40;
     sound.seek(40);
+    // All the tries again: where it lands is off about half the time, and so is where a try lands.
     runOff();
-    expect(main.seek).toHaveBeenCalledTimes(4);
+    runOff();
+    runOff();
+    expect(main.seek).toHaveBeenCalledTimes(6);
   });
 
   it("are sent to one time with the video once they run at a new speed, not along with it", () => {

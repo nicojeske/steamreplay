@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use crate::steam::recordings::SessionDetail;
+use crate::tracks::{MIC_STREAM, MIX_STREAM, VOICE_STREAM};
 
 /// A sound of a recording, made of one or more of its streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,9 +19,15 @@ pub enum Listen {
 }
 
 impl Listen {
-    /// What the laughter pass listens to.
+    /// Where laughs and shouts are looked for: the people, without the game where that can be told apart.
     pub fn for_sounds(detail: &SessionDetail) -> Self {
         if detail.separate_tracks { Self::MicAndVoice } else { Self::Mix }
+    }
+
+    /// Where crashes are looked for, when that isn't [`Self::for_sounds`]: explosions are on the Game Track, so
+    /// they take a pass over the Mix of their own. Only the CLI reads the crash curve, so only it runs that.
+    pub fn for_crashes(detail: &SessionDetail) -> Option<Self> {
+        detail.separate_tracks.then_some(Self::Mix)
     }
 
     /// What is transcribed, each on its own.
@@ -31,10 +38,10 @@ impl Listen {
     /// The numbers of its streams.
     pub fn streams(self) -> &'static [u8] {
         match self {
-            Self::Mix => &[1],
-            Self::Mic => &[3],
-            Self::Voice => &[4],
-            Self::MicAndVoice => &[3, 4],
+            Self::Mix => &[MIX_STREAM],
+            Self::Mic => &[MIC_STREAM],
+            Self::Voice => &[VOICE_STREAM],
+            Self::MicAndVoice => &[MIC_STREAM, VOICE_STREAM],
         }
     }
 

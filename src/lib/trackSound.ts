@@ -1,5 +1,6 @@
 import type { TrackChunks, TrackVolumes } from "../bindings";
 import { followVolume, setVolumeShare } from "../state/volume";
+import { isBuffered, PAUSE_HOLD_MS } from "./mediaElement";
 import { MsePlayer, trackSource } from "./msePlayer";
 import { isMix, trackGain, TRACKS, type TrackKey } from "./tracks";
 
@@ -19,8 +20,6 @@ const SETTLE_MS = 400;
 /** Putting it right is a short hiccup, so after this many in a row it waits this long before the next (ms). */
 const MAX_FIXES = 3;
 const FIX_PAUSE_MS = 30_000;
-/** A Track that starts this soon after the video paused (ms) was still told to play before; one later on was started by a media key. */
-const PAUSE_HOLD_MS = 1500;
 
 type Track = { key: TrackKey; el: HTMLMediaElement; player: MsePlayer; stopVolume: () => void };
 
@@ -100,9 +99,13 @@ export class TrackSound {
     this.applyVolumes();
   }
 
-  /** The video was sent to `t`. Whatever was put right before, where it lands can be put right too. */
+  /**
+   * The video was sent to `t`. Where the Tracks land there is a draw: WebKitGTK starts sound in steps of 42 ms, and
+   * in the app about one landing in three was 80 ms early, as was one in two of the tries to put it right. So each
+   * jump has all the tries, whatever was put right before.
+   */
   seek(t: number) {
-    this.fixes = this.fixes.slice(1 - MAX_FIXES);
+    this.fixes = [];
     this.move(t);
   }
 
@@ -196,7 +199,10 @@ export class TrackSound {
     this.pausedAt = performance.now();
   };
 
-  /** And one that something else started starts the video. */
+  /**
+   * And one that something else started starts the video. One that starts within [`PAUSE_HOLD_MS`] of the video's
+   * pause was still told to play before; one later on was started by a media key.
+   */
   private onTrackPlay = () => {
     const { main } = this.opts;
     if (this.heard && this.video.paused && !this.video.ended && !main.seeking && performance.now() - this.pausedAt > PAUSE_HOLD_MS) main.play();
@@ -205,8 +211,7 @@ export class TrackSound {
   /** Whether `track` has sound where the picture is; not in a gap, nor after its end. */
   private covered({ el }: Track) {
     const t = this.video.currentTime;
-    for (let i = 0; i < el.buffered.length; i++) if (el.buffered.start(i) <= t + 0.05 && el.buffered.end(i) > t) return true;
-    return false;
+    return isBuffered(el.buffered, t, t + 0.001);
   }
 
   /** Plays and pauses the Tracks with the picture. */

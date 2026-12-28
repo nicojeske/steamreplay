@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use steamreplay_core::error::AppError;
 use steamreplay_core::media::ffmpeg::FfmpegPaths;
+use steamreplay_core::media::frames;
 use steamreplay_core::media::laughter::{self, SoundCurves, model::Model, sounds};
 use steamreplay_core::media::listen::Listen;
 use steamreplay_core::media::{self, Analysis};
@@ -274,6 +275,19 @@ fn transcript(words: &[(f64, f64, &str)]) -> Transcript {
 
 fn transcript_path(f: &Fixture, detail: &SessionDetail) -> PathBuf {
     transcript::cache_path(&f.cache("transcript"), &detail.summary.id, detail.chunks.first, detail.chunks.last)
+}
+
+#[tokio::test]
+async fn a_frame_sheet_shows_footage_that_went_while_it_was_made_as_missing() {
+    let Some(f) = Fixture::new(4) else { return };
+    let detail = f.detail();
+    f.delete([1]);
+    let (cancel, cache) = (CancellationToken::new(), f.cache("frames"));
+    let sheet = frames::contact_sheet(None, &cache, &detail, 6.0, 12.0, 4, &cancel).await.unwrap();
+    assert_eq!(sheet.tiles.iter().map(|t| t.missing).collect::<Vec<_>>(), [true, false, false, false]);
+    // A Recording that is gone altogether is an error still, not a black sheet.
+    fs::remove_dir_all(&detail.summary.dir).unwrap();
+    assert!(frames::contact_sheet(None, &cache, &detail, 6.0, 9.0, 3, &cancel).await.is_err());
 }
 
 #[tokio::test]

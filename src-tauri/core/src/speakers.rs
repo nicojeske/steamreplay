@@ -32,7 +32,7 @@ use crate::media::audio::{self, Block};
 use crate::media::listen::Listen;
 use crate::media::{self, ffmpeg, pyramid};
 use crate::steam::recordings::{ChunkInventory, SessionDetail};
-use crate::transcript::{self, Track, Transcript};
+use crate::transcript::{self, SpokenTrack, Transcript};
 
 /// A line spanning less than this, from its first word's start to its last word's end, is not
 /// sent and gets no guess: too little voice to match.
@@ -111,16 +111,16 @@ impl<'a> Speakers<'a> {
     }
 
     /// Who speaks in the line of `track` starting at `start_s`; `None` when nobody was guessed.
-    pub fn name(&self, track: Option<Track>, start_s: f64) -> Option<&'a str> {
+    pub fn name(&self, track: Option<SpokenTrack>, start_s: f64) -> Option<&'a str> {
         match track {
-            Some(Track::Mic) => Some(self.recorder()),
+            Some(SpokenTrack::Mic) => Some(self.recorder()),
             _ => self.guess(track, start_s).map(|p| p.name.as_str()),
         }
     }
 
     /// The Speaker guess of a line that isn't the Mic's. One that says "You are" on the Voice Track is
     /// wrong, as nobody hears themselves in the voice chat, and doesn't count.
-    fn guess(&self, track: Option<Track>, start_s: f64) -> Option<&'a Person> {
+    fn guess(&self, track: Option<SpokenTrack>, start_s: f64) -> Option<&'a Person> {
         let guess = self.guesses?.at(start_s)?;
         let is_you = |y: &You| y.name == guess.name || i64::from(y.person_id) == guess.person_id;
         (track.is_none() || !self.you.is_some_and(is_you)).then_some(guess)
@@ -187,7 +187,7 @@ struct Excerpt {
 
 /// The transcript's lines with enough voice in them, each Track's in time order: every Context-page
 /// line spanning at least [`MIN_LINE_S`].
-fn long_lines(t: &Transcript) -> impl Iterator<Item = (Option<Track>, Excerpt)> {
+fn long_lines(t: &Transcript) -> impl Iterator<Item = (Option<SpokenTrack>, Excerpt)> {
     context::spoken_lines(t)
         .into_iter()
         .map(|(track, g)| {
@@ -199,7 +199,7 @@ fn long_lines(t: &Transcript) -> impl Iterator<Item = (Option<Track>, Excerpt)> 
 
 /// The lines that are sent, in time order: the long ones that aren't the Mic's.
 fn excerpts(t: &Transcript) -> Vec<Excerpt> {
-    long_lines(t).filter(|(track, _)| *track != Some(Track::Mic)).map(|(_, e)| e).collect()
+    long_lines(t).filter(|(track, _)| *track != Some(SpokenTrack::Mic)).map(|(_, e)| e).collect()
 }
 
 /// `excerpts` cut into runs of at most [`BATCH_SPEECH_S`] of speech, in order.
@@ -239,13 +239,13 @@ struct Source {
     line_grouping: u32,
     /// The Track the lines are on, in a recording with separate Tracks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    track: Option<Track>,
+    track: Option<SpokenTrack>,
 }
 
 impl Source {
     fn of(t: &Transcript) -> Self {
         let mut sha = sha1_smol::Sha1::new();
-        for w in t.segments.iter().filter(|s| s.track != Some(Track::Mic)).flat_map(|s| &s.words) {
+        for w in t.segments.iter().filter(|s| s.track != Some(SpokenTrack::Mic)).flat_map(|s| &s.words) {
             sha.update(format!("{}\t{}\t{}\n", w.start_s, w.end_s, w.text).as_bytes());
         }
         Self {
@@ -254,7 +254,7 @@ impl Source {
             model: t.model.clone(),
             words: sha.digest().to_string(),
             line_grouping: context::LINE_GROUPING_VERSION,
-            track: t.has_tracks().then_some(Track::Voice),
+            track: t.has_tracks().then_some(SpokenTrack::Voice),
         }
     }
 }
@@ -291,14 +291,15 @@ pub fn people_in(cache_root: &Path, detail: &SessionDetail, you: Option<&You>, r
     let speakers = Speakers { you, guesses: Some(&guesses) };
     let inside = |start_s: f64, end_s: f64| ranges.iter().any(|&(from, to)| start_s < to && end_s > from);
 
-    let track = transcript.has_tracks().then_some(Track::Voice);
+    let track = transcript.has_tracks().then_some(SpokenTrack::Voice);
     let guessed = guesses.lines.iter().filter(|l| inside(l.start_s, l.end_s)).filter_map(|l| {
         let person = speakers.guess(track, l.start_s)?;
         Some((l.start_s, Heard { tag_id: Some(person.tag_id), name: person.name.clone() }))
     });
     let mut heard: Vec<(f64, Heard)> = guessed.collect();
     if let Some(you) = you {
-        let own = long_lines(&transcript).filter(|(track, e)| *track == Some(Track::Mic) && inside(e.start_s, e.end_s));
+        let own =
+            long_lines(&transcript).filter(|(track, e)| *track == Some(SpokenTrack::Mic) && inside(e.start_s, e.end_s));
         heard.extend(own.map(|(_, e)| (e.start_s, Heard { tag_id: None, name: you.name.clone() })));
     }
     heard.sort_by(|a, b| a.0.total_cmp(&b.0));

@@ -71,6 +71,14 @@ describe.each(players)("volume and mute of $name", ({ show }) => {
     expect(video.muted).toBe(true);
   });
 
+  it("gets its volume back when it reports the silence it had before", () => {
+    useUi.getState().set({ volume: 0.5 });
+    open();
+    video.volume = 0;
+    video.dispatchEvent(new Event("volumechange"));
+    expect(video.volume).toBe(0.25);
+  });
+
   it.each(["play", "playing"])("applies volume and mute once more on `%s`", (event) => {
     useUi.getState().set({ volume: 0.5, muted: true });
     open();

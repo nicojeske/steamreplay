@@ -62,7 +62,7 @@ impl From<Word> for (f64, f64, String) {
 /// The separate Track a line was said on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Track {
+pub enum SpokenTrack {
     /// The recorder's own microphone.
     Mic,
     /// The voice chat: everyone else.
@@ -78,7 +78,7 @@ pub struct Segment {
     pub words: Vec<Word>,
     /// `None` when the recording has no separate Tracks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub track: Option<Track>,
+    pub track: Option<SpokenTrack>,
     /// Who speaks, once [`Transcript::name_speakers`] has filled it in; never in a cache.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
@@ -125,7 +125,7 @@ impl Transcript {
 /// The transcripts of the Mic and the Voice Track as one: each cut into its Context-page lines, all in time order.
 pub fn merge(mic: &Transcript, voice: &Transcript) -> Transcript {
     let mut segments = Vec::new();
-    for (track, transcript) in [(Track::Mic, mic), (Track::Voice, voice)] {
+    for (track, transcript) in [(SpokenTrack::Mic, mic), (SpokenTrack::Voice, voice)] {
         let words: Vec<&Word> = transcript.segments.iter().flat_map(|s| &s.words).collect();
         segments.extend(context::line_groups(&words).into_iter().map(|line| Segment {
             start_s: line[0].start_s,
@@ -168,22 +168,22 @@ struct CacheFile {
     transcript: Transcript,
     /// Not in files of older versions.
     #[serde(default)]
-    heard: Option<Heard>,
+    heard: Option<SpeechSpans>,
 }
 
-/// Samples per second of [`Heard`]'s times.
+/// Samples per second of [`SpeechSpans`]'s times.
 const RATE: f64 = 16_000.0;
 
 /// Where the speech of a transcript is, in samples from video time 0: what it takes to go on from there.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-struct Heard {
+struct SpeechSpans {
     /// All speech the VAD found, `[start, end)`.
     speech: Vec<(i64, i64)>,
     /// Where each chunk of speech starts that was recognized as one.
     chunks: Vec<i64>,
 }
 
-impl Heard {
+impl SpeechSpans {
     fn speech_s(&self) -> f64 {
         media::round_s(self.speech.iter().map(|(a, b)| b - a).sum::<i64>() as f64 / RATE)
     }
@@ -193,7 +193,7 @@ impl Heard {
 #[derive(Debug, Clone, PartialEq)]
 struct Made {
     transcript: Transcript,
-    heard: Option<Heard>,
+    heard: Option<SpeechSpans>,
 }
 
 impl Made {
@@ -442,7 +442,7 @@ mod tests {
     fn minute() -> Made {
         let segments = vec![segment(&[(1.0, 2.0, "one"), (4.0, 5.0, "two")]), segment(&[(40.0, 44.0, "three")])];
         let at = |s: i64| s * RATE as i64;
-        let heard = Heard { speech: vec![(at(1), at(5)), (at(40), at(44))], chunks: vec![at(1), at(40)] };
+        let heard = SpeechSpans { speech: vec![(at(1), at(5)), (at(40), at(44))], chunks: vec![at(1), at(40)] };
         Made { transcript: Transcript { speech_s: 8.0, segments, ..sample() }, heard: Some(heard) }
     }
 
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn it_goes_on_where_the_last_chunk_of_speech_starts() {
         assert_eq!(minute().resume(), Some(40 * RATE as i64));
-        let silent = Made { transcript: sample(), heard: Some(Heard::default()) };
+        let silent = Made { transcript: sample(), heard: Some(SpeechSpans::default()) };
         assert_eq!(silent.resume(), Some(59 * RATE as i64), "just before the end");
         assert_eq!(Made { transcript: sample(), heard: None }.resume(), None, "from the start");
     }
