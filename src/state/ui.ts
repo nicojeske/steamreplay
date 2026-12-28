@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { settingsAppId } from "../lib/appId";
 import type { ListSort } from "../lib/gagList";
 import type { Columns } from "../lib/windowFit";
 
@@ -42,7 +43,7 @@ type Prefs = {
   /** The height of the clip editor's tracks; `null` until the user drags their divider (they then all fit). */
   clipLaneHeight: number | null;
   lastSessionId: string | null;
-  /** App ids of the collapsed game groups in the library. */
+  /** The collapsed game groups in the library, by the appid settings are kept under (`settingsAppId`). */
   collapsedGames: string[];
   kindFilter: KindFilter;
   /** Leave background recordings under 1 minute out of the library. */
@@ -133,7 +134,13 @@ const TAKEN_OVER = [
   "loudnessLane",
 ] as const satisfies (keyof Prefs)[];
 
+/** What v0.15 and earlier kept under a shortcut's 64-bit id goes under its appid. */
 function load(): Prefs {
+  const prefs = read();
+  return { ...prefs, collapsedGames: [...new Set(prefs.collapsedGames.map(settingsAppId))] };
+}
+
+function read(): Prefs {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Prefs>) };
@@ -161,11 +168,14 @@ export const useUi = create<UiState>((set) => ({
   exportUnfolded: false,
   set: (patch) => set(patch),
   toggleGame: (appId) =>
-    set((s) => ({
-      collapsedGames: s.collapsedGames.includes(appId)
-        ? s.collapsedGames.filter((a) => a !== appId)
-        : [...s.collapsedGames, appId],
-    })),
+    set((s) => {
+      const game = settingsAppId(appId);
+      return {
+        collapsedGames: s.collapsedGames.includes(game)
+          ? s.collapsedGames.filter((a) => a !== game)
+          : [...s.collapsedGames, game],
+      };
+    }),
 }));
 
 // At once, so that the old key is read only by the first start.

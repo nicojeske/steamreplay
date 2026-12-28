@@ -126,7 +126,7 @@ describe("approving a suggestion runs one publish job", () => {
     expect(mocks.publishHighlight.mock.calls[0][3]).toMatchObject({ people: ["anna"] });
     expect(mocks.publishHighlight.mock.calls[0][4]).toBeNull();
     // Remembered for the upload of the gag video.
-    expect(mocks.setFireshareGame).toHaveBeenCalledWith("Deadlock", 2);
+    expect(mocks.setFireshareGame).toHaveBeenCalledWith("Deadlock", "rec", 2);
     jobs[0].end({ kind: "done", record: kept, export: null, upload: null });
     await flush();
     uploadKept(kept, "Deadlock");

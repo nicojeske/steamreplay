@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, Search, X } from "lucide-react";
 import type { SessionSummary, StatusCounts } from "../../bindings";
+import { settingsAppId } from "../../lib/appId";
 import { formatBytes, formatDuration, formatRelativeDate } from "../../lib/format";
 import { isShortAndIdle, matchesSearch, pendingKeptText } from "../../lib/library";
 import { useClipEditor } from "../../state/clipEditor";
@@ -64,7 +65,7 @@ export function Library({ sessions, error, onRetry, selectedId, onSelect }: Prop
   }, [sessions, query, kind, selectedId, counts, hideShort]);
 
   // Searching opens every group, so matches are not hidden.
-  const isOpen = (g: Group) => query.trim() !== "" || !collapsed.includes(g.appId);
+  const isOpen = (g: Group) => query.trim() !== "" || !collapsed.includes(settingsAppId(g.appId));
   const visible = groups.flatMap((g) => (isOpen(g) ? g.sessions : []));
   const focusId = visible.some((s) => s.id === selectedId) ? selectedId : visible[0]?.id;
 
