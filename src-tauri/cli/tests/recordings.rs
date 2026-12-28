@@ -1,5 +1,7 @@
 mod common;
 
+use chrono::TimeZone;
+
 use common::{CLIP_ID, EMPTY_ID, MAIN_ID, PRUNED_ID, TestEnv};
 use serde_json::{Value, json};
 
@@ -107,6 +109,36 @@ fn gaming_night_switches_at_six_in_the_morning() {
     let all = t.run(&["recordings"]).ok();
     assert_eq!(find(&all, CLIP_ID)["gamingNight"], "2026-09-12");
     assert_eq!(find(&all, EMPTY_ID)["gamingNight"], "2026-10-16");
+}
+
+#[test]
+fn gaming_nights_go_by_the_zones_clock_not_by_utc() {
+    let mut t = TestEnv::with_recordings();
+    t.env.zone = |utc| chrono_tz::Europe::Berlin.from_utc_datetime(&utc).naive_local();
+    // 05:59:59 and 06:00 CET: read as the clock's own time, both would count to the day before.
+    for name in ["bg_1_20261202_045959", "bg_1_20261202_050000"] {
+        std::fs::create_dir_all(t.recordings_root().join("video").join(name)).unwrap();
+    }
+    let out = t.run(&["recordings", "--since", "2026-12-01"]).ok();
+    assert_eq!(out[0]["startedAt"], "2026-12-02T06:00:00");
+    assert_eq!(out[0]["gamingNight"], "2026-12-02");
+    assert_eq!(out[1]["startedAt"], "2026-12-02T05:59:59");
+    assert_eq!(out[1]["gamingNight"], "2026-12-01");
+}
+
+#[test]
+fn days_count_back_in_elapsed_time_not_clock_time() {
+    let mut t = TestEnv::new();
+    t.env.zone = |utc| chrono_tz::Europe::Berlin.from_utc_datetime(&utc).naive_local();
+    t.env.now = chrono::DateTime::parse_from_rfc3339("2026-10-25T12:00:00+01:00").unwrap();
+    let root = t.recordings_root();
+    // One day back from then is 11:00 UTC, which the clock then showed as 13:00, not 12:00.
+    for name in ["bg_1_20261024_105959", "bg_1_20261024_110000"] {
+        std::fs::create_dir_all(root.join("video").join(name)).unwrap();
+    }
+    t.set_setting("recordingsRootOverride", root.to_string_lossy().into_owned().into());
+    let out = t.run(&["recordings", "--days", "1"]).ok();
+    assert_eq!(ids(&out), ["custom/bg/bg_1_20261024_110000"]);
 }
 
 #[test]

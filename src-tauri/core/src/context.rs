@@ -23,7 +23,7 @@
 //!     - `[12:35] ~loud p99.4 +14 dB 10s`: the same rule for loudness (the short-term level over
 //!       the rolling 30-s baseline), with the peak's excess in dB in place of the raw probability;
 //!       only stretches reaching [`crate::signals::LOUD_FLOOR_DB`] count;
-//!     - `[12:31] ~marker usermarker "title"`, `~marker achievement "<internal name>"`: a Steam
+//!     - `[12:31] ~marker usermarker "title"`, `~marker achievement "<achievement name>"`: a Steam
 //!       marker (no title: no quotes);
 //!     - `[12:50] ~no speech 34s`: a speech gap, measured from one word's start to the next;
 //!     - `[13:10] ~no footage 1:20`: missing footage.
@@ -86,7 +86,7 @@ pub const LEGEND: &[&str] = &[
     "- [first start–last end] ~gag <id> \"title\" members <record ids>: a running gag of this recording, a recurring joke its member records belong to, on the page where its first member starts. Members of earlier runs are on record lines.",
     "- [time] ~laugh|~shout|~crash p99.7 (0.290) 20s: that sound is in this recording's top 1 % of 10-s stretches, or is its highest one in a short recording (the percentile is relative to this recording only); in brackets the audio model's raw probability at the peak (0 to 1, small on game audio); then how long the top stretch lasts. The time is its peak.",
     "- [time] ~loud p99.4 +14 dB 10s: loudness by the same rule as ~laugh: in this recording's top 1 % of 10-s stretches (or its highest one in a short recording) and at least 10 dB louder than the half minute around it; then the peak's excess in dB and how long the top stretch lasts. The time is its peak.",
-    "- [time] ~marker <type> \"title\": a Steam marker (usermarker: someone pressed the bookmark key; achievement: its internal name).",
+    "- [time] ~marker <type> \"title\": a Steam marker (usermarker: someone pressed the bookmark key; achievement: the achievement's name).",
     "- [time] ~no speech 34s: nobody starts a word for that long.",
     "- [time] ~no footage 1:20: the recording is missing here; nothing to find inside.",
 ];
