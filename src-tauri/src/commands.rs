@@ -764,6 +764,10 @@ fn job_ctx(
         work_dir: export_cache_dir()?.join(job_id),
         fireshare,
         you: Arc::new(app.clone()),
+        find_start: Arc::new({
+            let app = app.clone();
+            move |id| session(&app, id).ok()?.summary.recording_start()
+        }),
         cancel: job.token.clone(),
         report: Arc::new(move |e| {
             let _ = events.send(e);

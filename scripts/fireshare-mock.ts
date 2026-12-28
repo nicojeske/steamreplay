@@ -68,8 +68,21 @@ export type Clip = {
   reviewing: string[];
 };
 
-/** A finished upload, with the form fields the app sent. */
-export type Upload = { videoId: string; title: string | null; gameId: number | null; tagIds: number[]; folder: string | null; fileName: string; bytes: number };
+/** A finished upload, with the form fields the app sent (`null`: not sent). */
+export type Upload = {
+  videoId: string;
+  title: string | null;
+  gameId: number | null;
+  tagIds: number[];
+  folder: string | null;
+  fileName: string;
+  bytes: number;
+  /** When its first frame was recorded, ISO 8601 with a UTC offset. */
+  recordedAt: string | null;
+  kind: string | null;
+  reason: string | null;
+  quote: string | null;
+};
 
 export type Request = {
   method: string;
@@ -418,6 +431,10 @@ export class FireshareMock {
       folder: form.folder ?? null,
       fileName: form.fileName,
       bytes: Number(form.fileSize),
+      recordedAt: form.recordedAt ?? null,
+      kind: form.kind ?? null,
+      reason: form.reason ?? null,
+      quote: form.quote ?? null,
     };
     this.uploads.push(upload);
     this.clips.set(upload.videoId, newClip({ title: upload.title, game: this.games.find((g) => g.id === upload.gameId)?.name ?? null, ...this.#uploadedClip(upload) }, this.username));

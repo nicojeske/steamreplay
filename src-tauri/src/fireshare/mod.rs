@@ -13,6 +13,7 @@ pub mod you;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use steamreplay_core::highlights::Kind;
 
 pub use client::Client;
 pub use review_video::ETAG;
@@ -61,6 +62,35 @@ pub struct UploadMeta {
     pub tag_ids: Vec<u32>,
     /// The folder of the game's folder rule; `None` for the server's default folder.
     pub folder: Option<String>,
+    /// Not the window's to say: the job that uploads fills it in.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub facts: ClipFacts,
+}
+
+/// What SteamReplay knows of a Clip by itself and tells Fireshare with its upload. Each is optional.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClipFacts {
+    /// When the first frame was recorded ([`steamreplay_core::steam::recordings::recorded_at`]).
+    pub recorded_at: Option<String>,
+    /// Why it was picked, Fireshare's Source Note: a Highlight's own, of a gag video only the reason.
+    pub kind: Option<Kind>,
+    pub reason: Option<String>,
+    pub quote: Option<String>,
+}
+
+impl ClipFacts {
+    /// The form fields, by the names Fireshare gives them; what is unknown or blank is left out.
+    pub fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("recordedAt", self.recorded_at.as_deref()),
+            ("kind", self.kind.map(Kind::name)),
+            ("reason", self.reason.as_deref()),
+            ("quote", self.quote.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value.filter(|v| !v.trim().is_empty())?)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]

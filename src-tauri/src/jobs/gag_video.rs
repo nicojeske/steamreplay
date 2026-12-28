@@ -5,8 +5,9 @@
 
 use std::sync::Arc;
 
-use super::publish::{GameChoice, blocking, upload_meta_of};
-use super::{Ctx, JobEvent, JobPhase, Joiner, not_connected};
+use super::publish::{GameChoice, upload_meta_of};
+use super::{Ctx, JobEvent, JobPhase, Joiner, blocking, not_connected};
+use crate::fireshare::{ClipFacts, UploadMeta};
 use crate::media::clip_export;
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::gag_video::{self, Plan};
@@ -61,7 +62,7 @@ async fn make_video(ctx: &Ctx, recording: &str, gag: &str, make: &Make) -> AppRe
         move || gag_video::plan(&data_dir, &recording, &gag)
     })
     .await?;
-    let Plan { title, members, clips, out } = plan;
+    let Plan { title, members, clips, start_s, out } = plan;
     let started = std::time::Instant::now();
     let joined = make.joiner.join(&clips, &title, &out, &ctx.export_job()).await;
     let done = joined.map_err(|e| clip_export::plain_error(e, out.parent().expect("a clip path has a folder")))?;
@@ -74,7 +75,7 @@ async fn make_video(ctx: &Ctx, recording: &str, gag: &str, make: &Make) -> AppRe
     );
     blocking({
         let (data_dir, recording, gag) = (ctx.data_dir.clone(), recording.to_owned(), gag.to_owned());
-        move || highlights::record_gag_video(&data_dir, &recording, &gag, &out, &members).map(|_| ())
+        move || highlights::record_gag_video(&data_dir, &recording, &gag, &out, &members, start_s).map(|_| ())
     })
     .await
 }
@@ -98,7 +99,9 @@ async fn send(
     .await?;
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
     let options = ctx.upload_options(client).await?;
-    let meta = upload_meta_of(&options, &details.title, &details.people, game);
+    let recorded_at = ctx.recorded_at(recording, details.start_s).await;
+    let facts = ClipFacts { recorded_at, reason: Some(details.reason), ..Default::default() };
+    let meta = UploadMeta { facts, ..upload_meta_of(&options, &details.title, &details.people, game) };
     let started = std::time::Instant::now();
     let upload = client.upload(&details.video, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
     log::info!(
@@ -131,7 +134,7 @@ mod tests {
 
     use super::super::stub;
     use super::*;
-    use crate::fireshare::test_server::{mock, test_client};
+    use crate::fireshare::test_server::{chunks_field, field, mock, test_client};
     use crate::media::clip_export::Job;
     use crate::media::export::Exported;
     use steamreplay_core::highlights::{GagDraft, Segment, Status, Suggestion, TitledSegments};
@@ -312,13 +315,6 @@ mod tests {
     const UPLOAD: [(u16, &str); 3] =
         [(200, r#"{"exists":false}"#), (202, r#"{"received":1,"total":1}"#), (201, r#"{"status":"accepted"}"#)];
 
-    /// The value of multipart field `name` in a recorded request.
-    fn field(req: &str, name: &str) -> Option<String> {
-        let at = req.find(&format!("name=\"{name}\""))?;
-        let start = at + req[at..].find("\r\n\r\n")? + 4;
-        Some(req[start..].split("\r\n").next()?.to_owned())
-    }
-
     #[tokio::test]
     async fn uploading_sends_the_video_titled_like_the_gag_for_everyone_on_its_members_and_stores_the_link() {
         let data = with_kept_gag();
@@ -344,6 +340,42 @@ mod tests {
             .collect();
         let first_upload = phases.iter().position(|p| *p == JobPhase::Upload).expect("an upload phase");
         assert!(phases[..first_upload].iter().all(|p| *p == JobPhase::Export), "{phases:?}");
+    }
+
+    #[tokio::test]
+    async fn uploading_says_when_the_first_member_of_the_video_was_recorded_and_the_gags_reason() {
+        let data = with_kept_gag();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        run(&ctx, make(&joiner(Join::Writes), None)).await;
+        // The video still starts with h1, which left the gag.
+        highlights::unapprove(data.path(), RECORDING, 0.0, "h1").unwrap();
+        highlights::remove_gag_member(data.path(), RECORDING, "g1", "h1").unwrap();
+        let (base, seen) = mock([vec![(200, OPTIONS)], UPLOAD.to_vec()].concat()).await;
+        let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        let job = GagVideo { make: None, ..make(&joiner(Join::Fails), Some(GameChoice::default())) };
+        let end = run(&ctx, job).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        let seen = seen.lock().unwrap();
+        // 21:01:20 and 100 s.
+        assert_eq!(chunks_field(&seen, "recordedAt").as_deref(), Some("2026-10-15T21:03:00.000+00:00"));
+        assert_eq!(chunks_field(&seen, "reason").as_deref(), Some("again"));
+        assert_eq!((chunks_field(&seen, "kind"), chunks_field(&seen, "quote")), (None, None));
+    }
+
+    #[tokio::test]
+    async fn a_gag_that_a_person_started_is_uploaded_without_a_reason() {
+        let data = with_kept_gag();
+        highlights::delete_gag(data.path(), RECORDING, "g1").unwrap();
+        let gag = highlights::start_gag(data.path(), RECORDING, "h2", "2026-10-15T23:00:00+00:00").unwrap().id;
+        highlights::add_gag_member(data.path(), RECORDING, &gag, "h3").unwrap();
+        let (base, seen) = mock([vec![(200, OPTIONS)], UPLOAD.to_vec()].concat()).await;
+        let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        let job = GagVideo { gag, ..make(&joiner(Join::Writes), Some(GameChoice::default())) };
+        let end = run(&ctx, job).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        let seen = seen.lock().unwrap();
+        assert_eq!(chunks_field(&seen, "recordedAt").as_deref(), Some("2026-10-15T21:06:20.000+00:00"));
+        assert_eq!(chunks_field(&seen, "reason"), None);
     }
 
     #[tokio::test]

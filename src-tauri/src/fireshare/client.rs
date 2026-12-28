@@ -526,6 +526,9 @@ impl Chunk<'_> {
         if let Some(f) = meta.folder.as_deref().filter(|f| !f.is_empty()) {
             form = form.text("folder", f.to_owned());
         }
+        for (name, value) in meta.facts.fields() {
+            form = form.text(name, value.to_owned());
+        }
         Ok(form.part("blob", blob))
     }
 }
@@ -534,8 +537,10 @@ impl Chunk<'_> {
 mod tests {
     use std::sync::{Arc, Mutex};
 
+    use super::super::ClipFacts;
     use super::super::test_server::{message, mock, test_client};
     use super::*;
+    use steamreplay_core::highlights::Kind;
 
     #[test]
     fn completes_a_server_address() {
@@ -697,6 +702,12 @@ mod tests {
             game_id: Some(7),
             tag_ids: vec![1, 3],
             folder: Some("Deadlock".into()),
+            facts: ClipFacts {
+                recorded_at: Some("2026-10-25T01:00:20.250+00:00".into()),
+                kind: Some(Kind::Hype),
+                reason: Some("Fünf auf einmal".into()),
+                quote: Some("  ".into()),
+            },
         };
         let fractions = Arc::new(Mutex::new(Vec::new()));
         let f = fractions.clone();
@@ -719,6 +730,10 @@ mod tests {
             assert_eq!(field(r, "game_id"), "7");
             assert_eq!(field(r, "tag_ids"), "1,3");
             assert_eq!(field(r, "folder"), "Deadlock");
+            assert_eq!(field(r, "recordedAt"), "2026-10-25T01:00:20.250+00:00");
+            assert_eq!(field(r, "kind"), "hype");
+            assert_eq!(field(r, "reason"), "Fünf auf einmal");
+            assert!(!r.contains("name=\"quote\""), "a blank one is left out");
             assert_eq!(field(r, "checkSum"), field(&seen[1], "checkSum"));
         }
         assert_eq!(field(&seen[4], "blob"), "89");
@@ -934,7 +949,7 @@ mod tests {
             title: Some("SteamReplay live test".into()),
             game_id: options.games.first().map(|g| g.id),
             tag_ids: options.tags.iter().map(|t| t.id).take(1).collect(),
-            folder: None,
+            ..Default::default()
         };
         let calls = Arc::new(Mutex::new(0u32));
         let c = calls.clone();

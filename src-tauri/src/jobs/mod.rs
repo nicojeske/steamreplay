@@ -13,6 +13,7 @@ pub mod queue;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use chrono::NaiveDateTime;
 use futures_util::future::BoxFuture;
 use serde::Serialize;
 use specta::Type;
@@ -24,7 +25,7 @@ use crate::media::export::{ExportResult, Exported};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{HighlightRecord, moved_segments};
 use steamreplay_core::media::ffmpeg::ProgressFn;
-use steamreplay_core::steam::recordings::SessionDetail;
+use steamreplay_core::steam::recordings::{self, SessionDetail};
 
 /// The step a job is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -98,6 +99,11 @@ fn not_connected() -> AppError {
 /// Where a job's events go.
 pub type Report = Arc<dyn Fn(JobEvent) + Send + Sync>;
 
+/// The start of the Recording with this id ([`SessionSummary::recording_start`]), if it is on disk.
+///
+/// [`SessionSummary::recording_start`]: steamreplay_core::steam::recordings::SessionSummary::recording_start
+pub type FindStart = Arc<dyn Fn(&str) -> Option<NaiveDateTime> + Send + Sync>;
+
 /// What every job is given.
 pub struct Ctx {
     /// The app's data folder: highlights files and export logs.
@@ -108,6 +114,8 @@ pub struct Ctx {
     pub fireshare: Option<Client>,
     /// The "You are" setting.
     pub you: Arc<dyn you::Choice>,
+    /// Asked about a Recording whose id doesn't tell its start: a saved clip.
+    pub find_start: FindStart,
     pub cancel: CancellationToken,
     pub report: Report,
 }
@@ -132,6 +140,20 @@ impl Ctx {
         self.cancellable(you::options(self.you.as_ref(), client)).await
     }
 
+    /// When a Clip of `recording` was recorded that starts `start_s` after the Recording's start, as an
+    /// upload says it; `None` where that can't be known.
+    async fn recorded_at(&self, recording: &str, start_s: Option<f64>) -> Option<String> {
+        let start_s = start_s?;
+        let start = match recordings::background_start(recording) {
+            Some(start) => start,
+            None => {
+                let (find, id) = (self.find_start.clone(), recording.to_owned());
+                blocking(move || Ok(find(&id))).await.ok()??
+            }
+        };
+        Some(recordings::recorded_at(start, start_s))
+    }
+
     /// `step`, or [`AppError::Cancelled`] as soon as the job is cancelled.
     async fn cancellable<T>(&self, step: impl Future<Output = AppResult<T>>) -> AppResult<T> {
         tokio::select! {
@@ -139,6 +161,11 @@ impl Ctx {
             r = step => r,
         }
     }
+}
+
+/// Runs filesystem work off the async runtime.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}").into()))?
 }
 
 /// Writes clips. The app's is [`ClipExporter`]; tests pass a stub.
@@ -294,6 +321,7 @@ pub(crate) mod stub {
             work_dir: data_dir.join("job"),
             fireshare,
             you: Arc::new(Chosen(Default::default())),
+            find_start: Arc::new(|_| None),
             cancel: CancellationToken::new(),
             report: Arc::new(move |e| seen.lock().unwrap().push(e)),
         };
