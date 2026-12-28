@@ -63,6 +63,7 @@ open = "5"
 
 [dev-dependencies]
 tempfile = "3"
+chrono-tz = "0.10"
 
 # Full debug info for every dependency (tract, tauri, …) made the test binary 667 MB: slow to link
 # and the CI linker ran out of space. File and line numbers are enough for backtraces.

@@ -101,6 +101,7 @@ export function recordingName(id: string, sessions: readonly SessionSummary[]): 
   if (!m) return null;
   const [, appId, y, mo, d, h, mi, s] = m;
   const game = sessions.find((x) => x.appId === appId)?.gameName;
-  const start = formatRelativeDate(`${y}-${mo}-${d}T${h}:${mi}:${s}`);
+  // The times in Steam's and Nightcap's folder names are UTC.
+  const start = formatRelativeDate(`${y}-${mo}-${d}T${h}:${mi}:${s}Z`);
   return game ? `${game}, ${start}` : start;
 }

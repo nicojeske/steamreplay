@@ -53,8 +53,8 @@ describe("recordingName", () => {
   });
 
   it("goes by the id once Steam has deleted the recording, with the game if another one of it is there", () => {
-    expect(recordingName("111/bg/bg_900001_20260903_210012", [goblin])).toBe(`Goblin Tunnels, ${formatRelativeDate("2026-09-03T21:00:12")}`);
-    expect(recordingName("111/bg/bg_730_20260903_210012", [goblin])).toBe(formatRelativeDate("2026-09-03T21:00:12"));
+    expect(recordingName("111/bg/bg_900001_20260903_210012", [goblin])).toBe(`Goblin Tunnels, ${formatRelativeDate("2026-09-03T21:00:12Z")}`);
+    expect(recordingName("111/bg/bg_730_20260903_210012", [goblin])).toBe(formatRelativeDate("2026-09-03T21:00:12Z"));
   });
 
   it("is unknown for an id that says nothing", () => {

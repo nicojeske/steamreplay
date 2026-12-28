@@ -40,7 +40,7 @@ pub(crate) fn find_recording(env: &Env, settings: &Settings, id: &str) -> Result
 pub(crate) fn find_detail(env: &Env, settings: &Settings, id: &str) -> Result<SessionDetail, AppError> {
     let found = discover(env, settings);
     let names = locate::read_game_names(&found.steam_roots);
-    core_recordings::get_session(&found.accounts, &names, id)
+    core_recordings::get_session(&found.accounts, &names, id, env.zone)
 }
 
 /// The Steam installs and recording accounts the app would see. With `recordingsRootOverride`
