@@ -15,17 +15,15 @@ import {
   lanePercentages,
   pinkColumns,
   recording,
-  settingsTab,
   shows,
-  themeButton,
   toast,
   trackSlider,
   trackVolumesButton,
   waveHeight,
   waveOpacity,
 } from "./ui-finders.ts";
-import { THIN, idOf, lane, lanes, lanesAreRead, lanesProfile, nightcapRoot, open } from "./ui-lanes.ts";
-import { type NightcapRecording, makeNightcap } from "./ui-nightcap.ts";
+import { THIN, idOf, lane, lanes, lanesAreRead, lanesProfile, makeAt, open, screenshotThemes } from "./ui-lanes.ts";
+import type { NightcapRecording } from "./ui-nightcap.ts";
 
 let talk: NightcapRecording;
 let next: NightcapRecording;
@@ -34,9 +32,7 @@ let broken: NightcapRecording;
 const lavfi = (source: string) => ({ lavfi: `aevalsrc='${source}':s=48000` });
 
 function seed(): NodeJS.ProcessEnv {
-  const make = (appid: number, game: string, hour: number, over = {}) =>
-    makeNightcap(nightcapRoot, { appid, game, start: `2026-12-26T${hour}:00:00Z`, chunks: 20, ...over });
-  talk = make(10, "Talk", 18, {
+  talk = makeAt(10, "Talk", 18, {
     sounds: {
       // A quiet game with one half second that is far louder: a loud moment.
       game: lavfi("(0.1+0.7*between(t,40,40.5))*sin(2*PI*300*t)"),
@@ -47,8 +43,8 @@ function seed(): NodeJS.ProcessEnv {
       other: { lavfi: "anoisesrc=r=48000:a=0.000316" },
     },
   });
-  next = make(20, "Next", 19);
-  broken = make(30, "Broken", 20);
+  next = makeAt(20, "Next", 19);
+  broken = makeAt(30, "Broken", 20);
   // Its Voice Track is no sound file.
   writeFileSync(join(broken.dir, "init-stream4.m4s"), "nothing to play");
   return lanesProfile({ settings: { trackVolumes: { game: 50, mic: 100, voice: 40, other: 100 } } });
@@ -165,17 +161,7 @@ async function steps(page: Page) {
   await slide(page, "Voice", KEYS.End);
   await slide(page, "Other", KEYS.Home);
   await page.key(ESC);
-  for (const theme of ["Dark", "Light"] as const) {
-    await page.click(button("Settings"));
-    await page.click(settingsTab("General"));
-    await page.click(themeButton(theme));
-    await page.key(ESC);
-    for (const [width, height] of [[1440, 900], [960, 600]]) {
-      await page.resize(width, height);
-      await page.screenshot(`${theme} ${width}x${height}`);
-    }
-    await page.resize(1440, 900);
-  }
+  await screenshotThemes(page);
 }
 
 await withApp(steps, { seed });

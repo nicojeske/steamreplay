@@ -7,9 +7,9 @@ import { copyFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { close, seek } from "./ui-cutting.ts";
 import { type Page, check, ESC, KEYS, sleep, until, withApp } from "./ui-driver.ts";
-import { analysisButton, button, focusTrackSlider, lanePercentages, laneText, lanesButton, lengthText, playheadSeconds, recording, retryOnTrack as retry, rowsRoom, settingsTab, shows, themeButton, trackSlider, trackVolumesButton, waveHeight } from "./ui-finders.ts";
-import { LANE, LANES, THIN, cancelMix, idOf, lane, lanes, lanesAreRead, lanesProfile, nightcapRoot, open, slowDecodes } from "./ui-lanes.ts";
-import { type NightcapRecording, makeNightcap } from "./ui-nightcap.ts";
+import { analysisButton, button, focusTrackSlider, lanePercentages, laneText, lanesButton, lengthText, playheadSeconds, recording, retryOnTrack as retry, rowsRoom, shows, trackSlider, trackVolumesButton, waveHeight } from "./ui-finders.ts";
+import { LANE, LANES, THIN, cancelMix, during, idOf, lane, lanes, lanesAreRead, lanesProfile, makeAt, open, screenshotThemes, slowDecodes } from "./ui-lanes.ts";
+import type { NightcapRecording } from "./ui-nightcap.ts";
 
 let growing: NightcapRecording;
 let broken: NightcapRecording;
@@ -18,24 +18,15 @@ let halted: NightcapRecording;
 /** Quiet for its first sound, loud for the one that comes when it grows. */
 const LOUDER = { lavfi: "aevalsrc='sin(2*PI*300*t)*(0.1*between(t,40,45)+0.8*between(t,80,83))':s=48000" };
 
-/** A loud tone during `spans` (s), else silence. */
-const during = (...spans: [number, number][]) => ({
-  lavfi: `aevalsrc='0.8*sin(2*PI*300*t)*(${spans.map(([from, to]) => `between(t,${from},${to})`).join("+")})':s=48000`,
-});
-
 const voiceInit = (of = broken) => join(of.dir, "init-stream4.m4s");
 
 function seed(): NodeJS.ProcessEnv {
-  growing = makeNightcap(nightcapRoot, {
-    appid: 10,
-    game: "Growing",
-    start: "2026-12-26T18:00:00Z",
-    chunks: 20,
+  growing = makeAt(10, "Growing", 18, {
     // Voice is silent for the first minute.
     sounds: { game: during([5, 10], [80, 83]), mic: during([20, 25], [80, 83]), voice: during([62, 70], [80, 83]), other: LOUDER },
   });
-  broken = makeNightcap(nightcapRoot, { appid: 20, game: "Broken", start: "2026-12-26T19:00:00Z", chunks: 20 });
-  halted = makeNightcap(nightcapRoot, { appid: 30, game: "Halted", start: "2026-12-26T20:00:00Z", chunks: 20 });
+  broken = makeAt(20, "Broken", 19);
+  halted = makeAt(30, "Halted", 20);
   for (const recording of [broken, halted]) {
     copyFileSync(voiceInit(recording), `${voiceInit(recording)}.whole`);
     writeFileSync(voiceInit(recording), "nothing to play");
@@ -189,18 +180,7 @@ async function steps(page: Page) {
   await page.click(analysisButton("Analyse again"));
   await until("the Mix again", async () => !(await shows(page, analysisButton("Analyse again"))) && (await waveHeight(page, "Loud moments", 20, 40, 63)) > 2, 20_000);
 
-  for (const theme of ["Dark", "Light"] as const) {
-    await page.click(button("Settings"));
-    await page.click(settingsTab("General"));
-    await page.click(themeButton(theme));
-    await page.key(ESC);
-    for (const [width, height] of [[1440, 900], [960, 600]]) {
-      await page.resize(width, height);
-      await sleep(300);
-      await page.screenshot(`broken ${theme} ${width}x${height}`);
-    }
-    await page.resize(1440, 900);
-  }
+  await screenshotThemes(page, "broken ");
 
   renameSync(`${voiceInit()}.whole`, voiceInit());
   await page.click(retry("Voice"));

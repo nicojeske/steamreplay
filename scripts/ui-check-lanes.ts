@@ -3,10 +3,8 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-lanes.ts [--visible]
 
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { close } from "./ui-cutting.ts";
-import { type Page, SHIFT, check, ESC, runDir, sleep, until, withApp } from "./ui-driver.ts";
+import { type Page, SHIFT, check, sleep, until, withApp } from "./ui-driver.ts";
 import {
   button,
   buttonDown,
@@ -19,37 +17,27 @@ import {
   rulerTimes,
   seconds,
   selectionTimes,
-  settingsTab,
   shows,
-  themeButton,
   trackPoint,
   tracks,
   waveHeight,
 } from "./ui-finders.ts";
-import { LANE, LANES, THIN, idOf, lane, lanes, lanesAreRead, lanesProfile, nightcapRoot, open, slowDecodes } from "./ui-lanes.ts";
-import { type NightcapRecording, makeNightcap } from "./ui-nightcap.ts";
+import { LANE, LANES, THIN, during, idOf, lane, lanes, lanesAreRead, lanesProfile, makeAt, open, screenshotThemes, seedSteam, slowDecodes } from "./ui-lanes.ts";
+import type { NightcapRecording } from "./ui-nightcap.ts";
 
-const STEAM = "bg_70_20261226_180000";
-const steamRoot = join(runDir, "home/.local/share/Steam");
+/** The id of the Steam Recording. */
+let steam: string;
 let talk: NightcapRecording;
 let tones: NightcapRecording;
 let left: NightcapRecording;
 let unknown: NightcapRecording;
 
-/** A loud tone from `from` to `to` s, else silence. */
-const between = (from: number, to: number) => ({ lavfi: `aevalsrc='0.8*sin(2*PI*300*t)*between(t,${from},${to})':s=48000` });
-
 function seed(): NodeJS.ProcessEnv {
-  const make = (appid: number, game: string, hour: number, over = {}) =>
-    makeNightcap(nightcapRoot, { appid, game, start: `2026-12-26T${hour}:00:00Z`, chunks: 20, ...over });
-  talk = make(10, "Talk", 18, { sounds: { game: between(5, 10), mic: between(20, 25), voice: "silence", other: between(40, 45) } });
-  tones = make(20, "Tones", 19);
-  left = make(30, "Left", 20);
-  unknown = make(40, "Unknown", 21, { format: 99 });
-  // Steam's: the same footage; only the first of its sounds is used.
-  mkdirSync(join(steamRoot, "steamapps"), { recursive: true });
-  cpSync(tones.dir, join(steamRoot, "userdata/111111111/gamerecordings/video", STEAM), { recursive: true, filter: (f) => !f.endsWith("nightcap.json") });
-  writeFileSync(join(steamRoot, "steamapps/appmanifest_70.acf"), `"AppState"\n{\n\t"appid"\t\t"70"\n\t"name"\t\t"Goblin Tunnels"\n}\n`);
+  talk = makeAt(10, "Talk", 18, { sounds: { game: during([5, 10]), mic: during([20, 25]), voice: "silence", other: during([40, 45]) } });
+  tones = makeAt(20, "Tones", 19);
+  left = makeAt(30, "Left", 20);
+  unknown = makeAt(40, "Unknown", 21, { format: 99 });
+  steam = seedSteam(tones);
   return lanesProfile();
 }
 
@@ -150,19 +138,9 @@ async function steps(page: Page) {
   await page.key("0");
   await until("all of the recording", async () => (await rulerTimes(page))[0] === 0);
 
-  for (const theme of ["Dark", "Light"] as const) {
-    await page.click(button("Settings"));
-    await page.click(settingsTab("General"));
-    await page.click(themeButton(theme));
-    await page.key(ESC);
-    for (const [width, height] of [[1440, 900], [960, 600]]) {
-      await page.resize(width, height);
-      await page.screenshot(`${theme} ${width}x${height}`);
-    }
-    await page.resize(1440, 900);
-  }
+  await screenshotThemes(page);
 
-  for (const [what, id] of [["an unknown format", idOf(unknown)], ["Steam's", `111111111/bg/${STEAM}`]]) {
+  for (const [what, id] of [["an unknown format", idOf(unknown)], ["Steam's", steam]]) {
     await open(page, id);
     await sleep(500);
     const rows = (await tracks(page)).map((t) => t.name);
