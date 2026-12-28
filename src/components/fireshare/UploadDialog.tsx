@@ -68,7 +68,7 @@ function UploadForm({ request, onDone }: { request: UploadRequest; onDone: () =>
     if (!ready) return;
     const folder = gameId === null ? null : (ready.folderRules.find((r) => r.gameId === gameId)?.folder ?? null);
     const tags = ready.tags.filter((t) => people.selected.includes(t.name));
-    unwrap(commands.setFireshareGame(request.gameName, gameId)).catch((e: unknown) => console.warn("fireshare game", e));
+    unwrap(commands.setFireshareGame(request.gameName, request.clip?.recording ?? null, gameId)).catch((e: unknown) => console.warn("fireshare game", e));
     unwrap(commands.setFireshareLastPeople(tags.map((t) => t.name))).catch((e: unknown) =>
       console.warn("could not remember the people", e),
     );
