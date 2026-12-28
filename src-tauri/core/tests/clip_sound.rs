@@ -6,6 +6,7 @@ use std::path::Path;
 
 use steamreplay_core::media::audio::{EXCERPT_RATE, excerpt};
 use steamreplay_core::media::ffmpeg;
+use steamreplay_testkit::clip_file::{HZ, decoded_hz, five_streams, tone_hz};
 use tokio_util::sync::CancellationToken;
 
 use common::ffmpeg_or_skip;
@@ -71,4 +72,19 @@ async fn a_file_without_sound_is_an_error() {
         .unwrap();
     assert!(status.success());
     assert!(excerpt(&paths, &clip, 0.0, 1.0, &CancellationToken::new()).await.is_err());
+}
+
+/// A Clip with Tracks has the Mix first and the Tracks behind it.
+#[tokio::test]
+async fn an_excerpt_is_of_the_first_audio_stream() {
+    let Some(paths) = ffmpeg_or_skip() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let clip = tmp.path().join("tracks.mp4");
+    five_streams(&paths.ffmpeg, &clip, 2.0);
+    assert!((decoded_hz(&paths.ffmpeg, &clip, &[]) - f64::from(HZ[0])).abs() > 100.0, "ffmpeg picks another one");
+
+    let pcm = excerpt(&paths, &clip, 0.5, 1.5, &CancellationToken::new()).await.unwrap();
+    let left: Vec<i16> = pcm.as_chunks::<4>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let hz = tone_hz(&left, EXCERPT_RATE);
+    assert!((hz - f64::from(HZ[0])).abs() < 5.0, "{hz} Hz");
 }
