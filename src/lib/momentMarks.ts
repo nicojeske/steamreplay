@@ -1,4 +1,6 @@
 import { timeToPx, type LaneView } from "./laneGeometry";
+import type { TrackKey } from "./tracks";
+import type { WaveTint } from "./waveform";
 
 /** While laughs are being found, loud moments cover a long recording: only this many are shown... */
 const BEST = 20;
@@ -16,6 +18,30 @@ export function coloured(count: number, { finding, spanS, selected }: { finding:
   if (selected !== null && selected >= shown && selected < count) all.push(selected);
   return all;
 }
+
+/** How strong a moment's pink is. The selected one also has a ground of its own in the Moments row (timeline.css). */
+const PLAIN = { outer: 0.55, inner: 1 };
+const CLIPPED = { outer: 0.25, inner: 0.45 };
+const SELECTED = { outer: 1, inner: 1 };
+
+/** The pink stretches of a waveform for the moments `shown`, the stronger ones last, so that they show where two overlap. */
+export function momentTints(
+  moments: readonly { startS: number; endS: number }[],
+  shown: readonly number[],
+  { clipped, selected }: { clipped: readonly (readonly string[] | null)[]; selected: number | null },
+): WaveTint[] {
+  const tint = (i: number): WaveTint => {
+    const strength = i === selected ? SELECTED : clipped[i] ? CLIPPED : PLAIN;
+    return { startS: moments[i].startS, endS: moments[i].endS, ...strength };
+  };
+  return shown.map(tint).sort((a, b) => a.outer - b.outer);
+}
+
+const NO_TINTS: readonly WaveTint[] = [];
+
+/** Which of the moments' `tints` a Track's lane has: all on Mic and Voice while the moments are `laughs`, else none. */
+export const laneTints = (track: TrackKey, laughs: boolean, tints: readonly WaveTint[]) =>
+  laughs && (track === "mic" || track === "voice") ? tints : NO_TINTS;
 
 /** Widths in the timeline's small text, rounded up, and the least room between two numbers, px. */
 const DIGIT_PX = 7;

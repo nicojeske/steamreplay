@@ -3,7 +3,7 @@ import type { WaveformMeta } from "../bindings";
 import { TILE_BINS, WaveformTiles, isSilent, type FetchBins } from "./waveform";
 
 /** 2 s of 10 ms bins, one level. */
-const meta: WaveformMeta = { binMs: 10, levels: [{ bins: 200, binMs: 10 }], firstChunk: 1, durationS: 2, gaps: [], peak: 0.2 };
+const meta: WaveformMeta = { binMs: 10, levels: [{ bins: 200, binMs: 10 }], firstChunk: 1, durationS: 2, gaps: [], peak: 0.2, referenceLevel: 0.2 };
 
 /** Bin `i` is `[-i/1000, i/1000, i/1000]`. */
 function ramp(start: number, count: number): number[] {

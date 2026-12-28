@@ -12,7 +12,7 @@ pub mod spikes;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use lru::LruCache;
 use serde::Serialize;
@@ -33,6 +33,10 @@ use crate::tracks::TRACK_STREAMS;
 const LOADED_CAPACITY: usize = 2 * (1 + TRACK_STREAMS.len());
 /// Used when the session has no readable manifest. Steam always writes 3 s segments.
 const DEFAULT_SEGMENT_S: f64 = 3.0;
+/// A bin whose loudest sample is quieter than this, -80 dBFS, is silence. `SILENT_PEAK` in `waveform.ts`.
+const SILENT_PEAK: f32 = 1e-4;
+/// The share of the bins with sound that are no louder than the reference level, in percent.
+const REFERENCE_PERCENTILE: usize = 99;
 
 /// A loaded waveform: the pyramid plus what is needed to describe it.
 pub struct Analysis {
@@ -42,6 +46,8 @@ pub struct Analysis {
     pub last: u32,
     /// The spike curves of the last `(short_ms, baseline_ms)`, so threshold changes skip them.
     curves: Mutex<Option<CachedCurves>>,
+    /// See [`WaveformMeta::reference_level`].
+    reference_level: OnceLock<f32>,
 }
 
 /// `((short_ms, baseline_ms), curves)`.
@@ -68,6 +74,10 @@ pub struct WaveformMeta {
     /// The loudest sample of all, 1 being full scale.
     #[specta(type = specta_typescript::Number)]
     pub peak: f32,
+    /// The level that nearly all of the sound stays below, silence left out: what a Track's lane is
+    /// scaled to. 0 without any sound.
+    #[specta(type = specta_typescript::Number)]
+    pub reference_level: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -80,7 +90,7 @@ pub struct Progress {
 
 impl Analysis {
     pub fn new(pyramid: Pyramid, gaps: Vec<Gap>, first: u32, last: u32) -> Self {
-        Self { pyramid, gaps, first, last, curves: Mutex::new(None) }
+        Self { pyramid, gaps, first, last, curves: Mutex::new(None), reference_level: OnceLock::new() }
     }
 
     /// The spike curves for these windows, computed once per key. Blocking.
@@ -108,6 +118,21 @@ impl Analysis {
         top.iter().fold(0.0, |peak, [min, max, _]| peak.max(-min).max(*max))
     }
 
+    /// The [`REFERENCE_PERCENTILE`]th percentile of the peaks of the bins with sound, worked out once.
+    fn reference_level(&self) -> f32 {
+        *self.reference_level.get_or_init(|| {
+            let bins = self.pyramid.level0().iter();
+            let mut peaks: Vec<f32> =
+                bins.map(|&[min, max, _]| max.max(-min)).filter(|&peak| peak >= SILENT_PEAK).collect();
+            if peaks.is_empty() {
+                return 0.0;
+            }
+            // The nearest rank: the smallest peak that this share of them doesn't exceed.
+            let at = (peaks.len() * REFERENCE_PERCENTILE).div_ceil(100) - 1;
+            *peaks.select_nth_unstable_by(at, f32::total_cmp).1
+        })
+    }
+
     pub fn meta(&self) -> WaveformMeta {
         let mut bin_ms = u32::from(BIN_MS);
         let levels = self
@@ -127,6 +152,7 @@ impl Analysis {
             duration_s: self.pyramid.level0().len() as f64 * f64::from(BIN_MS) / 1000.0,
             gaps: self.gaps.clone(),
             peak: self.peak(),
+            reference_level: self.reference_level(),
         }
     }
 }

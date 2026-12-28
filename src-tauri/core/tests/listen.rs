@@ -212,3 +212,38 @@ async fn the_laughter_of_mic_and_voice_only_listens_to_what_is_new() {
     }
     assert!(grown.iter().any(|v| *v > DEFAULT_LAUGH_THRESHOLD));
 }
+
+#[tokio::test]
+async fn a_tracks_reference_level_is_that_of_most_of_its_sound_not_of_one_bump() {
+    let Some(ff) = common::ffmpeg_or_skip() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let lavfi = |source: &str| Sound::Lavfi(source.into());
+    let sounds = Sounds {
+        game: Sound::Silence,
+        // Like speech: syllables at -30 dBFS with silence between the sentences, and one hit against the microphone.
+        mic: lavfi(
+            "aevalsrc='0.0316*sin(2*PI*180*t)*sin(2*PI*3*t)*lt(mod(t,4),2.5)+0.8*sin(2*PI*180*t)*between(t,10.1,10.16)':s=48000",
+        ),
+        // A quiet tone: -40 dBFS.
+        voice: lavfi("aevalsrc='0.01*sin(2*PI*440*t)':s=48000"),
+        // Steady noise at about -70 dBFS: not silence, but hardly a sound either.
+        other: lavfi("anoisesrc=r=48000:a=0.000316"),
+    };
+    let r = nightcap::make(&ff.ffmpeg, dir.path(), Spec { chunks: 10, sounds, ..Default::default() });
+    let d = detail(dir.path(), &r);
+    let cache = dir.path().join("cache");
+    let meta = async |listen| {
+        let a = media::analyze(&ff, &cache, &d, listen, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        a.meta()
+    };
+
+    let silent = meta(Listen::Game).await;
+    assert_eq!((silent.peak, silent.reference_level), (0.0, 0.0));
+    let tone = meta(Listen::Voice).await;
+    assert!((0.009..0.012).contains(&tone.reference_level), "{}", tone.reference_level);
+    let speech = meta(Listen::Mic).await;
+    assert!(speech.peak > 0.5, "the bump: {}", speech.peak);
+    assert!((0.025..0.04).contains(&speech.reference_level), "the speech: {}", speech.reference_level);
+    let noise = meta(Listen::Other).await;
+    assert!(noise.peak >= 1e-4 && noise.reference_level < 0.001, "{} {}", noise.peak, noise.reference_level);
+}

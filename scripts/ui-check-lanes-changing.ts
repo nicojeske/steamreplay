@@ -6,13 +6,16 @@
 import { copyFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { close, seek } from "./ui-cutting.ts";
-import { type Page, check, ESC, sleep, until, withApp } from "./ui-driver.ts";
-import { button, laneText, lanesButton, lengthText, playheadSeconds, recording, retryOnTrack as retry, rowsRoom, settingsTab, shows, themeButton, waveHeight } from "./ui-finders.ts";
+import { type Page, check, ESC, KEYS, sleep, until, withApp } from "./ui-driver.ts";
+import { button, focusTrackSlider, lanePercentages, laneText, lanesButton, lengthText, playheadSeconds, recording, retryOnTrack as retry, rowsRoom, settingsTab, shows, themeButton, trackSlider, trackVolumesButton, waveHeight } from "./ui-finders.ts";
 import { LANE, LANES, THIN, idOf, lane, lanes, lanesAreRead, lanesProfile, nightcapRoot, open, slowDecodes } from "./ui-lanes.ts";
 import { type NightcapRecording, makeNightcap } from "./ui-nightcap.ts";
 
 let growing: NightcapRecording;
 let broken: NightcapRecording;
+
+/** Quiet for its first sound, loud for the one that comes when it grows. */
+const LOUDER = { lavfi: "aevalsrc='sin(2*PI*300*t)*(0.1*between(t,40,45)+0.8*between(t,80,83))':s=48000" };
 
 /** A loud tone during `spans` (s), else silence. */
 const during = (...spans: [number, number][]) => ({
@@ -28,7 +31,7 @@ function seed(): NodeJS.ProcessEnv {
     start: "2026-12-26T18:00:00Z",
     chunks: 20,
     // Voice is silent for the first minute.
-    sounds: { game: during([5, 10], [80, 83]), mic: during([20, 25], [80, 83]), voice: during([62, 70], [80, 83]), other: during([40, 45], [80, 83]) },
+    sounds: { game: during([5, 10], [80, 83]), mic: during([20, 25], [80, 83]), voice: during([62, 70], [80, 83]), other: LOUDER },
   });
   broken = makeNightcap(nightcapRoot, { appid: 20, game: "Broken", start: "2026-12-26T19:00:00Z", chunks: 20 });
   copyFileSync(voiceInit(), `${voiceInit()}.whole`);
@@ -80,7 +83,11 @@ async function steps(page: Page) {
   await sleep(3_000);
   growing.append(3);
   await refresh(87);
+  const lone = await waveHeight(page, "Other", 41, 44, length);
+  const mixed: number[] = [];
   const complete = async () => {
+    // Its loud end is there only with the scale that belongs to it, on which its quiet part is low.
+    if ((await waveHeight(page, "Other", 81, 82, length)) > 10) mixed.push(await waveHeight(page, "Other", 41, 44, length));
     for (const name of LANES) if (!(await soundsAt(name, 80, 83))) return false;
     return true;
   };
@@ -88,6 +95,7 @@ async function steps(page: Page) {
   check("grown again while being read, each lane is complete and none was gone meanwhile", wrong.length === 0);
   await sleep(5_000);
   check("and stays so", await complete());
+  check(`a Track that got louder has its new scale together with its new waveform: ${lone} px, then ${mixed.join(", ")}`, lone > 20 && mixed.length > 0 && mixed.every((h) => h < lone / 4));
 
   growing.trim(4);
   growing.append(1);
@@ -134,6 +142,16 @@ async function steps(page: Page) {
   await until("it to play", async () => (await playheadSeconds(page)) >= 7);
   await page.key("k");
   await seek(page, 5);
+  await page.click(trackVolumesButton);
+  await until("the sliders", () => shows(page, trackSlider("Voice")));
+  for (const [key, percent] of [[KEYS.PageDown, "90 %"], [KEYS.Home, "0 %"]]) {
+    await focusTrackSlider(page, "Voice");
+    await page.key(key);
+    await until(`${percent} beside the error`, async () => (await lanePercentages(page))[2] === percent);
+    check(`at ${percent} the error stays as it is`, (await lane(page, "Voice"))?.height === LANE && (await laneText(page, "Voice")) === says);
+  }
+  await page.key(ESC);
+  await page.screenshot("broken at 0 %");
   slowDecodes(true);
   await page.click(retry("Voice"));
   await until("Voice to be read again", async () => (await lane(page, "Voice"))?.note === "reading…");
