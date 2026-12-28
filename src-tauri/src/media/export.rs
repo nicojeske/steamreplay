@@ -11,13 +11,13 @@ use specta::Type;
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
-use super::encoders::{self, AUDIO_KBPS, EncoderChoice, Quality, VideoCodec};
+use super::encoders::{self, AUDIO_KBPS, EncoderChoice, Quality, TRACK_KBPS, VideoCodec};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{Segment, moved_segments};
 use steamreplay_core::media::chunks::{stream_chunk, stream_init};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::ChunkInventory;
-use steamreplay_core::tracks::MIX_STREAM;
+use steamreplay_core::tracks::{CLIP_STREAM_NAMES, GAME_STREAM, MIC_STREAM, MIX_STREAM, OTHER_STREAM, VOICE_STREAM};
 
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -156,6 +156,25 @@ pub const ORIGINAL_OPTS: EncodeOpts = EncodeOpts {
     target: Quality::Crf { q: 22 },
 };
 
+/// What a Clip has for its sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipSound {
+    /// One stream, the Mix.
+    Mix,
+    /// The Mix and the four Tracks, a stream each, named as the contract says ([`CLIP_STREAM_NAMES`]).
+    Tracks,
+}
+
+impl ClipSound {
+    /// The streams of a Recording that it is cut from, in the order the Clip has them.
+    fn streams(self) -> &'static [u8] {
+        match self {
+            Self::Mix => &[MIX_STREAM],
+            Self::Tracks => &[MIX_STREAM, GAME_STREAM, MIC_STREAM, VOICE_STREAM, OTHER_STREAM],
+        }
+    }
+}
+
 /// How long the crossfade is where the inputs of a joined clip meet, in picture and sound.
 pub const CROSSFADE_S: f64 = 0.3;
 
@@ -193,29 +212,28 @@ pub fn filter_chain(src: Option<(u32, u32)>, opts: &EncodeOpts, pix_fmt: &str) -
     f.join(",")
 }
 
-/// Everything after `ffmpeg_command(paths, true)` for a precise export of `v` + `a` into `out`.
-#[allow(clippy::too_many_arguments)]
+/// Everything after `ffmpeg_command(paths, true)` for a precise export of `v` and `sounds`, the files of its
+/// sound's streams, encoded as `enc` says with `choice` into `out`.
 pub fn encode_args(
     choice: &EncoderChoice,
-    opts: &EncodeOpts,
-    src: Option<(u32, u32)>,
+    enc: &Encoding,
     range: &PreciseRange,
     title: &str,
     v: &Path,
-    a: &Path,
+    sounds: &[PathBuf],
     out: &Path,
 ) -> AppResult<Vec<OsString>> {
-    let enc = choice.encoder.as_str();
+    let encoder = choice.encoder.as_str();
     let mut args: Vec<OsString> = Vec::new();
     let mut push = |xs: &[&str]| args.extend(xs.iter().map(OsString::from));
-    if enc.ends_with("_vaapi") {
+    if encoder.ends_with("_vaapi") {
         // `hwupload` needs a device; VAAPI is Linux-only and best effort.
         push(&["-vaapi_device", "/dev/dri/renderD128"]);
     }
     if let Some(hw) = choice.hwaccel {
         push(&["-hwaccel", hw]);
     }
-    for f in [v, a] {
+    for f in std::iter::once(v).chain(sounds.iter().map(PathBuf::as_path)) {
         args.extend(["-i".into(), f.as_os_str().to_owned()]);
     }
     // After `-i`: an output option, so the cut is frame-accurate.
@@ -225,38 +243,46 @@ pub fn encode_args(
         "-t".into(),
         format!("{:.6}", range.duration_s).into(),
     ]);
-    args.extend(["-map", "0:v:0", "-map", "1:a:0", "-vf"].map(OsString::from));
-    args.push(filter_chain(src, opts, encoders::pix_fmt(enc)).into());
-    args.extend(["-c:v".into(), enc.into()]);
-    args.extend(encoders::rate_args(enc, opts.target, range.duration_s)?.into_iter().map(OsString::from));
-    output_args(&mut args, opts, title, out);
+    args.extend(["-map", "0:v:0"].map(OsString::from));
+    for i in 1..=sounds.len() {
+        args.extend(["-map".into(), format!("{i}:a:0").into()]);
+    }
+    args.push("-vf".into());
+    args.push(filter_chain(enc.src, &enc.opts, encoders::pix_fmt(encoder)).into());
+    args.extend(["-c:v".into(), encoder.into()]);
+    args.extend(encoders::rate_args(encoder, enc.opts.target, range.duration_s)?.into_iter().map(OsString::from));
+    output_args(&mut args, enc, title, out);
     Ok(args)
 }
 
-/// One input of a joined clip: `duration_s` seconds of a file's picture and sound. `video` and
-/// `audio` are the same file for a clip ([`JoinInput::of_file`]), and different ones for the chunks of a
-/// recording, whose timelines can start a little apart.
+/// One input of a joined clip: `duration_s` seconds of a file's picture and sound. The picture and the sounds are in
+/// the same file for a clip ([`JoinInput::of_file`]), and in different ones for the chunks of a recording, whose
+/// timelines can start a little apart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JoinInput {
     pub video: PathBuf,
-    pub audio: PathBuf,
     /// Where the input starts, in seconds from the start of `video`.
     pub video_start_s: f64,
-    /// Where the same moment is, in seconds from the start of `audio`.
-    pub audio_start_s: f64,
+    /// One for each stream of the clip's sound, in its order; as many in every input.
+    pub sounds: Vec<JoinSound>,
     pub duration_s: f64,
 }
 
+/// One of the sounds of a [`JoinInput`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct JoinSound {
+    pub file: PathBuf,
+    /// Which of the audio streams of `file`, counted from 0.
+    pub stream: usize,
+    /// Where the input starts, in seconds from the start of `file`.
+    pub start_s: f64,
+}
+
 impl JoinInput {
-    /// `duration_s` seconds from `start_s` of one file with both picture and sound.
+    /// `duration_s` seconds from `start_s` of one file with both picture and sound, its first one.
     pub fn of_file(file: &Path, start_s: f64, duration_s: f64) -> Self {
-        Self {
-            video: file.to_owned(),
-            audio: file.to_owned(),
-            video_start_s: start_s,
-            audio_start_s: start_s,
-            duration_s,
-        }
+        let sounds = vec![JoinSound { file: file.to_owned(), stream: 0, start_s }];
+        Self { video: file.to_owned(), video_start_s: start_s, sounds, duration_s }
     }
 }
 
@@ -272,52 +298,52 @@ pub fn joined_duration(inputs: &[JoinInput]) -> f64 {
     inputs.iter().map(|p| p.duration_s).sum::<f64>() - CROSSFADE_S * fades as f64
 }
 
-/// How a joined clip is encoded: the encoder, the software one to retry with, the preset, and the
-/// source size for its filter chain.
+/// How a clip is encoded: the encoder, the software one to retry with, the preset, the source size for its
+/// filter chain, and the sound it gets.
 #[derive(Debug, Clone)]
 pub struct Encoding {
     pub choice: EncoderChoice,
     pub fallback: Option<EncoderChoice>,
     pub opts: EncodeOpts,
     pub src: Option<(u32, u32)>,
+    pub sound: ClipSound,
 }
 
 /// Everything after `ffmpeg_command(paths, true)` for `inputs` cut exactly, joined in order with
 /// `xfade` and `acrossfade` (or `concat` where an input is too short to fade), encoded as `enc`
-/// says into `out`. Every input is brought to the constant frame rate `fps` first.
+/// says with `choice` into `out`. Every input is brought to the constant frame rate `fps` first. Every stream of the sound is cut,
+/// padded and crossfaded alike, so they stay in time with each other.
 pub fn join_args(
     choice: &EncoderChoice,
-    opts: &EncodeOpts,
-    src: Option<(u32, u32)>,
+    enc: &Encoding,
     fps: u32,
     inputs: &[JoinInput],
     title: &str,
     out: &Path,
 ) -> AppResult<Vec<OsString>> {
-    let enc = choice.encoder.as_str();
+    let encoder = choice.encoder.as_str();
     let mut args: Vec<OsString> = Vec::new();
-    if enc.ends_with("_vaapi") {
+    if encoder.ends_with("_vaapi") {
         args.extend(["-vaapi_device", "/dev/dri/renderD128"].map(OsString::from));
     }
     // Each file is read once; `-hwaccel` is an input option, so it goes before every video input.
-    let mut files: Vec<&Path> = Vec::new();
-    for f in inputs.iter().flat_map(|p| [p.video.as_path(), p.audio.as_path()]) {
+    let mut files: Vec<&PathBuf> = Vec::new();
+    for f in inputs.iter().flat_map(|p| std::iter::once(&p.video).chain(p.sounds.iter().map(|s| &s.file))) {
         if !files.contains(&f) {
             files.push(f);
         }
     }
     for f in &files {
-        if let Some(hw) = choice.hwaccel.filter(|_| inputs.iter().any(|p| p.video == *f)) {
+        if let Some(hw) = choice.hwaccel.filter(|_| inputs.iter().any(|p| p.video == **f)) {
             args.extend(["-hwaccel", hw].map(OsString::from));
         }
         args.extend(["-i".into(), f.as_os_str().to_owned()]);
     }
-    let at = |f: &Path| files.iter().position(|x| *x == f).expect("every file is an input");
+    let at = |f: &PathBuf| files.iter().position(|x| *x == f).expect("every file is an input");
+    let streams = inputs.first().map_or(0, |p| p.sounds.len());
     let mut graph = Vec::new();
     for (i, p) in inputs.iter().enumerate() {
-        let (v, d) = (at(&p.video), p.duration_s);
-        let sound = format!("[{}:a:0]", at(&p.audio));
-        let (vs, as_) = (p.video_start_s, p.audio_start_s);
+        let (v, vs, d) = (at(&p.video), p.video_start_s, p.duration_s);
         // One timebase for every input: xfade refuses inputs whose timebases differ, as clips made
         // at different times can have. It also needs a constant frame rate, which `setpts` drops in
         // ffmpeg 7.1 (the build bundled on Windows), so `fps` comes after it, never before.
@@ -326,47 +352,60 @@ pub fn join_args(
         ));
         // The sound of the last chunk can end before its picture. Padded to the full length, else
         // every later segment's sound would come that much too early.
-        graph.push(format!(
-            "{sound}atrim=start={as_:.6}:duration={d:.6},asetpts=PTS-STARTPTS,apad=whole_dur={d:.6}[a{i}]"
-        ));
+        for (k, JoinSound { file, stream, start_s }) in p.sounds.iter().enumerate() {
+            let file = at(file);
+            graph.push(format!(
+                "[{file}:a:{stream}]atrim=start={start_s:.6}:duration={d:.6},asetpts=PTS-STARTPTS,\
+                 apad=whole_dur={d:.6}[a{i}s{k}]"
+            ));
+        }
     }
+    // What is joined so far ends in these: the picture, and the sounds as `<a>s<stream>`.
     let (mut v, mut a) = ("v0".to_owned(), "a0".to_owned());
     let mut length = inputs.first().map_or(0.0, |p| p.duration_s);
     for (i, (p, fade)) in inputs.iter().skip(1).zip(fades(inputs)).enumerate().map(|(i, x)| (i + 1, x)) {
         if fade {
             let offset = length - CROSSFADE_S;
             graph.push(format!("[{v}][v{i}]xfade=transition=fade:duration={CROSSFADE_S}:offset={offset:.6}[vj{i}]"));
-            graph.push(format!("[{a}][a{i}]acrossfade=d={CROSSFADE_S}[aj{i}]"));
+            graph.extend((0..streams).map(|k| format!("[{a}s{k}][a{i}s{k}]acrossfade=d={CROSSFADE_S}[aj{i}s{k}]")));
             length += p.duration_s - CROSSFADE_S;
         } else {
             graph.push(format!("[{v}][v{i}]concat=n=2:v=1:a=0[vj{i}]"));
-            graph.push(format!("[{a}][a{i}]concat=n=2:v=0:a=1[aj{i}]"));
+            graph.extend((0..streams).map(|k| format!("[{a}s{k}][a{i}s{k}]concat=n=2:v=0:a=1[aj{i}s{k}]")));
             length += p.duration_s;
         }
         (v, a) = (format!("vj{i}"), format!("aj{i}"));
     }
-    graph.push(format!("[{v}]{}[vout]", filter_chain(src, opts, encoders::pix_fmt(enc))));
+    graph.push(format!("[{v}]{}[vout]", filter_chain(enc.src, &enc.opts, encoders::pix_fmt(encoder))));
     args.extend(["-filter_complex".into(), graph.join(";").into()]);
-    args.extend(["-map".into(), "[vout]".into(), "-map".into(), format!("[{a}]").into()]);
-    args.extend(["-c:v".into(), enc.into()]);
-    args.extend(encoders::rate_args(enc, opts.target, length)?.into_iter().map(OsString::from));
-    output_args(&mut args, opts, title, out);
+    args.extend(["-map", "[vout]"].map(OsString::from));
+    for k in 0..streams {
+        args.extend(["-map".into(), format!("[{a}s{k}]").into()]);
+    }
+    args.extend(["-c:v".into(), encoder.into()]);
+    args.extend(encoders::rate_args(encoder, enc.opts.target, length)?.into_iter().map(OsString::from));
+    output_args(&mut args, enc, title, out);
     Ok(args)
 }
 
 /// The arguments after the rate control that every precise export ends with.
-fn output_args(args: &mut Vec<OsString>, opts: &EncodeOpts, title: &str, out: &Path) {
-    if opts.codec == VideoCodec::Hevc {
+fn output_args(args: &mut Vec<OsString>, enc: &Encoding, title: &str, out: &Path) {
+    if enc.opts.codec == VideoCodec::Hevc {
         args.extend(["-tag:v", "hvc1"].map(OsString::from));
     }
-    args.extend([
-        "-color_range".into(),
-        "tv".into(),
-        "-c:a".into(),
-        "aac".into(),
-        "-b:a".into(),
-        format!("{AUDIO_KBPS}k").into(),
-    ]);
+    args.extend(["-color_range", "tv", "-c:a", "aac", "-b:a"].map(OsString::from));
+    match enc.sound {
+        ClipSound::Mix => args.push(format!("{AUDIO_KBPS}k").into()),
+        ClipSound::Tracks => {
+            args.push(format!("{TRACK_KBPS}k").into());
+            args.extend(["-ar", "48000", "-ac", "2"].map(OsString::from));
+            for (i, name) in CLIP_STREAM_NAMES.iter().enumerate() {
+                let default = if i == 0 { "default" } else { "0" };
+                args.extend([format!("-metadata:s:a:{i}"), format!("handler_name={name}")].map(OsString::from));
+                args.extend([format!("-disposition:a:{i}"), default.to_owned()].map(OsString::from));
+            }
+        }
+    }
     args.extend(["-movflags", "+faststart", "-metadata"].map(OsString::from));
     args.push(format!("title={title}").into());
     args.extend(["-f", "mp4", "-y"].map(OsString::from));
@@ -476,7 +515,7 @@ async fn join_files(inputs: &[PathBuf], out: &Path) -> AppResult<()> {
 }
 
 /// Snapshots chunks `snap.first..=snap.last` of `dir` into `job_dir`, joins them, and encodes
-/// `range` of them, with the Mix as their sound, into `out` as `enc` says. Progress: 0..0.5 snapshot,
+/// `range` of them into `out` as `enc` says. Progress: 0..0.5 snapshot,
 /// 0.5..1 encode.
 #[allow(clippy::too_many_arguments)]
 pub async fn export(
@@ -495,9 +534,9 @@ pub async fn export(
     let _cleanup = Cleanup { job_dir: Some(job_dir.to_owned()), part: part.clone() };
     tokio::fs::create_dir_all(job_dir).await.map_err(|e| AppError::io(job_dir.display(), e))?;
     create_parent(out).await?;
-    let (v, a) = snapshot_and_join(dir, snap, job_dir, &share(&progress, 0.0, 0.5), cancel).await?;
+    let (v, sounds) = snapshot_and_join(dir, snap, enc.sound, job_dir, &share(&progress, 0.0, 0.5), cancel).await?;
     let second_half = share(&progress, 0.5, 0.5);
-    let args = |c: &EncoderChoice| encode_args(c, &enc.opts, enc.src, range, title, &v, &a, &part);
+    let args = |c: &EncoderChoice| encode_args(c, enc, range, title, &v, &sounds, &part);
     let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
         encode_with_fallback(paths, choices, args, range.duration_s, &part, second_half, cancel).await?;
@@ -505,8 +544,7 @@ pub async fn export(
 }
 
 /// Snapshots the chunks around each cut of `dir` into the job folder, then [`join`]s the cuts
-/// (each `range` of its own snapped chunks), with the Mix as their sound. Progress: 0..0.5 snapshots,
-/// 0.5..1 encode.
+/// (each `range` of its own snapped chunks). Progress: 0..0.5 snapshots, 0.5..1 encode.
 #[allow(clippy::too_many_arguments)]
 pub async fn export_joined(
     paths: &FfmpegPaths,
@@ -525,14 +563,17 @@ pub async fn export_joined(
     for (i, (snap, range)) in cuts.iter().enumerate() {
         let into = job_dir.join(format!("input{i}"));
         tokio::fs::create_dir_all(&into).await.map_err(|e| AppError::io(into.display(), e))?;
-        let (video, audio) =
-            snapshot_and_join(dir, snap, &into, &share(&progress, i as f64 * share_s, share_s), cancel).await?;
+        let step = share(&progress, i as f64 * share_s, share_s);
+        let (video, files) = snapshot_and_join(dir, snap, enc.sound, &into, &step, cancel).await?;
         // ffmpeg starts each file at 0, but a recording's audio chunks can start a little before or
         // after its video chunks: the sound of the input's start is that much later in the audio.
-        let lead_s = start_time(paths, &video, cancel).await? - start_time(paths, &audio, cancel).await?;
-        let (video_start_s, duration_s) = (range.offset_s, range.duration_s);
-        let audio_start_s = (video_start_s + lead_s).max(0.0);
-        inputs.push(JoinInput { video, audio, video_start_s, audio_start_s, duration_s });
+        let filmed_s = start_time(paths, &video, cancel).await?;
+        let mut sounds = Vec::with_capacity(files.len());
+        for file in files {
+            let lead_s = filmed_s - start_time(paths, &file, cancel).await?;
+            sounds.push(JoinSound { file, stream: 0, start_s: (range.offset_s + lead_s).max(0.0) });
+        }
+        inputs.push(JoinInput { video, video_start_s: range.offset_s, sounds, duration_s: range.duration_s });
     }
     join(paths, &inputs, enc, title, out, share(&progress, 0.5, 0.5), cancel).await
 }
@@ -556,7 +597,7 @@ pub async fn join(
     let part = part_path(out);
     let _cleanup = Cleanup { job_dir: None, part: part.clone() };
     create_parent(out).await?;
-    let args = |c: &EncoderChoice| join_args(c, &enc.opts, enc.src, fps, inputs, title, &part);
+    let args = |c: &EncoderChoice| join_args(c, enc, fps, inputs, title, &part);
     let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
         encode_with_fallback(paths, choices, args, joined_duration(inputs), &part, progress.clone(), cancel).await?;
@@ -626,22 +667,23 @@ async fn finish(
     Ok(Exported { size_bytes, encoder, fell_back })
 }
 
-/// Copies the chunks of the video and of the Mix into `job_dir` and joins each stream's into one file
-/// (progress 0..1).
+/// Copies the chunks of the video and of the streams of `sound` into `job_dir` and joins each stream's into one
+/// file (progress 0..1). Returns the video's and those of the sound, in its order.
 async fn snapshot_and_join(
     dir: &Path,
     snap: &Snap,
+    sound: ClipSound,
     job_dir: &Path,
     progress: &ProgressFn,
     cancel: &CancellationToken,
-) -> AppResult<(PathBuf, PathBuf)> {
+) -> AppResult<(PathBuf, Vec<PathBuf>)> {
     // 1. Snapshot, so Steam pruning the buffer mid-export cannot break the join.
     let files = |stream: u8| -> Vec<String> {
         std::iter::once(stream_init(stream)).chain((snap.first..=snap.last).map(|n| stream_chunk(stream, n))).collect()
     };
     let video = files(0);
-    let sound = files(MIX_STREAM);
-    let all: Vec<&String> = video.iter().chain(&sound).collect();
+    let sounds: Vec<Vec<String>> = sound.streams().iter().map(|&stream| files(stream)).collect();
+    let all: Vec<&String> = video.iter().chain(sounds.iter().flatten()).collect();
     for (i, name) in all.iter().enumerate() {
         if cancel.is_cancelled() {
             return Err(AppError::Cancelled);
@@ -654,12 +696,16 @@ async fn snapshot_and_join(
     let in_job = |names: &[String]| names.iter().map(|n| job_dir.join(n)).collect::<Vec<_>>();
     let v = job_dir.join("v.mp4");
     join_files(&in_job(&video), &v).await?;
-    let a = job_dir.join("a.mp4");
-    join_files(&in_job(&sound), &a).await?;
+    let mut joined = Vec::with_capacity(sounds.len());
+    for (i, names) in sounds.iter().enumerate() {
+        let a = job_dir.join(if i == 0 { "a.mp4".to_owned() } else { format!("a{i}.mp4") });
+        join_files(&in_job(names), &a).await?;
+        joined.push(a);
+    }
     for name in all {
         let _ = tokio::fs::remove_file(job_dir.join(name)).await;
     }
-    Ok((v, a))
+    Ok((v, joined))
 }
 
 /// Encodes into `part` with the arguments `args` gives for the encoder `choices.0`, and when that
@@ -875,18 +921,19 @@ mod tests {
     #[test]
     fn encode_command() {
         let choice = EncoderChoice { encoder: "hevc_nvenc".into(), hwaccel: Some("cuda") };
+        let encoding =
+            |opts, src| Encoding { choice: choice.clone(), fallback: None, opts, src, sound: ClipSound::Mix };
         let mut o = opts(None, None, false);
         o.codec = VideoCodec::Hevc;
         o.target = Quality::Crf { q: 22 };
         let r = PreciseRange { offset_s: 1.5, duration_s: 2.7, actual_in_s: 10.5, actual_out_s: 13.2 };
         let a = encode_args(
             &choice,
-            &o,
-            Some((2560, 1440)),
+            &encoding(o, Some((2560, 1440))),
             &r,
             "T",
             Path::new("v.mp4"),
-            Path::new("a.mp4"),
+            &["a.mp4".into()],
             Path::new("o.mp4"),
         )
         .unwrap();
@@ -902,16 +949,17 @@ mod tests {
         // Too little bitrate fails before ffmpeg runs.
         o.target = Quality::MaxSizeMb { mb: 1 };
         let long = PreciseRange { duration_s: 600.0, ..r };
-        assert!(encode_args(&choice, &o, None, &long, "T", Path::new("v"), Path::new("a"), Path::new("o")).is_err());
+        let too_long =
+            encode_args(&choice, &encoding(o, None), &long, "T", Path::new("v"), &["a".into()], Path::new("o"));
+        assert!(too_long.is_err());
         let vaapi = EncoderChoice { encoder: "h264_vaapi".into(), hwaccel: Some("vaapi") };
         let j = encode_args(
             &vaapi,
-            &opts(None, None, false),
-            None,
+            &encoding(opts(None, None, false), None),
             &r,
             "T",
             Path::new("v"),
-            Path::new("a"),
+            &["a".into()],
             Path::new("o"),
         )
         .unwrap();
@@ -968,7 +1016,7 @@ mod tests {
         let snap = chunk_range(&inv, 3.0, in_s, out_s).unwrap();
         let sw = encoders::software(VideoCodec::Hevc, &caps).unwrap();
         let range = precise_range(&snap, in_s, out_s, 1.0 / 60.0);
-        let enc = Encoding { choice: sw, fallback: None, opts: ORIGINAL_OPTS, src: None };
+        let enc = Encoding { choice: sw, fallback: None, opts: ORIGINAL_OPTS, src: None, sound: ClipSound::Mix };
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("clip.mp4");
         export(
@@ -1034,6 +1082,7 @@ mod tests {
                 fallback: encoders::software(VideoCodec::H264, &caps),
                 opts: o,
                 src,
+                sound: ClipSound::Mix,
             };
             let started = std::time::Instant::now();
             let done =

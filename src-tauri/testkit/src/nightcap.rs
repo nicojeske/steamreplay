@@ -466,10 +466,15 @@ impl Recording {
 
 /// The first audio stream of a media file (an exported Clip, say), decoded to mono at [`SAMPLE_RATE`].
 pub fn samples(ffmpeg: &Path, media: &Path) -> Vec<f32> {
+    stream_samples(ffmpeg, media, 0)
+}
+
+/// Audio stream `stream` of a media file, counted from 0, decoded to mono at [`SAMPLE_RATE`].
+pub fn stream_samples(ffmpeg: &Path, media: &Path, stream: usize) -> Vec<f32> {
     let out = Command::new(ffmpeg)
         .args(["-hide_banner", "-nostdin", "-v", "error", "-i"])
         .arg(media)
-        .args(["-map", "0:a:0", "-ac", "1", "-ar", &SAMPLE_RATE.to_string(), "-f", "f32le", "pipe:1"])
+        .args(["-map", &format!("0:a:{stream}"), "-ac", "1", "-ar", &SAMPLE_RATE.to_string(), "-f", "f32le", "pipe:1"])
         .stdin(Stdio::null())
         .output()
         .unwrap_or_else(|e| panic!("cannot start {}: {e}", ffmpeg.display()));

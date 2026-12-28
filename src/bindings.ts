@@ -794,6 +794,8 @@ export type ExportedClip_Deserialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
+	/**  Its file holds the Tracks beside the Mix. Not named `tracks`: older entries have Track volumes under that. */
+	hasTracks?: boolean,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -828,6 +830,8 @@ export type ExportedClip_Serialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
+	/**  Its file holds the Tracks beside the Mix. Not named `tracks`: older entries have Track volumes under that. */
+	hasTracks: boolean,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,

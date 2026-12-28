@@ -17,6 +17,7 @@ const logged = (segments: Segment[], over: Partial<ExportedClip> = {}): Exported
   mode: "fast",
   sizeBytes: 1000,
   finishedAt: "2026-12-12T20:00:00+01:00",
+  hasTracks: false,
   removedFromRecent: false,
   ...over,
 });
@@ -50,7 +51,7 @@ const approval = (over: Partial<InFlight> = {}): InFlight => ({
 const job = (status: JobStatus, name: string | null = "Jump", sessionId = "rec"): Job => ({
   jobId: "j1",
   gameName: "Game",
-  export: { sessionId, offsetS: 0, segments: [span(10, 20)], name, dir: null, opts: ORIGINAL_OPTS, preset: "original" },
+  export: { sessionId, offsetS: 0, segments: [span(10, 20)], name, dir: null, opts: ORIGINAL_OPTS, preset: "original", hasTracks: false },
   path: null,
   upload: null,
   defaultTitle: "t",

@@ -289,7 +289,7 @@ pub(crate) mod stub {
                     Target::Folder { name, .. } => name.map(str::to_owned),
                     Target::File { .. } => None,
                 };
-                Ok(Clip { result, name })
+                Ok(Clip { result, name, has_tracks: false })
             })
         }
     }

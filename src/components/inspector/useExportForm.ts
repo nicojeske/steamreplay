@@ -154,7 +154,7 @@ export function useExportForm(detail: SessionDetail) {
     const title = clipName ?? defaultTitle(game, new Date(new Date(detail.summary.startedAt).getTime() + segments[0].startS * 1000));
     return {
       gameName: game,
-      export: { sessionId: id, offsetS: videoStart(id), segments, name: clipName, dir: folder, opts, preset },
+      export: { sessionId: id, offsetS: videoStart(id), segments, name: clipName, dir: folder, opts, preset, hasTracks: detail.separateTracks },
       upload: null,
       defaultTitle: title,
       label: presetLabel(preset),

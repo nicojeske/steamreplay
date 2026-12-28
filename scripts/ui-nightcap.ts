@@ -77,5 +77,17 @@ export function pointAt(root: string) {
   writeFileSync(join(dir, "root"), `${root}\n`);
 }
 
-/** How loud each Track's own tone is in a media file, such as an exported clip (dBFS): about -18 if it is there, under -60 if not. */
-export const trackLevels = (file: string) => JSON.parse(fixture(["levels", file])) as Tracks<number>;
+/**
+ * How loud each Track's own tone is in an audio stream of a media file, such as an exported clip (dBFS): about -18 if it is there, under -60 if not.
+ * Of a joined clip, look only at the first `seconds`: the tones jump at a join, which would count as quieter.
+ */
+export const trackLevels = (file: string, stream = 0, seconds?: number) =>
+  JSON.parse(fixture(["levels", file, `${stream}`, ...(seconds ? [`${seconds}`] : [])])) as Tracks<number>;
+
+/** The names of a media file's audio streams, with a `*` behind those marked default. */
+export function audioStreams(file: string): string[] {
+  const args = "-v error -select_streams a -show_entries stream_tags=handler_name:stream_disposition=default -of json";
+  type Stream = { disposition: { default: number }; tags: { handler_name: string } };
+  const { streams } = JSON.parse(execFileSync("ffprobe", [...args.split(" "), file], { encoding: "utf8" })) as { streams: Stream[] };
+  return streams.map((s) => s.tags.handler_name + (s.disposition.default ? "*" : ""));
+}
