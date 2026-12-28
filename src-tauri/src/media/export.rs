@@ -19,10 +19,6 @@ use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::ChunkInventory;
 use steamreplay_core::tracks::TrackVolumes;
 
-/// A manifest changed more recently than this belongs to a running game: its last chunk may still
-/// be being written.
-pub const LIVE_MPD_AGE_S: u64 = 5;
-
 #[derive(Debug, Clone, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
@@ -111,16 +107,14 @@ impl Snap {
 }
 
 /// The chunks that cover `[in_s, out_s)` (video time). Always at least one chunk.
-/// `drop_last` leaves out the newest chunk of a live session.
-pub fn chunk_range(inv: &ChunkInventory, seg_s: f64, in_s: f64, out_s: f64, drop_last: bool) -> AppResult<Snap> {
+pub fn chunk_range(inv: &ChunkInventory, seg_s: f64, in_s: f64, out_s: f64) -> AppResult<Snap> {
     if inv.count == 0 {
         return Err(AppError::NotFound("the recording has no chunks on disk".into()));
     }
-    let last = if drop_last && inv.last > inv.first { inv.last - 1 } else { inv.last };
     let (a, b) = if in_s <= out_s { (in_s, out_s) } else { (out_s, in_s) };
     let at = |t: f64| inv.first as i64 + t.max(0.0).floor() as i64;
-    let first = at(a / seg_s).clamp(inv.first as i64, last as i64) as u32;
-    let end = (inv.first as i64 + (b / seg_s).ceil() as i64 - 1).clamp(first as i64, last as i64) as u32;
+    let first = at(a / seg_s).clamp(inv.first as i64, inv.last as i64) as u32;
+    let end = (inv.first as i64 + (b / seg_s).ceil() as i64 - 1).clamp(first as i64, inv.last as i64) as u32;
     if inv.missing.iter().any(|n| (first..=end).contains(n)) {
         return Err(AppError::NotFound("the selection crosses a gap in the recording".into()));
     }
@@ -142,8 +136,7 @@ pub struct PreciseRange {
     pub actual_out_s: f64,
 }
 
-/// `[in_s, out_s]` ordered, clamped to the snapped chunks (which already drop a live session's
-/// newest chunk) and at least one frame long.
+/// `[in_s, out_s]` ordered, clamped to the snapped chunks and at least one frame long.
 pub fn precise_range(snap: &Snap, in_s: f64, out_s: f64, frame_s: f64) -> PreciseRange {
     let (lo, hi) = (snap.actual_in_s, snap.actual_out_s);
     let (a, b) = if in_s <= out_s { (in_s, out_s) } else { (out_s, in_s) };
@@ -788,41 +781,39 @@ mod tests {
     #[test]
     fn range_snaps_outwards() {
         let i = inv(3418, 4727, vec![]);
-        let s = chunk_range(&i, 3.0, 10.0, 40.5, false).unwrap();
+        let s = chunk_range(&i, 3.0, 10.0, 40.5).unwrap();
         assert_eq!((s.first, s.last), (3418 + 3, 3418 + 13));
         assert_eq!((s.actual_in_s, s.actual_out_s), (9.0, 42.0));
         // Exactly on boundaries: no extra chunk.
-        let s = chunk_range(&i, 3.0, 9.0, 42.0, false).unwrap();
+        let s = chunk_range(&i, 3.0, 9.0, 42.0).unwrap();
         assert_eq!((s.actual_in_s, s.actual_out_s), (9.0, 42.0));
     }
 
     #[test]
     fn range_min_one_chunk_and_swapped() {
         let i = inv(1, 100, vec![]);
-        let s = chunk_range(&i, 3.0, 4.0, 4.0, false).unwrap();
+        let s = chunk_range(&i, 3.0, 4.0, 4.0).unwrap();
         assert_eq!((s.first, s.last), (2, 2));
-        let s = chunk_range(&i, 3.0, 12.0, 6.0, false).unwrap();
+        let s = chunk_range(&i, 3.0, 12.0, 6.0).unwrap();
         assert_eq!((s.first, s.last), (3, 4));
     }
 
     #[test]
-    fn range_clamps_and_drops_live_chunk() {
+    fn range_clamps_to_the_footage() {
         let i = inv(1, 10, vec![]);
-        let s = chunk_range(&i, 3.0, -5.0, 1000.0, false).unwrap();
+        let s = chunk_range(&i, 3.0, -5.0, 1000.0).unwrap();
         assert_eq!((s.first, s.last), (1, 10));
-        let s = chunk_range(&i, 3.0, 20.0, 1000.0, true).unwrap();
-        assert_eq!((s.first, s.last), (7, 9));
-        let s = chunk_range(&i, 3.0, 29.0, 30.0, true).unwrap();
-        assert_eq!((s.first, s.last), (9, 9));
+        let s = chunk_range(&i, 3.0, 31.0, 32.0).unwrap();
+        assert_eq!((s.first, s.last), (10, 10));
     }
 
     #[test]
     fn range_rejects_gaps() {
         let i = inv(10, 18, vec![13]);
-        assert!(chunk_range(&i, 3.0, 6.0, 15.0, false).is_err());
-        let s = chunk_range(&i, 3.0, 0.0, 9.0, false).unwrap();
+        assert!(chunk_range(&i, 3.0, 6.0, 15.0).is_err());
+        let s = chunk_range(&i, 3.0, 0.0, 9.0).unwrap();
         assert_eq!((s.first, s.last), (10, 12));
-        assert!(chunk_range(&ChunkInventory::default(), 3.0, 0.0, 3.0, false).is_err());
+        assert!(chunk_range(&ChunkInventory::default(), 3.0, 0.0, 3.0).is_err());
     }
 
     #[test]
@@ -872,7 +863,6 @@ mod tests {
             3.0,
             f64::from(first - base) * 3.0,
             f64::from(last - base + 1) * 3.0,
-            false,
         )
         .unwrap();
         assert_eq!((s.first, s.last), (first, last));
@@ -1055,7 +1045,7 @@ mod tests {
         let caps = encoders::Capabilities::probe(&paths, &cancel).await;
         // Trimmed by about a second on each edge of a 3-chunk suggestion.
         let (in_s, out_s) = (1.0, 8.0);
-        let snap = chunk_range(&inv, 3.0, in_s, out_s, false).unwrap();
+        let snap = chunk_range(&inv, 3.0, in_s, out_s).unwrap();
         let sw = encoders::software(VideoCodec::Hevc, &caps).unwrap();
         let range = precise_range(&snap, in_s, out_s, 1.0 / 60.0);
         let enc = Encoding { choice: sw, fallback: None, opts: ORIGINAL_OPTS, src: None };
@@ -1105,7 +1095,7 @@ mod tests {
             .and_then(|x| steamreplay_core::steam::mpd::parse_mpd(&x).ok());
         let src = mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height));
         let (in_s, out_s) = (1.5, 4.2);
-        let snap = chunk_range(&inv, 3.0, in_s, out_s, false).unwrap();
+        let snap = chunk_range(&inv, 3.0, in_s, out_s).unwrap();
         let o = opts(Some(720), None, false);
         let range = precise_range(&snap, in_s, out_s, 1.0 / 60.0);
         let mut choices = vec![encoders::software(VideoCodec::H264, &caps).unwrap()];

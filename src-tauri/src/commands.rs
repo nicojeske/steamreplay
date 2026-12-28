@@ -40,7 +40,7 @@ use steamreplay_core::steam::appid;
 use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, Discovery, RootCheck, SteamAccount};
 use steamreplay_core::steam::nightcap;
-use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
+use steamreplay_core::steam::recordings::{self, ChunkInventory, SessionDetail, SessionSummary};
 use steamreplay_core::steam::zone;
 use steamreplay_core::stored_ranges;
 use steamreplay_core::tracks::TrackVolumes;
@@ -482,31 +482,27 @@ pub async fn analyze_laughter(
     });
     let t = std::time::Instant::now();
     let seg = media::segment_s(&detail);
-    let curve = laughter::analyze(
+    let root = app_dirs::cache_root()?;
+    let files = laughter::Files {
+        laugh: laughter::cache_path(&laughter_cache_dir()?, &id, first, last),
+        sounds: laughter::sounds::cache_path(&root.join(app_dirs::SOUNDS_CACHE_DIR), &id, first, last),
+    };
+    let curve = laughter::analyze_sounds(
         &paths,
         &detail.summary.dir,
         &detail.chunks,
         seg,
+        &files,
         model,
         laughter::default_threads(),
         on_progress,
         &job.token,
     )
-    .await;
-    let curve = curve?;
+    .await?
+    .laugh;
     let duration_s = media::duration_s(&detail);
     log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
-    let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
-    let l = Arc::new(laughter::Laughs { curve, duration_s, first, last });
-    let saved = l.clone();
-    blocking(move || {
-        if let Err(e) = laughter::save(&path, &saved.curve) {
-            log::warn!("could not write laughter cache: {}", e.full());
-        }
-        Ok(())
-    })
-    .await?;
-    laugh.put(&id, l);
+    laugh.put(&id, Arc::new(laughter::Laughs { curve, duration_s, first, last }));
     Ok(())
 }
 
@@ -894,7 +890,7 @@ async fn clip_deps(
 ) -> AppResult<clip_export::Deps> {
     let paths = ffmpeg_paths(app, state).await?;
     let caps = capabilities(state, &paths).await;
-    let backend = preview_backend(app, preview, state, &paths, &detail.summary.dir, detail.chunks.first).await;
+    let backend = preview_backend(app, preview, state, &paths, &detail.summary.dir, &detail.chunks).await;
     Ok(clip_export::Deps { paths, caps, backend })
 }
 
@@ -1023,7 +1019,7 @@ async fn preview_backend(
     media: &MediaState,
     paths: &FfmpegPaths,
     dir: &Path,
-    first_chunk: u32,
+    inv: &ChunkInventory,
 ) -> Backend {
     if let Some(b) = read_setting::<Backend>(app, PREVIEW_BACKEND_KEY) {
         return b;
@@ -1037,7 +1033,9 @@ async fn preview_backend(
     }
     let cancel = CancellationToken::new();
     let caps = capabilities(media, paths).await;
-    let b = preview::transcode::detect(paths, &caps, dir, first_chunk, &preview.cache.tmp_dir(), &cancel).await;
+    // Not the first one: that is deleted next, and a failed try would settle for software.
+    let chunk = thumbs::middle_chunk(inv).unwrap_or(inv.first);
+    let b = preview::transcode::detect(paths, &caps, dir, chunk, &preview.cache.tmp_dir(), &cancel).await;
     *preview.detected.lock().expect("detected lock") = Some(b);
     if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
         log::warn!("could not store the preview backend: {}", e.full());
@@ -1072,14 +1070,9 @@ pub async fn get_preview_info(
     }
     let paths = ffmpeg_paths(&app, &media).await?;
     let dir = detail.summary.dir.clone();
-    let v0 = chunks::probe_start(
-        &paths,
-        &dir,
-        chunks::VIDEO_INIT,
-        &chunks::video_chunk(detail.chunks.first),
-        &CancellationToken::new(),
-    )
-    .await?;
+    let v0 =
+        chunks::probe_video_start(&paths, &dir, &detail.chunks, media::segment_s(&detail), &CancellationToken::new())
+            .await?;
     {
         let (cache, id, first) = (preview.cache.clone(), id.clone(), detail.chunks.first);
         blocking(move || {
@@ -1100,7 +1093,7 @@ pub async fn get_preview_info(
         .and_then(|m| preview::track_chunks(&detail.chunks, chunk_s, v0, &m.audio.codecs));
     let backend = match direct {
         Some(_) => None,
-        None => Some(preview_backend(&app, &preview, &media, &paths, &dir, detail.chunks.first).await),
+        None => Some(preview_backend(&app, &preview, &media, &paths, &dir, &detail.chunks).await),
     };
     let session =
         preview.open(SessionSetup { id, dir, inv: detail.chunks, chunk_s, v0, paths, backend, mode, direct, tracks });
@@ -1122,7 +1115,7 @@ pub async fn preview_fallback(
     let session = preview.get(&id).ok_or_else(|| AppError::NotFound(format!("preview of {id} is not open")))?;
     if !session.is_transcoding() {
         let paths = ffmpeg_paths(&app, &media).await?;
-        let b = preview_backend(&app, &preview, &media, &paths, session.dir(), session.inv.first).await;
+        let b = preview_backend(&app, &preview, &media, &paths, session.dir(), &session.inv).await;
         log::info!("preview of {id}: original video not playable, transcoding with {b:?}");
         session.enable_transcoding(b);
     }
@@ -1382,7 +1375,7 @@ pub async fn get_export_capabilities(
     };
     let paths = ffmpeg_paths(&app, &state).await?;
     let caps = capabilities(&state, &paths).await;
-    let backend = preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, detail.chunks.first).await;
+    let backend = preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, &detail.chunks).await;
     Ok(VideoCodec::ALL.into_iter().filter(|&c| encoders::choose(backend, c, &caps).is_some()).collect())
 }
 

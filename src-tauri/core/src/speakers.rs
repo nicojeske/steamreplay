@@ -287,6 +287,7 @@ pub async fn fetch(
                 &detail.summary.dir,
                 &detail.chunks,
                 media::segment_s(detail),
+                detail.chunks.first,
                 RATE,
                 None,
                 &tx,

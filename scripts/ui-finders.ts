@@ -439,6 +439,9 @@ export const cutEndButton = `//button[contains(@aria-label,"Cut out from the mar
 export const playheadSeconds = async (page: Page) =>
   seconds(await page.js<string>(`return document.querySelector(".timecode .num").textContent`));
 
+/** The open recording's length beside it, "/ 1:00" for example. */
+export const lengthText = (page: Page) => page.js<string>(`return document.querySelector(".timecode .faint").textContent`);
+
 /** True once the video stands still: paused, with no seek under way. */
 export const videoStandsStill = (page: Page) =>
   page.js<boolean>(`const v = document.querySelector("video"); return v.paused && !v.seeking && v.readyState > 1`);

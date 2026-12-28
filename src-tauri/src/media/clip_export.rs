@@ -126,22 +126,13 @@ pub struct Clip {
     pub name: Option<String>,
 }
 
-/// `session.mpd` changed in the last few seconds: the game is still recording.
-fn is_live(detail: &SessionDetail) -> bool {
-    std::fs::metadata(detail.summary.dir.join("session.mpd"))
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age.as_secs() < export::LIVE_MPD_AGE_S)
-}
-
 fn segment_s(detail: &SessionDetail) -> f64 {
     detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s)
 }
 
 /// The chunks that cover the selection.
 pub fn snap(detail: &SessionDetail, in_s: f64, out_s: f64) -> AppResult<Snap> {
-    export::chunk_range(&detail.chunks, segment_s(detail), in_s, out_s, is_live(detail))
+    export::chunk_range(&detail.chunks, segment_s(detail), in_s, out_s)
 }
 
 /// Where the file name's time comes from: `in_s`, within the chunks on disk.

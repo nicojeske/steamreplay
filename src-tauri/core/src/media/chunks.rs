@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::ffmpeg::{self, FfmpegPaths};
 use crate::error::{AppError, AppResult};
+use crate::steam::recordings::ChunkInventory;
 
 pub const AUDIO_INIT: &str = "init-stream1.m4s";
 pub const VIDEO_INIT: &str = "init-stream0.m4s";
@@ -36,6 +37,35 @@ pub async fn read_files(dir: &Path, names: &[String]) -> AppResult<Vec<u8>> {
         out.extend(tokio::fs::read(&p).await.map_err(|e| AppError::io(p.display(), e))?);
     }
     Ok(out)
+}
+
+/// Whether `file`, which could not be read, isn't there any more: the oldest footage is deleted while a
+/// recording is read. Not told by the error alone, which on Windows can be another one.
+pub fn is_gone(file: &Path) -> bool {
+    !file.exists()
+}
+
+/// The start time of the first video chunk of `inv`, which is video time 0. When that chunk was deleted
+/// since, it is told by the next one that is there.
+pub async fn probe_video_start(
+    paths: &FfmpegPaths,
+    dir: &Path,
+    inv: &ChunkInventory,
+    segment_s: f64,
+    cancel: &CancellationToken,
+) -> AppResult<f64> {
+    let mut n = inv.first;
+    loop {
+        let chunk = video_chunk(n);
+        match probe_start(paths, dir, VIDEO_INIT, &chunk, cancel).await {
+            Ok(t) => return Ok(t - f64::from(n - inv.first) * segment_s),
+            Err(AppError::Cancelled) => return Err(AppError::Cancelled),
+            Err(e) => match (n + 1..=inv.last).find(|n| dir.join(video_chunk(*n)).is_file()) {
+                Some(next) if is_gone(&dir.join(&chunk)) => n = next,
+                _ => return Err(e),
+            },
+        }
+    }
 }
 
 /// `start_time` of the single stream in `init + chunk`, in seconds. Steam's chunks carry the
