@@ -212,24 +212,21 @@ pub fn filter_chain(src: Option<(u32, u32)>, opts: &EncodeOpts, pix_fmt: &str) -
     f.join(",")
 }
 
-/// Everything after `ffmpeg_command(paths, true)` for a precise export of `v` and the files of `sound`, one per
-/// stream, into `out`.
-#[allow(clippy::too_many_arguments)]
+/// Everything after `ffmpeg_command(paths, true)` for a precise export of `v` and `sounds`, the files of its
+/// sound's streams, encoded as `enc` says with `choice` into `out`.
 pub fn encode_args(
     choice: &EncoderChoice,
-    opts: &EncodeOpts,
-    src: Option<(u32, u32)>,
-    sound: ClipSound,
+    enc: &Encoding,
     range: &PreciseRange,
     title: &str,
     v: &Path,
     sounds: &[PathBuf],
     out: &Path,
 ) -> AppResult<Vec<OsString>> {
-    let enc = choice.encoder.as_str();
+    let encoder = choice.encoder.as_str();
     let mut args: Vec<OsString> = Vec::new();
     let mut push = |xs: &[&str]| args.extend(xs.iter().map(OsString::from));
-    if enc.ends_with("_vaapi") {
+    if encoder.ends_with("_vaapi") {
         // `hwupload` needs a device; VAAPI is Linux-only and best effort.
         push(&["-vaapi_device", "/dev/dri/renderD128"]);
     }
@@ -251,10 +248,10 @@ pub fn encode_args(
         args.extend(["-map".into(), format!("{i}:a:0").into()]);
     }
     args.push("-vf".into());
-    args.push(filter_chain(src, opts, encoders::pix_fmt(enc)).into());
-    args.extend(["-c:v".into(), enc.into()]);
-    args.extend(encoders::rate_args(enc, opts.target, range.duration_s)?.into_iter().map(OsString::from));
-    output_args(&mut args, opts, sound, title, out);
+    args.push(filter_chain(enc.src, &enc.opts, encoders::pix_fmt(encoder)).into());
+    args.extend(["-c:v".into(), encoder.into()]);
+    args.extend(encoders::rate_args(encoder, enc.opts.target, range.duration_s)?.into_iter().map(OsString::from));
+    output_args(&mut args, enc, title, out);
     Ok(args)
 }
 
@@ -314,21 +311,19 @@ pub struct Encoding {
 
 /// Everything after `ffmpeg_command(paths, true)` for `inputs` cut exactly, joined in order with
 /// `xfade` and `acrossfade` (or `concat` where an input is too short to fade), encoded as `enc`
-/// says into `out`. Every input is brought to the constant frame rate `fps` first. Every stream of the sound is cut,
+/// says with `choice` into `out`. Every input is brought to the constant frame rate `fps` first. Every stream of the sound is cut,
 /// padded and crossfaded alike, so they stay in time with each other.
 pub fn join_args(
     choice: &EncoderChoice,
-    opts: &EncodeOpts,
-    src: Option<(u32, u32)>,
-    sound: ClipSound,
+    enc: &Encoding,
     fps: u32,
     inputs: &[JoinInput],
     title: &str,
     out: &Path,
 ) -> AppResult<Vec<OsString>> {
-    let enc = choice.encoder.as_str();
+    let encoder = choice.encoder.as_str();
     let mut args: Vec<OsString> = Vec::new();
-    if enc.ends_with("_vaapi") {
+    if encoder.ends_with("_vaapi") {
         args.extend(["-vaapi_device", "/dev/dri/renderD128"].map(OsString::from));
     }
     // Each file is read once; `-hwaccel` is an input option, so it goes before every video input.
@@ -381,25 +376,25 @@ pub fn join_args(
         }
         (v, a) = (format!("vj{i}"), format!("aj{i}"));
     }
-    graph.push(format!("[{v}]{}[vout]", filter_chain(src, opts, encoders::pix_fmt(enc))));
+    graph.push(format!("[{v}]{}[vout]", filter_chain(enc.src, &enc.opts, encoders::pix_fmt(encoder))));
     args.extend(["-filter_complex".into(), graph.join(";").into()]);
     args.extend(["-map", "[vout]"].map(OsString::from));
     for k in 0..streams {
         args.extend(["-map".into(), format!("[{a}s{k}]").into()]);
     }
-    args.extend(["-c:v".into(), enc.into()]);
-    args.extend(encoders::rate_args(enc, opts.target, length)?.into_iter().map(OsString::from));
-    output_args(&mut args, opts, sound, title, out);
+    args.extend(["-c:v".into(), encoder.into()]);
+    args.extend(encoders::rate_args(encoder, enc.opts.target, length)?.into_iter().map(OsString::from));
+    output_args(&mut args, enc, title, out);
     Ok(args)
 }
 
 /// The arguments after the rate control that every precise export ends with.
-fn output_args(args: &mut Vec<OsString>, opts: &EncodeOpts, sound: ClipSound, title: &str, out: &Path) {
-    if opts.codec == VideoCodec::Hevc {
+fn output_args(args: &mut Vec<OsString>, enc: &Encoding, title: &str, out: &Path) {
+    if enc.opts.codec == VideoCodec::Hevc {
         args.extend(["-tag:v", "hvc1"].map(OsString::from));
     }
     args.extend(["-color_range", "tv", "-c:a", "aac", "-b:a"].map(OsString::from));
-    match sound {
+    match enc.sound {
         ClipSound::Mix => args.push(format!("{AUDIO_KBPS}k").into()),
         ClipSound::Tracks => {
             args.push(format!("{TRACK_KBPS}k").into());
@@ -541,7 +536,7 @@ pub async fn export(
     create_parent(out).await?;
     let (v, sounds) = snapshot_and_join(dir, snap, enc.sound, job_dir, &share(&progress, 0.0, 0.5), cancel).await?;
     let second_half = share(&progress, 0.5, 0.5);
-    let args = |c: &EncoderChoice| encode_args(c, &enc.opts, enc.src, enc.sound, range, title, &v, &sounds, &part);
+    let args = |c: &EncoderChoice| encode_args(c, enc, range, title, &v, &sounds, &part);
     let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
         encode_with_fallback(paths, choices, args, range.duration_s, &part, second_half, cancel).await?;
@@ -602,7 +597,7 @@ pub async fn join(
     let part = part_path(out);
     let _cleanup = Cleanup { job_dir: None, part: part.clone() };
     create_parent(out).await?;
-    let args = |c: &EncoderChoice| join_args(c, &enc.opts, enc.src, enc.sound, fps, inputs, title, &part);
+    let args = |c: &EncoderChoice| join_args(c, enc, fps, inputs, title, &part);
     let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
         encode_with_fallback(paths, choices, args, joined_duration(inputs), &part, progress.clone(), cancel).await?;
@@ -926,15 +921,15 @@ mod tests {
     #[test]
     fn encode_command() {
         let choice = EncoderChoice { encoder: "hevc_nvenc".into(), hwaccel: Some("cuda") };
+        let encoding =
+            |opts, src| Encoding { choice: choice.clone(), fallback: None, opts, src, sound: ClipSound::Mix };
         let mut o = opts(None, None, false);
         o.codec = VideoCodec::Hevc;
         o.target = Quality::Crf { q: 22 };
         let r = PreciseRange { offset_s: 1.5, duration_s: 2.7, actual_in_s: 10.5, actual_out_s: 13.2 };
         let a = encode_args(
             &choice,
-            &o,
-            Some((2560, 1440)),
-            ClipSound::Mix,
+            &encoding(o, Some((2560, 1440))),
             &r,
             "T",
             Path::new("v.mp4"),
@@ -955,14 +950,12 @@ mod tests {
         o.target = Quality::MaxSizeMb { mb: 1 };
         let long = PreciseRange { duration_s: 600.0, ..r };
         let too_long =
-            encode_args(&choice, &o, None, ClipSound::Mix, &long, "T", Path::new("v"), &["a".into()], Path::new("o"));
+            encode_args(&choice, &encoding(o, None), &long, "T", Path::new("v"), &["a".into()], Path::new("o"));
         assert!(too_long.is_err());
         let vaapi = EncoderChoice { encoder: "h264_vaapi".into(), hwaccel: Some("vaapi") };
         let j = encode_args(
             &vaapi,
-            &opts(None, None, false),
-            None,
-            ClipSound::Mix,
+            &encoding(opts(None, None, false), None),
             &r,
             "T",
             Path::new("v"),
