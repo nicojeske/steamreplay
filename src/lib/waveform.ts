@@ -1,4 +1,4 @@
-import { commands, type WaveformMeta } from "../bindings";
+import { commands, SILENT_PEAK, type WaveformMeta } from "../bindings";
 import { unwrap } from "./ipc";
 import type { TrackKey } from "./tracks";
 
@@ -12,9 +12,6 @@ export type WaveTint = { startS: number; endS: number; outer: number; inner: num
 
 /** Reads `count` bins of `level` from `start` as flat `[min, max, rms]*`. */
 export type FetchBins = (level: number, start: number, count: number) => Promise<number[]>;
-
-/** A sound whose loudest sample is quieter than this, -80 dBFS, is silence: a real microphone's noise is well above it. */
-const SILENT_PEAK = 1e-4;
 
 /** Whether there is no sound in all of the Recording. */
 export const isSilent = ({ peak }: WaveformMeta) => peak < SILENT_PEAK;

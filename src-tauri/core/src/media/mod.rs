@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use audio::{BIN_MS, Bin, Gap};
 use ffmpeg::{FfmpegPaths, ProgressFn};
 use listen::Listen;
-use pyramid::{Earlier, FACTOR, Pyramid};
+use pyramid::{Earlier, FACTOR, Pyramid, Samples};
 use spikes::Curves;
 
 use crate::error::{AppError, AppResult};
@@ -33,8 +33,9 @@ use crate::tracks::TRACK_STREAMS;
 const LOADED_CAPACITY: usize = 2 * (1 + TRACK_STREAMS.len());
 /// Used when the session has no readable manifest. Steam always writes 3 s segments.
 const DEFAULT_SEGMENT_S: f64 = 3.0;
-/// A bin whose loudest sample is quieter than this, -80 dBFS, is silence. `SILENT_PEAK` in `waveform.ts`.
-const SILENT_PEAK: f32 = 1e-4;
+/// A sound, or a bin of it, whose loudest sample is quieter than this, -80 dBFS, is silence: a real
+/// microphone's noise is well above it. The frontend has it from the bindings.
+pub const SILENT_PEAK: f32 = 1e-4;
 /// The share of the bins with sound that are no louder than the reference level, in percent.
 const REFERENCE_PERCENTILE: usize = 99;
 
@@ -93,6 +94,15 @@ pub struct Progress {
 impl Analysis {
     pub fn new(pyramid: Pyramid, gaps: Vec<Gap>, first: u32, last: u32, read_at: ReadAt) -> Self {
         Self { pyramid, gaps, first, last, read_at, curves: Mutex::new(None), reference_level: OnceLock::new() }
+    }
+
+    /// Flat `[min, max, rms]*` for `count` bins of `level` from `start`, for a layout whose time 0 is
+    /// `first_chunk`. An analysis of a Recording trimmed since has other bins there: an error.
+    pub fn bins(&self, first_chunk: u32, level: usize, start: usize, count: usize) -> AppResult<Samples> {
+        if first_chunk != self.first {
+            return Err(AppError::NotFound("the Recording was trimmed since this waveform was made".into()));
+        }
+        self.pyramid.slice(level, start, count)
     }
 
     /// The spike curves for these windows, computed once per key. Blocking.
@@ -396,6 +406,15 @@ mod tests {
 
     /// Manual check on a real recording: `STEAMREPLAY_SESSION_DIR=<bg folder> cargo test --release
     /// real_session -- --ignored --nocapture`. Prints timings and the top spikes for listening.
+    #[test]
+    fn bins_are_refused_to_a_layout_of_another_first_chunk() {
+        let a = Analysis::new(Pyramid::build(vec![[-0.5, 0.5, 0.25]; 100]), Vec::new(), 3, 4, ReadAt::now());
+        assert_eq!(a.bins(3, 0, 0, 1).unwrap().0, [-0.5, 0.5, 0.25]);
+        for other in [1, 4] {
+            assert!(matches!(a.bins(other, 0, 0, 1), Err(AppError::NotFound(_))), "{other}");
+        }
+    }
+
     #[test]
     fn curves_cached_per_key() {
         let level0: Vec<Bin> = (0..5000).map(|i| [-0.1, 0.1, 0.01 + (i % 100) as f32 * 1e-4]).collect();

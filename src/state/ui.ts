@@ -15,7 +15,7 @@ export type MomentsFilter = "all" | "loud" | "markers";
 export type MomentsSort = "rank" | "time";
 export type HighlightsSort = ListSort;
 /** The rows of the recording's timeline that can be hidden: `curve` is Laughter or Loudness, a `TrackKey` a Track's lane. */
-export type TrackId = "highlights" | "moments" | "exports" | "markers" | "curve" | TrackKey;
+export type RowId = "highlights" | "moments" | "exports" | "markers" | "curve" | TrackKey;
 
 /**
  * Layout and view preferences of this machine. Kept in `localStorage`; the defaults must work without it.
@@ -54,7 +54,7 @@ type Prefs = {
   /** The timeline's lanes of a Nightcap Recording's Tracks; off, none is read either. */
   trackLanes: boolean;
   /** The timeline tracks hidden with their eye: a thin line each. */
-  hiddenTracks: readonly TrackId[];
+  hiddenTracks: readonly RowId[];
   momentsFilter: MomentsFilter;
   momentsSort: MomentsSort;
   highlightsSort: HighlightsSort;

@@ -305,10 +305,7 @@ pub async fn get_waveform(
     count: u32,
 ) -> AppResult<Samples> {
     let analysis = loaded(&app, &state, &id, sound_of(track)).await?;
-    if analysis.first != first_chunk {
-        return Err(AppError::NotFound(format!("{id} was trimmed since this waveform was made")));
-    }
-    analysis.pyramid.slice(level.into(), start_bin as usize, count as usize)
+    analysis.bins(first_chunk, level.into(), start_bin as usize, count as usize)
 }
 
 /// The waveform of an uploaded Clip's file: the loaded one, the disk cache, or (`decode`) a fresh

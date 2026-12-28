@@ -1,8 +1,8 @@
 // The Tracks of a Nightcap Recording and their volumes.
 
-import type { TrackVolumes } from "../bindings";
+import type { Track, TrackVolumes } from "../bindings";
 
-export type TrackKey = keyof TrackVolumes;
+export type TrackKey = Track;
 
 /** The streams of the Tracks; stream 1 is the Mix. The numbers are those of `core/src/tracks.rs`. */
 export type TrackStream = 2 | 3 | 4 | 5;

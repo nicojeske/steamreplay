@@ -12,7 +12,7 @@ import type { WaveformTiles } from "../../lib/waveform";
 import type { ClippedMoments } from "../../state/clippedMoments";
 import { useSelectionSegments } from "../../state/cutting";
 import { selectHighlight, shownSegments, useHighlights, useRecords, useShownSegmentChanges } from "../../state/highlights";
-import { useUi, type TrackId } from "../../state/ui";
+import { useUi, type RowId } from "../../state/ui";
 import { goToMarker, goToMoment, momentInTime, reveal, useView } from "../../state/view";
 import { Ticks } from "../tracks/marks";
 import { THIN_H, Track } from "../tracks/Track";
@@ -126,14 +126,14 @@ export function Timeline({
   // The Mix's waveform can be of before a trim, until it is analysed again.
   const mixGoneS = tiles ? goneSince(tiles.meta, chunks, segS) : 0;
 
-  const eye = (track: TrackId) => ({
+  const eye = (track: RowId) => ({
     hidden: hidden.includes(track),
     onToggle: () => useUi.getState().set({ hiddenTracks: hidden.includes(track) ? hidden.filter((t) => t !== track) : [...hidden, track] }),
   });
   const noExports = exports.length === 0 && exportsError === null;
-  const thinOr = (track: TrackId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
+  const thinOr = (track: RowId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
   /** One that takes its share of extra room with the others like it if it has a waveform (`sound`), unless it is hidden. */
-  const shares = (track: TrackId, height: number, { empty, sound }: { empty: boolean; sound: boolean }) => ({
+  const shares = (track: RowId, height: number, { empty, sound }: { empty: boolean; sound: boolean }) => ({
     least: thinOr(track, height, empty),
     grows: sound && !hidden.includes(track),
   });

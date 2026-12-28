@@ -479,6 +479,8 @@ export const CROSSFADE_S = 0.3 as const;
 
 export const ORIGINAL_OPTS = {"codec":"hevc","crop16x9":false,"fps":null,"maxHeight":null,"target":{"kind":"crf","q":22}} as const;
 
+export const SILENT_PEAK = 0.00009999999747378752 as const;
+
 /* Types */
 /**
  *  `details` is left out when there are none. `Serialize` is only for the field's `rename`: the error
