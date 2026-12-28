@@ -127,6 +127,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         preset: Some(preset),
         opts: Some(opts),
         has_tracks: clip.has_tracks,
+        tracks_unreadable: clip.tracks_unreadable,
         size_bytes: *size_bytes,
         finished_at: chrono::Local::now().to_rfc3339(),
         fireshare_url: None,
@@ -138,6 +139,9 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         ledger::record(&data_dir, &recording, offset_s, &logged)
     })
     .await;
+    if clip.tracks_unreadable {
+        (ctx.report)(JobEvent::TracksUnreadable);
+    }
     Ok(clip.result)
 }
 
@@ -248,6 +252,42 @@ mod tests {
         assert!((got - 9.15).abs() <= 0.05, "{got} s long, want 9.15 s");
         let logged = &ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0];
         assert_eq!((logged.in_s, logged.out_s, &logged.segments), (1.0, 24.5, &segments));
+    }
+
+    /// With the init file of a Track missing, the Recording has no separate Tracks to begin with.
+    #[tokio::test]
+    async fn a_clip_that_had_to_do_without_tracks_is_told_and_logged_as_such() {
+        use steamreplay_core::steam::{locate::SteamAccount, recordings::get_session};
+        use steamreplay_testkit::nightcap::{self, Spec};
+
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let deps = with_ffmpeg::real_deps(paths.clone()).await;
+        type Damage = fn(&nightcap::Recording);
+        let recordings: [(Damage, Option<u32>, bool); 4] = [
+            (|_| {}, Some(1), false),
+            (|r| std::fs::write(r.chunk(4, 2), "nothing to play").unwrap(), Some(1), true),
+            (|r| std::fs::remove_file(r.dir.join("init-stream4.m4s")).unwrap(), Some(1), true),
+            // Its Tracks can't be used, but nothing is wrong with them.
+            (|_| {}, Some(2), false),
+        ];
+        for (i, (damage, format, unreadable)) in recordings.into_iter().enumerate() {
+            let data = tempfile::tempdir().unwrap();
+            let root = data.path().join("nightcap");
+            let r = nightcap::make(&paths.ffmpeg, &root, Spec { format, ..Default::default() });
+            damage(&r);
+            let account = SteamAccount { account_id: "nightcap".into(), recordings_root: root, export_dir: None };
+            let id = format!("nightcap/bg/{}", r.folder);
+            let detail = get_session(&[account], &Default::default(), &id, |utc| utc).unwrap();
+            let exporter = Arc::new(ClipExporter { deps: deps.clone(), detail, offset_s: 0.0 });
+            let spec = QueueExport { exporter, ..export(Stub::Fails, data.path()) };
+            let (ctx, events) = stub::ctx(data.path(), None);
+            let end = run(&ctx, job(Some(spec), None)).await;
+            assert!(matches!(end, JobEvent::Done { export: Some(_), .. }), "{i}: {end:?}");
+            let told = events.lock().unwrap().iter().filter(|e| matches!(e, JobEvent::TracksUnreadable)).count();
+            assert_eq!(told, usize::from(unreadable), "{i}");
+            let logged = &ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0];
+            assert_eq!((logged.has_tracks, logged.tracks_unreadable), (i == 0, unreadable), "{i}");
+        }
     }
 
     #[tokio::test]

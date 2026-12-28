@@ -796,6 +796,11 @@ export type ExportedClip_Deserialize = {
 	opts?: EncodeOpts | null,
 	/**  Its file holds the Tracks beside the Mix. Not named `tracks`: older entries have Track volumes under that. */
 	hasTracks?: boolean,
+	/**
+	 *  It has the Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
+	 *  this Clip counts as the same.
+	 */
+	tracksUnreadable?: boolean,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -832,6 +837,11 @@ export type ExportedClip_Serialize = {
 	opts?: EncodeOpts | null,
 	/**  Its file holds the Tracks beside the Mix. Not named `tracks`: older entries have Track volumes under that. */
 	hasTracks: boolean,
+	/**
+	 *  It has the Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
+	 *  this Clip counts as the same.
+	 */
+	tracksUnreadable?: boolean,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -1040,6 +1050,11 @@ export type JobEvent_Deserialize =
 ({ kind: "running"; phase: JobPhase; fraction: number; 
 /**  The clip an export-queue job exported, said once as its upload starts. */
 exported: string | null }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
+/**
+ *  The clip was exported with the Mix alone, as a Track of its Recording couldn't be read. Said once, before the
+ *  job ends or goes on.
+ */
+({ kind: "tracksUnreadable" }) & { error?: never; export?: never; exported?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never } | 
 /**  The job ended well. */
 ({ kind: "done"; 
 /**  A Highlight publish: the record as stored at the end (`None` if it is gone). */
@@ -1064,6 +1079,11 @@ export type JobEvent_Serialize =
 ({ kind: "running"; phase: JobPhase; fraction: number; 
 /**  The clip an export-queue job exported, said once as its upload starts. */
 exported?: string | null }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
+/**
+ *  The clip was exported with the Mix alone, as a Track of its Recording couldn't be read. Said once, before the
+ *  job ends or goes on.
+ */
+({ kind: "tracksUnreadable" }) & { error?: never; export?: never; exported?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never } | 
 /**  The job ended well. */
 ({ kind: "done"; 
 /**  A Highlight publish: the record as stored at the end (`None` if it is gone). */

@@ -312,13 +312,20 @@ async fn keep(ctx: &Ctx, recording: &str, offset_s: f64, id: &str, approval: App
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
     let Approval { exporter, expected, saved, people } = approval;
     let (data_dir, recording, id, job) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned(), ctx.export_job());
+    let report = ctx.report.clone();
     // `approve` calls its exporter on this thread and keeps the record once the clip is written.
     let runtime = tokio::runtime::Handle::current();
     blocking(move || {
         let out = highlights::clip_path(&data_dir, &recording, &id);
+        let mut tracks_unreadable = false;
         let kept = highlights::approve(&data_dir, &recording, offset_s, &id, expected, &saved, &people, |clip| {
-            runtime.block_on(exporter.export(&highlight_request(clip), &job)).map(|_| ())
+            let clip = runtime.block_on(exporter.export(&highlight_request(clip), &job))?;
+            tracks_unreadable = clip.tracks_unreadable;
+            Ok(())
         });
+        if kept.is_ok() && tracks_unreadable {
+            report(JobEvent::TracksUnreadable);
+        }
         // Also what goes wrong around the export, e.g. the drive being full.
         kept.map_err(|e| clip_export::plain_error(e, out.parent().expect("a clip path has a folder")))
     })
@@ -395,6 +402,16 @@ mod tests {
         let events = events.lock().unwrap();
         assert!(matches!(events.first(), Some(JobEvent::Running { phase: JobPhase::Export, .. })), "{events:?}");
         assert!(!events.iter().any(|e| matches!(e, JobEvent::Running { phase: JobPhase::Upload, .. })), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn approving_says_that_the_clip_has_only_the_mix_once_it_is_kept() {
+        let data = with_suggestion();
+        let (ctx, events) = stub::ctx(data.path(), None);
+        let end = Publishing::default().publish(&ctx, approve(Stub::WritesMixAlone, None)).await;
+        assert!(matches!(end, JobEvent::Done { record: Some(_), .. }), "{end:?}");
+        let told = events.lock().unwrap().iter().filter(|e| matches!(e, JobEvent::TracksUnreadable)).count();
+        assert_eq!(told, 1);
     }
 
     /// The server's games, tags and folder rules: game 2 "Deadlock" with folder "Deadlock", tags anna (1) and ben (2).
