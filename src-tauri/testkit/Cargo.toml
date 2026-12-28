@@ -1,0 +1,21 @@
+[package]
+name = "steamreplay-testkit"
+version.workspace = true
+description = "Test footage for SteamReplay's own tests and UI checks: Nightcap Recordings made with ffmpeg"
+authors = ["Nico Jeske"]
+license = "GPL-3.0-only"
+edition = "2024"
+
+# A dev-dependency of the other crates, never part of the app. It knows nothing of core, so that
+# core's unit tests can use it too.
+[lib]
+doctest = false
+
+[[bin]]
+name = "nightcap-fixture"
+path = "src/bin/nightcap-fixture.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }

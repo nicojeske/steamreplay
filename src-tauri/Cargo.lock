@@ -4565,6 +4565,7 @@ dependencies = [
  "specta",
  "specta-typescript",
  "steamreplay-core",
+ "steamreplay-testkit",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
@@ -4592,6 +4593,7 @@ dependencies = [
  "serde",
  "serde_json",
  "steamreplay-core",
+ "steamreplay-testkit",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -4620,6 +4622,7 @@ dependencies = [
  "sha1_smol",
  "specta",
  "specta-typescript",
+ "steamreplay-testkit",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4627,6 +4630,15 @@ dependencies = [
  "tract-onnx",
  "which",
  "winreg 0.55.0",
+]
+
+[[package]]
+name = "steamreplay-testkit"
+version = "0.15.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

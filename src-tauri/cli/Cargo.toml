@@ -23,4 +23,5 @@ tokio-util = "0.7.20"
 
 [dev-dependencies]
 chrono-tz = "0.10"
+steamreplay-testkit = { path = "../testkit" }
 tempfile = "3"
