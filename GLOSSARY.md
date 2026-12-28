@@ -32,6 +32,14 @@ _Avoid_: Me, own user, account
 A point in a recording's timeline that Steam or Nightcap itself stores, such as an achievement, a game event, or a point the player marked with a hotkey while playing.
 _Avoid_: Bookmark, event
 
+**Track**:
+One of the four separate sounds that Nightcap records beside the **Mix**: Game, Mic (the person who recorded), Voice (the others in the voice chat) and Other. Each has its own volume, for the preview and for what is exported. A Steam recording has none, nor has a Nightcap recording in a format SteamReplay doesn't know.
+_Avoid_: Channel, stream (in user-facing text)
+
+**Mix**:
+The sound of a recording as one: all of Nightcap's **Tracks** together, each as it was recorded, or the only sound of a Steam recording.
+_Avoid_: Master, stream 1 (in user-facing text)
+
 **Highlight**:
 One or more **Segments** of a recording that a person chose as worth keeping, directly or by approving a **Suggestion**, with its kind, its reason and its own **Clip**. The unit a **Recap** is built from.
 _Avoid_: Best moment, pick, clip

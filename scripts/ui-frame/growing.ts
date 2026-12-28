@@ -4,9 +4,9 @@
 
 import { basename, join } from "node:path";
 import type { Part } from "../ui-check-frame.ts";
-import { close } from "../ui-cutting.ts";
+import { clickTimeline, close } from "../ui-cutting.ts";
 import { type Page, check, runDir, until } from "../ui-driver.ts";
-import { button, lengthText, pageText, playheadSeconds, recording, recordingIsReady, trackPoint, videoStandsStill } from "../ui-finders.ts";
+import { button, lengthText, pageText, playheadSeconds, recording, recordingIsReady, videoStandsStill } from "../ui-finders.ts";
 import { makeNightcap } from "../ui-nightcap.ts";
 
 async function steps(page: Page) {
@@ -19,15 +19,7 @@ async function steps(page: Page) {
     await until("its timeline and video", () => recordingIsReady(page), 60_000);
     console.log(`ok  ${what}: ${wanted}`);
   };
-  const click = async (t: number, lengthS: number) => {
-    await page.key("k");
-    const at = await trackPoint(page, "Markers", t, lengthS);
-    await page.perform({
-      type: "pointer",
-      id: "mouse",
-      actions: [{ type: "pointerMove", ...at }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }],
-    });
-  };
+  const click = (t: number, lengthS: number) => clickTimeline(page, t, lengthS);
   const standsAt = (what: string, t: number) =>
     until(`${what} (${t} s)`, async () => (await videoStandsStill(page)) && close(await playheadSeconds(page), t, 0.4), 30_000);
   const playsFrom = async (t: number) => {

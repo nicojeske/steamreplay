@@ -44,6 +44,7 @@ use steamreplay_core::steam::nightcap;
 use steamreplay_core::steam::recordings::{self, ChunkInventory, SessionDetail, SessionSummary};
 use steamreplay_core::steam::zone;
 use steamreplay_core::stored_ranges;
+use steamreplay_core::tracks::TrackVolumes;
 
 use crate::settings::{read as read_setting, write as write_setting};
 
@@ -717,6 +718,8 @@ pub struct ApproveRequest {
     pub expected: highlights::Status,
     pub saved: highlights::TitledSegments,
     pub people: Vec<String>,
+    /// The volumes of the recording's Tracks in the clip; null: the Mix.
+    pub tracks: Option<TrackVolumes>,
 }
 
 /// The upload step of [`publish_highlight`].
@@ -781,14 +784,14 @@ pub async fn publish_highlight(
             remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)),
         });
         let approve = match approve {
-            Some(ApproveRequest { expected, saved, people }) => {
+            Some(ApproveRequest { expected, saved, people, tracks }) => {
                 let detail = {
                     let (app, id) = (app.clone(), recording.clone());
                     blocking(move || session(&app, &id)).await?
                 };
                 let deps = clip_deps(&app, &state, &preview, &detail).await?;
                 let exporter = Arc::new(ClipExporter { deps, detail, offset_s });
-                Some(Approval { exporter, expected, saved, people })
+                Some(Approval { exporter, expected, saved, people, tracks })
             }
             None => None,
         };
@@ -1085,11 +1088,15 @@ pub async fn get_preview_info(
         }
         _ => None,
     };
+    let tracks = (detail.mpd.as_ref())
+        .filter(|_| detail.separate_tracks)
+        .and_then(|m| preview::track_chunks(&detail.chunks, chunk_s, v0, &m.audio.codecs));
     let backend = match direct {
         Some(_) => None,
         None => Some(preview_backend(&app, &preview, &media, &paths, &dir, &detail.chunks).await),
     };
-    let session = preview.open(SessionSetup { id, dir, inv: detail.chunks, chunk_s, v0, paths, backend, mode, direct });
+    let session =
+        preview.open(SessionSetup { id, dir, inv: detail.chunks, chunk_s, v0, paths, backend, mode, direct, tracks });
     session.set_playhead(0.0);
     Ok(session.info())
 }
@@ -1336,6 +1343,7 @@ pub async fn run_export_job(
                     dir,
                     opts: spec.opts,
                     preset: spec.preset,
+                    tracks: spec.tracks.filter(|t| detail.separate_tracks && !t.is_mix()),
                     exporter: Arc::new(ClipExporter { deps, detail, offset_s: spec.offset_s }),
                 })
             }
@@ -1369,6 +1377,21 @@ pub async fn get_export_capabilities(
     let caps = capabilities(&state, &paths).await;
     let backend = preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, &detail.chunks).await;
     Ok(VideoCodec::ALL.into_iter().filter(|&c| encoders::choose(backend, c, &caps).is_some()).collect())
+}
+
+const TRACK_VOLUMES_KEY: &str = "trackVolumes";
+
+/// The volumes of the Tracks that a Nightcap Recording opens with.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_track_volumes(app: AppHandle) -> AppResult<TrackVolumes> {
+    Ok(read_setting(&app, TRACK_VOLUMES_KEY).unwrap_or_default())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_track_volumes(app: AppHandle, volumes: TrackVolumes) -> AppResult<()> {
+    write_setting(&app, TRACK_VOLUMES_KEY, Some(volumes))
 }
 
 const EXPORT_MODE_KEY: &str = "exportMode";

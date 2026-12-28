@@ -9,6 +9,7 @@ import {
   type HighlightRecord,
   type ExportedClip_Serialize as ExportedClip,
   type Segment,
+  type TrackVolumes,
   type UploadMeta,
   type UploadResult,
 } from "../bindings";
@@ -41,6 +42,8 @@ export type ExportSpec = {
   opts: EncodeOpts;
   /** The preset `opts` come from. */
   preset: ExportPreset;
+  /** The volumes of the Recording's Tracks when it was asked for; `null`: the Mix. */
+  tracks: TrackVolumes | null;
 };
 
 export type JobStatus =
@@ -216,12 +219,12 @@ function jobNow(job: Job): Job {
 }
 
 /** Looks the clip of `spec` up in the Clip ledger; nothing found when that can't be asked. */
-async function exportedBefore({ sessionId, offsetS, segments, name, dir, opts }: ExportSpec): Promise<Before> {
+async function exportedBefore({ sessionId, offsetS, segments, name, dir, opts, tracks }: ExportSpec): Promise<Before> {
   let defaultDir = "";
   try {
     defaultDir = await unwrap(commands.defaultExportDir(sessionId));
     const logged = await unwrap(commands.getLoggedClips(sessionId, offsetS));
-    const existing = sameExport(logged, { segments, name, opts, dir: dir ?? defaultDir });
+    const existing = sameExport(logged, { segments, name, opts, tracks, dir: dir ?? defaultDir });
     return { existing, logged: logged.map((r) => r.entry), defaultDir };
   } catch (e) {
     console.warn("could not look for the same export", e);
@@ -242,7 +245,7 @@ function alreadyClipped(jobs: readonly Job[], { sessionId, segments }: ExportSpe
 
 /** A queued or running job of `jobs` that writes the clip `spec` asks for. */
 function onTheWay(jobs: readonly Job[], spec: ExportSpec, defaultDir: string): boolean {
-  const asked = (s: ExportSpec) => ({ segments: s.segments, name: s.name, opts: s.opts, dir: s.dir ?? defaultDir });
+  const asked = (s: ExportSpec) => ({ segments: s.segments, name: s.name, opts: s.opts, tracks: s.tracks, dir: s.dir ?? defaultDir });
   return jobs.some(
     (j) => isActive(j) && j.export !== null && j.export.sessionId === spec.sessionId && sameRequest(asked(j.export), asked(spec)),
   );
@@ -262,8 +265,8 @@ function toastSameExport(spec: ExportSpec, existing: ExportedClip | null, again:
 const rowOfFile = (jobs: readonly Job[], path: string) =>
   jobs.find((j) => !isActive(j) && fileOfJob(j) === path);
 
-function toExportRequest({ sessionId, offsetS, segments, name, dir, opts, preset }: ExportSpec): ExportRequest {
-  return { id: sessionId, offsetS, segments: [...segments], name, dir, opts, preset };
+function toExportRequest({ sessionId, offsetS, segments, name, dir, opts, preset, tracks }: ExportSpec): ExportRequest {
+  return { id: sessionId, offsetS, segments: [...segments], name, dir, opts, preset, tracks };
 }
 
 /** What the Rust job is asked to do for `job`. */

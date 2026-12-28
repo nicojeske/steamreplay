@@ -58,6 +58,11 @@
 .rate-pill:disabled { opacity: 0.42; cursor: default; }
 .volume { display: flex; align-items: center; gap: 2px; margin-left: var(--space-2); }
 .volume-slider { display: flex; align-items: center; width: 80px; padding-right: 4px; }
+.track-volumes { width: 268px; padding: var(--space-3); }
+.track-volume { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.track-volume-name { width: 40px; flex-shrink: 0; font-size: var(--text-sm); }
+.track-volume-value { min-width: 40px; text-align: right; font-size: var(--text-sm); }
+.track-volumes-note { margin: 6px 0 var(--space-2); font-size: var(--text-sm); }
 /* One line at every width. */
 @container (max-width: 460px) {
   .transport .volume-slider { display: none; }

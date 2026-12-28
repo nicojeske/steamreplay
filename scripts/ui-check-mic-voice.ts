@@ -1,4 +1,5 @@
 // A Nightcap recording's laughs come from the Mic and the Voice Track: one that is only on Other isn't found.
+// Whatever the Track volumes: here Mic and Voice are off by default.
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-mic-voice.ts [--visible]
 
@@ -30,7 +31,7 @@ function seed(): NodeJS.ProcessEnv {
   id = `nightcap/bg/${basename(made.dir)}`;
   pointAt(root);
   mkdirSync(dataDir, { recursive: true });
-  writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ exportDirOverride: join(runDir, "exports") }));
+  writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ exportDirOverride: join(runDir, "exports"), trackVolumes: { game: 100, mic: 0, voice: 0, other: 100 } }));
   return { HOME: join(runDir, "home"), PATH: withFakeOpeners() };
 }
 

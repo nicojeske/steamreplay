@@ -11,8 +11,8 @@ export function previewUrl(id: string, s: number): string {
   return `${BASE}preview/${encodeURIComponent(id)}/${s}.mp4`;
 }
 
-/** URL of a raw Steam DASH file: video or audio, init segment or chunk number (direct playback). */
-export function chunkUrl(id: string, kind: "v" | "a", chunk: number | "init"): string {
+/** URL of a raw DASH file: video, audio or the stream of one of Nightcap's Tracks, init segment or chunk number (direct playback). */
+export function chunkUrl(id: string, kind: "v" | "a" | 2 | 3 | 4 | 5, chunk: number | "init"): string {
   return `${BASE}chunk/${encodeURIComponent(id)}/${kind}/${chunk}.m4s`;
 }
 

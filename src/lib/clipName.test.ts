@@ -33,7 +33,7 @@ const exporting: JobStatus = { kind: "running", phase: "export", fraction: 0.4 }
 const job = (status: JobStatus, over: Partial<Job> = {}, name: string | null = null): Job => ({
   jobId: "j1",
   gameName: "Goblin Tunnels",
-  export: { sessionId: "rec", offsetS: 0, segments, name, dir: null, opts: ORIGINAL_OPTS, preset: "original" },
+  export: { sessionId: "rec", offsetS: 0, segments, name, dir: null, opts: ORIGINAL_OPTS, preset: "original", tracks: null },
   path: null,
   upload: null,
   defaultTitle: "Goblin Tunnels, Dec 24",

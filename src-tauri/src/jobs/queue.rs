@@ -11,6 +11,7 @@ use crate::media::export::{EncodeOpts, ExportModeKind, ExportPreset, ExportResul
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::Segment;
 use steamreplay_core::ledger::{self, ExportedClip};
+use steamreplay_core::tracks::TrackVolumes;
 
 /// The export step: the selection of a Recording, written into `dir`.
 pub struct QueueExport {
@@ -28,6 +29,8 @@ pub struct QueueExport {
     pub opts: EncodeOpts,
     /// The preset `opts` come from, for the Clip ledger.
     pub preset: ExportPreset,
+    /// The volumes of the Recording's Tracks; `None`: the Mix.
+    pub tracks: Option<TrackVolumes>,
 }
 
 /// One job of the export queue.
@@ -98,9 +101,9 @@ async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &U
 /// the file is written).
 async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
-    let QueueExport { exporter, recording, offset_s, game_name, segments, name, dir, opts, preset } = spec;
+    let QueueExport { exporter, recording, offset_s, game_name, segments, name, dir, opts, preset, tracks } = spec;
     let target = Target::Folder { dir: &dir, name: name.as_deref() };
-    let req = Request { segments: &segments, opts, target };
+    let req = Request { segments: &segments, opts, tracks, target };
     let clip = exporter.export(&req, &ctx.export_job()).await.map_err(|e| clip_export::plain_error(e, &dir))?;
     let ExportResult { path, actual_in_s, actual_out_s, segments, size_bytes, .. } = &clip.result;
     let logged = ExportedClip {
@@ -113,6 +116,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         mode: ExportModeKind::Precise,
         preset: Some(preset),
         opts: Some(opts),
+        tracks,
         size_bytes: *size_bytes,
         finished_at: chrono::Local::now().to_rfc3339(),
         fireshare_url: None,
@@ -168,6 +172,7 @@ mod tests {
             dir: dir.join("out"),
             opts: crate::media::export::ORIGINAL_OPTS,
             preset: ExportPreset::Original,
+            tracks: None,
         }
     }
 
@@ -195,6 +200,16 @@ mod tests {
         let events = events.lock().unwrap();
         assert!(events.iter().all(|e| matches!(e, JobEvent::Running { phase: JobPhase::Export, .. })), "{events:?}");
         assert!(matches!(events.last(), Some(JobEvent::Running { fraction, .. }) if *fraction == 1.0), "{events:?}");
+    }
+
+    #[tokio::test]
+    async fn the_ledger_says_which_track_volumes_a_clip_has() {
+        let data = tempfile::tempdir().unwrap();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let tracks = Some(TrackVolumes { game: 30, ..Default::default() });
+        let spec = QueueExport { tracks, ..export(Stub::Writes(b"clip"), data.path()) };
+        run(&ctx, job(Some(spec), None)).await;
+        assert_eq!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0].tracks, tracks);
     }
 
     #[tokio::test]

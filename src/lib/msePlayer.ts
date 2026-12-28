@@ -1,4 +1,4 @@
-import { commands, type DirectInfo, type PreviewInfo } from "../bindings";
+import { commands, type DirectInfo, type PreviewInfo, type TrackChunks } from "../bindings";
 import { chunkUrl, previewUrl } from "./replay";
 import { piecesOf } from "./segmentPieces";
 
@@ -50,6 +50,20 @@ export function originalSource(id: string, d: DirectInfo): Source {
   };
 }
 
+/** The chunks of one of Nightcap's Tracks, whose times are those of the video's chunks. */
+export function trackSource(id: string, t: TrackChunks, stream: 2 | 3 | 4 | 5): Source {
+  const missing = new Set(t.missing);
+  return {
+    kind: "original",
+    segS: t.chunkS,
+    count: t.count,
+    mimes: [t.mime],
+    init: [chunkUrl(id, stream, "init")],
+    offset: -t.v0,
+    urls: (s) => (missing.has(t.first + s) ? null : [chunkUrl(id, stream, t.first + s)]),
+  };
+}
+
 /** Transcoded H.264 segments (M4); they already carry video time. */
 export function transcodeSource(id: string, info: PreviewInfo): Source {
   return {
@@ -85,7 +99,7 @@ class Stale extends Error {}
  * new run.
  */
 export class MsePlayer {
-  private readonly video: HTMLVideoElement;
+  private readonly video: HTMLMediaElement;
   private readonly opts: Options;
   private ms: MediaSource | null = null;
   private sbs: SourceBuffer[] = [];
@@ -114,7 +128,7 @@ export class MsePlayer {
   /** An append failed between two pieces of a segment: only a fresh MediaSource can go on. */
   private halfAppended = false;
 
-  constructor(video: HTMLVideoElement, opts: Options) {
+  constructor(video: HTMLMediaElement, opts: Options) {
     this.video = video;
     this.opts = opts;
     video.addEventListener("timeupdate", this.onTimeUpdate);

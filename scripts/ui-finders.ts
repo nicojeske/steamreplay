@@ -888,3 +888,28 @@ export const watchClipPlayhead = (page: Page, ms: number) =>
 /** The clip editor's button that loops the selected words, and whether it is pressed. */
 export const loopButton = button("Loop the selected words");
 export const loopIsOn = (page: Page) => page.js<boolean>(`return document.querySelector('button[aria-label="Loop the selected words"]')?.getAttribute("aria-pressed") === "true"`);
+
+/** The volume slider of a Nightcap Recording's Track. */
+export const trackSlider = (name: string) => `//*[@role="slider"][@aria-label="${name} volume"]`;
+
+/** What the four Track sliders stand at (%), in their order. */
+export const trackSliderValues = (page: Page) =>
+  page.js<number[]>(`return [...document.querySelectorAll('.track-volumes [role="slider"]')].map((e) => Number(e.getAttribute("aria-valuenow")))`);
+
+/** Puts the focus on a Track's slider, for its keys. */
+export const focusTrackSlider = (page: Page, name: string) => page.js(`document.querySelector('[role="slider"][aria-label="${name} volume"]').focus()`);
+
+/** Takes the focus off whatever has it. */
+export const leaveFocus = (page: Page) => page.js(`document.activeElement.blur()`);
+
+/** What opens the Track sliders, whatever they stand at. */
+export const trackVolumesButton = `//button[starts-with(@aria-label,"Track volumes")]`;
+
+/** Keeps hold of the elements that play the Tracks from now on, which are in no document, for `trackOffsets`. */
+export const catchTracks = (page: Page) =>
+  page.js(`const Real = window.Audio; window.caughtTracks = [];
+    window.Audio = function (...args) { const el = new Real(...args); window.caughtTracks.push(el); return el; }; return null`);
+
+/** How far the sound of each Track is ahead of the picture (ms). */
+export const trackOffsets = (page: Page) =>
+  page.js<number[]>(`const v = document.querySelector(".player video"); return window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);

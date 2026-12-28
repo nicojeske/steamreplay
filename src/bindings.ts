@@ -229,6 +229,8 @@ export const commands = {
 	expected: Status,
 	saved: TitledSegments,
 	people: string[],
+	/**  The volumes of the recording's Tracks in the clip; null: the Mix. */
+	tracks: TrackVolumes | null,
 } | null, upload: {
 	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
 	steamGame: string,
@@ -292,6 +294,9 @@ export const commands = {
 	undoUnapproveHighlight: (recording: string, offsetS: number | null, unapproved: Unapproved_Deserialize) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("undo_unapprove_highlight", { recording, offsetS, unapproved })),
 	/**  Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered. */
 	discardSetAsideClip: (file: string) => typedError<null, AppError>(__TAURI_INVOKE("discard_set_aside_clip", { file })),
+	/**  The volumes of the Tracks that a Nightcap Recording opens with. */
+	getTrackVolumes: () => typedError<TrackVolumes, AppError>(__TAURI_INVOKE("get_track_volumes")),
+	setTrackVolumes: (volumes: TrackVolumes) => typedError<null, AppError>(__TAURI_INVOKE("set_track_volumes", { volumes })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
@@ -494,6 +499,8 @@ export type ApproveRequest = {
 	expected: Status,
 	saved: TitledSegments,
 	people: string[],
+	/**  The volumes of the recording's Tracks in the clip; null: the Mix. */
+	tracks: TrackVolumes | null,
 };
 
 /**  How a segment is decoded, scaled and encoded. */
@@ -745,6 +752,8 @@ export type ExportRequest = {
 	opts: EncodeOpts,
 	/**  The preset `opts` come from, kept in the Clip ledger. */
 	preset: ExportPreset,
+	/**  The volumes of a Nightcap Recording's Tracks; `None`: the Recording's one sound, the Mix. */
+	tracks: TrackVolumes | null,
 };
 
 export type ExportResult = {
@@ -786,6 +795,8 @@ export type ExportedClip_Deserialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
+	/**  The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix. */
+	tracks?: TrackVolumes | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -820,6 +831,8 @@ export type ExportedClip_Serialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
+	/**  The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix. */
+	tracks?: TrackVolumes | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -1158,6 +1171,8 @@ export type PreviewInfo = {
 	mode: PreviewMode,
 	/**  Set when the original chunks may be played (mode `auto` or `original`). */
 	direct: DirectInfo | null,
+	/**  Set when the recording has separate Tracks. */
+	tracks: TrackChunks | null,
 };
 
 /**  How the preview plays (setting `previewMode`). */
@@ -1421,6 +1436,27 @@ export type TitledSegments = {
 
 /**  What a test of the connection found: the token's user, or that the server rejected the token. */
 export type TokenCheck = { kind: "connected"; user: string } | { kind: "rejected"; message: string };
+
+/**
+ *  What the player needs to append the chunks of Nightcap's Tracks (`replay://…/chunk/<id>/<2-5>/…`), which
+ *  play beside the video in any mode. The fields are as in [`DirectInfo`].
+ */
+export type TrackChunks = {
+	mime: string,
+	first: number,
+	count: number,
+	missing: number[],
+	chunkS: number,
+	v0: number,
+};
+
+/**  The volumes of the four Tracks in percent, 100 being the Track as it was recorded. */
+export type TrackVolumes = {
+	game: number,
+	mic: number,
+	voice: number,
+	other: number,
+};
 
 /**  Why a Recording of Nightcap's plays with the Mix alone, like one of Steam's. */
 export type TracksNote = 

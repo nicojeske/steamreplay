@@ -4,6 +4,7 @@ import { useView } from "../../state/view";
 import { IconButton } from "../ui/Button";
 import { Tip } from "../ui/Tooltip";
 import { Volume } from "../ui/Volume";
+import { TrackSliders } from "./TrackSliders";
 
 type Props = {
   ready: boolean;
@@ -46,6 +47,7 @@ export function Transport({ ready, playing, rateLabel, onTogglePlay, onJump, onF
         </button>
       </Tip>
       <Volume shortcut="mute" />
+      <TrackSliders />
     </div>
   );
 }

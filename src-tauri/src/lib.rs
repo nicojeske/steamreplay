@@ -68,6 +68,8 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::unapprove_highlight,
             commands::undo_unapprove_highlight,
             commands::discard_set_aside_clip,
+            commands::get_track_volumes,
+            commands::set_track_volumes,
             commands::get_export_dir_override,
             commands::set_export_dir_override,
             commands::get_logged_clips,
