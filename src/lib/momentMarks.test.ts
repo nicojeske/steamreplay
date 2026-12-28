@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { coloured, laneTints, momentTints, numbers } from "./momentMarks";
+import { coloured, laneTints, momentTints, numbers, movedMoments } from "./momentMarks";
 
 /** `n` moments of 4 s, one each minute; the best is the first. */
 const everyMinute = (n: number) => Array.from({ length: n }, (_, i) => ({ startS: i * 60, endS: i * 60 + 4 }));
@@ -95,4 +95,15 @@ test("with laughs, Mic and Voice are pink where the Moments row is, Game and Oth
 
 test("with loud moments no lane is pink", () => {
   for (const track of ["game", "mic", "voice", "other"] as const) expect(laneTints(track, false, three)).toEqual([]);
+});
+
+const found = (startS: number) => ({ startS, endS: startS + 4, peakS: startS + 1, score: 7 });
+
+test("moments are earlier by what was trimmed since they were found, and those that went with it are dropped", () => {
+  expect(movedMoments([found(20), found(2), found(4)], 6)).toEqual([found(14), found(-2)]);
+});
+
+test("moments stay where nothing was trimmed", () => {
+  const moments = [found(20)];
+  expect(movedMoments(moments, 0)).toBe(moments);
 });

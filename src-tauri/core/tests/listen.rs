@@ -164,7 +164,11 @@ async fn laughter_is_found_on_mic_and_voice_but_not_on_other() {
         let peak = async |listen: Listen| {
             let (dir, progress, cancel) = (&d.summary.dir, Arc::new(|_| {}), CancellationToken::new());
             let cache = tempfile::tempdir().unwrap();
-            let files = Files { laugh: cache.path().join("laugh/x"), sounds: cache.path().join("sounds/x") };
+            let files = Files {
+                laugh: cache.path().join("laugh/x"),
+                sounds: cache.path().join("sounds/x"),
+                read_at: d.read_at,
+            };
             let model = model.clone();
             let made =
                 laughter::analyze_sounds(&ff, dir, &d.chunks, 3.0, listen, &files, model, 2, progress, &cancel).await;

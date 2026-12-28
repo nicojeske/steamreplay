@@ -7,35 +7,30 @@ import { copyFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { close, seek } from "./ui-cutting.ts";
 import { type Page, check, ESC, KEYS, sleep, until, withApp } from "./ui-driver.ts";
-import { button, focusTrackSlider, lanePercentages, laneText, lanesButton, lengthText, playheadSeconds, recording, retryOnTrack as retry, rowsRoom, settingsTab, shows, themeButton, trackSlider, trackVolumesButton, waveHeight } from "./ui-finders.ts";
-import { LANE, LANES, THIN, idOf, lane, lanes, lanesAreRead, lanesProfile, nightcapRoot, open, slowDecodes } from "./ui-lanes.ts";
-import { type NightcapRecording, makeNightcap } from "./ui-nightcap.ts";
+import { analysisButton, button, focusTrackSlider, lanePercentages, laneText, lanesButton, lengthText, playheadSeconds, recording, retryOnTrack as retry, rowsRoom, shows, trackSlider, trackVolumesButton, waveHeight } from "./ui-finders.ts";
+import { LANE, LANES, THIN, cancelMix, during, idOf, lane, lanes, lanesAreRead, lanesProfile, makeAt, open, screenshotThemes, slowDecodes } from "./ui-lanes.ts";
+import type { NightcapRecording } from "./ui-nightcap.ts";
 
 let growing: NightcapRecording;
 let broken: NightcapRecording;
+let halted: NightcapRecording;
 
 /** Quiet for its first sound, loud for the one that comes when it grows. */
 const LOUDER = { lavfi: "aevalsrc='sin(2*PI*300*t)*(0.1*between(t,40,45)+0.8*between(t,80,83))':s=48000" };
 
-/** A loud tone during `spans` (s), else silence. */
-const during = (...spans: [number, number][]) => ({
-  lavfi: `aevalsrc='0.8*sin(2*PI*300*t)*(${spans.map(([from, to]) => `between(t,${from},${to})`).join("+")})':s=48000`,
-});
-
-const voiceInit = () => join(broken.dir, "init-stream4.m4s");
+const voiceInit = (of = broken) => join(of.dir, "init-stream4.m4s");
 
 function seed(): NodeJS.ProcessEnv {
-  growing = makeNightcap(nightcapRoot, {
-    appid: 10,
-    game: "Growing",
-    start: "2026-12-26T18:00:00Z",
-    chunks: 20,
+  growing = makeAt(10, "Growing", 18, {
     // Voice is silent for the first minute.
     sounds: { game: during([5, 10], [80, 83]), mic: during([20, 25], [80, 83]), voice: during([62, 70], [80, 83]), other: LOUDER },
   });
-  broken = makeNightcap(nightcapRoot, { appid: 20, game: "Broken", start: "2026-12-26T19:00:00Z", chunks: 20 });
-  copyFileSync(voiceInit(), `${voiceInit()}.whole`);
-  writeFileSync(voiceInit(), "nothing to play");
+  broken = makeAt(20, "Broken", 19);
+  halted = makeAt(30, "Halted", 20);
+  for (const recording of [broken, halted]) {
+    copyFileSync(voiceInit(recording), `${voiceInit(recording)}.whole`);
+    writeFileSync(voiceInit(recording), "nothing to play");
+  }
   return lanesProfile();
 }
 
@@ -155,30 +150,59 @@ async function steps(page: Page) {
   await until("100 % again", async () => (await lanePercentages(page))[2] === "");
   await page.key(ESC);
   slowDecodes(true);
+  // Which Track each request to analyse from now on is for.
+  await page.js(`window.asked = [];
+    const send = window.fetch;
+    window.fetch = (url, options) => {
+      if (String(url).split("/").pop() === "analyze_audio") {
+        const body = typeof options.body === "string" ? options.body : new TextDecoder().decode(options.body);
+        window.asked.push(JSON.parse(body).track);
+      }
+      return send(url, options);
+    };`);
   await page.click(retry("Voice"));
   await until("Voice to be read again", async () => (await lane(page, "Voice"))?.note === "reading…");
   check("a retry leaves the other lanes", (await lanes(page)).filter((l) => l.height >= LANE).length === 3);
   await until("the error again", () => shows(page, retry("Voice")), 20_000);
   check("and doesn't seek", close(await playheadSeconds(page), 5, 0.2));
+  const asked = await page.js<string[]>("return window.asked");
+  check(`a retry reads only that Track: ${asked.join(", ")}`, asked.join() === "voice");
 
-  for (const theme of ["Dark", "Light"] as const) {
-    await page.click(button("Settings"));
-    await page.click(settingsTab("General"));
-    await page.click(themeButton(theme));
-    await page.key(ESC);
-    for (const [width, height] of [[1440, 900], [960, 600]]) {
-      await page.resize(width, height);
-      await sleep(300);
-      await page.screenshot(`broken ${theme} ${width}x${height}`);
-    }
-    await page.resize(1440, 900);
-  }
+  // A retry while the Mix's analysis is cancelled: no other Track is read, this one is.
+  broken.append(1);
+  await page.click(button("Refresh the recordings"));
+  await cancelMix(page);
+  await page.click(retry("Voice"));
+  await until("a note on Voice", async () => (await lane(page, "Voice"))?.note);
+  const note = (await lane(page, "Voice"))?.note;
+  check(`a retry while the Mix is not analysed says that it reads: ${note}`, note === "reading…");
+  await until("the error again", () => shows(page, retry("Voice")), 20_000);
+  await page.click(analysisButton("Analyse again"));
+  await until("the Mix again", async () => !(await shows(page, analysisButton("Analyse again"))) && (await waveHeight(page, "Loud moments", 20, 40, 63)) > 2, 20_000);
+
+  await screenshotThemes(page, "broken ");
 
   renameSync(`${voiceInit()}.whole`, voiceInit());
   await page.click(retry("Voice"));
   await until("the lane of Voice", async () => ((await lane(page, "Voice"))?.height ?? 0) >= LANE && (await waveHeight(page, "Voice", 20, 40)) > 2, 20_000);
   check("readable again, its lane shows after a retry", !(await shows(page, retry("Voice"))) && close(await playheadSeconds(page), 5, 0.2));
   await page.screenshot("retried");
+
+  // Switched off while a retry reads: it stops, so switched on again the Track still has to be read.
+  await open(page, idOf(halted));
+  await lanesAreRead(page);
+  renameSync(`${voiceInit(halted)}.whole`, voiceInit(halted));
+  await page.click(retry("Voice"));
+  await until("Voice to be read again", async () => (await lane(page, "Voice"))?.note === "reading…");
+  await page.click(lanesButton);
+  await until("the lanes to go", async () => (await lanes(page)).length === 0);
+  await sleep(5_000);
+  await page.click(lanesButton);
+  await until("the lanes again", async () => (await lanes(page)).length === 4);
+  await sleep(500);
+  const after = (await lane(page, "Voice"))?.note;
+  check(`switched off during a retry, it was stopped: ${after}`, after === "reading…");
+  slowDecodes(false);
 }
 
 await withApp(steps, { seed });

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::{SoundCurves, model_id};
 use crate::error::AppResult;
-use crate::steam::recordings::SessionDetail;
+use crate::steam::recordings::{ReadAt, SessionDetail};
 
 const MAGIC: &[u8; 4] = b"SRSO";
 const VERSION: u16 = 1;
@@ -82,7 +82,11 @@ pub fn load(path: &Path) -> Option<Sounds> {
 }
 
 pub fn save(path: &Path, sounds: &Sounds) -> AppResult<()> {
-    super::super::pyramid::write_cache(path, &encode(sounds, model_id(), CLASS_GROUPS_VERSION))
+    save_read_at(path, sounds, ReadAt::now())
+}
+
+pub(super) fn save_read_at(path: &Path, sounds: &Sounds, read_at: ReadAt) -> AppResult<()> {
+    super::super::pyramid::write_cache(path, &encode(sounds, model_id(), CLASS_GROUPS_VERSION), read_at)
 }
 
 /// A file that is not a usable cache.
@@ -107,7 +111,7 @@ pub fn save_damaged(path: &Path, sounds: &Sounds, damage: Damage) -> AppResult<(
             d
         }
     };
-    super::super::pyramid::write_cache(path, &data)
+    super::super::pyramid::write_cache(path, &data, ReadAt::now())
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ use super::pyramid::Earlier;
 use super::spikes::Spike;
 use crate::app::{LAUGHTER_CACHE_DIR, SOUNDS_CACHE_DIR};
 use crate::error::{AppError, AppResult};
-use crate::steam::recordings::{ChunkInventory, SessionDetail};
+use crate::steam::recordings::{ChunkInventory, ReadAt, SessionDetail};
 use mel::{MelFrontend, SAMPLE_RATE, WINDOW};
 use model::{BATCH, Model, Sounds};
 
@@ -304,6 +304,8 @@ pub struct Files {
     pub laugh: PathBuf,
     /// [`sounds::cache_path`]
     pub sounds: PathBuf,
+    /// When the chunks of the pass were listed.
+    pub read_at: ReadAt,
 }
 
 impl Files {
@@ -317,6 +319,7 @@ impl Files {
         Self {
             laugh: cache_file_of(&cache_root.join(LAUGHTER_CACHE_DIR), detail, listen),
             sounds: cache_file_of(&cache_root.join(SOUNDS_CACHE_DIR), detail, listen),
+            read_at: detail.read_at,
         }
     }
 
@@ -326,15 +329,15 @@ impl Files {
     }
 
     pub fn save(&self, curves: &SoundCurves) -> AppResult<()> {
-        save(&self.laugh, &curves.laugh)?;
-        sounds::save(&self.sounds, &curves.into())
+        save_read_at(&self.laugh, &curves.laugh, self.read_at)?;
+        sounds::save_read_at(&self.sounds, &curves.into(), self.read_at)
     }
 
     /// What was made of an earlier chunk range of the recording, and that range.
     fn earlier(&self) -> Option<(SoundCurves, Earlier)> {
         let at = Earlier::beside(&self.laugh)?;
         let sounds = self.sounds.with_file_name(at.path.file_name()?);
-        let curves = Self { laugh: at.path.clone(), sounds }.load()?;
+        let curves = Self { laugh: at.path.clone(), sounds, read_at: self.read_at }.load()?;
         Some((curves, at))
     }
 }
@@ -576,7 +579,11 @@ pub fn load(path: &Path) -> Option<Vec<f32>> {
 }
 
 pub fn save(path: &Path, curve: &[f32]) -> AppResult<()> {
-    super::pyramid::write_cache(path, &encode(curve))
+    save_read_at(path, curve, ReadAt::now())
+}
+
+fn save_read_at(path: &Path, curve: &[f32], read_at: ReadAt) -> AppResult<()> {
+    super::pyramid::write_cache(path, &encode(curve), read_at)
 }
 
 // --- state ----------------------------------------------------------------------------------------
@@ -868,8 +875,11 @@ mod tests {
         let model = Arc::new(Model::load(&path).unwrap());
         let t = std::time::Instant::now();
         let cache = tempfile::tempdir().unwrap();
-        let files =
-            Files { laugh: cache.path().join("laugh/x-1-1.bin"), sounds: cache.path().join("sounds/x-1-1.bin") };
+        let files = Files {
+            laugh: cache.path().join("laugh/x-1-1.bin"),
+            sounds: cache.path().join("sounds/x-1-1.bin"),
+            read_at: ReadAt::now(),
+        };
         let progress: ProgressFn = Arc::new(|_| {});
         let c =
             analyze_sounds(&paths, &dir, &inv, 3.0, Listen::Mix, &files, model, 2, progress, &CancellationToken::new())

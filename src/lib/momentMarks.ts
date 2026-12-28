@@ -19,6 +19,17 @@ export function coloured(count: number, { finding, spanS, selected }: { finding:
   return all;
 }
 
+/**
+ * `moments` of an analysis made before `goneS` seconds were trimmed from the start, at their places in what is left.
+ * Those that went with it are dropped. `goneS` is negative for a newer analysis than the open Recording's footage.
+ */
+export function movedMoments<M extends { startS: number; endS: number; peakS: number }>(moments: M[], goneS: number): M[] {
+  if (goneS === 0) return moments;
+  return moments
+    .map((m) => ({ ...m, startS: m.startS - goneS, endS: m.endS - goneS, peakS: m.peakS - goneS }))
+    .filter((m) => m.endS > 0);
+}
+
 /** How strong a moment's pink is. The selected one also has a ground of its own in the Moments row (timeline.css). */
 const PLAIN = { outer: 0.55, inner: 1 };
 const CLIPPED = { outer: 0.25, inner: 0.45 };

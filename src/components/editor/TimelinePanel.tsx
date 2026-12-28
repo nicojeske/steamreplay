@@ -9,7 +9,7 @@ import { TRACKS } from "../../lib/tracks";
 import { useClippedMoments } from "../../state/clippedMoments";
 import { useExports } from "../../state/exports";
 import { useExportedClips } from "../../state/exportedClips";
-import { useUi, type TrackId } from "../../state/ui";
+import { useUi, type RowId } from "../../state/ui";
 import { useView, zoomBy, zoomFit, zoomToRange } from "../../state/view";
 import { IconButton } from "../ui/Button";
 import { AnalysisStatus } from "./AnalysisStatus";
@@ -35,7 +35,7 @@ function toggleCurve() {
 /** Switches the lanes of the Tracks. On, their eyes are as they were; had those hidden all four, all show. */
 function toggleTrackLanes() {
   const { trackLanes, hiddenTracks, set } = useUi.getState();
-  const lanes: readonly TrackId[] = TRACKS.map((t) => t.key);
+  const lanes: readonly RowId[] = TRACKS.map((t) => t.key);
   const allHidden = lanes.every((lane) => hiddenTracks.includes(lane));
   set({ trackLanes: !trackLanes, hiddenTracks: !trackLanes && allHidden ? hiddenTracks.filter((t) => !lanes.includes(t)) : hiddenTracks });
 }

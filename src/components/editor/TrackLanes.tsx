@@ -13,7 +13,8 @@ import { useMomentTints } from "./useMomentTints";
 /** What the thin line of a Track says. `noMix`: the Mix wasn't analysed, so the Tracks aren't read. */
 function noteOf(wave: TrackWave, noMix: boolean): string {
   if (wave.kind === "ready") return "silent";
-  return noMix ? "not read" : "reading…";
+  const retried = wave.kind === "reading" && wave.retried;
+  return noMix && !retried ? "not read" : "reading…";
 }
 
 type Props = {

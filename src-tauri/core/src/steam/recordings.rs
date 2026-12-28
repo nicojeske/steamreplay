@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
@@ -123,6 +124,19 @@ pub struct ChunkInventory {
     pub missing: Vec<u32>,
 }
 
+/// When a Recording's chunks were listed: the start of everything that is made of it. Of two results, however late
+/// the one ends, the one whose list is later stays. The last chunks don't tell: they can go too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ReadAt(u64);
+
+impl ReadAt {
+    /// Later than every one before it in this process.
+    pub fn now() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionDetail {
@@ -130,6 +144,9 @@ pub struct SessionDetail {
     pub mpd: Option<MpdInfo>,
     pub mpd_error: Option<String>,
     pub chunks: ChunkInventory,
+    /// When `chunks` was listed.
+    #[serde(skip)]
+    pub read_at: ReadAt,
     /// Seconds between the bg folder timestamp and video time 0.
     #[specta(type = specta_typescript::Number)]
     pub offset_s: f64,
@@ -351,6 +368,7 @@ fn candidates(account: &SteamAccount) -> Vec<Candidate> {
 }
 
 fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>, zone: Zone) -> SessionDetail {
+    let read_at = ReadAt::now();
     let (chunks, size_bytes) = inventory(&c.dir).unwrap_or_else(|e| {
         log::warn!("{}", e.full());
         (ChunkInventory::default(), 0)
@@ -416,6 +434,7 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>, zone
         mpd,
         mpd_error,
         chunks,
+        read_at,
         offset_s,
         markers,
         markers_outside,

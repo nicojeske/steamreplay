@@ -83,6 +83,7 @@ impl Fixture {
         let files = laughter::Files {
             laugh: laughter::cache_path(&self.cache(cache).join("laughter"), id, inv.first, inv.last),
             sounds: sounds::cache_path(&self.cache(cache).join("sounds"), id, inv.first, inv.last),
+            read_at: detail.read_at,
         };
         let (dir, cancel) = (&detail.summary.dir, CancellationToken::new());
         let progress: media::ffmpeg::ProgressFn = Arc::new(|_| {});
@@ -268,6 +269,27 @@ async fn an_older_analysis_that_ends_late_leaves_the_newer_cache() {
         assert_eq!(f.waveform("kept", &before, listen).await.len(), 4 * BINS_PER_CHUNK);
         let cached = media::load_cached(&f.cache("kept"), &grown, listen).map(|a| a.pyramid.level0().to_vec());
         assert_eq!(cached, Some(newest), "{listen:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_recording_that_lost_chunks_at_its_end_gets_the_shorter_analysis() {
+    let Some(f) = Fixture::new(4) else { return };
+    let state = media::MediaState::default();
+    let before = f.detail();
+    for listen in SOUNDS {
+        let long = f.try_waveform("cache", &before, listen).await.unwrap();
+        state.put(&listen.cache_id("x"), Arc::new(long));
+    }
+    f.delete([4]);
+    let after = f.detail();
+    for listen in SOUNDS {
+        let short = f.try_waveform("cache", &after, listen).await.unwrap();
+        state.put(&listen.cache_id("x"), Arc::new(short));
+        let kept = state.get(&listen.cache_id("x"), None).map(|a| (a.first, a.last));
+        assert_eq!(kept, Some((1, 3)), "{listen:?} in memory");
+        let old = media::load_cached(&f.cache("cache"), &before, listen).map(|a| (a.first, a.last));
+        assert_eq!(old, None, "{listen:?} on disk");
     }
 }
 

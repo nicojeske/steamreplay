@@ -4,7 +4,7 @@ import { blocksHeight } from "../../lib/blockLayout";
 import type { LaneMark } from "../../lib/exportMarks";
 import { formatDuration } from "../../lib/format";
 import { itemInTime, segmentBoxes, STRIP_H, timeToPx } from "../../lib/laneGeometry";
-import { hasSound, isThin, timelineHeights, TRACK_LANE_H, type TrackWaves } from "../../lib/trackLanes";
+import { goneSince, hasSound, isThin, timelineHeights, TRACK_LANE_H, type TrackWaves } from "../../lib/trackLanes";
 import { TRACKS } from "../../lib/tracks";
 import { formatLaughThreshold } from "../../lib/spikeTuning";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
@@ -12,7 +12,7 @@ import type { WaveformTiles } from "../../lib/waveform";
 import type { ClippedMoments } from "../../state/clippedMoments";
 import { useSelectionSegments } from "../../state/cutting";
 import { selectHighlight, shownSegments, useHighlights, useRecords, useShownSegmentChanges } from "../../state/highlights";
-import { useUi, type TrackId } from "../../state/ui";
+import { useUi, type RowId } from "../../state/ui";
 import { goToMarker, goToMoment, momentInTime, reveal, useView } from "../../state/view";
 import { Ticks } from "../tracks/marks";
 import { THIN_H, Track } from "../tracks/Track";
@@ -123,15 +123,17 @@ export function Timeline({
   const highlights = useMemo(() => inTimeOrder(records ?? []), [records]);
   const hidden = useUi((s) => s.hiddenTracks);
   const drawn = width > 0 && end > start;
+  // The Mix's waveform can be of before a trim, until it is analysed again.
+  const mixGoneS = tiles ? goneSince(tiles.meta, chunks, segS) : 0;
 
-  const eye = (track: TrackId) => ({
+  const eye = (track: RowId) => ({
     hidden: hidden.includes(track),
     onToggle: () => useUi.getState().set({ hiddenTracks: hidden.includes(track) ? hidden.filter((t) => t !== track) : [...hidden, track] }),
   });
   const noExports = exports.length === 0 && exportsError === null;
-  const thinOr = (track: TrackId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
+  const thinOr = (track: RowId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
   /** One that takes its share of extra room with the others like it if it has a waveform (`sound`), unless it is hidden. */
-  const shares = (track: TrackId, height: number, { empty, sound }: { empty: boolean; sound: boolean }) => ({
+  const shares = (track: RowId, height: number, { empty, sound }: { empty: boolean; sound: boolean }) => ({
     least: thinOr(track, height, empty),
     grows: sound && !hidden.includes(track),
   });
@@ -188,7 +190,7 @@ export function Timeline({
             onPan={panTimeline}
             onHover={(at) => setTimelineHover(at && { x: at.clientX, y: at.clientY, t: Math.min(Math.max(0, at.t), duration), tip: null })}
           >
-            {drawn && <WholeRecording tiles={tiles} duration={duration} width={width} id={id} />}
+            {drawn && <WholeRecording tiles={tiles} goneS={mixGoneS} duration={duration} width={width} id={id} />}
           </TrackStrip>
         }
       >
@@ -214,7 +216,7 @@ export function Timeline({
           className="track-moments"
         >
           {!tiles && analysisStatus}
-          {drawn && tiles && <MomentsLane tiles={tiles} spikes={spikes} clipped={clipped} finding={finding} view={view} width={width} />}
+          {drawn && tiles && <MomentsLane tiles={tiles} spikes={spikes} clipped={clipped} finding={finding} view={view} width={width} goneS={mixGoneS} />}
         </Track>
         {trackWaves && (
           <TrackLanes
@@ -294,7 +296,7 @@ function Clock() {
 }
 
 /** What the strip shows of the whole recording: waveform, highlights in their kind's colour, selection, playhead. */
-function WholeRecording({ tiles, duration, width, id }: { tiles: WaveformTiles | null; duration: number; width: number; id: string }) {
+function WholeRecording({ tiles, goneS, duration, width, id }: { tiles: WaveformTiles | null; goneS: number; duration: number; width: number; id: string }) {
   const records = useRecords(id);
   useShownSegmentChanges();
   const selection = useSelectionSegments();
@@ -302,7 +304,7 @@ function WholeRecording({ tiles, duration, width, id }: { tiles: WaveformTiles |
   const toX = (t: number) => timeToPx(whole, width, t);
   return (
     <>
-      {tiles && <Wave tiles={tiles} view={whole} width={width} height={STRIP_H} coarse />}
+      {tiles && <Wave tiles={tiles} view={whole} width={width} height={STRIP_H} tilesFromS={goneS} coarse />}
       {inTimeOrder(records ?? []).map((r) =>
         segmentBoxes(shownSegments(r), toX, 2).map(({ x, w }, i) => (
           <div key={`${r.id}-${i}`} className="strip-highlight" style={{ left: x, width: w, background: kindColour(r.kind) }} />

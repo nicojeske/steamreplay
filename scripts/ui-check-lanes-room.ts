@@ -5,10 +5,8 @@
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-lanes-room.ts [--visible]
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { close } from "./ui-cutting.ts";
-import { type Page, SHIFT, bin, check, ESC, profile, runDir, sleep, until, withApp } from "./ui-driver.ts";
+import { type Page, SHIFT, bin, check, profile, sleep, until, withApp } from "./ui-driver.ts";
 import {
   button,
   buttonDown,
@@ -21,19 +19,17 @@ import {
   recording,
   rowsRoom,
   selectionTimes,
-  settingsTab,
   shows,
-  themeButton,
   toolbarSpare,
   trackPoint,
   tracks,
   waveHeight,
 } from "./ui-finders.ts";
-import { LANE, LANES, THIN, idOf, lane, lanes, lanesAreRead, lanesProfile, nightcapRoot, open, slowDecodes } from "./ui-lanes.ts";
-import { type NightcapRecording, makeNightcap } from "./ui-nightcap.ts";
+import { LANE, LANES, THEMES, THIN, during, idOf, lane, lanes, lanesAreRead, lanesProfile, makeAt, open, seedSteam, setTheme, slowDecodes } from "./ui-lanes.ts";
+import type { NightcapRecording } from "./ui-nightcap.ts";
 
-const STEAM = "bg_70_20261226_180000";
-const steamRoot = join(runDir, "home/.local/share/Steam");
+/** The id of the Steam Recording. */
+let steam: string;
 /** The least height of the Moments row. */
 const MOMENTS = 62;
 let talk: NightcapRecording;
@@ -41,20 +37,12 @@ let tones: NightcapRecording;
 let later: NightcapRecording;
 let unknown: NightcapRecording;
 
-/** A loud tone from `from` to `to` s, else silence. */
-const between = (from: number, to: number) => ({ lavfi: `aevalsrc='0.8*sin(2*PI*300*t)*between(t,${from},${to})':s=48000` });
-
 function seed(): NodeJS.ProcessEnv {
-  const make = (appid: number, game: string, hour: number, over = {}) =>
-    makeNightcap(nightcapRoot, { appid, game, start: `2026-12-26T${hour}:00:00Z`, chunks: 20, ...over });
-  talk = make(10, "Talk", 18, { sounds: { game: between(5, 10), mic: between(20, 25), voice: "silence", other: between(40, 45) } });
-  tones = make(20, "Tones", 19);
-  later = make(30, "Later", 20);
-  unknown = make(40, "Unknown", 21, { format: 99 });
-  // Steam's: the same footage; only the first of its sounds is used.
-  mkdirSync(join(steamRoot, "steamapps"), { recursive: true });
-  cpSync(tones.dir, join(steamRoot, "userdata/111111111/gamerecordings/video", STEAM), { recursive: true, filter: (f) => !f.endsWith("nightcap.json") });
-  writeFileSync(join(steamRoot, "steamapps/appmanifest_70.acf"), `"AppState"\n{\n\t"appid"\t\t"70"\n\t"name"\t\t"Goblin Tunnels"\n}\n`);
+  talk = makeAt(10, "Talk", 18, { sounds: { game: during([5, 10]), mic: during([20, 25]), voice: "silence", other: during([40, 45]) } });
+  tones = makeAt(20, "Tones", 19);
+  later = makeAt(30, "Later", 20);
+  unknown = makeAt(40, "Unknown", 21, { format: 99 });
+  steam = seedSteam(tones);
   const env = lanesProfile();
   // Enough highlights for several rows of them.
   const suggestion = (i: number) => ({ startS: 2 + 8 * i, endS: 8 + 8 * i, kind: "funny", title: `Suggested moment number ${i + 1}`, reason: "Seeded", rank: 3 });
@@ -145,7 +133,7 @@ async function steps(page: Page) {
   const resumed = await lanes(page);
   check(
     `switching off stopped the reading, and what was read stayed: ${resumed.map((l) => `${l.name} ${l.note || "read"}`).join(", ")}`,
-    resumed.find((l) => l.name === "Mic")!.note === "" && ["Game", "Other"].every((name) => resumed.find((l) => l.name === name)!.note === "reading…"),
+    resumed.find((l) => l.name === "Mic")!.note === "" && ["Game", "Voice", "Other"].every((name) => resumed.find((l) => l.name === name)!.note === "reading…"),
   );
   slowDecodes(false);
   check("switched on, what is missing is read", (await lanesAreRead(page)).every((l) => l.height >= LANE));
@@ -192,11 +180,8 @@ async function steps(page: Page) {
   // What times over an hour take more: two more digits and their colons.
   check(`at 960×600 the toolbar fits, with ${spare} px to spare: ${cut.join(", ") || "nothing cut off"}`, cut.length === 0 && spare >= 40);
 
-  for (const theme of ["Dark", "Light"] as const) {
-    await page.click(button("Settings"));
-    await page.click(settingsTab("General"));
-    await page.click(themeButton(theme));
-    await page.key(ESC);
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
     await page.screenshot(`${theme} 960x600`);
     await page.click(lanesButton);
     await page.screenshot(`${theme} 960x600 off`);
@@ -207,7 +192,7 @@ async function steps(page: Page) {
   await lanesAreRead(page);
   await page.screenshot("light high");
 
-  for (const [what, id] of [["an unknown format", idOf(unknown)], ["Steam's", `111111111/bg/${STEAM}`]]) {
+  for (const [what, id] of [["an unknown format", idOf(unknown)], ["Steam's", steam]]) {
     await open(page, id);
     await sleep(500);
     check(`a recording of ${what} has neither lanes nor button`, (await lanesPressed(page)) === null && (await lanes(page)).length === 0);

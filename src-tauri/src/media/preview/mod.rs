@@ -469,6 +469,8 @@ pub struct PreviewState {
     sessions: Mutex<HashMap<String, Arc<PreviewSession>>>,
     /// Detected backend, kept for the app's lifetime (also stored in the settings).
     pub detected: Mutex<Option<Backend>>,
+    /// Held while it is detected.
+    detecting: tokio::sync::Mutex<()>,
     shutdown: CancellationToken,
 }
 
@@ -478,6 +480,7 @@ impl PreviewState {
             cache: Arc::new(cache),
             sessions: Mutex::new(HashMap::new()),
             detected: Mutex::new(None),
+            detecting: tokio::sync::Mutex::default(),
             shutdown: CancellationToken::new(),
         }
     }
@@ -510,6 +513,18 @@ impl PreviewState {
         }
     }
 
+    /// The detected backend; without one yet, what `detect` says. Previews opened meanwhile wait for that
+    /// instead of trying the encoders themselves: each try is an ffmpeg with a few hundred MB.
+    pub async fn detect_once(&self, detect: impl Future<Output = Backend>) -> Backend {
+        let _turn = self.detecting.lock().await;
+        if let Some(b) = *self.detected.lock().expect("detected lock") {
+            return b;
+        }
+        let b = detect.await;
+        *self.detected.lock().expect("detected lock") = Some(b);
+        b
+    }
+
     pub fn set_backend(&self, b: Backend) {
         for s in self.sessions.lock().expect("sessions lock").values() {
             if s.is_transcoding() {
@@ -536,6 +551,21 @@ mod tests {
 
     fn inv(first: u32, last: u32, missing: Vec<u32>) -> ChunkInventory {
         ChunkInventory { first, last, count: last - first + 1 - missing.len() as u32, missing }
+    }
+
+    #[tokio::test]
+    async fn previews_opened_at_once_detect_the_backend_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = PreviewState::new(PreviewCache::new(dir.path().to_owned(), 1 << 20));
+        let runs = AtomicU32::new(0);
+        let detect = || async {
+            runs.fetch_add(1, Ordering::Relaxed);
+            tokio::task::yield_now().await;
+            Backend::Software
+        };
+        let both = tokio::join!(state.detect_once(detect()), state.detect_once(detect()));
+        assert_eq!(both, (Backend::Software, Backend::Software));
+        assert_eq!(runs.load(Ordering::Relaxed), 1);
     }
 
     #[test]

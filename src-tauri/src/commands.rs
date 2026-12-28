@@ -255,8 +255,8 @@ pub async fn analyze_audio(
         return Err(AppError::NotFound(format!("{id} has no separate Tracks")));
     }
     let key = listen.cache_id(&id);
-    let range = (detail.chunks.first, detail.chunks.last);
-    if let Some(a) = state.get(&key, Some(range)) {
+    let listed = ((detail.chunks.first, detail.chunks.last), detail.read_at);
+    if let Some(a) = state.get(&key, Some(listed)) {
         return Ok(a.meta());
     }
     let cache_dir = waveform_cache_dir()?;
@@ -305,10 +305,7 @@ pub async fn get_waveform(
     count: u32,
 ) -> AppResult<Samples> {
     let analysis = loaded(&app, &state, &id, sound_of(track)).await?;
-    if analysis.first != first_chunk {
-        return Err(AppError::NotFound(format!("{id} was trimmed since this waveform was made")));
-    }
-    analysis.pyramid.slice(level.into(), start_bin as usize, count as usize)
+    analysis.bins(first_chunk, level.into(), start_bin as usize, count as usize)
 }
 
 /// The waveform of an uploaded Clip's file: the loaded one, the disk cache, or (`decode`) a fresh
@@ -1045,23 +1042,21 @@ async fn preview_backend(
     if let Some(b) = read_setting::<Backend>(app, PREVIEW_BACKEND_KEY) {
         return b;
     }
-    if let Some(b) = *preview.detected.lock().expect("detected lock") {
-        return b;
-    }
-    if let Some(b) = read_setting::<Backend>(app, PREVIEW_DETECTED_KEY) {
-        *preview.detected.lock().expect("detected lock") = Some(b);
-        return b;
-    }
-    let cancel = CancellationToken::new();
-    let caps = capabilities(media, paths).await;
-    // Not the first one: that is deleted next, and a failed try would settle for software.
-    let chunk = thumbs::middle_chunk(inv).unwrap_or(inv.first);
-    let b = preview::transcode::detect(paths, &caps, dir, chunk, &preview.cache.tmp_dir(), &cancel).await;
-    *preview.detected.lock().expect("detected lock") = Some(b);
-    if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
-        log::warn!("could not store the preview backend: {}", e.full());
-    }
-    b
+    let detect = async {
+        if let Some(b) = read_setting::<Backend>(app, PREVIEW_DETECTED_KEY) {
+            return b;
+        }
+        let cancel = CancellationToken::new();
+        let caps = capabilities(media, paths).await;
+        // Not the first one: that is deleted next, and a failed try would settle for software.
+        let chunk = thumbs::middle_chunk(inv).unwrap_or(inv.first);
+        let b = preview::transcode::detect(paths, &caps, dir, chunk, &preview.cache.tmp_dir(), &cancel).await;
+        if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
+            log::warn!("could not store the preview backend: {}", e.full());
+        }
+        b
+    };
+    preview.detect_once(detect).await
 }
 
 /// Opens the preview of a session. When the original video may be played (`PreviewInfo::direct`),

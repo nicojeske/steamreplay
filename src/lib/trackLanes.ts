@@ -7,8 +7,8 @@ import { isSilent, type WaveformTiles } from "./waveform";
 
 /** How far the waveform of one Track is. */
 export type TrackWave =
-  /** Being read, or waiting for its turn. */
-  | { kind: "reading" }
+  /** Being read, or waiting for its turn. `retried`: read on its own, whatever the Mix does. */
+  | { kind: "reading"; retried?: boolean }
   /** Of all the footage there was when it was read. */
   | { kind: "ready"; tiles: WaveformTiles }
   /** `retry` reads this Track again. */
@@ -36,7 +36,7 @@ export const isThin = (wave: TrackWave) => wave.kind !== "failed" && !hasSound(w
  * How much of a waveform's start is gone from the open Recording, whose chunks are `chunks`, in s: it was made
  * before that was trimmed. Negative if it is the newer one: it was made after footage went that the open Recording still has.
  */
-export const goneSince = ({ firstChunk }: WaveformMeta, { first }: Pick<ChunkInventory, "first">, segS: number) => (first - firstChunk) * segS;
+export const goneSince = ({ firstChunk }: Pick<WaveformMeta, "firstChunk">, { first }: Pick<ChunkInventory, "first">, segS: number) => (first - firstChunk) * segS;
 
 /** A row of the timeline below the highlights: at least `least` px with its line, and more if it `grows`. */
 export type SharedRow = { least: number; grows: boolean };

@@ -331,7 +331,7 @@ pub(crate) mod tests {
     use crate::media::encoders::{Quality, VideoCodec};
     use steamreplay_core::highlights::{self, Kind, Segment, Status, Suggestion, TitledSegments};
     use steamreplay_core::media::ffmpeg::FfmpegSource;
-    use steamreplay_core::steam::recordings::{ChunkInventory, SessionKind, SessionSummary};
+    use steamreplay_core::steam::recordings::{self, ChunkInventory, SessionKind, SessionSummary};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
 
@@ -366,6 +366,7 @@ pub(crate) mod tests {
                 size_bytes: 3000,
                 dir,
             },
+            read_at: recordings::ReadAt::now(),
             mpd: None,
             mpd_error: None,
             chunks: ChunkInventory { first: 1, last: 3, count: 3, missing: vec![] },

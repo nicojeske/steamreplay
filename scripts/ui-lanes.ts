@@ -1,11 +1,11 @@
-// What the checks of the Track lanes (`ui-check-lanes*.ts`) share: opening a Nightcap Recording, what its
-// lanes say, and an ffmpeg that takes its time.
+// What the checks of the Track lanes (`ui-check-lanes*.ts`) share: seeding and opening Recordings, what their
+// lanes say, an ffmpeg that takes its time, and the screenshots in both themes.
 
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { type Page, dataDir, runDir, until, withFakeOpeners } from "./ui-driver.ts";
-import { type Track, recording, recordingIsOpen, recordingIsReady, shows, tracks } from "./ui-finders.ts";
-import { type NightcapRecording, pointAt } from "./ui-nightcap.ts";
+import { type Page, ESC, dataDir, sleep, runDir, until, withFakeOpeners } from "./ui-driver.ts";
+import { type Track, analysisButton, button, recording, recordingIsOpen, recordingIsReady, settingsTab, shows, themeButton, tracks } from "./ui-finders.ts";
+import { type NightcapRecording, type NightcapSpec, makeNightcap, pointAt } from "./ui-nightcap.ts";
 
 /** The lanes from top to bottom. */
 export const LANES = ["Game", "Mic", "Voice", "Other"];
@@ -64,3 +64,54 @@ export const lanesAreRead = (page: Page) =>
     const all = await lanes(page);
     return all.length > 0 && all.every((l) => l.note !== "reading…") && all;
   }, 30_000);
+
+/** Cancels the analysis of the Mix. Its button comes late, and is not there to click before. */
+export async function cancelMix(page: Page) {
+  await until("the analysis to be cancelled", async () => {
+    if (await shows(page, analysisButton("Analyse again"))) return true;
+    await page.click(analysisButton("Cancel")).catch(() => undefined);
+    return false;
+  });
+}
+
+/** A Nightcap Recording of 60 s in `nightcapRoot`, started at `hour` o'clock (UTC). */
+export const makeAt = (appid: number, game: string, hour: number, over: Partial<NightcapSpec> = {}) =>
+  makeNightcap(nightcapRoot, { appid, game, start: `2026-12-26T${hour}:00:00Z`, chunks: 20, ...over });
+
+/** A loud tone during `spans` (s), else silence. */
+export const during = (...spans: [number, number][]) => ({
+  lavfi: `aevalsrc='0.8*sin(2*PI*300*t)*(${spans.map(([from, to]) => `between(t,${from},${to})`).join("+")})':s=48000`,
+});
+
+const STEAM = "bg_70_20261226_180000";
+
+/** Adds one of Steam's Recordings to the run's profile: the footage of `from`, of whose sounds only the first is used. Its id. */
+export function seedSteam(from: NightcapRecording) {
+  const root = join(runDir, "home/.local/share/Steam");
+  mkdirSync(join(root, "steamapps"), { recursive: true });
+  cpSync(from.dir, join(root, "userdata/111111111/gamerecordings/video", STEAM), { recursive: true, filter: (f) => !f.endsWith("nightcap.json") });
+  writeFileSync(join(root, "steamapps/appmanifest_70.acf"), `"AppState"\n{\n\t"appid"\t\t"70"\n\t"name"\t\t"Goblin Tunnels"\n}\n`);
+  return `111111111/bg/${STEAM}`;
+}
+
+export const THEMES = ["Dark", "Light"] as const;
+
+export async function setTheme(page: Page, theme: (typeof THEMES)[number]) {
+  await page.click(button("Settings"));
+  await page.click(settingsTab("General"));
+  await page.click(themeButton(theme));
+  await page.key(ESC);
+}
+
+/** Screenshots in both themes, in the usual window and the smallest, named after them with `prefix` before. */
+export async function screenshotThemes(page: Page, prefix = "") {
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    for (const [width, height] of [[1440, 900], [960, 600]]) {
+      await page.resize(width, height);
+      await sleep(300);
+      await page.screenshot(`${prefix}${theme} ${width}x${height}`);
+    }
+    await page.resize(1440, 900);
+  }
+}
