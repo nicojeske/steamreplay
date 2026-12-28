@@ -45,6 +45,19 @@ pub enum Kind {
     Other,
 }
 
+impl Kind {
+    /// As it is stored, shown to Claude and sent to Fireshare.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Funny => "funny",
+            Self::Hype => "hype",
+            Self::Fail => "fail",
+            Self::Story => "story",
+            Self::Other => "other",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
@@ -139,6 +152,11 @@ pub struct Gag {
     /// now to tell a video that is out of date.
     #[serde(default, rename = "videoMembers", skip_serializing_if = "Vec::is_empty")]
     pub video_members: Vec<String>,
+    /// Where the video starts, in seconds from the Recording's start: where the first of `video_members`
+    /// did when it was made. `None` when that wasn't known, or by an earlier version.
+    #[serde(default, rename = "videoStartS", skip_serializing_if = "Option::is_none")]
+    #[specta(type = Option<specta_typescript::Number>)]
+    pub video_start_s: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fireshare_url: Option<String>,
 }
@@ -222,6 +240,12 @@ impl HighlightsFile {
     /// When the latest run finished.
     pub fn last_run_at(&self) -> Option<&str> {
         self.runs.last().map(|r| r.finished_at.as_str())
+    }
+
+    /// Where `record` of this file, which was read with `offset_s`, starts, counted from the Recording's
+    /// start. `None` while the file is still in video time: when that was true isn't known.
+    pub fn stored_start(&self, record: &HighlightRecord, offset_s: f64) -> Option<f64> {
+        (self.version > VIDEO_TIME_VERSION).then(|| moved(record.start_s(), offset_s))
     }
 
     /// The records in time order (stable for equal start times).
@@ -948,6 +972,7 @@ pub fn add_suggestions_and_gags(
             created_at: created_at.to_owned(),
             video: None,
             video_members: Vec::new(),
+            video_start_s: None,
             fireshare_url: None,
         });
     }
@@ -1480,8 +1505,8 @@ fn edit_gag(
     Ok(after)
 }
 
-/// Records that gag `id`'s video is the file `video` (its file name is stored), made from the kept `members`, replacing an
-/// earlier one. The link of the earlier video's upload goes, since it is another video. Changes
+/// Records that gag `id`'s video is the file `video` (its file name is stored), made from the kept `members` and
+/// starting at `start_s` ([`Gag::video_start_s`]), replacing an earlier one. The link of the earlier video's upload goes, since it is another video. Changes
 /// nothing else; see [`open_gag`] for errors.
 pub fn record_gag_video(
     data_dir: &Path,
@@ -1489,6 +1514,7 @@ pub fn record_gag_video(
     id: &str,
     video: &Path,
     members: &[String],
+    start_s: Option<f64>,
 ) -> AppResult<Gag> {
     let (mut opened, index) = open_gag(data_dir, recording, 0.0, id)?;
     let mut fields = gag_fields(&opened, index)?;
@@ -1499,11 +1525,21 @@ pub fn record_gag_video(
         .into_owned();
     fields.set("video", &video)?;
     fields.set("videoMembers", &members)?;
+    match start_s {
+        Some(start_s) => fields.set("videoStartS", &start_s)?,
+        None => fields.remove("videoStartS"),
+    }
     fields.remove("fireshareUrl");
     opened.stored.gags[index] = fields.render()?;
     opened.write()?;
     let gag = &opened.file.gags[index];
-    Ok(Gag { video: Some(video), video_members: members.to_vec(), fireshare_url: None, ..gag.clone() })
+    Ok(Gag {
+        video: Some(video),
+        video_members: members.to_vec(),
+        video_start_s: start_s,
+        fireshare_url: None,
+        ..gag.clone()
+    })
 }
 
 /// Records that gag `id`'s video is on Fireshare at `url`, replacing an earlier link. Changes
@@ -1533,6 +1569,7 @@ pub fn start_gag(data_dir: &Path, recording: &str, record: &str, created_at: &st
         created_at: created_at.to_owned(),
         video: None,
         video_members: Vec::new(),
+        video_start_s: None,
         fireshare_url: None,
     };
     opened.stored.gags.push(to_raw(&gag)?);

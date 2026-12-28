@@ -55,6 +55,44 @@ fn write_log(data: &Path, id: &str, content: &str) -> PathBuf {
     path
 }
 
+// --- Where a Clip starts ----------------------------------------------------------------------
+
+#[test]
+fn a_clips_start_counts_from_its_recordings_start_with_or_without_naming_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    ledger::record(dir.path(), BG, 0.0, &clip("other.mp4", 3.0)).unwrap();
+    // 100 s of footage were gone when it was exported; the first of its segments counts.
+    let segments = vec![Segment { start_s: 5.0, end_s: 7.0 }, Segment { start_s: 9.0, end_s: 17.5 }];
+    ledger::record(dir.path(), CLIP, 100.0, &ExportedClip { segments, ..clip("a.mp4", 5.0) }).unwrap();
+    let start = |file: &str, recording| ledger::start_of(dir.path(), Path::new(file), recording);
+    let found = Some(ledger::ClipStart { recording: CLIP.to_owned(), start_s: 105.0 });
+    assert_eq!(start("a.mp4", Some(CLIP)), found);
+    assert_eq!(start("a.mp4", None), found);
+    assert_eq!(start("b.mp4", None), None);
+    assert_eq!(start("b.mp4", Some(BG)), None);
+}
+
+#[test]
+fn the_start_of_a_file_exported_to_again_is_that_of_the_newest_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    ledger::record(dir.path(), BG, 0.0, &finished("same.mp4", 2)).unwrap();
+    ledger::record(dir.path(), CLIP, 0.0, &finished("same.mp4", 7)).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &finished("same.mp4", 4)).unwrap();
+    let start = ledger::start_of(dir.path(), Path::new("same.mp4"), None).unwrap();
+    assert_eq!((start.recording.as_str(), start.start_s), (CLIP, 7.0));
+}
+
+#[test]
+fn a_clips_start_is_unknown_in_a_log_that_is_still_in_video_time_or_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = json!({"version": 1, "clips": [clip("a.mp4", 5.0)]});
+    write_log(dir.path(), BG, &old.to_string());
+    write_log(dir.path(), CLIP, "{ broken");
+    for recording in [None, Some(BG), Some(CLIP)] {
+        assert_eq!(ledger::start_of(dir.path(), Path::new("a.mp4"), recording), None, "{recording:?}");
+    }
+}
+
 // --- Recording a Clip ------------------------------------------------------------------------
 
 #[test]

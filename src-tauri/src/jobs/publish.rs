@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 
 use tokio_util::sync::CancellationToken;
 
-use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
-use crate::fireshare::{Client, FireshareOptions, UploadMeta, UploadResult};
+use super::{Ctx, Exporter, JobEvent, JobPhase, blocking, not_connected};
+use crate::fireshare::{Client, ClipFacts, FireshareOptions, UploadMeta, UploadResult};
 use crate::media::clip_export::{self, highlight_request};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{self, HighlightRecord, Status, TitledSegments, Unapproved};
@@ -220,9 +220,14 @@ async fn send(
     if ctx.cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
-    let current = blocking({
+    let (current, start_s) = blocking({
         let (data_dir, recording, id) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned());
-        move || find(&data_dir, &recording, offset_s, &id)
+        move || {
+            let mut file = highlights::load(&data_dir, &recording, offset_s)?;
+            let Some(at) = file.records.iter().position(|r| r.id == id) else { return Ok((None, None)) };
+            let start_s = file.stored_start(&file.records[at], offset_s);
+            Ok((Some(file.records.swap_remove(at)), start_s))
+        }
     })
     .await?;
     let clip = match &current {
@@ -235,7 +240,8 @@ async fn send(
     let current = current.expect("a kept record");
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
     let options = ctx.cancellable(client.options()).await?;
-    let meta = upload_meta(&options, &current, game);
+    let recorded_at = ctx.recorded_at(recording, start_s).await;
+    let meta = UploadMeta { facts: facts(&current, recorded_at), ..upload_meta(&options, &current, game) };
     let started = std::time::Instant::now();
     let upload = client.upload(&clip, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
     log::info!(
@@ -271,6 +277,11 @@ fn find(data_dir: &Path, recording: &str, offset_s: f64, id: &str) -> AppResult<
     }
 }
 
+/// What the upload of a Highlight says besides what the person chose.
+fn facts(record: &HighlightRecord, recorded_at: Option<String>) -> ClipFacts {
+    ClipFacts { recorded_at, kind: Some(record.kind), reason: Some(record.reason.clone()), quote: record.quote.clone() }
+}
+
 /// The upload details of a Highlight: its title; the picked game, else the one remembered for the
 /// Steam game, if the server still has it, with that game's folder rule; the people as the server's
 /// current tag ids. A person the server has no tag for any more is skipped.
@@ -292,12 +303,7 @@ pub fn upload_meta_of(options: &FireshareOptions, title: &str, people: &[String]
             tag.map(|t| t.id)
         })
         .collect();
-    UploadMeta { title: Some(title.to_owned()), game_id, tag_ids, folder }
-}
-
-/// Runs filesystem work off the async runtime.
-pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}").into()))?
+    UploadMeta { title: Some(title.to_owned()), game_id, tag_ids, folder, facts: ClipFacts::default() }
 }
 
 /// Exports the clip and keeps the record (see [`highlights::approve`]); a failed or cancelled export
@@ -323,7 +329,7 @@ async fn keep(ctx: &Ctx, recording: &str, offset_s: f64, id: &str, approval: App
 mod tests {
     use super::super::stub::{self, Stub};
     use super::*;
-    use crate::fireshare::test_server::{HOLD, mock, test_client};
+    use crate::fireshare::test_server::{HOLD, chunks_field, field, mock, test_client};
     use steamreplay_core::highlights::{Kind, Segment, Suggestion};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
@@ -401,13 +407,6 @@ mod tests {
         (201, r#"{"status":"accepted"}"#),
     ];
 
-    /// The value of multipart field `name` in a recorded request.
-    fn field(req: &str, name: &str) -> Option<String> {
-        let at = req.find(&format!("name=\"{name}\""))?;
-        let start = at + req[at..].find("\r\n\r\n")? + 4;
-        Some(req[start..].split("\r\n").next()?.to_owned())
-    }
-
     fn picked(game: u32) -> Option<GameChoice> {
         Some(GameChoice { picked: Some(game), remembered: None })
     }
@@ -446,6 +445,49 @@ mod tests {
                 && phases[first_upload..].iter().all(|p| *p == JobPhase::Upload),
             "{phases:?}"
         );
+    }
+
+    /// Uploads the clip of `h1` as it is stored now, with video time starting `offset_s` in; what the server got.
+    async fn sent(data: &Path, offset_s: f64) -> Vec<String> {
+        let (base, seen) = mock([vec![(200, OPTIONS)], UPLOAD.to_vec()].concat()).await;
+        let (ctx, _) = stub::ctx(data, Some(test_client(&base)));
+        let end = Publishing::default().publish(&ctx, Publish { offset_s, ..upload_only() }).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        seen.lock().unwrap().clone()
+    }
+
+    /// Writes `h1`'s fields `changes` straight into the file.
+    fn store(data: &Path, changes: serde_json::Value) {
+        let path = highlights::path(data, RECORDING);
+        let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let record = file["records"][0].as_object_mut().unwrap();
+        record.extend(changes.as_object().unwrap().clone());
+        std::fs::write(&path, file.to_string()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_upload_says_when_the_highlight_was_recorded_and_why_it_was_picked() {
+        let data = with_suggestion();
+        store(data.path(), serde_json::json!({"quote": "Was war das denn?"}));
+        let (ctx, _) = stub::ctx(data.path(), None);
+        Publishing::default().publish(&ctx, approve(Stub::Writes(b"why  picked"), None)).await;
+        // Trimmed by 6 s since, which moves video time and nothing else.
+        let seen = sent(data.path(), 6.0).await;
+        assert_eq!(chunks_field(&seen, "recordedAt").as_deref(), Some("2026-10-15T21:01:22.000+00:00"));
+        assert_eq!(chunks_field(&seen, "kind").as_deref(), Some("funny"));
+        assert_eq!(chunks_field(&seen, "reason").as_deref(), Some("laughter"));
+        assert_eq!(chunks_field(&seen, "quote").as_deref(), Some("Was war das denn?"));
+    }
+
+    #[tokio::test]
+    async fn an_upload_leaves_out_what_the_highlight_does_not_say() {
+        let data = with_suggestion();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        Publishing::default().publish(&ctx, approve(Stub::Writes(b"no   reason"), None)).await;
+        store(data.path(), serde_json::json!({"kind": "hype", "reason": " "}));
+        let seen = sent(data.path(), 0.0).await;
+        assert_eq!(chunks_field(&seen, "kind").as_deref(), Some("hype"), "as stored now");
+        assert_eq!((chunks_field(&seen, "reason"), chunks_field(&seen, "quote")), (None, None));
     }
 
     #[tokio::test]

@@ -900,6 +900,11 @@ export type Gag_Deserialize = {
 	 *  now to tell a video that is out of date.
 	 */
 	videoMembers?: string[],
+	/**
+	 *  Where the video starts, in seconds from the Recording's start: where the first of `video_members`
+	 *  did when it was made. `None` when that wasn't known, or by an earlier version.
+	 */
+	videoStartS?: number | null,
 	fireshareUrl?: string | null,
 };
 
@@ -925,6 +930,11 @@ export type Gag_Serialize = {
 	 *  now to tell a video that is out of date.
 	 */
 	videoMembers?: string[],
+	/**
+	 *  Where the video starts, in seconds from the Recording's start: where the first of `video_members`
+	 *  did when it was made. `None` when that wasn't known, or by an earlier version.
+	 */
+	videoStartS?: number | null,
 	fireshareUrl?: string | null,
 };
 
