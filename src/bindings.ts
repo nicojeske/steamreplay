@@ -1562,6 +1562,11 @@ export type WaveformMeta = {
 	gaps: Gap[],
 	/**  The loudest sample of all, 1 being full scale. */
 	peak: number,
+	/**
+	 *  The level that nearly all of the sound stays below, silence left out: what a Track's lane is
+	 *  scaled to. 0 without any sound.
+	 */
+	referenceLevel: number,
 };
 
 /**

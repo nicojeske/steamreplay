@@ -7,6 +7,9 @@ export const TILE_BINS = 4096;
 
 export type Summary = { min: number; max: number; rms: number };
 
+/** A stretch of a waveform in the colour of moments: how strong its outer and its inner part are, 0 to 1. */
+export type WaveTint = { startS: number; endS: number; outer: number; inner: number };
+
 /** Reads `count` bins of `level` from `start` as flat `[min, max, rms]*`. */
 export type FetchBins = (level: number, start: number, count: number) => Promise<number[]>;
 
@@ -15,6 +18,12 @@ const SILENT_PEAK = 1e-4;
 
 /** Whether there is no sound in all of the Recording. */
 export const isSilent = ({ peak }: WaveformMeta) => peak < SILENT_PEAK;
+
+/**
+ * Where a sample is drawn, from -1 to 1 of half the height: enlarged by `boost` and cut off at the edge,
+ * then multiplied by `gain`, so that half a volume halves what was cut off too.
+ */
+export const drawnLevel = (sample: number, boost = 1, gain = 1) => Math.max(-1, Math.min(1, sample * boost)) * gain;
 
 /** The waveform of a Recording's Mix, or of one of its Tracks, analysed with `analyzeAudio`. */
 export function recordingTiles(sessionId: string, meta: WaveformMeta, track: TrackKey | null = null): WaveformTiles {

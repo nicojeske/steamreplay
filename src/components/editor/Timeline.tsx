@@ -209,7 +209,17 @@ export function Timeline({
           {!tiles && analysisStatus}
           {drawn && tiles && <MomentsLane tiles={tiles} spikes={spikes} clipped={clipped} finding={finding} view={view} width={width} />}
         </Track>
-        {trackWaves && <TrackLanes waves={trackWaves} noMix={noMix} heights={laneHeights} eye={eye} view={view} width={drawn ? width : 0} />}
+        {trackWaves && (
+          <TrackLanes
+            waves={trackWaves}
+            noMix={noMix}
+            heights={laneHeights}
+            eye={eye}
+            view={view}
+            width={drawn ? width : 0}
+            moments={{ spikes, clipped, finding, laughs }}
+          />
+        )}
         <Track
           eye={eye("exports")}
           name="Exports"

@@ -106,7 +106,8 @@ async function steps(page: Page) {
   );
   const drawn = await until("the higher waveform", async () => {
     const px = await waveHeight(page, "Mic", 21, 24);
-    return close(px, 0.8 * (high.lanes[1] - 1), 2) && px;
+    // Loud: its reference level reaches the edge.
+    return close(px, high.lanes[1] - 1, 2) && px;
   });
   console.log(`ok  the waveform of a higher lane is higher: ${Math.round(drawn)} px`);
   await page.screenshot("dark high");
