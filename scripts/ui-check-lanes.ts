@@ -73,8 +73,10 @@ async function steps(page: Page) {
   const rows = (await tracks(page)).map((t) => t.name);
   check(`the lanes are between Moments and Exports: ${rows.join(", ")}`, /oments,Game,Mic,Voice,Other,Exports,Markers$/.test(rows.join()));
   const found = await lanes(page);
-  check(`the one without sound is thin and says so: ${found.map((l) => `${l.name} ${l.height} ${l.note}`).join(", ")}`, found.every((l) => (l.name === "Voice" ? l.height === THIN && l.note === "silent" : l.height === LANE && l.note === "")));
+  check(`the one without sound is thin and says so: ${found.map((l) => `${l.name} ${l.height} ${l.note}`).join(", ")}`, found.every((l) => (l.name === "Voice" ? l.height === THIN && l.note === "silent" : l.height >= LANE && l.note === "")));
   const TALKS: [string, number][] = [["Game", 5], ["Mic", 20], ["Other", 40]];
+  // The three lanes with sound are equally high, at least `LANE`.
+  const high = (await lane(page, "Mic"))!.height;
   for (const [name] of TALKS) {
     const heights = await until(`the waveform of ${name}`, async () => {
       const all: number[] = [];
@@ -82,7 +84,7 @@ async function steps(page: Page) {
       return Math.max(...all) > 2 && all;
     });
     // Loud: its reference level reaches the edge.
-    check(`${name} shows its own sound and no other's: ${heights.join(", ")} px`, heights.every((h, i) => (TALKS[i][0] === name ? close(h, LANE - 1, 2) : h <= 2)));
+    check(`${name} shows its own sound and no other's: ${heights.join(", ")} px`, heights.every((h, i) => (TALKS[i][0] === name ? close(h, high - 1, 2) : h <= 2)));
   }
   await page.screenshot("dark");
 
@@ -94,14 +96,14 @@ async function steps(page: Page) {
   check(`opened again, they are there at once (${Date.now() - start} ms after the video)`, Date.now() - start < 1_000);
 
   await open(page, idOf(left));
-  await until("the first Track", async () => (await lane(page, "Mic"))?.height === LANE, 30_000);
+  await until("the first Track", async () => ((await lane(page, "Mic"))?.height ?? 0) >= LANE, 30_000);
   await open(page, idOf(talk));
   await sleep(5_000);
   await open(page, idOf(left));
-  await until("the Track that was read", async () => (await lane(page, "Mic"))?.height === LANE);
+  await until("the Track that was read", async () => ((await lane(page, "Mic"))?.height ?? 0) >= LANE);
   check("a Recording that was left wasn't read on", (await lane(page, "Voice"))?.note === "reading…");
   slowDecodes(false);
-  check("and is now", (await lanesAreRead(page)).every((l) => l.height === LANE));
+  check("and is now", (await lanesAreRead(page)).every((l) => l.height >= LANE));
 
   await open(page, idOf(talk));
   await lanesAreRead(page);
@@ -109,18 +111,18 @@ async function steps(page: Page) {
   await until("a hidden lane to be thin", async () => (await lane(page, "Mic"))?.height === THIN);
   await page.click(button("Hide Voice"));
   await until("the hidden silent one to say nothing", async () => (await lane(page, "Voice"))?.note === "");
-  check("the others stay", (await lanes(page)).filter((l) => l.height === LANE).map((l) => l.name).join() === "Game,Other");
+  check("the others stay", (await lanes(page)).filter((l) => l.height >= LANE).map((l) => l.name).join() === "Game,Other");
   await page.reload();
   await until("the recordings", () => shows(page, recording(idOf(talk))), 30_000);
   await open(page, idOf(talk));
   const reloaded = await until("the lanes after a restart", async () => {
     const all = await lanes(page);
-    return all.find((l) => l.name === "Game")?.height === LANE && all;
+    return (all.find((l) => l.name === "Game")?.height ?? 0) >= LANE && all;
   });
   check("both are still hidden after a restart", ["Mic", "Voice"].every((name) => reloaded.some((l) => l.name === name && l.height === THIN && l.note === "")));
   await page.click(button("Show Mic"));
   await page.click(button("Show Voice"));
-  await until("the shown lane", async () => (await lane(page, "Mic"))?.height === LANE);
+  await until("the shown lane", async () => ((await lane(page, "Mic"))?.height ?? 0) >= LANE);
   check("shown again, the silent one says so", (await lane(page, "Voice"))?.note === "silent");
 
   await page.key("k");

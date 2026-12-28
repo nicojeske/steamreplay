@@ -1,7 +1,7 @@
 import type { Spike } from "../../bindings";
 import { spanOf, type LaneView } from "../../lib/laneGeometry";
 import { laneTints } from "../../lib/momentMarks";
-import { hasSound, TRACK_LANE_H, trackBoost, type TrackWave, type TrackWaves } from "../../lib/trackLanes";
+import { hasSound, trackBoost, type TrackWave, type TrackWaves } from "../../lib/trackLanes";
 import { trackGain, TRACKS, type TrackKey } from "../../lib/tracks";
 import type { ClippedMoments } from "../../state/clippedMoments";
 import { useTrackVolumes } from "../../state/trackVolumes";
@@ -19,6 +19,8 @@ function noteOf(wave: TrackWave, noMix: boolean): string {
 type Props = {
   waves: TrackWaves;
   noMix: boolean;
+  /** Of each lane in the order of `TRACKS`, px with the line below. */
+  heights: readonly number[];
   eye: (track: TrackKey) => TrackEye;
   view: LaneView;
   /** 0 until it is known. */
@@ -31,10 +33,10 @@ type Props = {
  * The four Tracks of a Nightcap Recording as lanes of the timeline, each with its own waveform: on its own
  * scale, as high as its volume says, and on Mic and Voice pink where a laugh is.
  */
-export function TrackLanes({ waves, noMix, eye, view, width, moments: { spikes, clipped, finding, laughs } }: Props) {
+export function TrackLanes({ waves, noMix, heights, eye, view, width, moments: { spikes, clipped, finding, laughs } }: Props) {
   const volumes = useTrackVolumes((s) => s.volumes);
   const { tints } = useMomentTints(spikes, clipped, finding, spanOf(view));
-  return TRACKS.map(({ key, name }) => {
+  return TRACKS.map(({ key, name }, i) => {
     const wave = waves[key];
     const volume = volumes[key];
     const laneEye = eye(key);
@@ -44,7 +46,7 @@ export function TrackLanes({ waves, noMix, eye, view, width, moments: { spikes, 
         eye={laneEye}
         name={name}
         percent={volume < 100 && !laneEye.hidden ? volume : undefined}
-        height={TRACK_LANE_H}
+        height={heights[i]}
         empty={!hasSound(wave)}
         note={noteOf(wave, noMix)}
         className={volume === 0 ? "is-off" : ""}
@@ -54,7 +56,7 @@ export function TrackLanes({ waves, noMix, eye, view, width, moments: { spikes, 
             tiles={wave.tiles}
             view={view}
             width={width}
-            height={TRACK_LANE_H - 1}
+            height={heights[i] - 1}
             boost={trackBoost(wave.tiles.meta)}
             gain={trackGain(volume)}
             tints={laneTints(key, laughs, tints)}
