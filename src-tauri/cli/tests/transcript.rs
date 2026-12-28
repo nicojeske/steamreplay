@@ -180,26 +180,26 @@ fn a_real_recording_is_transcribed_cached_and_warmed_up() {
 fn a_recording_that_grows_and_is_trimmed_has_the_words_of_a_whole_transcript() {
     let Some(dir) = common::real_recording() else { return };
     let from = std::env::var("STEAMREPLAY_FIRST_CHUNK").map_or(400, |n| n.parse().unwrap());
-    let transcript_of = |stages: &[std::ops::RangeInclusive<u32>]| {
+    let transcript_of = |stages: &[(u32, u32)]| {
         let t = TestEnv::new();
         let root = t.scratch().join("gamerecordings");
         let copy = root.join("video").join(dir.file_name().unwrap());
         std::fs::create_dir_all(&copy).unwrap();
         t.set_setting("recordingsRootOverride", serde_json::Value::String(root.to_string_lossy().into_owned()));
         let mut last = None;
-        for stage in stages {
+        for &(first, last_one) in stages {
             std::fs::remove_dir_all(&copy).unwrap();
             std::fs::create_dir_all(&copy).unwrap();
             for name in ["init-stream0.m4s".to_owned(), "init-stream1.m4s".to_owned()]
                 .into_iter()
-                .chain(stage.clone().flat_map(|n| [0, 1].map(|s| format!("chunk-stream{s}-{:05}.m4s", from + n))))
+                .chain((first..=last_one).flat_map(|n| [0, 1].map(|s| format!("chunk-stream{s}-{:05}.m4s", from + n))))
             {
                 std::fs::copy(dir.join(&name), copy.join(&name)).unwrap();
             }
             let started = std::time::Instant::now();
             let r = t.run(&["transcript", "--recording", &t.id_of(&copy)]).ok();
             assert_eq!(r["cached"], false);
-            eprintln!("chunks {stage:?}: {:.1} s", started.elapsed().as_secs_f64());
+            eprintln!("chunks {first}–{last_one}: {:.1} s", started.elapsed().as_secs_f64());
             last = Some(r["transcript"].clone());
         }
         last.unwrap()
@@ -208,21 +208,21 @@ fn a_recording_that_grows_and_is_trimmed_has_the_words_of_a_whole_transcript() {
     let same = |a: &[(f64, f64, String)], b: &[(f64, f64, String)]| {
         b.iter().filter(|b| a.iter().any(|a| a.2 == b.2 && (a.0 - b.0).abs() < 0.3)).count()
     };
-    let whole = words(&transcript_of(&[0..=119]));
-    let grown = words(&transcript_of(&[0..=99, 0..=109, 0..=119]));
+    let whole = words(&transcript_of(&[(0, 119)]));
+    let grown = words(&transcript_of(&[(0, 99), (0, 109), (0, 119)]));
     eprintln!("grown: {} words, {} in one go, {} the same", grown.len(), whole.len(), same(&whole, &grown));
     assert!(!whole.is_empty());
     // Only what is around the seam is heard a second time, from a little elsewhere.
     assert!(same(&whole, &grown) as f64 >= 0.95 * whole.len().max(grown.len()) as f64);
 
-    let cut = words(&transcript_of(&[0..=119, 20..=119]));
+    let cut = words(&transcript_of(&[(0, 119), (20, 119)]));
     let left: Vec<_> = whole.iter().filter(|w| w.0 >= 60.0).collect();
     assert_eq!(cut.len(), left.len());
     for (c, w) in cut.iter().zip(left) {
         assert!(c.2 == w.2 && (c.0 + 60.0 - w.0).abs() < 0.011, "{c:?} was {w:?}");
     }
     // Not asserted: made anew, the recognizer hears other pieces together and writes some words differently.
-    let anew = words(&transcript_of(&[20..=119]));
+    let anew = words(&transcript_of(&[(20, 119)]));
     eprintln!("trimmed: {} words, {} made anew, {} the same", cut.len(), anew.len(), same(&anew, &cut));
 }
 
