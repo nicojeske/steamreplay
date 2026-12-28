@@ -6,18 +6,15 @@ import { basename, join } from "node:path";
 import type { Part } from "../ui-check-frame.ts";
 import { close } from "../ui-cutting.ts";
 import { type Page, check, runDir, until } from "../ui-driver.ts";
-import { button, pageText, playheadSeconds, recording, recordingIsReady, trackPoint, videoStandsStill } from "../ui-finders.ts";
+import { button, lengthText, pageText, playheadSeconds, recording, recordingIsReady, trackPoint, videoStandsStill } from "../ui-finders.ts";
 import { makeNightcap } from "../ui-nightcap.ts";
-
-/** The recording's length as the player shows it. */
-const length = (page: Page) => page.js<string>(`return document.querySelector(".timecode .faint").textContent`);
 
 async function steps(page: Page) {
   const nightcap = makeNightcap(join(runDir, "gamerecordings"), { chunks: 20 });
   const id = `custom/bg/${basename(nightcap.dir)}`;
   const shown = async (what: string, wanted: string) => {
     await page.click(button("Refresh the recordings"));
-    await until(`${what}: ${wanted}`, async () => (await length(page)).includes(wanted), 60_000);
+    await until(`${what}: ${wanted}`, async () => (await lengthText(page)).includes(wanted), 60_000);
     await until("its timeline and video", () => recordingIsReady(page), 60_000);
     console.log(`ok  ${what}: ${wanted}`);
   };
@@ -43,7 +40,7 @@ async function steps(page: Page) {
   await page.click(button("Refresh the recordings"));
   await page.click(recording(id));
   await until("the recording", () => recordingIsReady(page), 60_000);
-  check(`being written, 19 of its 20 chunks count: ${await length(page)}`, (await length(page)).includes("0:57"));
+  check(`being written, 19 of its 20 chunks count: ${await lengthText(page)}`, (await lengthText(page)).includes("0:57"));
   await page.screenshot("being written");
 
   nightcap.append(2);
