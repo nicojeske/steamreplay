@@ -5,7 +5,7 @@ mod common;
 use std::path::Path;
 
 use steamreplay_core::tracks::has_tracks;
-use steamreplay_testkit::clip_file::{Stream, TRACK_STREAMS, with_streams};
+use steamreplay_testkit::clip_file::{CLIP_WITH_TRACKS, Stream, with_streams};
 use tokio_util::sync::CancellationToken;
 
 use common::ffmpeg_or_skip;
@@ -15,12 +15,12 @@ async fn a_file_has_tracks_only_with_the_five_named_streams_of_the_contract() {
     let Some(paths) = ffmpeg_or_skip() else { return };
     let tmp = tempfile::tempdir().unwrap();
     let changed = |change: fn(&mut Vec<Stream>)| {
-        let mut streams = TRACK_STREAMS.to_vec();
+        let mut streams = CLIP_WITH_TRACKS.to_vec();
         change(&mut streams);
         streams
     };
     let cases = [
-        ("all five", true, TRACK_STREAMS.to_vec()),
+        ("all five", true, CLIP_WITH_TRACKS.to_vec()),
         ("one stream missing", false, changed(|s| s.truncate(4))),
         ("only the Mix", false, changed(|s| s.truncate(1))),
         ("a wrong name", false, changed(|s| s[2].name = Some("Microphone"))),

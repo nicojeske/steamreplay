@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::publish::{GameChoice, upload_meta_of};
 use super::{Ctx, JobEvent, JobPhase, Joiner, blocking, not_connected};
-use crate::fireshare::{ClipFacts, UploadMeta};
+use crate::fireshare::ClipFacts;
 use crate::media::clip_export;
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::gag_video::{self, Plan};
@@ -99,10 +99,10 @@ async fn send(
     .await?;
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
     let options = ctx.upload_options(client).await?;
-    let recorded_at = ctx.recorded_at(recording, details.start_s).await;
-    let recorder_id = ctx.recorder_id(client, &details.video, Some(&options)).await?;
-    let facts = ClipFacts { recorder_id, recorded_at, reason: Some(details.reason), ..Default::default() };
-    let meta = UploadMeta { facts, ..upload_meta_of(&options, &details.title, &details.people, game) };
+    let start = details.start_s.map(|start_s| (recording, start_s));
+    let known = ctx.clip_facts(client, &details.video, start, Some(&options)).await?;
+    let facts = ClipFacts { reason: Some(details.reason), ..known };
+    let meta = upload_meta_of(&options, &details.title, &details.people, game, facts);
     let started = std::time::Instant::now();
     let upload = client.upload(&details.video, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
     log::info!(
@@ -141,7 +141,7 @@ mod tests {
     use crate::media::export::{ClipSound, Exported};
     use steamreplay_core::app::You;
     use steamreplay_core::highlights::{GagDraft, Segment, Status, Suggestion, TitledSegments};
-    use steamreplay_testkit::clip_file::{self, TRACK_STREAMS};
+    use steamreplay_testkit::clip_file::{self, CLIP_WITH_TRACKS};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
 
@@ -352,7 +352,7 @@ mod tests {
         let data = with_kept_gag();
         let (ctx, _) = stub::ctx(data.path(), None);
         run(&ctx, make(&joiner(Join::Writes), None)).await;
-        clip_file::with_streams(&paths.ffmpeg, &clip(data.path(), "g1"), 1.0, &TRACK_STREAMS);
+        clip_file::with_streams(&paths.ffmpeg, &clip(data.path(), "g1"), 1.0, &CLIP_WITH_TRACKS);
         let (base, seen) =
             mock(vec![(200, stub::PERSONS), (200, r#"{"exists":false}"#), (201, r#"{"status":"accepted"}"#)]).await;
         let (mut ctx, _) = stub::ctx(data.path(), Some(test_client(&base).with_chunks_of(1 << 20)));

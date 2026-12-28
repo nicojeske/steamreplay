@@ -17,6 +17,7 @@ use super::export::{self, ClipSound, EncodeOpts, Encoding, ExportResult, Exporte
 use super::preview::Backend;
 use steamreplay_core::error::{AppError, AppResult, Message};
 use steamreplay_core::highlights::{ClipRequest, Segment};
+use steamreplay_core::ledger::LoggedSound;
 use steamreplay_core::media::ffmpeg::{FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::nightcap::TracksNote;
 use steamreplay_core::steam::recordings::SessionDetail;
@@ -122,10 +123,8 @@ pub struct Clip {
     pub result: ExportResult,
     /// The name the user gave it (trimmed), if any.
     pub name: Option<String>,
-    /// It holds the Tracks beside the Mix.
-    pub has_tracks: bool,
-    /// It has the Mix alone because a Track of the Recording couldn't be read.
-    pub tracks_unreadable: bool,
+    /// What it got for its sound.
+    pub sound: LoggedSound,
 }
 
 fn segment_s(detail: &SessionDetail) -> f64 {
@@ -160,10 +159,16 @@ fn clip_sound(detail: &SessionDetail) -> ClipSound {
     if detail.separate_tracks { ClipSound::Tracks } else { ClipSound::Mix }
 }
 
-/// Whether a clip of `detail`'s recording that got `sound` had to do without Tracks because one can't be read. One
-/// whose init file is missing has cost the recording all of them already.
-fn tracks_unreadable(detail: &SessionDetail, sound: ClipSound) -> bool {
-    sound == ClipSound::Mix && (detail.separate_tracks || detail.tracks_note == Some(TracksNote::Incomplete))
+/// What the ledger is to say of a clip of `detail`'s recording that got `sound`. It had to do without Tracks
+/// because one can't be read where the recording has them, or lost them all with a missing init file.
+fn logged_sound(detail: &SessionDetail, sound: ClipSound) -> LoggedSound {
+    match sound {
+        ClipSound::Tracks => LoggedSound::Tracks,
+        ClipSound::Mix if detail.separate_tracks || detail.tracks_note == Some(TracksNote::Incomplete) => {
+            LoggedSound::TracksUnreadable
+        }
+        ClipSound::Mix => LoggedSound::Mix,
+    }
 }
 
 /// The encoder of an encode with `opts` and `sound` from a source of size `src`, and its software fallback.
@@ -242,12 +247,7 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
         encoder: done.encoder,
         fell_back: done.fell_back,
     };
-    Ok(Clip {
-        result,
-        name,
-        has_tracks: done.sound == ClipSound::Tracks,
-        tracks_unreadable: tracks_unreadable(detail, done.sound),
-    })
+    Ok(Clip { result, name, sound: logged_sound(detail, done.sound) })
 }
 
 /// The segments of `req`, each cut exactly with its options and joined with a crossfade.
@@ -296,12 +296,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
         encoder: done.encoder,
         fell_back: done.fell_back,
     };
-    Ok(Clip {
-        result,
-        name,
-        has_tracks: done.sound == ClipSound::Tracks,
-        tracks_unreadable: tracks_unreadable(detail, done.sound),
-    })
+    Ok(Clip { result, name, sound: logged_sound(detail, done.sound) })
 }
 
 /// Writes `inputs` (each a range of a file, with the streams of `sound`) into `out` as one clip: each input cut exactly, joined
@@ -318,7 +313,7 @@ async fn join(
     job: &Job,
 ) -> AppResult<Exported> {
     let enc = encoding(deps, export::ORIGINAL_OPTS, None, sound)?;
-    export::join(&deps.paths, inputs, &enc, title, out, job.progress.clone(), &job.cancel).await
+    export::join(&deps.paths, inputs, &enc, title, out, &job.dir, job.progress.clone(), &job.cancel).await
 }
 
 /// The sound of a gag video of `clips`: Tracks only if the file of every one has them, so that none is missing
@@ -736,6 +731,42 @@ pub(crate) mod tests {
             assert_eq!(encodes.len(), 2, "{encodes:?}");
             assert!(encodes[0].contains("-c:v hevc_nvenc") && encodes[1].contains("-c:v libx265"), "{encodes:?}");
             assert!(encodes.iter().all(|c| c.contains("xfade=") && c.contains("acrossfade=")), "{encodes:?}");
+        }
+
+        /// A hardware encoder doesn't always hold the bitrate it is given; the software one is closer to it.
+        #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
+        #[tokio::test]
+        async fn a_size_limited_clip_that_comes_out_too_big_is_made_again_in_software() {
+            // Bytes written by the hardware and the software encoder, the encoder that made the clip and the
+            // encodes it took, at a limit of 1 MB.
+            let cases = [
+                (1_100_000, 900_000, "libx265", 2),
+                (1_100_000, 1_200_000, "libx265", 2),
+                (1_000_000, 900_000, "hevc_nvenc", 1),
+            ];
+            for (hardware, software, made_by, runs) in cases {
+                let root = tempfile::tempdir().unwrap();
+                let body = format!(
+                    "case \" $* \" in *\" hevc_nvenc \"*) head -c {hardware} /dev/zero > \"$last\";; \
+                     *) head -c {software} /dev/zero > \"$last\";; esac"
+                );
+                let ffmpeg = joining(root.path(), &body);
+                let detail = recording(root.path());
+                let deps = deps(ffmpeg.clone(), "hevc_nvenc libx265");
+                let out = root.path().join("clip.mp4");
+                let limited = EncodeOpts { target: Quality::MaxSizeMb { mb: 1 }, ..opts(VideoCodec::Hevc) };
+                for segments in [&[Segment { start_s: 1.0, end_s: 8.0 }][..], &TWO] {
+                    let target = Target::File { path: &out, title: "Ace" };
+                    let req = Request { segments, opts: limited, target };
+                    let before = encodes(&ffmpeg).len();
+                    let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+                    assert_eq!(clip.result.encoder, made_by, "{hardware}");
+                    assert_eq!(clip.result.fell_back, runs == 2, "{hardware}");
+                    assert_eq!(encodes(&ffmpeg).len() - before, runs, "{hardware}");
+                    let kept = if runs == 2 { software } else { hardware };
+                    assert_eq!(clip.result.size_bytes, kept, "{hardware}");
+                }
+            }
         }
 
         #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
@@ -1193,7 +1224,7 @@ pub(crate) mod tests {
                 let highlight = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
                 for req in [exported, highlight] {
                     let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
-                    assert!(clip.has_tracks);
+                    assert_eq!(clip.sound, LoggedSound::Tracks);
                     check_tracks(&paths, &clip.result.path, None).await;
                 }
             }
@@ -1287,7 +1318,7 @@ pub(crate) mod tests {
             let longest = [Segment { start_s: 0.0, end_s: 80.0 }];
             let clip = export(&deps, &detail, &request(&longest), &job(root.path())).await.unwrap();
             assert_eq!(audio_streams(&paths, &out, "codec_name").await, ["aac"; 5]);
-            assert!(clip.has_tracks);
+            assert_eq!(clip.sound, LoggedSound::Tracks);
             assert!(clip.result.size_bytes < 10_000_000, "{} bytes", clip.result.size_bytes);
         }
 
@@ -1302,7 +1333,7 @@ pub(crate) mod tests {
             for segments in [&ONE[..], &TWO_SHORT] {
                 let out = root.path().join("clip.mp4");
                 let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
-                assert!(!export(&deps, &detail, &req, &job(root.path())).await.unwrap().has_tracks);
+                assert_eq!(export(&deps, &detail, &req, &job(root.path())).await.unwrap().sound, LoggedSound::Mix);
                 assert_eq!(audio_streams(&paths, &out, "codec_name").await, ["aac"]);
                 let got = levels_at_both_ends(&paths, &out, 0);
                 assert!(got.iter().flatten().all(|db| (db + 18.0).abs() < 1.0), "{segments:?}: {got:?}");
@@ -1318,7 +1349,7 @@ pub(crate) mod tests {
 
         /// Checks that `clip` says that it had to do without Tracks, and that it is one with one sound: the full Mix.
         async fn check_mix_alone(paths: &FfmpegPaths, clip: &Clip, what: &str) {
-            assert!(!clip.has_tracks && clip.tracks_unreadable, "{what}");
+            assert_eq!(clip.sound, LoggedSound::TracksUnreadable, "{what}");
             let file = &clip.result.path;
             assert!(!has_tracks(paths, file, &CancellationToken::new()).await.unwrap(), "{what}");
             assert_eq!(audio_streams(paths, file, "codec_name").await, ["aac"], "{what}");
@@ -1381,7 +1412,7 @@ pub(crate) mod tests {
             for segments in [&single[..], &joined] {
                 let req = Request { segments, opts: limit, target: Target::File { path: &out, title: "Ace" } };
                 let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
-                assert!(!clip.has_tracks && clip.tracks_unreadable);
+                assert_eq!(clip.sound, LoggedSound::TracksUnreadable);
                 assert_eq!(audio_streams(&paths, &out, "codec_name").await, ["aac"]);
                 assert!(clip.result.size_bytes < 10_000_000, "{} bytes", clip.result.size_bytes);
             }
@@ -1396,7 +1427,7 @@ pub(crate) mod tests {
             let out = root.path().join("clip.mp4");
             let req = highlight_request(&ClipRequest { out: &out, segments: &ONE, title: "Ace" });
             let clip = export(&real_deps(paths.clone()).await, &detail, &req, &job(root.path())).await.unwrap();
-            assert!(clip.has_tracks && !clip.tracks_unreadable);
+            assert_eq!(clip.sound, LoggedSound::Tracks);
             check_tracks(&paths, &out, None).await;
         }
 

@@ -17,7 +17,7 @@ const logged = (segments: Segment[], over: Partial<ExportedClip> = {}): Exported
   mode: "fast",
   sizeBytes: 1000,
   finishedAt: "2026-12-12T20:00:00+01:00",
-  hasTracks: false,
+  sound: "mix",
   removedFromRecent: false,
   ...over,
 });

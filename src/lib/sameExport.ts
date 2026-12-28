@@ -32,7 +32,7 @@ export function sameExport(logged: readonly RecentEntry[], asked: AskedExport): 
           opts: entry.opts,
           dir: entry.path.slice(0, Math.max(entry.path.lastIndexOf("/"), entry.path.lastIndexOf("\\")) + 1),
           // One that had to do without the Tracks is what a new export would give: the damage is on disk.
-          hasTracks: entry.tracksUnreadable ? asked.hasTracks : entry.hasTracks,
+          hasTracks: entry.sound === "tracksUnreadable" ? asked.hasTracks : entry.sound === "tracks",
         },
         asked,
       ),

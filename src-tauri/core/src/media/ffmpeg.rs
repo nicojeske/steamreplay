@@ -100,6 +100,20 @@ fn version_of(ffmpeg: &Path) -> AppResult<String> {
     Ok(String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().trim().to_owned())
 }
 
+impl FfmpegPaths {
+    /// Whether this ffmpeg can read an option's value from a file (`-/filter_complex graph.txt`), as it can from
+    /// version 7 on. Version 8 has no other way to read a filter graph from a file.
+    pub fn reads_options_from_files(&self) -> bool {
+        // "ffmpeg version n7.1.1-…" is a release, "ffmpeg version N-118000-g…" a build of the master branch.
+        let version = self.version.strip_prefix("ffmpeg version ").unwrap_or_default();
+        if version.starts_with("N-") {
+            return true;
+        }
+        let digits: String = version.trim_start_matches('n').chars().take_while(char::is_ascii_digit).collect();
+        digits.parse::<u32>().is_ok_and(|major| major >= 7)
+    }
+}
+
 /// Order: settings override → bundled sidecar next to the executable → `PATH`.
 pub fn locate(override_dir: Option<&Path>) -> AppResult<FfmpegPaths> {
     let mut candidates: Vec<(FfmpegSource, PathBuf, PathBuf)> = Vec::new();
@@ -275,6 +289,24 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn options_are_read_from_files_from_ffmpeg_7_on() {
+        let reads = |version: &str| {
+            let paths = FfmpegPaths {
+                ffmpeg: "ffmpeg".into(),
+                ffprobe: "ffprobe".into(),
+                version: version.into(),
+                source: FfmpegSource::Path,
+            };
+            paths.reads_options_from_files()
+        };
+        assert!(reads("ffmpeg version n7.1.1-3-g1234 Copyright (c) 2000-2025"));
+        assert!(reads("ffmpeg version 8.0 Copyright"));
+        assert!(reads("ffmpeg version N-118000-gabc Copyright"));
+        assert!(!reads("ffmpeg version 6.1.1-3ubuntu5 Copyright"));
+        assert!(!reads("ffmpeg version 4.4.2 Copyright"));
+    }
 
     #[test]
     fn library_path_drops_the_running_appimage() {

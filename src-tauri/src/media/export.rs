@@ -404,6 +404,35 @@ pub fn join_args(
     Ok(args)
 }
 
+/// The file, in the job folder, that ffmpeg reads the filter graph of a joined clip from.
+const GRAPH_FILE: &str = "graph.txt";
+
+/// Windows gives a process at most 32,767 characters of command line, which a joined clip passes at a few dozen
+/// segments with everything in it. So the inputs in `dir`, where ffmpeg then runs, are named from there, and with
+/// `graph_in_file` the filter graph is read from [`GRAPH_FILE`] there: it is returned for the caller to write.
+fn shorten(args: Vec<OsString>, dir: &Path, graph_in_file: bool) -> (Vec<OsString>, Option<OsString>) {
+    let mut short: Vec<OsString> = Vec::with_capacity(args.len());
+    let mut graph = None;
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "-i" {
+            short.push(arg);
+            if let Some(file) = args.next() {
+                short.push(match Path::new(&file).strip_prefix(dir) {
+                    Ok(named) => named.as_os_str().to_owned(),
+                    Err(_) => file,
+                });
+            }
+        } else if arg == "-filter_complex" && graph_in_file {
+            graph = args.next();
+            short.extend(["-/filter_complex", GRAPH_FILE].map(OsString::from));
+        } else {
+            short.push(arg);
+        }
+    }
+    (short, graph)
+}
+
 /// The arguments after the rate control that every precise export ends with.
 fn output_args(args: &mut Vec<OsString>, enc: &Encoding, title: &str, out: &Path) {
     if enc.opts.codec == VideoCodec::Hevc {
@@ -558,9 +587,8 @@ pub async fn export(
     let enc = Encoding { sound, ..enc.clone() };
     let second_half = share(&progress, 0.5, 0.5);
     let args = |c: &EncoderChoice| encode_args(c, &enc, range, title, &video, &sounds, &part);
-    let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
-        encode_with_fallback(paths, choices, args, range.duration_s, &part, second_half, cancel).await?;
+        encode_with_fallback(paths, &enc, args, None, range.duration_s, &part, second_half, cancel).await?;
     finish(&part, out, &progress, encoder, fell_back, enc.sound).await
 }
 
@@ -603,18 +631,21 @@ pub async fn export_joined(
     for input in &mut inputs {
         input.sounds.truncate(enc.sound.streams().len());
     }
-    join(paths, &inputs, &enc, title, out, share(&progress, 0.5, 0.5), cancel).await
+    join(paths, &inputs, &enc, title, out, job_dir, share(&progress, 0.5, 0.5), cancel).await
 }
 
 /// Writes `inputs` cut exactly and joined in order with a crossfade ([`join_args`]) into `out`,
-/// encoded as `enc` says, all at the first input's frame rate; a hardware encoder that fails is
-/// retried with the software one. Progress covers the joined length. A failed or cancelled join leaves no output file.
+/// encoded as `enc` says, all at the first input's frame rate; ffmpeg runs in `job_dir`, which is removed when the
+/// join ends. A hardware encoder that fails is retried with the software one. Progress covers the joined length. A
+/// failed or cancelled join leaves no output file.
+#[allow(clippy::too_many_arguments)]
 pub async fn join(
     paths: &FfmpegPaths,
     inputs: &[JoinInput],
     enc: &Encoding,
     title: &str,
     out: &Path,
+    job_dir: &Path,
     progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Exported> {
@@ -623,12 +654,21 @@ pub async fn join(
     };
     let fps = file_fps(paths, &first.video, cancel).await?;
     let part = part_path(out);
-    let _cleanup = Cleanup { job_dir: None, part: part.clone() };
+    let _cleanup = Cleanup { job_dir: Some(job_dir.to_owned()), part: part.clone() };
+    tokio::fs::create_dir_all(job_dir).await.map_err(|e| AppError::io(job_dir.display(), e))?;
     create_parent(out).await?;
-    let args = |c: &EncoderChoice| join_args(c, enc, fps, inputs, title, &part);
-    let choices = (&enc.choice, enc.fallback.as_ref());
+    let args = |c: &EncoderChoice| {
+        let args = join_args(c, enc, fps, inputs, title, &part)?;
+        let (args, graph) = shorten(args, job_dir, paths.reads_options_from_files());
+        if let Some(graph) = graph {
+            let file = job_dir.join(GRAPH_FILE);
+            std::fs::write(&file, graph.as_encoded_bytes()).map_err(|e| AppError::io(file.display(), e))?;
+        }
+        Ok(args)
+    };
+    let duration_s = joined_duration(inputs);
     let (encoder, fell_back) =
-        encode_with_fallback(paths, choices, args, joined_duration(inputs), &part, progress.clone(), cancel).await?;
+        encode_with_fallback(paths, enc, args, Some(job_dir), duration_s, &part, progress.clone(), cancel).await?;
     finish(&part, out, &progress, encoder, fell_back, enc.sound).await
 }
 
@@ -725,15 +765,17 @@ async fn snapshot_and_join(
     // The first sound is the Mix.
     let mut unreadable = false;
     let total = video.len() * (1 + sounds.len());
-    let streams = std::iter::once(&video).chain(&sounds).enumerate();
-    'streams: for (i, names) in streams {
+    // Only a Track may be left out: the picture and the Mix, which come first, may not.
+    let tracks = (0..).map(|i| i >= 2);
+    let streams = std::iter::once(&video).chain(&sounds).zip(tracks).enumerate();
+    'streams: for (i, (names, is_track)) in streams {
         for (k, name) in names.iter().enumerate() {
             if cancel.is_cancelled() {
                 return Err(AppError::Cancelled);
             }
             let from = dir.join(name);
             if let Err(e) = snapshot_file(&from, &job_dir.join(name)).await {
-                if i < 2 || !is_damaged(&from, &dir.join(&video[k])).await {
+                if !is_track || !is_damaged(&from, &dir.join(&video[k])).await {
                     return Err(e);
                 }
                 log::warn!("cannot read {}: {}", from.display(), e.full());
@@ -841,31 +883,46 @@ async fn tracks_play(paths: &FfmpegPaths, sounds: &[PathBuf], cancel: &Cancellat
     Ok(play)
 }
 
-/// Encodes into `part` with the arguments `args` gives for the encoder `choices.0`, and when that
-/// is a hardware encoder and fails, once more with the software one `choices.1`. Progress is the
-/// fraction of `duration_s` written. Returns the encoder that made the file and whether it was the
-/// fallback.
+/// How many bytes `part` has when that is more than the size limit of `target`.
+async fn over_limit(target: Quality, part: &Path) -> AppResult<Option<u64>> {
+    let Quality::MaxSizeMb { mb } = target else { return Ok(None) };
+    let bytes = tokio::fs::metadata(part).await.map_err(|e| AppError::io(part.display(), e))?.len();
+    Ok((bytes > u64::from(mb) * 1_000_000).then_some(bytes))
+}
+
+/// Encodes into `part` with the arguments `args` gives for the encoder of `enc`, run in `dir` if given. When that
+/// is a hardware encoder and it fails, or makes more than the size limit allows (it doesn't always hold a low
+/// bitrate), once more with the software one, whose file then stays whatever its size. Progress is the fraction of
+/// `duration_s` written. Returns the encoder that made the file and whether it was the fallback.
+#[allow(clippy::too_many_arguments)]
 async fn encode_with_fallback(
     paths: &FfmpegPaths,
-    (choice, fallback): (&EncoderChoice, Option<&EncoderChoice>),
+    enc: &Encoding,
     args: impl Fn(&EncoderChoice) -> AppResult<Vec<OsString>>,
+    dir: Option<&Path>,
     duration_s: f64,
     part: &Path,
     progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<(String, bool)> {
-    match encode(paths, choice, args(choice)?, duration_s, progress.clone(), cancel).await {
-        Ok(()) => Ok((choice.encoder.clone(), false)),
-        Err(e @ AppError::Ffmpeg(_)) if choice.is_hardware() => {
-            let Some(sw) = fallback else { return Err(e) };
-            log::warn!("{} failed, retrying with {}: {}", choice.encoder, sw.encoder, e.full());
-            let _ = tokio::fs::remove_file(part).await;
-            progress(0.0);
-            encode(paths, sw, args(sw)?, duration_s, progress, cancel).await?;
-            Ok((sw.encoder.clone(), true))
-        }
-        Err(e) => Err(e),
-    }
+    let choice = &enc.choice;
+    let first = encode(paths, choice, args(choice)?, dir, duration_s, progress.clone(), cancel).await;
+    let Some(sw) = enc.fallback.as_ref().filter(|_| choice.is_hardware()) else {
+        return first.map(|()| (choice.encoder.clone(), false));
+    };
+    let why = match first {
+        Ok(()) => match over_limit(enc.opts.target, part).await? {
+            Some(bytes) => format!("made {bytes} bytes, over the size limit"),
+            None => return Ok((choice.encoder.clone(), false)),
+        },
+        Err(e @ AppError::Ffmpeg(_)) => format!("failed: {}", e.full()),
+        Err(e) => return Err(e),
+    };
+    log::warn!("{} {why}; retrying with {}", choice.encoder, sw.encoder);
+    let _ = tokio::fs::remove_file(part).await;
+    progress(0.0);
+    encode(paths, sw, args(sw)?, dir, duration_s, progress, cancel).await?;
+    Ok((sw.encoder.clone(), true))
 }
 
 /// Runs one encode with `choice`.
@@ -873,12 +930,16 @@ async fn encode(
     paths: &FfmpegPaths,
     choice: &EncoderChoice,
     args: Vec<OsString>,
+    dir: Option<&Path>,
     duration_s: f64,
     progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<()> {
     let mut cmd = ffmpeg::ffmpeg_command(paths, true);
     cmd.args(args).stdout(Stdio::null());
+    if let Some(dir) = dir {
+        cmd.current_dir(dir);
+    }
     let mut child = ffmpeg::spawn(&mut cmd)?;
     let stderr = ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), Some((duration_s, progress)));
     let status = ffmpeg::wait_or_kill(&mut child, cancel).await?;
@@ -888,6 +949,58 @@ async fn encode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The length of the command line Windows would build for ffmpeg with `args`, whose limit is 32,767.
+    fn windows_length(args: &[OsString]) -> usize {
+        // The program and the arguments every encode starts with.
+        let start = 150;
+        start + args.iter().map(|a| a.len() + if a.to_string_lossy().contains(' ') { 3 } else { 1 }).sum::<usize>()
+    }
+
+    /// The arguments of a joined export with Tracks of `segments` segments, whose files are where they are on
+    /// Windows, and the job folder.
+    fn long_join(segments: usize) -> (Vec<OsString>, PathBuf) {
+        let job = PathBuf::from(
+            "/C:/Users/Maximilian Mustermann/AppData/Local/SteamReplay/export/0f8fad5b-d9cb-469f-a165-70867728950e",
+        );
+        let inputs: Vec<JoinInput> = (0..segments)
+            .map(|i| {
+                let into = job.join(format!("input{i}"));
+                let sounds = (0..5)
+                    .map(|k| JoinSound {
+                        file: into.join(if k == 0 { "a.mp4".to_owned() } else { format!("a{k}.mp4") }),
+                        stream: 0,
+                        start_s: 1234.567,
+                    })
+                    .collect();
+                JoinInput { video: into.join("v.mp4"), video_start_s: 1234.567, sounds, duration_s: 12.345 }
+            })
+            .collect();
+        let choice = EncoderChoice { encoder: "hevc_nvenc".into(), hwaccel: Some("d3d11va") };
+        let enc = Encoding {
+            choice: choice.clone(),
+            fallback: None,
+            opts: ORIGINAL_OPTS,
+            src: None,
+            sound: ClipSound::Tracks,
+        };
+        let out = Path::new("/C:/Users/Maximilian Mustermann/Videos/SteamReplay/A rather long clip name.part.mp4");
+        (join_args(&choice, &enc, 60, &inputs, "A rather long clip name", out).unwrap(), job)
+    }
+
+    #[test]
+    fn a_joined_clip_with_tracks_fits_into_a_windows_command_line() {
+        // v0.17.0 had room for about 55 segments of a clip with one sound.
+        let (args, job) = long_join(80);
+        let (args, graph) = shorten(args, &job, true);
+        assert!(windows_length(&args) < 32_767, "{} characters", windows_length(&args));
+        // The graph is in its file, and the inputs are named from the job folder, where ffmpeg runs.
+        let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(text.windows(2).any(|w| w == ["-/filter_complex", GRAPH_FILE]), "{text:?}");
+        assert!(!text.contains(&"-filter_complex".to_owned()));
+        assert!(text.windows(2).any(|w| w == ["-i", "input79/a4.mp4"]), "{text:?}");
+        assert!(graph.unwrap().to_string_lossy().contains("acrossfade"));
+    }
 
     fn inv(first: u32, last: u32, missing: Vec<u32>) -> ChunkInventory {
         let count = last - first + 1 - missing.len() as u32;

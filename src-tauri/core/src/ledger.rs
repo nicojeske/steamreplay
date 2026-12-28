@@ -107,6 +107,20 @@ pub struct EncodeOpts {
     pub target: Quality,
 }
 
+/// What a Clip has for its sound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LoggedSound {
+    /// The Mix alone. What an entry that doesn't say has.
+    #[default]
+    Mix,
+    /// The Mix and the four Tracks.
+    Tracks,
+    /// The Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
+    /// this Clip counts as the same.
+    TracksUnreadable,
+}
+
 /// One Clip exported from a Recording.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -135,13 +149,9 @@ pub struct ExportedClip {
     /// before the ledger kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opts: Option<EncodeOpts>,
-    /// Its file holds the Tracks beside the Mix. Not named `tracks`: older entries have Track volumes under that.
+    /// What it has for its sound. Not named `tracks`: older entries have Track volumes under that.
     #[serde(default)]
-    pub has_tracks: bool,
-    /// It has the Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
-    /// this Clip counts as the same.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub tracks_unreadable: bool,
+    pub sound: LoggedSound,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// RFC 3339 local time.
@@ -610,8 +620,7 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
                     clips.push(ExportedClip {
                         preset: None,
                         opts: None,
-                        has_tracks: false,
-                        tracks_unreadable: false,
+                        sound: LoggedSound::Mix,
                         path: entry.path,
                         name: entry.name,
                         game_name: entry.game_name,

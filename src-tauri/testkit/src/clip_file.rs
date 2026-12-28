@@ -12,13 +12,7 @@ pub const FIRST_PEAK: f64 = 0.5;
 /// Makes an MP4 of `seconds` at `out`: a small black video and five AAC streams, a tone each. The first is not the
 /// one ffmpeg picks without being told: it is mono, and the third is stereo and marked default.
 pub fn five_streams(ffmpeg: &Path, out: &Path, seconds: f64) {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi"])
-        .args(["-i", &format!("color=c=black:size=64x64:rate=10:duration={seconds}")]);
-    for (i, hz) in HZ.into_iter().enumerate() {
-        let peak = if i == 0 { FIRST_PEAK } else { FIRST_PEAK / 5.0 };
-        cmd.args(["-f", "lavfi", "-i", &format!("aevalsrc={peak}*sin(2*PI*{hz}*t):s=48000:d={seconds}")]);
-    }
+    let mut cmd = inputs(ffmpeg, seconds, HZ.len(), |i| if i == 0 { FIRST_PEAK } else { FIRST_PEAK / 5.0 });
     cmd.args(["-map", "0:v"]);
     for i in 1..=HZ.len() {
         cmd.args(["-map", &format!("{i}:a")]);
@@ -26,6 +20,22 @@ pub fn five_streams(ffmpeg: &Path, out: &Path, seconds: f64) {
     cmd.args(["-c:v", "libx264", "-c:a", "aac", "-ac", "2", "-ac:a:0", "1"])
         .args(["-disposition:a:0", "0", "-disposition:a:2", "default", "-y"])
         .arg(out);
+    make(cmd, ffmpeg);
+}
+
+/// ffmpeg with the inputs of such a file: a small black video, then `tones` of the tones of [`HZ`], tone `i`
+/// with the peak `peak(i)`.
+fn inputs(ffmpeg: &Path, seconds: f64, tones: usize, peak: impl Fn(usize) -> f64) -> Command {
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi"])
+        .args(["-i", &format!("color=c=black:size=64x64:rate=10:duration={seconds}")]);
+    for (i, hz) in HZ[..tones].iter().enumerate() {
+        cmd.args(["-f", "lavfi", "-i", &format!("aevalsrc={}*sin(2*PI*{hz}*t):s=48000:d={seconds}", peak(i))]);
+    }
+    cmd
+}
+
+fn make(mut cmd: Command, ffmpeg: &Path) {
     let status = cmd.status().unwrap_or_else(|e| panic!("cannot start {}: {e}", ffmpeg.display()));
     assert!(status.success(), "ffmpeg could not make the clip");
 }
@@ -41,7 +51,7 @@ pub struct Stream {
 }
 
 /// The audio streams of a Clip with Tracks, as Fireshare's ADR 0003 has them.
-pub const TRACK_STREAMS: [Stream; 5] = {
+pub const CLIP_WITH_TRACKS: [Stream; 5] = {
     const fn aac(name: &'static str, default: bool) -> Stream {
         Stream { name: Some(name), codec: "aac", default }
     }
@@ -51,12 +61,7 @@ pub const TRACK_STREAMS: [Stream; 5] = {
 /// Makes an MP4 of `seconds` at `out`: a small black video and `streams`, the first with the first tone of [`HZ`]
 /// and so on.
 pub fn with_streams(ffmpeg: &Path, out: &Path, seconds: f64, streams: &[Stream]) {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi"])
-        .args(["-i", &format!("color=c=black:size=64x64:rate=10:duration={seconds}")]);
-    for hz in &HZ[..streams.len()] {
-        cmd.args(["-f", "lavfi", "-i", &format!("aevalsrc={FIRST_PEAK}*sin(2*PI*{hz}*t):s=48000:d={seconds}")]);
-    }
+    let mut cmd = inputs(ffmpeg, seconds, streams.len(), |_| FIRST_PEAK);
     cmd.args(["-map", "0:v", "-c:v", "libx264"]);
     for (i, stream) in streams.iter().enumerate() {
         let default = if stream.default { "default" } else { "0" };
@@ -66,9 +71,8 @@ pub fn with_streams(ffmpeg: &Path, out: &Path, seconds: f64, streams: &[Stream])
             cmd.args([&format!("-metadata:s:a:{i}"), &format!("handler_name={name}")]);
         }
     }
-    let status = cmd.args(["-ac", "2", "-y"]).arg(out).status();
-    let status = status.unwrap_or_else(|e| panic!("cannot start {}: {e}", ffmpeg.display()));
-    assert!(status.success(), "ffmpeg could not make the clip");
+    cmd.args(["-ac", "2", "-y"]).arg(out);
+    make(cmd, ffmpeg);
 }
 
 /// The frequency of a tone in mono samples at `rate`, from how often it crosses zero upwards.

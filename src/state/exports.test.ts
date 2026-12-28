@@ -375,7 +375,7 @@ const entry: ExportedClip = {
   mode: "precise",
   preset: "original",
   opts,
-  hasTracks: false,
+  sound: "mix",
   sizeBytes: 10,
   finishedAt: "2026-12-23T10:00:00+01:00",
   removedFromRecent: false,
@@ -446,7 +446,7 @@ describe("exporting the same clip again", () => {
   });
 
   it("counts a clip only when it has Tracks as the new one would", async () => {
-    const withTracks = onDisk({ hasTracks: true, path: "/videos/tracks.mp4" });
+    const withTracks = onDisk({ sound: "tracks", path: "/videos/tracks.mp4" });
     // From before clips had Tracks.
     logged = [onDisk()];
     await exportClip({ hasTracks: true });
@@ -465,7 +465,7 @@ describe("exporting the same clip again", () => {
   });
 
   it("finds a clip that had to do without the Tracks, as a new one would have to", async () => {
-    logged = [onDisk({ tracksUnreadable: true })];
+    logged = [onDisk({ sound: "tracksUnreadable" })];
     for (const hasTracks of [true, false]) await exportClip({ hasTracks });
     expect(useExports.getState().jobs).toHaveLength(0);
     expect(toastTexts()).toEqual(["Already exported as ace.mp4", "Already exported as ace.mp4"]);
