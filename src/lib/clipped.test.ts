@@ -50,7 +50,7 @@ const approval = (over: Partial<InFlight> = {}): InFlight => ({
 const job = (status: JobStatus, name: string | null = "Jump", sessionId = "rec"): Job => ({
   jobId: "j1",
   gameName: "Game",
-  export: { sessionId, segments: [span(10, 20)], name, dir: null, opts: ORIGINAL_OPTS, preset: "original" },
+  export: { sessionId, offsetS: 0, segments: [span(10, 20)], name, dir: null, opts: ORIGINAL_OPTS, preset: "original" },
   path: null,
   upload: null,
   defaultTitle: "t",

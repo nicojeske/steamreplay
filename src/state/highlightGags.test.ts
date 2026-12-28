@@ -103,7 +103,7 @@ describe("naming a running gag", () => {
     expect(useHighlights.getState().namingGagId).toBe("g1");
     await endGagNaming(g1, "  Nico vs. Claw ");
     expect(mocks.renameGag).toHaveBeenCalledWith("rec", "g1", "Nico vs. Claw");
-    expect(mocks.getHighlights).toHaveBeenCalledWith("rec");
+    expect(mocks.getHighlights).toHaveBeenCalledWith("rec", 0);
     expect(useHighlights.getState().namingGagId).toBeNull();
   });
 
@@ -238,16 +238,16 @@ describe("editing a running gag", () => {
 
   it("ignores the pending rest with an Undo that makes them pending again", async () => {
     mocks.ignoreRestOfGag.mockReturnValue(ok([{ ...records[0], status: "ignored" }, { ...records[2], status: "ignored" }]));
-    mocks.restoreHighlight.mockImplementation((_r: string, id: string) => ok(record(id, 0)));
+    mocks.restoreHighlight.mockImplementation((_r: string, _at: number, id: string) => ok(record(id, 0)));
     await ignoreRestOfGag(g1);
-    expect(mocks.ignoreRestOfGag).toHaveBeenCalledWith("rec", "g1");
+    expect(mocks.ignoreRestOfGag).toHaveBeenCalledWith("rec", 0, "g1");
     expect(toastTexts()).toEqual(["Ignored 2 of “Claw”"]);
 
     press("Ignored 2", "Undo");
     await flush();
-    expect(mocks.restoreHighlight.mock.calls.map((c) => c.slice(0, 3))).toEqual([
-      ["rec", "h1", null],
-      ["rec", "h3", null],
+    expect(mocks.restoreHighlight.mock.calls.map((c) => c.slice(0, 4))).toEqual([
+      ["rec", 0, "h1", null],
+      ["rec", 0, "h3", null],
     ]);
   });
 

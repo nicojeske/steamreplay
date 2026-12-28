@@ -236,6 +236,60 @@ mod tests {
         assert_eq!((logged.in_s, logged.out_s, &logged.segments), (1.0, 24.5, &segments));
     }
 
+    /// A Recording was trimmed while the app showed it: what is asked for in the times on screen is cut
+    /// from, and logged on, the footage that was seen, by its tone.
+    #[tokio::test]
+    async fn a_clip_asked_for_before_a_trim_is_of_the_footage_that_was_on_screen() {
+        use steamreplay_core::steam::{locate::SteamAccount, recordings::get_session};
+        use steamreplay_testkit::nightcap::{self, Sound, Sounds, Spec};
+
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("nightcap");
+        // Another tone in every chunk: 400 Hz, 600 Hz, 800 Hz and so on.
+        let sounds = Sounds {
+            game: Sound::Silence,
+            mic: Sound::Lavfi("aevalsrc=exprs='0.125*sin(2*PI*(400+200*floor(t/3))*t)':s=48000".into()),
+            voice: Sound::Silence,
+            other: Sound::Silence,
+        };
+        let r =
+            nightcap::make(&paths.ffmpeg, &root, Spec { first_chunk: 101, chunks: 6, sounds, ..Default::default() });
+        let detail = || {
+            let account = SteamAccount { account_id: "1".into(), recordings_root: root.clone(), export_dir: None };
+            get_session(&[account], &Default::default(), &format!("1/bg/{}", r.folder)).unwrap()
+        };
+        let shown = detail().offset_s;
+        let deps = with_ffmpeg::real_deps(paths.clone()).await;
+        let ask = |start_s: f64, end_s: f64| QueueExport {
+            exporter: Arc::new(ClipExporter { deps: deps.clone(), detail: detail(), offset_s: shown }),
+            offset_s: shown,
+            segments: vec![Segment { start_s, end_s }],
+            ..export(Stub::Fails, data.path())
+        };
+
+        r.trim(2);
+
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let end = run(&ctx, job(Some(ask(9.5, 11.5)), None)).await;
+        let JobEvent::Done { export: Some(result), .. } = end else { panic!("{end:?}") };
+        assert!((result.actual_in_s - 9.5).abs() < 0.05, "answered in the times on screen: {result:?}");
+        let level = |file: &std::path::Path, hz| nightcap::level_db(&nightcap::samples(&paths.ffmpeg, file), hz);
+        assert!(level(&result.path, 1000.0) > -30.0, "the fourth chunk's tone");
+        assert!(level(&result.path, 1400.0) < -60.0, "not that of the footage at this time now");
+        let logged = &ledger::clips_of(data.path(), RECORDING, detail().offset_s).unwrap()[0];
+        assert!((logged.in_s - 3.5).abs() < 0.05, "{logged:?}");
+
+        // Half gone: the clip has what is left. All gone: it says so.
+        let end = run(&ctx, job(Some(ask(5.0, 8.0)), None)).await;
+        let JobEvent::Done { export: Some(result), .. } = end else { panic!("{end:?}") };
+        assert!((result.actual_in_s - 6.0).abs() < 0.05, "{result:?}");
+        assert!(level(&result.path, 800.0) > -30.0);
+        let end = run(&ctx, job(Some(ask(1.0, 3.0)), None)).await;
+        let JobEvent::Failed { error, .. } = end else { panic!("{end:?}") };
+        assert!(error.to_string().contains("no longer in the recording"), "{error}");
+    }
+
     #[tokio::test]
     async fn an_upload_only_job_attaches_the_link_to_the_logged_clip() {
         let data = tempfile::tempdir().unwrap();

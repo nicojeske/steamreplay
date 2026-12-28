@@ -175,19 +175,20 @@ export const commands = {
 	clearSpikePresets: () => typedError<null, AppError>(__TAURI_INVOKE("clear_spike_presets")),
 	/**
 	 *  The highlights of a recording (records in time order, counts, gathered or not). A file that
-	 *  can't be read is an error, never an empty list.
+	 *  can't be read is an error, never an empty list. As with every command that takes or returns ranges of a
+	 *  recording, `offset_s` is the offset of the caller's video time (see [`stored_ranges`]).
 	 */
-	getHighlights: (id: string) => typedError<Listing_Serialize, AppError>(__TAURI_INVOKE("get_highlights", { id })),
+	getHighlights: (id: string, offsetS: number | null) => typedError<Listing_Serialize, AppError>(__TAURI_INVOKE("get_highlights", { id, offsetS })),
 	/**
 	 *  The clips exported from a recording since the export log exists, in time order. A file that
 	 *  can't be read is an error, never an empty list.
 	 */
-	getExportedClips: (id: string) => typedError<ExportedClip_Serialize[], AppError>(__TAURI_INVOKE("get_exported_clips", { id })),
+	getExportedClips: (id: string, offsetS: number | null) => typedError<ExportedClip_Serialize[], AppError>(__TAURI_INVOKE("get_exported_clips", { id, offsetS })),
 	/**
 	 *  Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
 	 *  status no longer allows it is `conflict`.
 	 */
-	ignoreHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
+	ignoreHighlight: (recording: string, offsetS: number | null, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, offsetS, highlight })),
 	/**
 	 *  Starts a running gag with record `highlight` of `recording` as its only member and its title as
 	 *  the name. A record that is gone is `notFound`; one already in a gag is `conflict`.
@@ -204,16 +205,16 @@ export const commands = {
 	/**  Puts a deleted running gag back as it was: Undo of a delete. An id or a member taken meanwhile is `conflict`. */
 	restoreGag: (recording: string, gag: Gag_Deserialize) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("restore_gag", { recording, gag })),
 	/**  Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written. */
-	ignoreRestOfGag: (recording: string, gag: string) => typedError<HighlightRecord_Serialize[], AppError>(__TAURI_INVOKE("ignore_rest_of_gag", { recording, gag })),
+	ignoreRestOfGag: (recording: string, offsetS: number | null, gag: string) => typedError<HighlightRecord_Serialize[], AppError>(__TAURI_INVOKE("ignore_rest_of_gag", { recording, offsetS, gag })),
 	/**
 	 *  Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
 	 *  approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
 	 */
-	restoreHighlight: (recording: string, highlight: string, putBack: {
-	/**  Seconds from the recording's start, in time order. */
+	restoreHighlight: (recording: string, offsetS: number | null, highlight: string, putBack: {
+	/**  In seconds of video time, in time order. */
 	segments: Segment[],
 	title: string,
-} | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
+} | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, offsetS, highlight, putBack })),
 	/**
 	 *  Publishes record `highlight` of `recording` as one job, run as `job_id`: with `approve`, exports
 	 *  its clip (exact range, Original preset) and keeps the record; then, with `upload` and Fireshare
@@ -221,7 +222,7 @@ export const commands = {
 	 *  the link on it. Without `approve` it starts at the upload (Upload and Retry from a row). Progress
 	 *  comes down `events`; returns the end event (never an error). Undo goes through `undo_highlight_approve`.
 	 */
-	publishHighlight: (recording: string, highlight: string, approve: {
+	publishHighlight: (recording: string, offsetS: number | null, highlight: string, approve: {
 	expected: Status,
 	saved: TitledSegments,
 	people: string[],
@@ -230,7 +231,7 @@ export const commands = {
 	steamGame: string,
 	/**  The Fireshare game picked in the approve picker, `0` for "no game"; null when the picker didn't ask. */
 	game: number | null,
-} | null, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("publish_highlight", { recording, highlight, approve, upload, jobId, events })),
+} | null, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("publish_highlight", { recording, offsetS, highlight, approve, upload, jobId, events })),
 	/**
 	 *  Makes the video of running gag `gag` of `recording` and/or uploads it, as one job run as
 	 *  `job_id`. With `make`, joins the clips of its kept members (crossfade, Original preset) into
@@ -252,7 +253,7 @@ export const commands = {
 	 *  approve) and deletes its clip. The restored record, or null when nothing changed. A restored record
 	 *  with a link is still on Fireshare.
 	 */
-	undoHighlightApprove: (recording: string, highlight: string, before: TitledSegments) => typedError<{
+	undoHighlightApprove: (recording: string, offsetS: number | null, highlight: string, before: TitledSegments) => typedError<{
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
@@ -275,17 +276,17 @@ export const commands = {
 	clip?: string | null,
 	people: string[],
 	fireshareUrl?: string | null,
-} | null, AppError>(__TAURI_INVOKE("undo_highlight_approve", { recording, highlight, before })),
+} | null, AppError>(__TAURI_INVOKE("undo_highlight_approve", { recording, offsetS, highlight, before })),
 	/**
 	 *  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is set aside,
 	 *  for `undo_unapprove_highlight`, until `discard_set_aside_clip`.
 	 */
-	unapproveHighlight: (recording: string, highlight: string) => typedError<Unapproved_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
+	unapproveHighlight: (recording: string, offsetS: number | null, highlight: string) => typedError<Unapproved_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, offsetS, highlight })),
 	/**
 	 *  Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
 	 *  clip. Refused if the record changed since, also by an approve that is still running.
 	 */
-	undoUnapproveHighlight: (recording: string, unapproved: Unapproved_Deserialize) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("undo_unapprove_highlight", { recording, unapproved })),
+	undoUnapproveHighlight: (recording: string, offsetS: number | null, unapproved: Unapproved_Deserialize) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("undo_unapprove_highlight", { recording, offsetS, unapproved })),
 	/**  Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered. */
 	discardSetAsideClip: (file: string) => typedError<null, AppError>(__TAURI_INVOKE("discard_set_aside_clip", { file })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
@@ -295,8 +296,11 @@ export const commands = {
 	 *  Every logged clip of a recording with whether its file exists, hidden ones too: what a new export
 	 *  is compared with.
 	 */
-	getLoggedClips: (id: string) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_logged_clips", { id })),
-	/**  The newest 20 exported clips of all recordings, newest first, with whether each file still exists. */
+	getLoggedClips: (id: string, offsetS: number | null) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_logged_clips", { id, offsetS })),
+	/**
+	 *  The newest 20 exported clips of all recordings, newest first, with whether each file still exists.
+	 *  Their times count from their recording's start: video time with offset 0.
+	 */
 	getRecentExports: () => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports")),
 	/**  Hides an exported clip from Recent exports; it stays in its recording's export log. */
 	removeRecentExport: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("remove_recent_export", { path })),
@@ -356,7 +360,7 @@ export const commands = {
 	 *  recording `id`, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
 	 *  means nobody. The approve picker starts with them ticked.
 	 */
-	getGuessedPeople: (id: string, ranges: Segment[]) => typedError<GuessedPerson[], AppError>(__TAURI_INVOKE("get_guessed_people", { id, ranges })),
+	getGuessedPeople: (id: string, offsetS: number | null, ranges: Segment[]) => typedError<GuessedPerson[], AppError>(__TAURI_INVOKE("get_guessed_people", { id, offsetS, ranges })),
 	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
 	listUploadedClips: () => typedError<UploadedClip[], AppError>(__TAURI_INVOKE("list_uploaded_clips")),
 	/**
@@ -697,6 +701,8 @@ export type ExportPreset = "discord" | "discordNitro" | "original" | "custom";
 
 export type ExportRequest = {
 	id: string,
+	/**  The offset of the video time that `segments` are in, and the result will be. */
+	offsetS: number,
 	/**
 	 *  What to export, at least one segment, in time order and apart from each other. Two or more
 	 *  are joined into one clip.
@@ -737,7 +743,7 @@ export type ExportedClip_Deserialize = {
 	name?: string | null,
 	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
 	gameName?: string,
-	/**  The range the clip covers, in seconds from the recording's start. */
+	/**  The range the clip covers, in seconds of video time. */
 	inS: number,
 	outS: number,
 	/**
@@ -771,7 +777,7 @@ export type ExportedClip_Serialize = {
 	name?: string | null,
 	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
 	gameName: string,
-	/**  The range the clip covers, in seconds from the recording's start. */
+	/**  The range the clip covers, in seconds of video time. */
 	inS: number,
 	outS: number,
 	/**
@@ -1237,7 +1243,7 @@ export type SavedCorrection = {
 	keptPersons: { [key in string]: number },
 };
 
-/**  One continuous range of a recording, in seconds from its start. */
+/**  One continuous range of a recording, in seconds of video time. */
 export type Segment = {
 	startS: number,
 	endS: number,
@@ -1273,6 +1279,11 @@ export type SessionSummary = {
 	startedAt: string,
 	/**  From the chunk inventory, not `mediaPresentationDuration`. */
 	durationS: number,
+	/**
+	 *  Seconds from the Recording's start to video time 0 ([`video_offset`]): what lies between video
+	 *  time and the times stored of it (see [`crate::stored_ranges`]).
+	 */
+	offsetS: number,
 	markerCount: number,
 	sizeBytes: number,
 	/**  The folder that holds `session.mpd`. */
@@ -1366,7 +1377,7 @@ export type Tag = {
  *  approve, or the ones a record had before, put back by Undo.
  */
 export type TitledSegments = {
-	/**  Seconds from the recording's start, in time order. */
+	/**  In seconds of video time, in time order. */
 	segments: Segment[],
 	title: string,
 };

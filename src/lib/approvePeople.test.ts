@@ -53,7 +53,7 @@ describe("initialPeople", () => {
 });
 
 describe("the people a picker starts with", () => {
-  const range = { recording: "rec", segments: [{ startS: 10, endS: 20 }] };
+  const range = { recording: "rec", offsetS: 0, segments: [{ startS: 10, endS: 20 }] };
   const ok = <T,>(data: T) => Promise.resolve({ status: "ok", data });
   const starting = async (clip: typeof range | null) => {
     const { guessed, last } = await loadPeople(clip);
@@ -67,7 +67,7 @@ describe("the people a picker starts with", () => {
 
   it("are those guessed in the range", async () => {
     expect(await starting(range)).toEqual(["Jan"]);
-    expect(mocks.getGuessedPeople).toHaveBeenCalledWith("rec", [{ startS: 10, endS: 20 }]);
+    expect(mocks.getGuessedPeople).toHaveBeenCalledWith("rec", 0, [{ startS: 10, endS: 20 }]);
   });
 
   it("are the last ones for a range nobody was guessed in", async () => {
