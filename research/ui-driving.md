@@ -9,7 +9,7 @@
 ```sh
 (cd src-tauri && cargo build --workspace)
 node scripts/ui-check.ts            # headless
-node scripts/ui-check.ts --visible  # on your display, slowed down, about 13 s
+node scripts/ui-check.ts --visible  # on your display; add --slow to follow each step (about 13 s)
 pnpm check:ui                       # builds, then runs every scripts/ui-check*.ts and lists what failed
 ```
 
@@ -44,7 +44,7 @@ How to observe: read the PNGs, read the DOM with `page.js`, read the files on di
 
 ### Watching it
 
-`--visible` opens the app on the current display and pauses 0.7 s after each action. WebDriver sends events straight into the webview and never moves the system's pointer, so the script draws a yellow pointer into the page. It follows the mouse events the page receives, a ring marks each click, and a caption names each key. Moving your own mouse over the window moves it too, and your input can disturb the run. The headless run does not add any of this, so it tests the unchanged page.
+`--visible` opens the app on the current display, at full speed; `--slow` as well pauses 0.7 s after each action. WebDriver sends events straight into the webview and never moves the system's pointer, so the script draws a yellow pointer into the page. It follows the mouse events the page receives, a ring marks each click, and a caption names each key. Moving your own mouse over the window moves it too, and your input can disturb the run. The headless run does not add any of this, so it tests the unchanged page.
 
 The drawn pointer can distort what WebKitGTK paints around it: in the trial of 2026-12-24 a selection on the timeline looked far too wide, three times out of three, and was right without the pointer. Before you report something that is only drawn wrongly, look at it again without that layer: hide the `popover="manual"` element at the end of `<body>`, or run headless. It also leaves old playhead lines on the timeline: with the layer there, jumps leave them behind, without it none (seen 2026-12-28).
 

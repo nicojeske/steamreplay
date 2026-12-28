@@ -3,7 +3,7 @@
 //
 // Linux only. Needs the debug build (`cargo build --workspace` in src-tauri), ffmpeg, tauri-driver,
 // WebKitWebDriver, and kwin_wayland or Xvfb for the headless display. With `--visible` the app opens
-// on the current display instead, slowed down, with a pointer and key captions drawn into the page.
+// on the current display instead (with `--slow` paused after each action), with a pointer and key captions drawn into the page.
 // Everything a run writes, screenshots included, is in one temp folder that it prints and leaves behind.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -20,10 +20,10 @@ export const bin = (name: string) => join(root, "src-tauri/target/debug", name);
 const VITE_PORT = 1420;
 const DRIVER_PORT = 4544;
 const NATIVE_PORT = 4545;
-/** Shown to a person: on their display, slowly, with the pointer and the keys drawn. */
+/** Shown to a person: on their display, with the pointer and the keys drawn. */
 const VISIBLE = process.argv.includes("--visible");
-/** Pause after each action when `VISIBLE`, and how long the drawn pointer takes to a target (ms). */
-const PACE_MS = 700;
+/** With `--slow` as well: the pause after each action, and how long the drawn pointer takes to a target (ms). */
+const PACE_MS = process.argv.includes("--slow") ? 700 : 0;
 const DISPLAY_SIZE = { width: 1440, height: 900 };
 
 const SESSION = "bg_1445790_20261015_210120";
@@ -257,7 +257,7 @@ const DRAW_INPUT = `
     onTop();
     const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
     caption.textContent = [...mods, e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key].join(" + ");
-    caption.animate([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], glide * 2);
+    caption.animate([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], 1400);
   }, true);
 `;
 
