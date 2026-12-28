@@ -37,7 +37,7 @@ The Person whose Voice Profile best matches one line of a **Recording transcript
 _Avoid_: Speaker (that is Fireshare's per-clip voice in a **Clip transcript**), voice match, diarization
 
 **You are**:
-The Person on Fireshare who records on this PC, chosen in the settings. Everything on the Mic Track is theirs. Until it is chosen, those lines say "Recorder".
+The Person on Fireshare who records on this PC, chosen in the settings. Everything on the Mic Track is theirs, and an upload of a Clip with **Tracks** names them as the one on the Mic. Until it is chosen, those lines say "Recorder".
 _Avoid_: Me, own user, account
 
 **Marker**:

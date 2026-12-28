@@ -241,7 +241,9 @@ async fn send(
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
     let options = ctx.upload_options(client).await?;
     let recorded_at = ctx.recorded_at(recording, start_s).await;
-    let meta = UploadMeta { facts: facts(&current, recorded_at), ..upload_meta(&options, &current, game) };
+    let recorder_id = ctx.recorder_id(client, &clip, Some(&options)).await?;
+    let facts = ClipFacts { recorder_id, ..facts(&current, recorded_at) };
+    let meta = UploadMeta { facts, ..upload_meta(&options, &current, game) };
     let started = std::time::Instant::now();
     let upload = client.upload(&clip, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
     log::info!(
@@ -279,7 +281,13 @@ fn find(data_dir: &Path, recording: &str, offset_s: f64, id: &str) -> AppResult<
 
 /// What the upload of a Highlight says besides what the person chose.
 fn facts(record: &HighlightRecord, recorded_at: Option<String>) -> ClipFacts {
-    ClipFacts { recorded_at, kind: Some(record.kind), reason: Some(record.reason.clone()), quote: record.quote.clone() }
+    ClipFacts {
+        recorded_at,
+        kind: Some(record.kind),
+        reason: Some(record.reason.clone()),
+        quote: record.quote.clone(),
+        ..Default::default()
+    }
 }
 
 /// The upload details of a Highlight: its title; the picked game, else the one remembered for the
@@ -338,8 +346,10 @@ mod tests {
     use super::*;
     use crate::fireshare::test_server::{HOLD, chunks_field, field, mock, test_client};
     use crate::fireshare::you::Choice;
+    use crate::media::clip_export::tests::with_ffmpeg;
     use steamreplay_core::app::You;
     use steamreplay_core::highlights::{Kind, Segment, Suggestion};
+    use steamreplay_testkit::clip_file::{self, TRACK_STREAMS};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
     const CLIP: &[u8] = b"0123456789";
@@ -561,6 +571,24 @@ mod tests {
         assert!(message.text.starts_with("ffmpeg couldn't write the clip."), "{message}");
         assert_eq!(std::fs::read(highlights::path(data.path(), RECORDING)).unwrap(), before);
         assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_highlight_with_tracks_is_uploaded_naming_the_you_are_person() {
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let data = with_suggestion();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
+        let clip = PathBuf::from(record(data.path()).clip.unwrap());
+        clip_file::with_streams(&paths.ffmpeg, &clip, 1.0, &TRACK_STREAMS);
+        let (base, seen) =
+            mock(vec![(200, stub::PERSONS), (200, r#"{"exists":false}"#), (201, r#"{"status":"accepted"}"#)]).await;
+        let (mut ctx, _) = stub::ctx(data.path(), Some(test_client(&base).with_chunks_of(1 << 20)));
+        ctx.ffmpeg = Some(paths);
+        ctx.you = stub::chosen(You { person_id: 4, name: "Ben".into(), server: base });
+        let end = Publishing::default().publish(&ctx, upload_only()).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        assert_eq!(chunks_field(&seen.lock().unwrap(), "recorder_id").as_deref(), Some("4"));
     }
 
     /// Upload or Retry from a row: the job from the upload step, with the game remembered for the Steam game.

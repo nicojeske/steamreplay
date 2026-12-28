@@ -24,8 +24,9 @@ use crate::media::clip_export::{self, Clip, Request};
 use crate::media::export::{ExportResult, Exported};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{HighlightRecord, moved_segments};
-use steamreplay_core::media::ffmpeg::ProgressFn;
+use steamreplay_core::media::ffmpeg::{FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::{self, SessionDetail};
+use steamreplay_core::tracks;
 
 /// The step a job is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -117,6 +118,8 @@ pub struct Ctx {
     pub fireshare: Option<Client>,
     /// The "You are" setting.
     pub you: Arc<dyn you::Choice>,
+    /// This machine's ffmpeg, by which an upload tells whether a Clip has Tracks; `None` if there is none.
+    pub ffmpeg: Option<FfmpegPaths>,
     /// Asked about a Recording whose id doesn't tell its start: a saved clip.
     pub find_start: FindStart,
     pub cancel: CancellationToken,
@@ -141,6 +144,31 @@ impl Ctx {
     /// The server's upload options, read with [`you::options`].
     async fn upload_options(&self, client: &Client) -> AppResult<FireshareOptions> {
         self.cancellable(you::options(self.you.as_ref(), client)).await
+    }
+
+    /// The id `client`'s server has for the "You are" Person, by which an upload of the Clip `file` names who
+    /// is on its Mic. `None`: the Clip has no Tracks, nobody is chosen, or the server doesn't list them.
+    /// `options` are the server's, if the job has read them; else they are read here, for a Clip with Tracks.
+    async fn recorder_id(
+        &self,
+        client: &Client,
+        file: &Path,
+        options: Option<&FireshareOptions>,
+    ) -> AppResult<Option<u32>> {
+        let (Some(you), Some(ffmpeg)) = (self.you.stored(), &self.ffmpeg) else { return Ok(None) };
+        // A file that is gone is the upload's to report.
+        if !file.is_file() || !tracks::has_tracks(ffmpeg, file, &self.cancel).await? {
+            return Ok(None);
+        }
+        let read;
+        let options = match options {
+            Some(options) => options,
+            None => {
+                read = self.upload_options(client).await?;
+                &read
+            }
+        };
+        Ok(you::found(&you, &options.persons, client.server()).map(|you| you.person_id))
     }
 
     /// When a Clip of `recording` was recorded that starts `start_s` after the Recording's start, as an
@@ -315,8 +343,16 @@ pub(crate) mod stub {
     }
 
     pub fn chosen(you: You) -> Arc<Chosen> {
-        Arc::new(Chosen(std::sync::Mutex::new(Some(you))))
+        chosen_or_nobody(Some(you))
     }
+
+    pub fn chosen_or_nobody(you: Option<You>) -> Arc<Chosen> {
+        Arc::new(Chosen(std::sync::Mutex::new(you)))
+    }
+
+    /// Upload options with the Persons Ana (3) and Ben (4), and no games or tags.
+    pub const PERSONS: &str = r#"{"games":[],"tags":[],"folder_rules":{"video":[],"image":[]},
+        "persons":[{"id":3,"name":"Ana"},{"id":4,"name":"Ben"}]}"#;
 
     /// A context on `data_dir` whose events land in the returned list.
     pub fn ctx(data_dir: &std::path::Path, fireshare: Option<Client>) -> (Ctx, Arc<std::sync::Mutex<Vec<JobEvent>>>) {
@@ -327,6 +363,7 @@ pub(crate) mod stub {
             work_dir: data_dir.join("job"),
             fireshare,
             you: Arc::new(Chosen(Default::default())),
+            ffmpeg: None,
             find_start: Arc::new(|_| None),
             cancel: CancellationToken::new(),
             report: Arc::new(move |e| seen.lock().unwrap().push(e)),

@@ -100,7 +100,8 @@ async fn send(
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
     let options = ctx.upload_options(client).await?;
     let recorded_at = ctx.recorded_at(recording, details.start_s).await;
-    let facts = ClipFacts { recorded_at, reason: Some(details.reason), ..Default::default() };
+    let recorder_id = ctx.recorder_id(client, &details.video, Some(&options)).await?;
+    let facts = ClipFacts { recorder_id, recorded_at, reason: Some(details.reason), ..Default::default() };
     let meta = UploadMeta { facts, ..upload_meta_of(&options, &details.title, &details.people, game) };
     let started = std::time::Instant::now();
     let upload = client.upload(&details.video, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
@@ -136,8 +137,11 @@ mod tests {
     use super::*;
     use crate::fireshare::test_server::{chunks_field, field, mock, test_client};
     use crate::media::clip_export::Job;
+    use crate::media::clip_export::tests::with_ffmpeg;
     use crate::media::export::{ClipSound, Exported};
+    use steamreplay_core::app::You;
     use steamreplay_core::highlights::{GagDraft, Segment, Status, Suggestion, TitledSegments};
+    use steamreplay_testkit::clip_file::{self, TRACK_STREAMS};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
 
@@ -340,6 +344,24 @@ mod tests {
             .collect();
         let first_upload = phases.iter().position(|p| *p == JobPhase::Upload).expect("an upload phase");
         assert!(phases[..first_upload].iter().all(|p| *p == JobPhase::Export), "{phases:?}");
+    }
+
+    #[tokio::test]
+    async fn a_gag_video_with_tracks_is_uploaded_naming_the_you_are_person() {
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let data = with_kept_gag();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        run(&ctx, make(&joiner(Join::Writes), None)).await;
+        clip_file::with_streams(&paths.ffmpeg, &clip(data.path(), "g1"), 1.0, &TRACK_STREAMS);
+        let (base, seen) =
+            mock(vec![(200, stub::PERSONS), (200, r#"{"exists":false}"#), (201, r#"{"status":"accepted"}"#)]).await;
+        let (mut ctx, _) = stub::ctx(data.path(), Some(test_client(&base).with_chunks_of(1 << 20)));
+        ctx.ffmpeg = Some(paths);
+        ctx.you = stub::chosen(You { person_id: 4, name: "Ben".into(), server: base });
+        let job = GagVideo { make: None, ..make(&joiner(Join::Fails), Some(GameChoice::default())) };
+        let end = run(&ctx, job).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        assert_eq!(chunks_field(&seen.lock().unwrap(), "recorder_id").as_deref(), Some("4"));
     }
 
     #[tokio::test]
