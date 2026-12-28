@@ -4,6 +4,7 @@ import { commands, type SessionDetail } from "../bindings";
 import { unwrap } from "../lib/ipc";
 import { useHighlightCounts } from "./highlightCounts";
 import { useUi, type TopTab } from "./ui";
+import { setVideoStart, videoStart } from "./videoStart";
 import { useView } from "./view";
 
 /** The recording shown last. Read again, or back from the clip editor, it is no new one. */
@@ -15,7 +16,7 @@ let shownId: string | null = null;
  */
 async function openingTab(id: string): Promise<TopTab> {
   if (useHighlightCounts.getState().counts[id]) return "highlights";
-  return unwrap(commands.getHighlights(id)).then(
+  return unwrap(commands.getHighlights(id, videoStart(id))).then(
     (listing) => (listing.records.length > 0 ? "highlights" : "moments"),
     () => "highlights",
   );
@@ -24,12 +25,17 @@ async function openingTab(id: string): Promise<TopTab> {
 /**
  * Reads recording `id`. `show` is for the caller to run right before it shows it, unless another one
  * was picked meanwhile: for a recording that wasn't open it resets the view, so that the player can
- * seek at once, and picks the tab.
+ * seek at once, and picks the tab. For the open one, whose oldest footage may be trimmed since, all
+ * times move to where their footage is now.
  */
 export async function readRecording(id: string): Promise<{ detail: SessionDetail; show: () => void }> {
   const [detail, topTab] = await Promise.all([unwrap(commands.getSession(id)), shownId === id ? null : openingTab(id)]);
   const show = () => {
-    if (shownId === id) return;
+    const byS = setVideoStart(id, detail.offsetS);
+    if (shownId === id) {
+      if (byS !== 0) useView.getState().moveTimes(byS, detail.summary.durationS);
+      return;
+    }
     shownId = id;
     useView.getState().reset(detail.summary.durationS);
     if (topTab) useUi.getState().set({ topTab });

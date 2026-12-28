@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::encoders::{self, AUDIO_KBPS, EncoderChoice, Quality, VideoCodec};
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::highlights::Segment;
+use steamreplay_core::highlights::{Segment, moved_segments};
 use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::ChunkInventory;
@@ -26,6 +26,9 @@ pub const LIVE_MPD_AGE_S: u64 = 5;
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
     pub id: String,
+    /// The offset of the video time that `segments` are in, and the result will be.
+    #[specta(type = specta_typescript::Number)]
+    pub offset_s: f64,
     /// What to export, at least one segment, in time order and apart from each other. Two or more
     /// are joined into one clip.
     pub segments: Vec<Segment>,
@@ -55,6 +58,19 @@ pub struct ExportResult {
     pub encoder: String,
     /// The hardware encoder failed and the software one made the file.
     pub fell_back: bool,
+}
+
+impl ExportResult {
+    /// The same clip where times are `by_s` larger.
+    pub fn moved(self, by_s: f64) -> Self {
+        let whole = Segment { start_s: self.actual_in_s, end_s: self.actual_out_s }.moved(by_s);
+        Self {
+            actual_in_s: whole.start_s,
+            actual_out_s: whole.end_s,
+            segments: moved_segments(&self.segments, by_s),
+            ..self
+        }
+    }
 }
 
 // Defined in core because the export log stores them.

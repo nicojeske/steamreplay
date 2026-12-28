@@ -21,7 +21,7 @@ let next = 0;
 const fresh = () => `rec-${++next}`;
 
 beforeEach(() => {
-  mocks.getSession.mockImplementation((id: string) => Promise.resolve({ status: "ok", data: { summary: { id, durationS: 60 } } }));
+  mocks.getSession.mockImplementation((id: string) => Promise.resolve({ status: "ok", data: { summary: { id, durationS: 60 }, offsetS: 0 } }));
   mocks.getHighlights.mockResolvedValue({ status: "ok", data: { records: [] } });
   useHighlightCounts.setState({ counts: {} });
   useUi.getState().set({ rightOpen: true, topTab: "highlights", bottomTab: "export", exportFolded: false });

@@ -6,8 +6,9 @@
 //! record (ADR 0002), which the uploaded list reads too.
 //!
 //! Like the highlights file, a log that fails to parse or has a newer `version` than [`VERSION`] is an
-//! [`AppError::Parse`] and is never overwritten. Writes are read-modify-write through a `.tmp` file and a
-//! rename. A log has no size limit and never drops a Clip. Reads across all logs (Recent, the uploaded
+//! [`AppError::Parse`] and is never overwritten. Writes are read-modify-write under a lock, through a
+//! `.tmp` file and a rename. Stored ranges count from the Recording's start; `offset_s` is between them
+//! and video time (see [`crate::stored_ranges`]). A log has no size limit and never drops a Clip. Reads across all logs (Recent, the uploaded
 //! list, finding a Clip by its file) skip a log they can't read with a warning, so one bad file doesn't
 //! hide the other Recordings' Clips.
 
@@ -19,11 +20,15 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::error::{AppError, AppResult};
-use crate::highlights::{self, Segment, file_error, read, write_atomic};
+use crate::highlights::{self, Segment, file_error, moved_segments, read, write_atomic};
 use crate::steam::recordings::file_stem;
+use crate::stored_ranges::{self, moved};
 
-/// The file format version this build reads and writes.
-pub const VERSION: u32 = 1;
+/// The newest file format version this build reads, and the one it writes. Version 1 has ranges in video
+/// time, version 2 counts them from the Recording's start.
+pub const VERSION: u32 = 2;
+/// The version of a log whose times are still video time, until [`migrate`] can convert it.
+const VIDEO_TIME_VERSION: u32 = 1;
 
 /// How many Clips Recent exports shows.
 pub const RECENT_LIMIT: usize = 20;
@@ -112,7 +117,7 @@ pub struct ExportedClip {
     /// The Steam game the Recording is of; empty for a Clip logged before the ledger kept it.
     #[serde(default)]
     pub game_name: String,
-    /// The range the clip covers, in seconds from the recording's start.
+    /// The range the clip covers, in seconds of video time.
     #[specta(type = specta_typescript::Number)]
     pub in_s: f64,
     #[specta(type = specta_typescript::Number)]
@@ -142,6 +147,18 @@ pub struct ExportedClip {
     /// Hidden from Recent exports. The Clip stays in its Recording's log and on the Exports track.
     #[serde(default)]
     pub removed_from_recent: bool,
+}
+
+impl ExportedClip {
+    /// The same Clip where times are `by_s` larger.
+    fn moved(self, by_s: f64) -> Self {
+        Self {
+            in_s: moved(self.in_s, by_s),
+            out_s: moved(self.out_s, by_s),
+            segments: moved_segments(&self.segments, by_s),
+            ..self
+        }
+    }
 }
 
 /// A logged Clip and whether its file is there: an entry of Recent exports, and what a new export
@@ -180,10 +197,28 @@ pub struct UploadedClip {
     pub url: String,
 }
 
+/// A log as stored, its times too.
 #[derive(Debug, Serialize, Deserialize)]
 struct ExportsFile {
     version: u32,
     clips: Vec<ExportedClip>,
+}
+
+impl ExportsFile {
+    fn new(version: u32) -> Self {
+        Self { version, clips: Vec::new() }
+    }
+
+    /// What is added to a video time with `offset_s` to store it here.
+    fn shift(&self, offset_s: f64) -> f64 {
+        if self.version > VIDEO_TIME_VERSION { offset_s } else { 0.0 }
+    }
+
+    /// The Clips in video time with `offset_s`.
+    fn clips(self, offset_s: f64) -> Vec<ExportedClip> {
+        let shift_s = self.shift(offset_s);
+        self.clips.into_iter().map(|c| c.moved(-shift_s)).collect()
+    }
 }
 
 /// Where the export log of Recording `id` lives.
@@ -198,8 +233,9 @@ fn parse_error(path: &Path, e: impl std::fmt::Display) -> AppError {
     AppError::Parse(file_error(path, &format!("{FILE} can't be read"), e))
 }
 
-fn load(path: &Path) -> AppResult<Vec<ExportedClip>> {
-    let Some(data) = read(path, FILE)? else { return Ok(Vec::new()) };
+/// The log at `path`; `None` without one.
+fn load(path: &Path) -> AppResult<Option<ExportsFile>> {
+    let Some(data) = read(path, FILE)? else { return Ok(None) };
     let value: serde_json::Value = serde_json::from_slice(&data).map_err(|e| parse_error(path, e))?;
     if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
         && version > u64::from(VERSION)
@@ -214,21 +250,38 @@ fn load(path: &Path) -> AppResult<Vec<ExportedClip>> {
     for clip in file.clips.iter_mut().filter(|c| c.segments.is_empty()) {
         clip.segments = vec![Segment { start_s: clip.in_s, end_s: clip.out_s }];
     }
-    Ok(file.clips)
+    Ok(Some(file))
 }
 
-fn save(path: &Path, clips: Vec<ExportedClip>) -> AppResult<()> {
-    let text = serde_json::to_string_pretty(&ExportsFile { version: VERSION, clips })
-        .map_err(|e| AppError::Parse(e.to_string().into()))?;
+/// Converts the log of Recording `id`, whose video time has `offset_s` now, if its times are still video
+/// time (see [`crate::stored_ranges`]). Whether it was converted; no log, or one that counts from the
+/// Recording's start already, is left alone, and so is a broken or newer one, which is an error.
+pub(crate) fn migrate(data_dir: &Path, id: &str, offset_s: f64) -> AppResult<bool> {
+    let path = log_path(data_dir, id);
+    let is_old = |file: &ExportsFile| file.version <= VIDEO_TIME_VERSION;
+    if load(&path)?.is_none_or(|file| !is_old(&file)) {
+        return Ok(false);
+    }
+    let _lock = stored_ranges::lock(data_dir);
+    // Read again: another process may have converted it, or added to it, while this one waited.
+    let Some(file) = load(&path)?.filter(is_old) else { return Ok(false) };
+    let clips = file.clips.into_iter().map(|c| c.moved(offset_s)).collect();
+    save(&path, &ExportsFile { version: VERSION, clips })?;
+    Ok(true)
+}
+
+fn save(path: &Path, file: &ExportsFile) -> AppResult<()> {
+    let text = serde_json::to_string_pretty(file).map_err(|e| AppError::Parse(e.to_string().into()))?;
     write_atomic(path, FILE, &(text + "\n"))
 }
 
-/// Reads the log of `id`, applies `update` to its clips and writes it back when `update` returned `true`.
-/// A broken or newer log is an error and stays as it is.
-fn modify(data_dir: &Path, id: &str, update: impl FnOnce(&mut Vec<ExportedClip>) -> bool) -> AppResult<()> {
+/// Reads the log of `id` (a missing one is `new`), applies `update` to it and writes it back when `update` returned `true`.
+/// A broken or newer log is an error and stays as it is. The times are the stored ones.
+fn modify(data_dir: &Path, id: &str, new: ExportsFile, update: impl FnOnce(&mut ExportsFile) -> bool) -> AppResult<()> {
+    let _lock = stored_ranges::lock(data_dir);
     let path = log_path(data_dir, id);
-    let mut clips = load(&path)?;
-    if update(&mut clips) { save(&path, clips) } else { Ok(()) }
+    let mut file = load(&path)?.unwrap_or(new);
+    if update(&mut file) { save(&path, &file) } else { Ok(()) }
 }
 
 /// The stems of the files named `*<suffix>` in `<data dir>/<folder>`, sorted; none when the folder is missing.
@@ -258,13 +311,13 @@ fn logged_recordings(data_dir: &Path) -> AppResult<Vec<String>> {
     Ok(stems(data_dir, "exports", ".exports.json")?.iter().map(|s| recording_of_stem(s)).collect())
 }
 
-/// The clips of every log that can be read, with the Recording each is from; a log that can't be read
+/// The clips of every log that can be read, as stored, with the Recording each is from; a log that can't be read
 /// is skipped with a warning.
 fn all_logged(data_dir: &Path) -> AppResult<Vec<(String, Vec<ExportedClip>)>> {
     let mut out = Vec::new();
     for id in logged_recordings(data_dir)? {
         match load(&log_path(data_dir, &id)) {
-            Ok(clips) => out.push((id, clips)),
+            Ok(file) => out.push((id, file.map_or_else(Vec::new, |f| f.clips))),
             Err(e) => log::warn!("skipping the exports of {id}: {}", e.full()),
         }
     }
@@ -274,7 +327,7 @@ fn all_logged(data_dir: &Path) -> AppResult<Vec<(String, Vec<ExportedClip>)>> {
 /// Applies `update` to the clips of every readable log and writes back those it changed.
 fn modify_all(data_dir: &Path, update: impl Fn(&mut Vec<ExportedClip>) -> bool) -> AppResult<()> {
     for id in logged_recordings(data_dir)? {
-        if let Err(e) = modify(data_dir, &id, &update) {
+        if let Err(e) = modify(data_dir, &id, ExportsFile::new(VERSION), |file| update(&mut file.clips)) {
             log::warn!("left the exports of {id} as they are: {}", e.full());
         }
     }
@@ -285,15 +338,15 @@ fn modify_all(data_dir: &Path, update: impl Fn(&mut Vec<ExportedClip>) -> bool) 
 
 /// The Clips exported from Recording `id` in time order (by their in point, stable for equal ones);
 /// empty when there is no log yet. A log that can't be read, or is from a newer version, is an error.
-pub fn clips_of(data_dir: &Path, id: &str) -> AppResult<Vec<ExportedClip>> {
-    let mut clips = load(&log_path(data_dir, id))?;
+pub fn clips_of(data_dir: &Path, id: &str, offset_s: f64) -> AppResult<Vec<ExportedClip>> {
+    let mut clips = load(&log_path(data_dir, id))?.map_or_else(Vec::new, |f| f.clips(offset_s));
     clips.sort_by(|a, b| a.in_s.total_cmp(&b.in_s));
     Ok(clips)
 }
 
 /// The Clips of [`clips_of`], hidden ones too, each with whether its file still exists.
-pub fn clips_with_files(data_dir: &Path, id: &str) -> AppResult<Vec<RecentEntry>> {
-    Ok(clips_of(data_dir, id)?.into_iter().map(|c| with_file(id.to_owned(), c)).collect())
+pub fn clips_with_files(data_dir: &Path, id: &str, offset_s: f64) -> AppResult<Vec<RecentEntry>> {
+    Ok(clips_of(data_dir, id, offset_s)?.into_iter().map(|c| with_file(id.to_owned(), c)).collect())
 }
 
 fn with_file(recording: String, entry: ExportedClip) -> RecentEntry {
@@ -302,9 +355,9 @@ fn with_file(recording: String, entry: ExportedClip) -> RecentEntry {
 
 /// Adds `clip`, exported from Recording `id`, to its log. Read-modify-write, last writer wins. A broken
 /// or newer log is an error and stays as it is.
-pub fn record(data_dir: &Path, id: &str, clip: &ExportedClip) -> AppResult<()> {
-    modify(data_dir, id, |clips| {
-        clips.push(clip.clone());
+pub fn record(data_dir: &Path, id: &str, offset_s: f64, clip: &ExportedClip) -> AppResult<()> {
+    modify(data_dir, id, ExportsFile::new(VERSION), |file| {
+        file.clips.push(clip.clone().moved(file.shift(offset_s)));
         true
     })
 }
@@ -332,7 +385,7 @@ pub fn attach_link(
         found
     };
     match recording {
-        Some(id) => modify(data_dir, id, set),
+        Some(id) => modify(data_dir, id, ExportsFile::new(VERSION), |file| set(&mut file.clips)),
         None => modify_all(data_dir, set),
     }
 }
@@ -340,7 +393,8 @@ pub fn attach_link(
 // --- Recent exports ------------------------------------------------------------------------------
 
 /// The newest [`RECENT_LIMIT`] Clips across all logs, newest first, each with whether its file still
-/// exists. A Clip removed from Recent is left out of those, not replaced by an older one; a file exported to again shows its newest Clip once.
+/// exists. Their times are the stored ones, from their Recording's start (video time in a log that
+/// [`migrate`] hasn't converted yet). A Clip removed from Recent is left out of those, not replaced by an older one; a file exported to again shows its newest Clip once.
 pub fn recent(data_dir: &Path) -> AppResult<Vec<RecentEntry>> {
     let finished = |c: &ExportedClip| DateTime::<FixedOffset>::parse_from_rfc3339(&c.finished_at).ok();
     let mut clips: Vec<(String, ExportedClip)> = all_logged(data_dir)?
@@ -386,7 +440,7 @@ pub fn uploaded(data_dir: &Path) -> AppResult<Vec<UploadedClip>> {
 
     let mut out = Vec::new();
     for id in recordings {
-        match highlights::load(data_dir, &id) {
+        match highlights::load(data_dir, &id, 0.0) {
             Ok(file) => {
                 for r in file.records_by_time() {
                     let Some(url) = r.fireshare_url else { continue };
@@ -404,7 +458,7 @@ pub fn uploaded(data_dir: &Path) -> AppResult<Vec<UploadedClip>> {
             }
             Err(e) => log::warn!("skipping the highlights of {id}: {}", e.full()),
         }
-        match clips_of(data_dir, &id) {
+        match clips_of(data_dir, &id, 0.0) {
             Ok(clips) => {
                 for c in clips {
                     let Some(url) = c.fireshare_url else { continue };
@@ -476,7 +530,8 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
     }
     let mut first_error = None;
     for (id, entries) in by_recording {
-        let result = modify(data_dir, &id, |clips| {
+        // The settings list has video times. A log made of it says so, and is converted once its Recording is seen.
+        let result = modify(data_dir, &id, ExportsFile::new(VIDEO_TIME_VERSION), |ExportsFile { clips, .. }| {
             let mut changed = false;
             for entry in entries {
                 if let Some(logged) = clips.iter_mut().find(|c| c.path == entry.path) {

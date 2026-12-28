@@ -25,10 +25,13 @@ import { fireshareJob, isConfigured, useFireshare, type UploadRequest } from "./
 import { useHighlights } from "./highlights";
 import { useRecentExports } from "./recentExports";
 import { toast } from "./toasts";
+import { movedResult, onVideoMoved, rangeNow, sinceThen } from "./videoStart";
 
 /** The selection of a recording to export. */
 export type ExportSpec = {
   sessionId: string;
+  /** The video start of the recording that the times of `segments` are of. */
+  offsetS: number;
   /** What the clip plays, in time order: one segment, or what the cuts left of the selection. */
   segments: readonly Segment[];
   /** The clip name (file name and title). `null`: the default name. Made unique when the job starts. */
@@ -154,7 +157,9 @@ export async function showInFolder(path: string, name: string) {
 
 /** What the job's file plays, when known: the job's own selection, or what an upload was given. */
 export const clipOfJob = (job: Job): ClipRange | null =>
-  job.export ? { recording: job.export.sessionId, segments: job.export.segments } : (job.clip ?? null);
+  job.export
+    ? { recording: job.export.sessionId, offsetS: job.export.offsetS, segments: job.export.segments }
+    : (job.clip ?? null);
 
 /**
  * Opens the upload dialog for a file; the upload then runs as a job of the queue. `clip`: what the
@@ -199,12 +204,23 @@ type Before = {
   defaultDir: string;
 };
 
+/** `spec` with the times that its footage has now: it may have waited in a dialog or a toast. */
+const specNow = (spec: ExportSpec): ExportSpec => rangeNow(spec.sessionId, spec);
+
+/** `job` with the times its footage has now, and those of its clip, which were as of `offsetS`. */
+function jobNow(job: Job): Job {
+  const { export: spec, clip, status } = job;
+  const next = { ...job, export: spec && specNow(spec), clip: clip && rangeNow(clip.recording, clip) };
+  if (!spec || status.kind !== "done" || !status.result) return next;
+  return { ...next, status: { ...status, result: movedResult(status.result, sinceThen(spec.sessionId, spec.offsetS)) } };
+}
+
 /** Looks the clip of `spec` up in the Clip ledger; nothing found when that can't be asked. */
-async function exportedBefore({ sessionId, segments, name, dir, opts }: ExportSpec): Promise<Before> {
+async function exportedBefore({ sessionId, offsetS, segments, name, dir, opts }: ExportSpec): Promise<Before> {
   let defaultDir = "";
   try {
     defaultDir = await unwrap(commands.defaultExportDir(sessionId));
-    const logged = await unwrap(commands.getLoggedClips(sessionId));
+    const logged = await unwrap(commands.getLoggedClips(sessionId, offsetS));
     const existing = sameExport(logged, { segments, name, opts, dir: dir ?? defaultDir });
     return { existing, logged: logged.map((r) => r.entry), defaultDir };
   } catch (e) {
@@ -246,8 +262,8 @@ function toastSameExport(spec: ExportSpec, existing: ExportedClip | null, again:
 const rowOfFile = (jobs: readonly Job[], path: string) =>
   jobs.find((j) => !isActive(j) && fileOfJob(j) === path);
 
-function toExportRequest({ sessionId, segments, name, dir, opts, preset }: ExportSpec): ExportRequest {
-  return { id: sessionId, segments: [...segments], name, dir, opts, preset };
+function toExportRequest({ sessionId, offsetS, segments, name, dir, opts, preset }: ExportSpec): ExportRequest {
+  return { id: sessionId, offsetS, segments: [...segments], name, dir, opts, preset };
 }
 
 /** What the Rust job is asked to do for `job`. */
@@ -300,7 +316,9 @@ export const useExports = create<ExportsState>((set, get) => {
       const name = clipName({ job: failed, logged }, { withGame: true });
       toast.jobFailed(job.jobId, new Failure(couldNot(deedOfJob(failed), name, message), details), () => void get().retry(job.jobId));
     } else {
-      update(job.jobId, { kind: "done", path: end.export?.path ?? job.path ?? "", result: end.export, upload: end.upload });
+      // Its times are of the start the job was given.
+      const result = end.export && exportSpec ? movedResult(end.export, sinceThen(exportSpec.sessionId, exportSpec.offsetS)) : end.export;
+      update(job.jobId, { kind: "done", path: end.export?.path ?? job.path ?? "", result, upload: end.upload });
     }
   };
 
@@ -334,12 +352,12 @@ export const useExports = create<ExportsState>((set, get) => {
       if (exportAnyway) question?.goOn();
     },
     enqueue: (job) => {
-      const next: Job = { ...job, jobId: crypto.randomUUID(), status: { kind: "queued" } };
+      const next = jobNow({ ...job, jobId: crypto.randomUUID(), status: { kind: "queued" } });
       set((s) => {
         const row = !job.export && job.path !== null ? rowOfFile(s.jobs, job.path) : undefined;
         if (!row) return { jobs: [...s.jobs, next] };
         // The row keeps its place and what it was exported as.
-        const clip = job.clip ?? clipOfJob(row);
+        const clip = next.clip ?? clipOfJob(row);
         return { jobs: s.jobs.map((j) => (j === row ? { ...next, clip, label: row.label } : j)) };
       });
       pump();
@@ -351,6 +369,7 @@ export const useExports = create<ExportsState>((set, get) => {
       };
       const atPress = highlightsOf(job.export.sessionId);
       if (folderReady && !(await folderReady())) return;
+      job = { ...job, export: specNow(job.export) };
       const { existing, logged, defaultDir } = await exportedBefore(job.export);
       // The jobs are read and `job` queued in one go, so of two asked for at once one is queued.
       if (!existing && !onTheWay(get().jobs, job.export, defaultDir)) return unlessClipped(job.export, atPress, logged, queue);
@@ -361,9 +380,11 @@ export const useExports = create<ExportsState>((set, get) => {
         return sayNotConnected(job, () => void get().exportAndUpload(job, onQueued, folderReady));
       const atPress = highlightsOf(job.export.sessionId);
       if (folderReady && !(await folderReady())) return;
+      job = { ...job, export: specNow(job.export) };
       const { existing, logged, defaultDir } = await exportedBefore(job.export);
       const { gameName, defaultTitle } = job;
-      const clip = { recording: job.export.sessionId, segments: existing?.segments ?? job.export.segments };
+      const { sessionId, offsetS, segments } = job.export;
+      const clip = { recording: sessionId, offsetS, segments: existing?.segments ?? segments };
       const open = () => useFireshare.getState().openUpload({
         gameName,
         defaultTitle,
@@ -420,3 +441,10 @@ export const useExports = create<ExportsState>((set, get) => {
     clearFinished: () => set((s) => ({ jobs: s.jobs.filter(isActive) })),
   };
 });
+
+// Every job of a recording moves with its footage, also one that runs: what it was started with it has in its request.
+onVideoMoved((recording) =>
+  useExports.setState((s) => ({
+    jobs: s.jobs.map((j) => (j.export?.sessionId === recording || j.clip?.recording === recording ? jobNow(j) : j)),
+  })),
+);

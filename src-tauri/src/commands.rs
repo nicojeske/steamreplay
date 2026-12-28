@@ -41,6 +41,7 @@ use steamreplay_core::steam::locate::{self, Discovery, RootCheck, SteamAccount};
 use steamreplay_core::steam::nightcap;
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
 use steamreplay_core::steam::zone;
+use steamreplay_core::stored_ranges;
 
 use crate::settings::{read as read_setting, write as write_setting};
 
@@ -97,7 +98,10 @@ pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        Ok(recordings::list_sessions(&info.accounts, &names, zone::this_pc))
+        let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
+        let dir = app_dirs::data_dir()?;
+        sessions.iter().for_each(|s| stored_ranges::migrate(&dir, s));
+        Ok(sessions)
     })
     .await
 }
@@ -115,9 +119,9 @@ pub async fn get_highlight_counts(ids: Vec<String>) -> AppResult<BTreeMap<String
 #[specta::specta]
 pub async fn get_session(app: AppHandle, id: String) -> AppResult<SessionDetail> {
     blocking(move || {
-        let info = discover(&app)?;
-        let names = locate::game_names(&info.steam_roots, false);
-        recordings::get_session(&info.accounts, &names, &id, zone::this_pc)
+        let detail = session(&app, &id)?;
+        stored_ranges::migrate(&app_dirs::data_dir()?, &detail.summary);
+        Ok(detail)
     })
     .await
 }
@@ -568,30 +572,35 @@ pub async fn clear_spike_presets(app: AppHandle) -> AppResult<()> {
 }
 
 /// The highlights of a recording (records in time order, counts, gathered or not). A file that
-/// can't be read is an error, never an empty list.
+/// can't be read is an error, never an empty list. As with every command that takes or returns ranges of a
+/// recording, `offset_s` is the offset of the caller's video time (see [`stored_ranges`]).
 #[tauri::command]
 #[specta::specta]
-pub async fn get_highlights(id: String) -> AppResult<highlights::Listing> {
+pub async fn get_highlights(id: String, offset_s: f64) -> AppResult<highlights::Listing> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::list(&dir, &id)).await
+    blocking(move || highlights::list(&dir, &id, offset_s)).await
 }
 
 /// The clips exported from a recording since the export log exists, in time order. A file that
 /// can't be read is an error, never an empty list.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_exported_clips(id: String) -> AppResult<Vec<ExportedClip>> {
+pub async fn get_exported_clips(id: String, offset_s: f64) -> AppResult<Vec<ExportedClip>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || ledger::clips_of(&dir, &id)).await
+    blocking(move || ledger::clips_of(&dir, &id, offset_s)).await
 }
 
 /// Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
 /// status no longer allows it is `conflict`.
 #[tauri::command]
 #[specta::specta]
-pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
+pub async fn ignore_highlight(
+    recording: String,
+    offset_s: f64,
+    highlight: String,
+) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
+    blocking(move || highlights::ignore(&dir, &recording, offset_s, &highlight)).await
 }
 
 /// Starts a running gag with record `highlight` of `recording` as its only member and its title as
@@ -647,9 +656,13 @@ pub async fn restore_gag(recording: String, gag: highlights::Gag) -> AppResult<h
 /// Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written.
 #[tauri::command]
 #[specta::specta]
-pub async fn ignore_rest_of_gag(recording: String, gag: String) -> AppResult<Vec<highlights::HighlightRecord>> {
+pub async fn ignore_rest_of_gag(
+    recording: String,
+    offset_s: f64,
+    gag: String,
+) -> AppResult<Vec<highlights::HighlightRecord>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::ignore_rest_of_gag(&dir, &recording, &gag)).await
+    blocking(move || highlights::ignore_rest_of_gag(&dir, &recording, offset_s, &gag)).await
 }
 
 /// Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
@@ -658,11 +671,12 @@ pub async fn ignore_rest_of_gag(recording: String, gag: String) -> AppResult<Vec
 #[specta::specta]
 pub async fn restore_highlight(
     recording: String,
+    offset_s: f64,
     highlight: String,
     put_back: Option<highlights::TitledSegments>,
 ) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::restore(&dir, &recording, &highlight, put_back.as_ref())).await
+    blocking(move || highlights::restore(&dir, &recording, offset_s, &highlight, put_back.as_ref())).await
 }
 
 /// The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
@@ -716,8 +730,8 @@ pub async fn publish_highlight(
     app: AppHandle,
     state: State<'_, MediaState>,
     preview: State<'_, PreviewState>,
-    publishing: State<'_, Publishing>,
     recording: String,
+    offset_s: f64,
     highlight: String,
     approve: Option<ApproveRequest>,
     upload: Option<HighlightUpload>,
@@ -725,6 +739,8 @@ pub async fn publish_highlight(
     events: Channel<JobEvent>,
 ) -> AppResult<JobEvent> {
     let job = state.start_job(&job_id);
+    // Not a parameter: a command can have ten.
+    let publishing = app.state::<Publishing>();
     // Registered before the setup, so that Undo reaches the job from the first moment.
     let entry = publishing.enter(&recording, &highlight, job.token.clone());
     let phase = if approve.is_some() { JobPhase::Export } else { JobPhase::Upload };
@@ -739,12 +755,13 @@ pub async fn publish_highlight(
                     blocking(move || session(&app, &id)).await?
                 };
                 let deps = clip_deps(&app, &state, &preview, &detail).await?;
-                Some(Approval { exporter: Arc::new(ClipExporter { deps, detail }), expected, saved, people })
+                let exporter = Arc::new(ClipExporter { deps, detail, offset_s });
+                Some(Approval { exporter, expected, saved, people })
             }
             None => None,
         };
         let ctx = job_ctx(&job, &job_id, fireshare, events)?;
-        Ok((ctx, Publish { recording: recording.clone(), id: highlight.clone(), approve, upload: game }))
+        Ok((ctx, Publish { recording: recording.clone(), offset_s, id: highlight.clone(), approve, upload: game }))
     };
     // A job that could not start failed in its first step; the command itself never fails.
     Ok(match setup.await {
@@ -818,11 +835,12 @@ pub async fn publish_gag_video(
 pub async fn undo_highlight_approve(
     publishing: State<'_, Publishing>,
     recording: String,
+    offset_s: f64,
     highlight: String,
     before: highlights::TitledSegments,
 ) -> AppResult<Option<highlights::HighlightRecord>> {
     let dir = app_dirs::data_dir()?;
-    publishing.undo(&dir, &recording, &highlight, &before).await
+    publishing.undo(&dir, &recording, offset_s, &highlight, &before).await
 }
 
 /// What the clip export module needs of this machine: the ffmpeg, its encoders and the GPU family of
@@ -843,9 +861,13 @@ async fn clip_deps(
 /// for `undo_unapprove_highlight`, until `discard_set_aside_clip`.
 #[tauri::command]
 #[specta::specta]
-pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::Unapproved> {
+pub async fn unapprove_highlight(
+    recording: String,
+    offset_s: f64,
+    highlight: String,
+) -> AppResult<highlights::Unapproved> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
+    blocking(move || highlights::unapprove(&dir, &recording, offset_s, &highlight)).await
 }
 
 /// Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
@@ -855,10 +877,11 @@ pub async fn unapprove_highlight(recording: String, highlight: String) -> AppRes
 pub async fn undo_unapprove_highlight(
     publishing: State<'_, Publishing>,
     recording: String,
+    offset_s: f64,
     unapproved: highlights::Unapproved,
 ) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
-    publishing.undo_unapprove(&dir, &recording, unapproved).await
+    publishing.undo_unapprove(&dir, &recording, offset_s, unapproved).await
 }
 
 /// Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered.
@@ -1275,13 +1298,14 @@ pub async fn run_export_job(
                 let deps = clip_deps(&app, &state, &preview, &detail).await?;
                 Some(QueueExport {
                     recording: spec.id,
+                    offset_s: spec.offset_s,
                     game_name: detail.summary.game_name.clone(),
                     segments: spec.segments,
                     name: spec.name,
                     dir,
                     opts: spec.opts,
                     preset: spec.preset,
-                    exporter: Arc::new(ClipExporter { deps, detail }),
+                    exporter: Arc::new(ClipExporter { deps, detail, offset_s: spec.offset_s }),
                 })
             }
             None => None,
@@ -1356,12 +1380,13 @@ pub async fn set_export_dir_override(app: AppHandle, path: Option<PathBuf>) -> A
 /// is compared with.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_logged_clips(id: String) -> AppResult<Vec<RecentEntry>> {
+pub async fn get_logged_clips(id: String, offset_s: f64) -> AppResult<Vec<RecentEntry>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || ledger::clips_with_files(&dir, &id)).await
+    blocking(move || ledger::clips_with_files(&dir, &id, offset_s)).await
 }
 
 /// The newest 20 exported clips of all recordings, newest first, with whether each file still exists.
+/// Their times count from their recording's start: video time with offset 0.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_recent_exports() -> AppResult<Vec<RecentEntry>> {
@@ -1528,10 +1553,12 @@ pub struct GuessedPerson {
 pub async fn get_guessed_people(
     app: AppHandle,
     id: String,
+    offset_s: f64,
     ranges: Vec<highlights::Segment>,
 ) -> AppResult<Vec<GuessedPerson>> {
     blocking(move || {
         let detail = session(&app, &id)?;
+        let ranges = highlights::moved_segments(&ranges, offset_s - detail.offset_s);
         let ranges: Vec<(f64, f64)> = ranges.iter().map(|s| (s.start_s, s.end_s)).collect();
         let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &id, &detail.chunks, &ranges);
         // A tag id Fireshare's `Tag` can't hold can't be offered either.

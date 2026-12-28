@@ -37,7 +37,7 @@ One to three **Segments** of a recording that Claude proposes as a **Highlight**
 _Avoid_: Proposed highlight, pick, candidate, rejected highlight
 
 **Segment**:
-One continuous range of a recording within a **Suggestion**, a **Highlight** or an exported **Clip**, such as the setup, the payoff or the reaction of one joke. Segments are in time order and apart from each other; the **Clip** plays them back to back, joined with a short crossfade. A person makes them for an export by cutting parts out of the selection. Claude suggests at most three, the last ending at most 3 minutes after the first starts; a person can cut a **Suggestion** into more in the app, without a limit.
+One continuous range of a recording within a **Suggestion**, a **Highlight** or an exported **Clip**, such as the setup, the payoff or the reaction of one joke. Segments are in time order and apart from each other; the **Clip** plays them back to back, joined with a short crossfade. A person makes them for an export by cutting parts out of the selection. Claude suggests at most three, the last ending at most 3 minutes after the first starts; a person can cut a **Suggestion** into more in the app, without a limit. Stored counting from the recording's start, so that it stays on its footage when the oldest footage is deleted.
 _Avoid_: Part, cut, range (for a stored segment, outside **Original range**)
 
 **Original range**:

@@ -4,7 +4,7 @@ use steamreplay_core::media;
 use steamreplay_core::media::frames::{self, Tile};
 use tokio_util::sync::CancellationToken;
 
-use super::{ensure_chunks, find_detail, runtime};
+use super::{ensure_chunks, ensure_not_trimmed, find_detail, runtime, since_pages};
 use crate::{CliError, CliResult, Env};
 
 #[derive(Serialize)]
@@ -18,8 +18,16 @@ pub struct Framed {
 }
 
 /// A contact sheet of frames around second `at` of a recording, from the cache or made now.
-/// Needs ffmpeg but no model, and ffmpeg only when the sheet is not cached.
-pub fn frames(env: &Env, recording: &str, at: f64, span: Option<f64>, tiles: Option<u32>) -> CliResult<Framed> {
+/// Needs ffmpeg but no model, and ffmpeg only when the sheet is not cached. `at` and the tiles' times
+/// are those of the pages with `offset` (see [`since_pages`]).
+pub fn frames(
+    env: &Env,
+    recording: &str,
+    at: f64,
+    span: Option<f64>,
+    tiles: Option<u32>,
+    offset: Option<f64>,
+) -> CliResult<Framed> {
     let span = span.unwrap_or(frames::DEFAULT_SPAN_S);
     let tiles = tiles.unwrap_or(frames::DEFAULT_TILES);
     if !(frames::MIN_SPAN_S..=frames::MAX_SPAN_S).contains(&span) {
@@ -36,6 +44,9 @@ pub fn frames(env: &Env, recording: &str, at: f64, span: Option<f64>, tiles: Opt
     let detail = find_detail(env, &settings, recording)?;
     ensure_chunks(&detail, "show")?;
     let duration = media::duration_s(&detail);
+    let by_s = since_pages(&detail.summary, offset);
+    let at = at + by_s;
+    ensure_not_trimmed(at, by_s, "--at")?;
     if !(0.0..=duration).contains(&at) {
         return Err(CliError::Usage(format!(
             "--at {at} must be inside the recording: 0 to {duration} seconds from its start"
@@ -57,6 +68,6 @@ pub fn frames(env: &Env, recording: &str, at: f64, span: Option<f64>, tiles: Opt
         cached: sheet.cached,
         width: sheet.width,
         height: sheet.height,
-        tiles: sheet.tiles,
+        tiles: sheet.tiles.into_iter().map(|t| Tile { at_s: t.at_s - by_s, ..t }).collect(),
     })
 }

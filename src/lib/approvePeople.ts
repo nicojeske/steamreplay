@@ -1,8 +1,12 @@
 import { commands, type GuessedPerson, type Segment, type Tag } from "../bindings";
+import { videoStart } from "../state/videoStart";
 import { unwrap } from "./ipc";
 
-/** What a clip plays of its recording: the range its people are guessed in. */
-export type ClipRange = { recording: string; segments: readonly Segment[] };
+/** What a clip plays of its recording: the range its people are guessed in. `offsetS`: the video start its times are of. */
+export type ClipRange = { recording: string; offsetS: number; segments: readonly Segment[] };
+
+/** The range of a clip of `recording`, with `segments` as the stores have them now. */
+export const clipRange = (recording: string, segments: readonly Segment[]): ClipRange => ({ recording, offsetS: videoStart(recording), segments });
 
 /**
  * What the people picker reads for its starting ticks: the people of the last approval or upload,
@@ -13,7 +17,7 @@ export async function loadPeople(range: ClipRange | null): Promise<{ last: strin
   const [last, guessed] = await Promise.all([
     unwrap(commands.getFireshareLastPeople()).catch((): string[] => []),
     range
-      ? unwrap(commands.getGuessedPeople(range.recording, [...range.segments])).catch((): GuessedPerson[] => [])
+      ? unwrap(commands.getGuessedPeople(range.recording, range.offsetS, [...range.segments])).catch((): GuessedPerson[] => [])
       : [],
   ]);
   return { last, guessed };

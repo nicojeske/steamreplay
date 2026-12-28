@@ -30,7 +30,7 @@ fn suggestion(segments: &[(f64, f64)]) -> Suggestion {
 }
 
 fn add(dir: &std::path::Path, batch: &[Suggestion]) -> highlights::Suggested {
-    highlights::add_suggestions(dir, ID, "opus", AT, batch, false).unwrap()
+    highlights::add_suggestions(dir, ID, 0.0, "opus", AT, batch, false).unwrap()
 }
 
 fn write_file(dir: &std::path::Path, content: &str) {
@@ -56,7 +56,7 @@ fn a_version_1_file_reads_each_record_as_one_segment() {
     let dir = tempfile::tempdir().unwrap();
     write_file(dir.path(), &format!(r#"{{"version":1,"records":[{}],"runs":[]}}"#, v1_record("h1", "10", "40.5")));
 
-    let record = highlights::load(dir.path(), ID).unwrap().records.remove(0);
+    let record = highlights::load(dir.path(), ID, 0.0).unwrap().records.remove(0);
 
     assert_eq!(record.segments, [seg(10.0, 40.5)]);
     assert_eq!((record.start_s(), record.end_s()), (10.0, 40.5));
@@ -96,7 +96,7 @@ fn a_decision_on_a_version_1_record_writes_version_2() {
         ),
     );
 
-    highlights::ignore(dir.path(), ID, "h1").unwrap();
+    highlights::ignore(dir.path(), ID, 0.0, "h1").unwrap();
 
     let file = on_disk(dir.path());
     assert_eq!(file["version"], 2);
@@ -112,19 +112,19 @@ fn one_and_three_segment_records_round_trip() {
 
     let added = add(dir.path(), &batch).added;
 
-    let listed = highlights::list(dir.path(), ID).unwrap().records;
+    let listed = highlights::list(dir.path(), ID, 0.0).unwrap().records;
     assert_eq!(listed, added);
     assert_eq!(listed[0].segments, [seg(100.0, 130.5)]);
     assert_eq!(listed[1].segments, [seg(1000.0, 1030.0), seg(1100.0, 1120.0), seg(1150.0, 1160.5)]);
     assert_eq!((listed[1].start_s(), listed[1].end_s()), (1000.0, 1160.5));
-    assert_eq!(on_disk(dir.path())["version"], 2);
+    assert_eq!(on_disk(dir.path())["version"], 3);
 }
 
 #[test]
-fn a_version_3_file_is_still_refused() {
+fn a_file_of_a_newer_version_is_still_refused() {
     let dir = tempfile::tempdir().unwrap();
-    write_file(dir.path(), r#"{"version":3,"records":[],"runs":[]}"#);
-    assert!(highlights::load(dir.path(), ID).is_err());
+    write_file(dir.path(), r#"{"version":4,"records":[],"runs":[]}"#);
+    assert!(highlights::load(dir.path(), ID, 0.0).is_err());
 }
 
 // ---- Input ----
@@ -249,6 +249,7 @@ fn approving_saves_every_segment_and_hands_them_to_the_exporter() {
     let kept = highlights::approve(
         dir.path(),
         ID,
+        0.0,
         &id,
         Status::Suggested,
         &saved,
@@ -263,7 +264,7 @@ fn approving_saves_every_segment_and_hands_them_to_the_exporter() {
 
     assert_eq!(asked, saved.segments);
     assert_eq!(kept.segments, saved.segments);
-    assert_eq!(highlights::list(dir.path(), ID).unwrap().records[0].segments, saved.segments);
+    assert_eq!(highlights::list(dir.path(), ID, 0.0).unwrap().records[0].segments, saved.segments);
     let record = &on_disk(dir.path())["records"][0];
     assert!(record.get("startS").is_none());
     assert_eq!(record["segments"][2], json!({"startS": 200.0, "endS": 210.0}));
@@ -276,13 +277,13 @@ fn a_suggestion_cut_into_more_than_three_segments_is_kept_with_all_of_them() {
     let cut = [(100.0, 105.0), (110.0, 120.0), (125.0, 130.0), (135.0, 150.0), (155.0, 160.0)];
     let saved = TitledSegments { segments: cut.iter().map(|&(s, e)| seg(s, e)).collect(), title: "Feed".into() };
 
-    highlights::approve(dir.path(), ID, &id, Status::Suggested, &saved, &[], |req: &ClipRequest| {
+    highlights::approve(dir.path(), ID, 0.0, &id, Status::Suggested, &saved, &[], |req: &ClipRequest| {
         std::fs::write(req.out, "clip").unwrap();
         Ok(())
     })
     .unwrap();
 
-    let kept = highlights::load(dir.path(), ID).unwrap().records.remove(0);
+    let kept = highlights::load(dir.path(), ID, 0.0).unwrap().records.remove(0);
     assert_eq!(kept.status, Status::Kept);
     assert_eq!(kept.segments, saved.segments);
 }

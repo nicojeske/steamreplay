@@ -13,9 +13,9 @@ const byTime = (a: HighlightRecord, b: HighlightRecord) => {
   return x.startS - y.startS || x.endS - y.endS;
 };
 
-/** The suggestions the dev still sees (pending and kept), in time order. Ignored ones are left out. */
+/** The suggestions the dev still sees (pending and kept), in time order. Ignored ones are left out, and those whose footage was trimmed. */
 export function inTimeOrder(records: readonly HighlightRecord[]): HighlightRecord[] {
-  return records.filter((r) => r.status !== "ignored").sort(byTime);
+  return records.filter((r) => r.status !== "ignored" && outerBounds(r).endS > 0).sort(byTime);
 }
 
 /**
