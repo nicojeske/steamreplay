@@ -45,7 +45,7 @@ A point in a recording's timeline that Steam or Nightcap itself stores, such as 
 _Avoid_: Bookmark, event
 
 **Track**:
-One of the four separate sounds that Nightcap records beside the **Mix**: Game, Mic (the person who recorded), Voice (the others in the voice chat) and Other. Each has its own volume, which is for the preview only: a Clip from such a Recording keeps all four as they were recorded. A Steam recording has none, nor has a Nightcap recording in a format SteamReplay doesn't know.
+One of the four separate sounds that Nightcap records beside the **Mix**: Game, Mic (the person who recorded), Voice (the others in the voice chat) and Other. Each has its own volume, which is for the preview only: a Clip from such a Recording keeps all four as they were recorded, or has the **Mix** alone if one of them can't be read. A Steam recording has none, nor has a Nightcap recording in a format SteamReplay doesn't know.
 _Avoid_: Channel, stream (in user-facing text)
 
 **Mix**:
@@ -97,7 +97,7 @@ Said of a **Moment** or a selection when at least half of its length is in **Cli
 _Avoid_: Covered, exported, done
 
 **Clip ledger**:
-The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range and the **Segments** in it, the encode options it was made with, whether it has **Tracks**, its share link, the title given on upload, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
+The record of the Clips SteamReplay exported from each recording (the export logs): where each file is, its range and the **Segments** in it, the encode options it was made with, whether it has **Tracks** or had to do without because one couldn't be read, its share link, the title given on upload, and whether it is hidden from Recent exports. Recent exports and the uploads list read it.
 _Avoid_: Export history, recent exports list
 
 **Clip transcript**:

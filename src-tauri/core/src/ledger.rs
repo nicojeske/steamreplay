@@ -138,6 +138,10 @@ pub struct ExportedClip {
     /// Its file holds the Tracks beside the Mix. Not named `tracks`: older entries have Track volumes under that.
     #[serde(default)]
     pub has_tracks: bool,
+    /// It has the Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
+    /// this Clip counts as the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tracks_unreadable: bool,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// RFC 3339 local time.
@@ -607,6 +611,7 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
                         preset: None,
                         opts: None,
                         has_tracks: false,
+                        tracks_unreadable: false,
                         path: entry.path,
                         name: entry.name,
                         game_name: entry.game_name,

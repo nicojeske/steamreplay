@@ -138,7 +138,7 @@ mod tests {
     use crate::fireshare::test_server::{chunks_field, field, mock, test_client};
     use crate::media::clip_export::Job;
     use crate::media::clip_export::tests::with_ffmpeg;
-    use crate::media::export::Exported;
+    use crate::media::export::{ClipSound, Exported};
     use steamreplay_core::app::You;
     use steamreplay_core::highlights::{GagDraft, Segment, Status, Suggestion, TitledSegments};
     use steamreplay_testkit::clip_file::{self, TRACK_STREAMS};
@@ -219,7 +219,7 @@ mod tests {
                     }
                 }
                 (job.progress)(1.0);
-                Ok(Exported { size_bytes: 5, encoder: "stub".into(), fell_back: false })
+                Ok(Exported { size_bytes: 5, encoder: "stub".into(), fell_back: false, sound: ClipSound::Mix })
             })
         }
     }

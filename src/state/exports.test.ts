@@ -74,6 +74,23 @@ beforeEach(() => {
   useHighlights.setState({ id: null, state: { kind: "loading" }, inFlight: [] });
 });
 
+describe("a clip with the Mix alone, as a Track couldn't be read", () => {
+  it("is told, also when that comes after the end", async () => {
+    enqueue();
+    enqueue({ export: { ...spec, name: "late" } });
+    runs[0].send({ kind: "tracksUnreadable" });
+    expect(toastTexts()).toEqual(["“ace” has only the Mix, because a Track of the recording couldn't be read."]);
+    expect(status().kind).toBe("running");
+    runs[0].end({ kind: "done", record: null, export: result, upload: null });
+    await flush();
+    expect(status().kind).toBe("done");
+    runs[1].end({ kind: "done", record: null, export: result, upload: null });
+    await flush();
+    runs[1].send({ kind: "tracksUnreadable" });
+    expect(toastTexts()[1]).toContain("“late” has only the Mix");
+  });
+});
+
 describe("Copy file", () => {
   it("copies the file itself and says so", async () => {
     mocks.copyFile.mockReset().mockResolvedValue({ status: "ok", data: null });
@@ -445,6 +462,13 @@ describe("exporting the same clip again", () => {
     await exportClip({ hasTracks: true });
     expect(useExports.getState().jobs).toHaveLength(0);
     expect(toastTexts()).toEqual(["Already exported as tracks.mp4"]);
+  });
+
+  it("finds a clip that had to do without the Tracks, as a new one would have to", async () => {
+    logged = [onDisk({ tracksUnreadable: true })];
+    for (const hasTracks of [true, false]) await exportClip({ hasTracks });
+    expect(useExports.getState().jobs).toHaveLength(0);
+    expect(toastTexts()).toEqual(["Already exported as ace.mp4", "Already exported as ace.mp4"]);
   });
 
   it("exports when the file is gone", async () => {

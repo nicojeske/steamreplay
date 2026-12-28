@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use super::encoders::{self, AUDIO_KBPS, EncoderChoice, Quality, TRACK_KBPS, VideoCodec};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{Segment, moved_segments};
-use steamreplay_core::media::chunks::{stream_chunk, stream_init};
+use steamreplay_core::media::chunks::{is_gone, stream_chunk, stream_init};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::ChunkInventory;
 use steamreplay_core::tracks::{CLIP_STREAM_NAMES, GAME_STREAM, MIC_STREAM, MIX_STREAM, OTHER_STREAM, VOICE_STREAM};
@@ -418,6 +418,8 @@ pub struct Exported {
     pub size_bytes: u64,
     pub encoder: String,
     pub fell_back: bool,
+    /// What the clip got: the Mix where the Tracks that were asked for couldn't all be read.
+    pub sound: ClipSound,
 }
 
 /// Removes characters Windows does not allow in file names.
@@ -536,13 +538,16 @@ pub async fn export(
     let _cleanup = Cleanup { job_dir: Some(job_dir.to_owned()), part: part.clone() };
     tokio::fs::create_dir_all(job_dir).await.map_err(|e| AppError::io(job_dir.display(), e))?;
     create_parent(out).await?;
-    let (v, sounds) = snapshot_and_join(dir, snap, enc.sound, job_dir, &share(&progress, 0.0, 0.5), cancel).await?;
+    let first_half = share(&progress, 0.0, 0.5);
+    let Joined { video, sounds, sound } =
+        snapshot_and_join(paths, dir, snap, enc.sound, job_dir, &first_half, cancel).await?;
+    let enc = Encoding { sound, ..enc.clone() };
     let second_half = share(&progress, 0.5, 0.5);
-    let args = |c: &EncoderChoice| encode_args(c, enc, range, title, &v, &sounds, &part);
+    let args = |c: &EncoderChoice| encode_args(c, &enc, range, title, &video, &sounds, &part);
     let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
         encode_with_fallback(paths, choices, args, range.duration_s, &part, second_half, cancel).await?;
-    finish(&part, out, &progress, encoder, fell_back).await
+    finish(&part, out, &progress, encoder, fell_back, enc.sound).await
 }
 
 /// Snapshots the chunks around each cut of `dir` into the job folder, then [`join`]s the cuts
@@ -562,11 +567,15 @@ pub async fn export_joined(
     let _cleanup = Cleanup { job_dir: Some(job_dir.to_owned()), part: part_path(out) };
     let mut inputs = Vec::with_capacity(cuts.len());
     let share_s = 0.5 / cuts.len().max(1) as f64;
+    let mut enc = enc.clone();
     for (i, (snap, range)) in cuts.iter().enumerate() {
         let into = job_dir.join(format!("input{i}"));
         tokio::fs::create_dir_all(&into).await.map_err(|e| AppError::io(into.display(), e))?;
         let step = share(&progress, i as f64 * share_s, share_s);
-        let (video, files) = snapshot_and_join(dir, snap, enc.sound, &into, &step, cancel).await?;
+        let Joined { video, sounds: files, sound } =
+            snapshot_and_join(paths, dir, snap, enc.sound, &into, &step, cancel).await?;
+        // A Track that can't be read in one segment is left out of all, and so are the others.
+        enc.sound = sound;
         // ffmpeg starts each file at 0, but a recording's audio chunks can start a little before or
         // after its video chunks: the sound of the input's start is that much later in the audio.
         let filmed_s = start_time(paths, &video, cancel).await?;
@@ -577,7 +586,10 @@ pub async fn export_joined(
         }
         inputs.push(JoinInput { video, video_start_s: range.offset_s, sounds, duration_s: range.duration_s });
     }
-    join(paths, &inputs, enc, title, out, share(&progress, 0.5, 0.5), cancel).await
+    for input in &mut inputs {
+        input.sounds.truncate(enc.sound.streams().len());
+    }
+    join(paths, &inputs, &enc, title, out, share(&progress, 0.5, 0.5), cancel).await
 }
 
 /// Writes `inputs` cut exactly and joined in order with a crossfade ([`join_args`]) into `out`,
@@ -603,7 +615,7 @@ pub async fn join(
     let choices = (&enc.choice, enc.fallback.as_ref());
     let (encoder, fell_back) =
         encode_with_fallback(paths, choices, args, joined_duration(inputs), &part, progress.clone(), cancel).await?;
-    finish(&part, out, &progress, encoder, fell_back).await
+    finish(&part, out, &progress, encoder, fell_back, enc.sound).await
 }
 
 /// The `start_time` of `file`, in seconds of its own timeline.
@@ -662,36 +674,60 @@ async fn finish(
     progress: &ProgressFn,
     encoder: String,
     fell_back: bool,
+    sound: ClipSound,
 ) -> AppResult<Exported> {
     tokio::fs::rename(part, out).await.map_err(|e| AppError::io(out.display(), e))?;
     progress(1.0);
     let size_bytes = tokio::fs::metadata(out).await.map_err(|e| AppError::io(out.display(), e))?.len();
-    Ok(Exported { size_bytes, encoder, fell_back })
+    Ok(Exported { size_bytes, encoder, fell_back, sound })
+}
+
+/// The chunks around a cut, joined into one file per stream.
+struct Joined {
+    video: PathBuf,
+    /// One for each stream of `sound`, in its order.
+    sounds: Vec<PathBuf>,
+    /// The sound that was asked for, or the Mix where one of the Tracks can't be read.
+    sound: ClipSound,
 }
 
 /// Copies the chunks of the video and of the streams of `sound` into `job_dir` and joins each stream's into one
-/// file (progress 0..1). Returns the video's and those of the sound, in its order.
+/// file (progress 0..1). A Track that can't be read is no error: then there is the Mix alone.
 async fn snapshot_and_join(
+    paths: &FfmpegPaths,
     dir: &Path,
     snap: &Snap,
     sound: ClipSound,
     job_dir: &Path,
     progress: &ProgressFn,
     cancel: &CancellationToken,
-) -> AppResult<(PathBuf, Vec<PathBuf>)> {
+) -> AppResult<Joined> {
     // 1. Snapshot, so Steam pruning the buffer mid-export cannot break the join.
     let files = |stream: u8| -> Vec<String> {
         std::iter::once(stream_init(stream)).chain((snap.first..=snap.last).map(|n| stream_chunk(stream, n))).collect()
     };
     let video = files(0);
     let sounds: Vec<Vec<String>> = sound.streams().iter().map(|&stream| files(stream)).collect();
-    let all: Vec<&String> = video.iter().chain(sounds.iter().flatten()).collect();
-    for (i, name) in all.iter().enumerate() {
-        if cancel.is_cancelled() {
-            return Err(AppError::Cancelled);
+    // The first sound is the Mix.
+    let mut unreadable = false;
+    let total = video.len() * (1 + sounds.len());
+    let streams = std::iter::once(&video).chain(&sounds).enumerate();
+    'streams: for (i, names) in streams {
+        for (k, name) in names.iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+            let from = dir.join(name);
+            if let Err(e) = snapshot_file(&from, &job_dir.join(name)).await {
+                if i < 2 || !is_damaged(&from, &dir.join(&video[k])).await {
+                    return Err(e);
+                }
+                log::warn!("cannot read {}: {}", from.display(), e.full());
+                unreadable = true;
+                break 'streams;
+            }
+            progress((i * video.len() + k + 1) as f64 / total as f64);
         }
-        snapshot_file(&dir.join(name), &job_dir.join(name)).await?;
-        progress((i + 1) as f64 / all.len() as f64);
     }
 
     // 2. Join init + chunks into one fragmented MP4 per stream.
@@ -700,14 +736,95 @@ async fn snapshot_and_join(
     join_files(&in_job(&video), &v).await?;
     let mut joined = Vec::with_capacity(sounds.len());
     for (i, names) in sounds.iter().enumerate() {
+        if i > 0 && unreadable {
+            break;
+        }
         let a = job_dir.join(if i == 0 { "a.mp4".to_owned() } else { format!("a{i}.mp4") });
-        join_files(&in_job(names), &a).await?;
+        let chunks = in_job(names);
+        if let Err(e) = join_files(&chunks, &a).await {
+            // A hard link was made without reading the file.
+            if i == 0 || can_read_all(&chunks).await {
+                return Err(e);
+            }
+            log::warn!("cannot read a Track: {}", e.full());
+            unreadable = true;
+            break;
+        }
         joined.push(a);
     }
-    for name in all {
+    for name in video.iter().chain(sounds.iter().flatten()) {
         let _ = tokio::fs::remove_file(job_dir.join(name)).await;
     }
-    Ok((v, joined))
+
+    // 3. ffmpeg passes over broken chunks without an error, so a look at what comes out.
+    if sound == ClipSound::Tracks && (unreadable || !tracks_play(paths, &joined, cancel).await?) {
+        joined.truncate(1);
+        progress(1.0);
+        return Ok(Joined { video: v, sounds: joined, sound: ClipSound::Mix });
+    }
+    Ok(Joined { video: v, sounds: joined, sound })
+}
+
+/// Whether `file` of a Track, which couldn't be copied, is damaged or missing. Not when the footage was deleted,
+/// which `video`, the picture's file of the same time, tells, nor when the copy couldn't be written.
+async fn is_damaged(file: &Path, video: &Path) -> bool {
+    if !is_gone(file) {
+        return !can_read_all(&[file.to_owned()]).await;
+    }
+    // A whole Recording is deleted file by file, in any order.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    !is_gone(video)
+}
+
+async fn can_read_all(files: &[PathBuf]) -> bool {
+    for file in files {
+        let Ok(mut file) = tokio::fs::File::open(file).await else { return false };
+        if tokio::io::copy(&mut file, &mut tokio::io::sink()).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// How much shorter than the Mix a Track may be. Every stream has the same time in a chunk, to within a few AAC
+/// frames; a chunk is 3 s.
+const TRACK_SHORTER_S: f64 = 0.5;
+
+/// Whether each of the Tracks in `sounds`, the Mix's file and then theirs, plays as long as the Mix. Where a chunk
+/// is broken, ffmpeg leaves out its sound, or all that follows, and mostly doesn't call that an error.
+async fn tracks_play(paths: &FfmpegPaths, sounds: &[PathBuf], cancel: &CancellationToken) -> AppResult<bool> {
+    let mut cmd = ffmpeg::ffmpeg_command(paths, false);
+    for file in sounds {
+        cmd.arg("-i").arg(file);
+    }
+    for i in 0..sounds.len() {
+        cmd.args(["-map", &format!("{i}:a:0")]);
+    }
+    // A line for every second of each stream: `stream, dts, pts, duration, size, checksum`, in samples.
+    cmd.args(["-af", "aformat=sample_rates=48000,asetnsamples=n=48000:p=0", "-f", "framecrc", "pipe:1"]);
+    let out = match ffmpeg::run(cmd, None, None, cancel).await {
+        Ok(out) => out,
+        // One can't even be opened. If it is the Mix, the export fails on that itself.
+        Err(e @ AppError::Ffmpeg(_)) => {
+            log::warn!("cannot read the Tracks: {}", e.full());
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    };
+    let mut lengths = vec![0.0; sounds.len()];
+    for line in String::from_utf8_lossy(&out).lines().filter(|l| !l.starts_with('#')) {
+        let mut fields = line.split(',').map(str::trim);
+        let stream = fields.next().and_then(|f| f.parse::<usize>().ok());
+        let samples = fields.nth(2).and_then(|f| f.parse::<f64>().ok());
+        if let Some((length, samples)) = stream.and_then(|i| lengths.get_mut(i)).zip(samples) {
+            *length += samples / 48_000.0;
+        }
+    }
+    let play = lengths.iter().all(|s| *s >= lengths[0] - TRACK_SHORTER_S);
+    if !play {
+        log::warn!("a Track is broken: the Mix and the Tracks play {lengths:.2?} s");
+    }
+    Ok(play)
 }
 
 /// Encodes into `part` with the arguments `args` gives for the encoder `choices.0`, and when that

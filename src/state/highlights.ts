@@ -17,6 +17,7 @@ import { couldNot, failedTo } from "../lib/failure";
 import { Failure, IpcError, errorDetails, errorMessage, type Result, unwrap } from "../lib/ipc";
 import { deedOfFailed } from "../lib/jobList";
 import { jobError, runJob, type JobEnd, type JobRunning } from "../lib/jobs";
+import { mixAlone } from "../lib/nightcap";
 import { arrangeHighlights, gagOf, listedRecords, pendingAfter, stepPending } from "../lib/gagList";
 import { outerBounds, trimSegments } from "../lib/suggestions";
 import { fireshareJob, isConfigured, useFireshare } from "./fireshare";
@@ -980,6 +981,9 @@ function approve(
         void refresh(recording);
       }
       show(e);
+    },
+    () => {
+      if (!jobOf(jobId)?.undone) toast.info(mixAlone(saved.title));
     },
   )).then(async (end) => {
     const kept = end.kind === "done" || (end.kind === "failed" ? end.phase === "upload" : jobOf(jobId)?.phase === "uploading");
