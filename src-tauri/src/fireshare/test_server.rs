@@ -139,6 +139,12 @@ pub fn test_client(base: &str) -> Client {
     Client::for_test(base)
 }
 
+/// A client for the scripted server that sends `file` in two chunks.
+pub fn in_two_chunks(base: &str, file: &std::path::Path) -> Client {
+    let size = std::fs::metadata(file).unwrap().len();
+    Client::for_test(base).with_chunks_of(size.div_ceil(2))
+}
+
 /// The message of an error from Fireshare, whichever of its kinds.
 pub fn message(e: AppError) -> String {
     match e {

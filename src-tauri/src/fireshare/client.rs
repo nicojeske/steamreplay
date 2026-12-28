@@ -264,6 +264,12 @@ impl Client {
         c
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_chunks_of(mut self, bytes: u64) -> Self {
+        self.chunk_bytes = bytes;
+        self
+    }
+
     /// The address of the Fireshare this talks to.
     pub fn server(&self) -> &str {
         &self.base
@@ -527,7 +533,7 @@ impl Chunk<'_> {
             form = form.text("folder", f.to_owned());
         }
         for (name, value) in meta.facts.fields() {
-            form = form.text(name, value.to_owned());
+            form = form.text(name, value.into_owned());
         }
         Ok(form.part("blob", blob))
     }
@@ -703,6 +709,7 @@ mod tests {
             tag_ids: vec![1, 3],
             folder: Some("Deadlock".into()),
             facts: ClipFacts {
+                recorder_id: Some(3),
                 recorded_at: Some("2026-10-25T01:00:20.250+00:00".into()),
                 kind: Some(Kind::Hype),
                 reason: Some("Fünf auf einmal".into()),
