@@ -217,7 +217,7 @@ async function steps(page: Page) {
   check("and the default volumes stay when that changes", settings().trackVolumes?.other === 0);
   await page.key(ESC);
   await open(page, idOf(first));
-  await page.click(button("Track volumes (changed)"));
+  await page.click(button("Track volumes"));
   check("the next Recording opens with the saved volumes, and without the change made there before", (await trackSliderValues(page)).join() === "100,100,100,0");
   await page.key(ESC);
 
@@ -290,7 +290,7 @@ async function steps(page: Page) {
   await seek(page, 5);
   await page.key(" ");
   await listen("a Recording whose Tracks can't be played plays the Mix", all);
-  await page.click(button("Track volumes (changed)"));
+  await page.click(trackVolumesButton);
   await page.screenshot("cannot be played");
   await page.key(ESC);
   await page.key("k");
