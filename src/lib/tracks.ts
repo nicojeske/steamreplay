@@ -1,4 +1,4 @@
-// The Tracks of a Nightcap Recording and their volumes.
+// The Tracks of a Nightcap Recording and their volumes in the preview.
 
 import type { Track, TrackVolumes } from "../bindings";
 
@@ -22,5 +22,5 @@ export const sameVolumes = (a: TrackVolumes, b: TrackVolumes) => TRACKS.every(({
 
 export const isMix = (v: TrackVolumes) => sameVolumes(v, FULL_VOLUMES);
 
-/** What a Track's samples are multiplied by at `percent`: squared, as the main volume is. Exports use the same (`gain` in `core/src/tracks.rs`). */
+/** What a Track's samples are multiplied by at `percent`: squared, as the main volume is. */
 export const trackGain = (percent: number) => (percent / 100) ** 2;

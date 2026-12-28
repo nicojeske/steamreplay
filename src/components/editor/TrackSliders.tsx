@@ -55,7 +55,7 @@ export function TrackSliders() {
             </div>
           ))}
           <p className="muted track-volumes-note">
-            {failed ? "The Tracks can't be played here, so you hear the Mix. Clips still get these volumes." : "For the preview and the clips of this recording."}
+            {failed ? "The Tracks can't be played here, so you hear the Mix." : "For the preview only. Clips keep every Track as it was recorded."}
           </p>
           <Button size="sm" disabled={sameVolumes(volumes, defaults)} onClick={() => void saveAsDefault()}>
             Save as default

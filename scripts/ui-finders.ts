@@ -1008,6 +1008,9 @@ export const dropTrackVolumes = (page: Page) => page.js(`for (const t of window.
 export const trackOffsets = (page: Page) =>
   page.js<number[]>(`const v = document.querySelector(".player video"); return window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);
 
+/** What the open Track sliders say below them. */
+export const trackVolumesNote = (page: Page) => page.js<string>(`return document.querySelector(".track-volumes-note")?.textContent ?? ""`);
+
 /** The outline of the panel with the Track sliders, `none` when it has no ring. */
 export const trackPanelOutline = (page: Page) => page.js<string>(`return getComputedStyle(document.querySelector(".track-volumes")).outlineStyle`);
 

@@ -36,7 +36,7 @@ let runs: Run[] = [];
 let logged: RecentEntry[] = [];
 
 const opts: EncodeOpts = { codec: "hevc", maxHeight: null, fps: null, crop16x9: false, target: { kind: "crf", q: 22 } };
-const spec: ExportSpec = { sessionId: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original", tracks: null };
+const spec: ExportSpec = { sessionId: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" };
 const meta: UploadMeta = { title: "Ace", gameId: 2, tagIds: [1], folder: null };
 const result: ExportResult = { path: "/videos/ace.mp4", actualInS: 0, actualOutS: 9, segments: [{ startS: 0, endS: 9 }], sizeBytes: 10, encoder: "copy", fellBack: false };
 const URL = "https://clips.example.com/w/abc";
@@ -160,7 +160,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
     enqueue({ upload: meta });
     const [run] = runs;
     expect(run.args.slice(0, 2)).toEqual([
-      { export: { id: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original", tracks: null }, path: null, recording: null, upload: meta },
+      { export: { id: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" }, path: null, recording: null, upload: meta },
       useExports.getState().jobs[0].jobId,
     ]);
   });
@@ -411,7 +411,6 @@ describe("exporting the same clip again", () => {
     ["name", { name: "ace 2" }],
     ["no name", { name: null }],
     ["folder", { dir: "/videos/other" }],
-    ["the volume of a Track", { tracks: { game: 0, mic: 100, voice: 100, other: 100 } }],
   ];
   it.each(differs)("exports when only %s differs", async (_, over) => {
     logged = [onDisk()];
@@ -419,6 +418,13 @@ describe("exporting the same clip again", () => {
     exportAnyway();
     expect(runs).toHaveLength(1);
     expect(toastTexts()).toEqual([]);
+  });
+
+  it("finds a clip logged with Track volumes, whatever they were", async () => {
+    logged = [onDisk({ tracks: { game: 0, mic: 100, voice: 100, other: 100 } } as Partial<ExportedClip>)];
+    await exportClip();
+    expect(runs).toHaveLength(0);
+    expect(toastTexts().join()).toContain("Already exported");
   });
 
   it("exports when the file is gone", async () => {

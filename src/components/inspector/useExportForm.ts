@@ -11,7 +11,6 @@ import { useExports, type NewExport } from "../../state/exports";
 import { defaultTitle } from "../../state/fireshare";
 import { openPanel } from "../../state/panels";
 import { toast } from "../../state/toasts";
-import { tracksFor } from "../../state/trackVolumes";
 import { videoStart } from "../../state/videoStart";
 import { useView } from "../../state/view";
 
@@ -155,7 +154,7 @@ export function useExportForm(detail: SessionDetail) {
     const title = clipName ?? defaultTitle(game, new Date(new Date(detail.summary.startedAt).getTime() + segments[0].startS * 1000));
     return {
       gameName: game,
-      export: { sessionId: id, offsetS: videoStart(id), segments, name: clipName, dir: folder, opts, preset, tracks: tracksFor(id) },
+      export: { sessionId: id, offsetS: videoStart(id), segments, name: clipName, dir: folder, opts, preset },
       upload: null,
       defaultTitle: title,
       label: presetLabel(preset),

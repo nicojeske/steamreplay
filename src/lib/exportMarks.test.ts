@@ -23,7 +23,7 @@ const clip = (over: Partial<ExportedClip>): ExportedClip => {
 const job = (status: JobStatus, over: Partial<Job> = {}, sessionId = "rec1"): Job => ({
   jobId: "j1",
   gameName: "Game",
-  export: { sessionId, offsetS: 0, segments: [{ startS: 30, endS: 50 }], name: "Ace", dir: null, opts: ORIGINAL_OPTS, preset: "original", tracks: null },
+  export: { sessionId, offsetS: 0, segments: [{ startS: 30, endS: 50 }], name: "Ace", dir: null, opts: ORIGINAL_OPTS, preset: "original" },
   path: null,
   upload: null,
   defaultTitle: "t",

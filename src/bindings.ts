@@ -233,8 +233,6 @@ export const commands = {
 	expected: Status,
 	saved: TitledSegments,
 	people: string[],
-	/**  The volumes of the recording's Tracks in the clip; null: the Mix. */
-	tracks: TrackVolumes | null,
 } | null, upload: {
 	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
 	steamGame: string,
@@ -504,8 +502,6 @@ export type ApproveRequest = {
 	expected: Status,
 	saved: TitledSegments,
 	people: string[],
-	/**  The volumes of the recording's Tracks in the clip; null: the Mix. */
-	tracks: TrackVolumes | null,
 };
 
 /**  How a segment is decoded, scaled and encoded. */
@@ -757,8 +753,6 @@ export type ExportRequest = {
 	opts: EncodeOpts,
 	/**  The preset `opts` come from, kept in the Clip ledger. */
 	preset: ExportPreset,
-	/**  The volumes of a Nightcap Recording's Tracks; `None`: the Recording's one sound, the Mix. */
-	tracks: TrackVolumes | null,
 };
 
 export type ExportResult = {
@@ -800,8 +794,6 @@ export type ExportedClip_Deserialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
-	/**  The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix. */
-	tracks?: TrackVolumes | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -836,8 +828,6 @@ export type ExportedClip_Serialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
-	/**  The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix. */
-	tracks?: TrackVolumes | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -1470,7 +1460,10 @@ export type TrackChunks = {
 	v0: number,
 };
 
-/**  The volumes of the four Tracks in percent, 100 being the Track as it was recorded. */
+/**
+ *  The volumes of the four Tracks in the preview, in percent, 100 being the Track as it was recorded.
+ *  Clips take no notice of them.
+ */
 export type TrackVolumes = {
 	game: number,
 	mic: number,
