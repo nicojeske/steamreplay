@@ -30,6 +30,47 @@ pub fn five_streams(ffmpeg: &Path, out: &Path, seconds: f64) {
     assert!(status.success(), "ffmpeg could not make the clip");
 }
 
+/// An audio stream of a file by [`with_streams`].
+#[derive(Debug, Clone, Copy)]
+pub struct Stream {
+    /// The handler name; ffmpeg writes its own without one.
+    pub name: Option<&'static str>,
+    /// ffmpeg's encoder.
+    pub codec: &'static str,
+    pub default: bool,
+}
+
+/// The audio streams of a Clip with Tracks, as Fireshare's ADR 0003 has them.
+pub const TRACK_STREAMS: [Stream; 5] = {
+    const fn aac(name: &'static str, default: bool) -> Stream {
+        Stream { name: Some(name), codec: "aac", default }
+    }
+    [aac("Mix", true), aac("Game", false), aac("Mic", false), aac("Voice", false), aac("Other", false)]
+};
+
+/// Makes an MP4 of `seconds` at `out`: a small black video and `streams`, the first with the first tone of [`HZ`]
+/// and so on.
+pub fn with_streams(ffmpeg: &Path, out: &Path, seconds: f64, streams: &[Stream]) {
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi"])
+        .args(["-i", &format!("color=c=black:size=64x64:rate=10:duration={seconds}")]);
+    for hz in &HZ[..streams.len()] {
+        cmd.args(["-f", "lavfi", "-i", &format!("aevalsrc={FIRST_PEAK}*sin(2*PI*{hz}*t):s=48000:d={seconds}")]);
+    }
+    cmd.args(["-map", "0:v", "-c:v", "libx264"]);
+    for (i, stream) in streams.iter().enumerate() {
+        let default = if stream.default { "default" } else { "0" };
+        cmd.args(["-map", &format!("{}:a", i + 1), &format!("-c:a:{i}"), stream.codec])
+            .args([&format!("-disposition:a:{i}"), default]);
+        if let Some(name) = stream.name {
+            cmd.args([&format!("-metadata:s:a:{i}"), &format!("handler_name={name}")]);
+        }
+    }
+    let status = cmd.args(["-ac", "2", "-y"]).arg(out).status();
+    let status = status.unwrap_or_else(|e| panic!("cannot start {}: {e}", ffmpeg.display()));
+    assert!(status.success(), "ffmpeg could not make the clip");
+}
+
 /// The frequency of a tone in mono samples at `rate`, from how often it crosses zero upwards.
 pub fn tone_hz(samples: &[i16], rate: u32) -> f64 {
     let crossings = samples.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
