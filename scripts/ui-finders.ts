@@ -546,6 +546,34 @@ export const waveHeight = (page: Page, name: string, from: number, to: number, s
     shown,
   );
 
+/** What the header of each track that has one says about how loud it is set, such as "50 %", or "", from top to bottom. */
+export const lanePercentages = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll('[aria-label="Timeline"] .track')].filter((t) => ["Game", "Mic", "Voice", "Other"].includes(t.getAttribute("aria-label")))
+    .map((t) => t.querySelector(".track-percent")?.textContent ?? "")`);
+
+/** Whether every header of the timeline with a percentage holds all of it and of the name. */
+export const headersFit = (page: Page) =>
+  page.js<boolean>(`return [...document.querySelectorAll('[aria-label="Timeline"] .track-percent')].every((p) => {
+    const head = p.closest(".track-head"), name = head.querySelector(".track-name");
+    return p.getBoundingClientRect().right <= head.getBoundingClientRect().right - 4 && name.scrollWidth <= name.clientWidth;
+  })`);
+
+/** How opaque the waveform of a track of the timeline is drawn, 0 to 1. */
+export const waveOpacity = (page: Page, name: string) =>
+  page.js<number>(`return Number(getComputedStyle(document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] canvas')).opacity)`, name);
+
+/** The pixel columns of a track's waveform that have pink in them: the colour of moments, at any strength. */
+export const pinkColumns = (page: Page, name: string) =>
+  page.js<number[]>(
+    `const canvas = document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] canvas');
+     if (!canvas) return [];
+     const { width, height } = canvas;
+     const { data } = canvas.getContext("2d").getImageData(0, 0, width, height);
+     const pink = (i) => data[i + 3] > 0 && data[i] - data[i + 1] > 40;
+     return [...Array(width).keys()].filter((x) => [...Array(height).keys()].some((y) => pink((y * width + x) * 4)));`,
+    name,
+  );
+
 export type TrackBlock = { label: string; title: string; selected: boolean; width: number };
 
 /** The blocks in sight on the Highlights or Exports track. `label` says title, kind, status and times; `title` is what stands in or beside the block. */

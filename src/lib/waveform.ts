@@ -7,6 +7,9 @@ export const TILE_BINS = 4096;
 
 export type Summary = { min: number; max: number; rms: number };
 
+/** A stretch of a waveform in the colour of moments: how strong its outer and its inner part are, 0 to 1. */
+export type WaveTint = { startS: number; endS: number; outer: number; inner: number };
+
 /** Reads `count` bins of `level` from `start` as flat `[min, max, rms]*`. */
 export type FetchBins = (level: number, start: number, count: number) => Promise<number[]>;
 

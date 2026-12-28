@@ -1,10 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { spanOf, timeToPx, type LaneView } from "../../lib/laneGeometry";
-import { drawnLevel, type WaveformTiles } from "../../lib/waveform";
+import { drawnLevel, type WaveformTiles, type WaveTint } from "../../lib/waveform";
 import { onThemeChange } from "../../state/ui";
-
-/** A stretch of the waveform in the colour of moments: how strong its outer and its inner part are, 0 to 1. */
-export type WaveTint = { startS: number; endS: number; outer: number; inner: number };
 
 type Props = {
   tiles: WaveformTiles;

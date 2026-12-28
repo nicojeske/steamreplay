@@ -11,6 +11,8 @@ export type TrackEye = { hidden: boolean; onToggle: () => void };
 type HeaderProps = {
   name: string;
   count?: number;
+  /** How loud it is set, in %. */
+  percent?: number;
   /** What the track shows and what a click on it does: the name's tooltip. */
   hint?: string;
   /** Without it there is no eye. */
@@ -22,7 +24,7 @@ type HeaderProps = {
 };
 
 /** The cell at the left of a track: eye, name, count, ‹ ›. As wide as its `TrackFrame` says. */
-export function TrackHeader({ name, count, hint, eye, steps, children }: HeaderProps) {
+export function TrackHeader({ name, count, percent, hint, eye, steps, children }: HeaderProps) {
   return (
     <div className="track-head">
       {eye && (
@@ -39,6 +41,7 @@ export function TrackHeader({ name, count, hint, eye, steps, children }: HeaderP
             {name}
           </span>
           {count !== undefined && <span className="track-count num">{count}</span>}
+          {percent !== undefined && <span className="track-percent num">{percent} %</span>}
         </>
       )}
       {steps && (

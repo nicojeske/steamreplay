@@ -81,7 +81,8 @@ async function steps(page: Page) {
       for (const [, from] of TALKS) all.push(Math.round(await waveHeight(page, name, from + 1, from + 4)));
       return Math.max(...all) > 2 && all;
     });
-    check(`${name} shows its own sound and no other's, on the Mix's scale: ${heights.join(", ")} px`, heights.every((h, i) => (TALKS[i][0] === name ? close(h, 0.8 * (LANE - 1), 2) : h <= 2)));
+    // Loud: its reference level reaches the edge.
+    check(`${name} shows its own sound and no other's: ${heights.join(", ")} px`, heights.every((h, i) => (TALKS[i][0] === name ? close(h, LANE - 1, 2) : h <= 2)));
   }
   await page.screenshot("dark");
 
