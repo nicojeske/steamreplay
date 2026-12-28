@@ -21,6 +21,8 @@ type Props = {
 /** Playhead updates from the video, at most this often. */
 const SYNC_INTERVAL_MS = 1000 / 30;
 const RATES = [1, 2, 4];
+/** A seek that ends this far from where it was to go went into missing footage and on behind it (s). */
+const MOVED_ON_S = 0.5;
 
 type Load = { kind: "opening" } | { kind: "ready"; info: PreviewInfo } | { kind: "failed"; message: string };
 
@@ -107,6 +109,17 @@ export function Player({ id, onInfo }: Props) {
 
   // Volume and mute from the transport. Properties of the element, so they survive a new MsePlayer.
   useEffect(() => followVolume(() => videoRef.current), []);
+
+  // A seek into missing footage goes on behind it: so does the playhead. While playing it follows anyway.
+  useEffect(() => {
+    const video = videoRef.current;
+    const landed = () => {
+      if (!video?.paused || playerRef.current?.seeking) return;
+      if (Math.abs(video.currentTime - useView.getState().playheadS) > MOVED_ON_S) useView.getState().setPlayhead(video.currentTime);
+    };
+    video?.addEventListener("seeked", landed);
+    return () => video?.removeEventListener("seeked", landed);
+  }, []);
 
   // Seeks from the timeline, the moments list and keys.
   useEffect(

@@ -119,6 +119,14 @@ describe("followPlayhead", () => {
 });
 
 describe("setDuration", () => {
+  it("still shows all of a recording that grew while the playhead was followed near its end", () => {
+    useView.getState().reset(75);
+    useView.getState().setPlayhead(71 + 1 / 3); // The view then starts at 1.4e-14.
+    followPlayhead();
+    useView.getState().setDuration(78);
+    expect(useView.getState().viewEndS).toBe(78);
+  });
+
   it("keeps showing everything when the whole recording was shown", () => {
     useView.getState().setDuration(120);
     expect(view()).toEqual([0, 120]);

@@ -10,7 +10,8 @@ import { button, lengthText, pageText, playheadSeconds, recording, recordingIsRe
 import { makeNightcap } from "../ui-nightcap.ts";
 
 async function steps(page: Page) {
-  const nightcap = makeNightcap(join(runDir, "gamerecordings"), { chunks: 20 });
+  // Over a minute at every step: the Library hides shorter ones.
+  const nightcap = makeNightcap(join(runDir, "gamerecordings"), { chunks: 24 });
   const id = `custom/bg/${basename(nightcap.dir)}`;
   const shown = async (what: string, wanted: string) => {
     await page.click(button("Refresh the recordings"));
@@ -40,30 +41,31 @@ async function steps(page: Page) {
   await page.click(button("Refresh the recordings"));
   await page.click(recording(id));
   await until("the recording", () => recordingIsReady(page), 60_000);
-  check(`being written, 19 of its 20 chunks count: ${await lengthText(page)}`, (await lengthText(page)).includes("0:57"));
+  check(`being written, 23 of its 24 chunks count: ${await lengthText(page)}`, (await lengthText(page)).includes("1:09"));
   await page.screenshot("being written");
 
   nightcap.append(2);
   nightcap.age("recording");
-  await shown("two chunks later", "1:03");
-  await click(59, 63);
-  await standsAt("the new footage is there", 59);
-  await playsFrom(59);
+  await shown("two chunks later", "1:15");
+  await click(71, 75);
+  await standsAt("the new footage is there", 71);
+  await playsFrom(71);
   nightcap.age(6);
-  await shown("finished, it has its last chunk", "1:06");
+  await shown("finished, it has its last chunk", "1:18");
   await page.screenshot("finished");
 
   // Far from the start, so that the first chunks aren't loaded any more.
-  await click(50, 66);
-  await standsAt("a seek", 50);
+  await click(62, 78);
+  await standsAt("a seek", 62);
   nightcap.trim(6);
-  await click(5, 66);
+  await click(5, 78);
   await standsAt("a seek into deleted footage goes on behind it", 18);
+  await page.screenshot("behind it");
   await playsFrom(18);
   check("no error is shown", !/could not|failed|not found/i.test(await pageText(page)));
   await page.screenshot("deleted footage");
-  await shown("without the deleted footage", "0:48");
-  await click(2, 48);
+  await shown("without the deleted footage", "1:00");
+  await click(2, 60);
   await standsAt("its new start", 2);
   await playsFrom(2);
   await page.screenshot("trimmed");
