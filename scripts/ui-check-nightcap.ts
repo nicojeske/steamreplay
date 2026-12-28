@@ -159,6 +159,9 @@ async function steps(page: Page) {
   await says("2:45");
   await page.screenshot("too long, Steam");
   await open(longId);
+  // The selection made here before is still there, and a click near one of its edges would take hold of it.
+  const clearSelection = button("Clear the selection");
+  if (await shows(page, clearSelection)) await page.click(clearSelection);
   await select(2, 86, LONG_S);
   await says("1:20");
   await page.click(button("Settings"));

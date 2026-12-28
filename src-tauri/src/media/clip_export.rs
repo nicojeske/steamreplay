@@ -1364,6 +1364,29 @@ pub(crate) mod tests {
             }
         }
 
+        /// With the Mix alone, the sound counts 160 kbit/s: 100 s fit 10 MB, which is too long with Tracks.
+        #[tokio::test]
+        async fn a_size_limited_clip_without_its_tracks_counts_the_mix_alone() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let mut detail = nightcap(&paths, root.path(), nightcap::Spec { chunks: 35, ..Default::default() });
+            detail.chunks = ChunkInventory { first: 1, last: 35, count: 35, missing: vec![] };
+            detail.summary.duration_s = 105.0;
+            std::fs::write(voice(&detail, Some(3)), "nothing to play").unwrap();
+            let deps = real_deps(paths.clone()).await;
+            let out = root.path().join("clip.mp4");
+            let limit = EncodeOpts { target: Quality::MaxSizeMb { mb: 10 }, ..opts(VideoCodec::H264) };
+            let single = [Segment { start_s: 0.0, end_s: 100.0 }];
+            let joined = [Segment { start_s: 0.0, end_s: 50.0 }, Segment { start_s: 52.0, end_s: 102.0 }];
+            for segments in [&single[..], &joined] {
+                let req = Request { segments, opts: limit, target: Target::File { path: &out, title: "Ace" } };
+                let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+                assert!(!clip.has_tracks && clip.tracks_unreadable);
+                assert_eq!(audio_streams(&paths, &out, "codec_name").await, ["aac"]);
+                assert!(clip.result.size_bytes < 10_000_000, "{} bytes", clip.result.size_bytes);
+            }
+        }
+
         #[tokio::test]
         async fn a_broken_chunk_outside_the_clip_costs_it_nothing() {
             let Some(paths) = ffmpeg_or_skip() else { return };
