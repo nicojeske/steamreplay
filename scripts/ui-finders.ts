@@ -419,6 +419,16 @@ export const focusedText = (page: Page) => page.js<string>(`const a = document.a
 
 // --- Player and selection ---
 
+/** What the player says of a recording whose Tracks can't be used; `null` with nothing to say. */
+export const tracksNote = (page: Page) =>
+  page.js<string | null>(`return document.querySelector('[aria-label="Player"] .tracks-note')?.innerText ?? null`);
+
+/** Whether that note is within the player's panel, and the height the video keeps beside it. */
+export const tracksNoteRoom = (page: Page) =>
+  page.js<{ inside: boolean; video: number }>(`const p = document.querySelector('[aria-label="Player"]').getBoundingClientRect();
+    const n = document.querySelector('.tracks-note').getBoundingClientRect();
+    return { inside: n.bottom <= p.bottom && n.left >= p.left && n.right <= p.right, video: document.querySelector('.video-frame').getBoundingClientRect().height }`);
+
 export const playSelectionButton = button("Play the selection");
 /** The scissors before the first mark of a cut. */
 export const cutStartButton = `//button[contains(@aria-label,"Cut a part out")]`;
