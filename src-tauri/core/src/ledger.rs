@@ -13,6 +13,7 @@
 //! hide the other Recordings' Clips.
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset};
@@ -413,6 +414,16 @@ pub fn recent(data_dir: &Path) -> AppResult<Vec<RecentEntry>> {
     clips.truncate(RECENT_LIMIT);
     clips.retain(|(_, c)| !c.removed_from_recent);
     Ok(clips.into_iter().map(|(recording, entry)| with_file(recording, entry)).collect())
+}
+
+/// [`recent`] in video time, as the app reads all ranges: `starts` are the `offset_s` of each Recording's
+/// video time, 0 (the stored times) for one that isn't in it.
+pub fn recent_at(data_dir: &Path, starts: &HashMap<String, f64>) -> AppResult<Vec<RecentEntry>> {
+    let at = |r: RecentEntry| {
+        let by_s = starts.get(&r.recording).copied().unwrap_or_default();
+        RecentEntry { entry: r.entry.moved(-by_s), ..r }
+    };
+    Ok(recent(data_dir)?.into_iter().map(at).collect())
 }
 
 /// Hides the Clips at `clip_path` from Recent exports. They stay in their Recording's log.

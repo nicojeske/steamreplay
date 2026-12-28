@@ -151,7 +151,8 @@ pub struct ClipExporter {
     pub offset_s: f64,
 }
 
-/// Why a clip isn't exported whose footage, or a segment of it, was trimmed away.
+/// Why a clip isn't exported whose footage, or a segment of it, was trimmed away. The same words as `TRIMMED` in
+/// `src/state/videoStart.ts`.
 const TRIMMED: &str = "Its footage is no longer in the recording: the oldest part was deleted to make room";
 
 impl Exporter for ClipExporter {

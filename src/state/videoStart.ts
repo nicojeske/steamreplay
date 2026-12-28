@@ -18,6 +18,9 @@ const followers: Follower[] = [];
 /** Seconds from the start of `recording` to video time 0: the `offsetS` of the commands. 0 while it was never read. */
 export const videoStart = (recording: string) => starts.get(recording) ?? 0;
 
+/** The `offsetS` of every recording that was read, for a command that answers for all of them. */
+export const videoStarts = (): Record<string, number> => Object.fromEntries(starts);
+
 /** `follow` is called whenever the video start of a recording has moved. */
 export const onVideoMoved = (follow: Follower) => void followers.push(follow);
 
@@ -67,5 +70,8 @@ export function onFootage(segments: readonly Segment[]): readonly Segment[] {
   return segments.filter((s) => s.endS > 0).map((s) => (s.startS < 0 ? { ...s, startS: 0 } : s));
 }
 
-/** Said when a range is to be shown or kept whose footage is all gone. */
+/**
+ * Said when a range is to be shown or kept whose footage is all gone. A clip that can't be exported for it says the
+ * same (`TRIMMED` in `src-tauri/src/jobs/mod.rs`).
+ */
 export const TRIMMED = "Its footage is no longer in the recording: the oldest part was deleted to make room";

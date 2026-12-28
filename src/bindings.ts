@@ -307,9 +307,10 @@ export const commands = {
 	getLoggedClips: (id: string, offsetS: number | null) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_logged_clips", { id, offsetS })),
 	/**
 	 *  The newest 20 exported clips of all recordings, newest first, with whether each file still exists.
-	 *  Their times count from their recording's start: video time with offset 0.
+	 *  `offsets` holds the `offsetS` of each recording the app has read; times of the others count from their
+	 *  recording's start.
 	 */
-	getRecentExports: () => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports")),
+	getRecentExports: (offsets: { [key in string]: number | null }) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports", { offsets })),
 	/**  Hides an exported clip from Recent exports; it stays in its recording's export log. */
 	removeRecentExport: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("remove_recent_export", { path })),
 	/**  Puts a clip's file on the system's clipboard. If the file is gone, the clipboard stays as it was. */

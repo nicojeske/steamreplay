@@ -10,7 +10,7 @@ import { useExports } from "./exports";
 import { cancelHighlightJob, clearFailed, retryFailed, useHighlights } from "./highlights";
 import { useRecentExports } from "./recentExports";
 import { toast, useToasts } from "./toasts";
-import { movedClip, onVideoMoved, videoStart } from "./videoStart";
+import { movedClip, onVideoMoved, sinceThen, videoStarts } from "./videoStart";
 
 /** Files on their way out of the recent exports, so that a read meanwhile doesn't bring them back. */
 const leaving = new Set<string>();
@@ -27,10 +27,10 @@ onVideoMoved((recording, byS) =>
 export async function loadRecentExports() {
   const seq = ++readSeq;
   try {
-    const recent = await unwrap(commands.getRecentExports());
+    const starts = videoStarts();
+    const recent = await unwrap(commands.getRecentExports(starts));
     if (seq !== readSeq) return;
-    // They are of any recording, so they come in seconds from its start.
-    const shown = recent.filter((r) => !leaving.has(r.entry.path)).map((r) => movedEntry(r, -videoStart(r.recording)));
+    const shown = recent.filter((r) => !leaving.has(r.entry.path)).map((r) => movedEntry(r, sinceThen(r.recording, starts[r.recording] ?? 0)));
     useRecentExports.setState({ recent: shown, error: null });
   } catch (e) {
     if (seq === readSeq) useRecentExports.setState({ error: errorMessage(e) });

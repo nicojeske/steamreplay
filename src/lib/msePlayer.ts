@@ -1,13 +1,13 @@
 import { commands, type DirectInfo, type PreviewInfo, type TrackChunks } from "../bindings";
 import { chunkUrl, previewUrl } from "./replay";
 import { piecesOf } from "./segmentPieces";
+import { isBuffered, PAUSE_HOLD_MS } from "./mediaElement";
+import type { TrackStream } from "./tracks";
 
 /** Fetch the next segment when less than this is buffered ahead of the playhead. */
 const AHEAD_S = 8;
 /** Buffered data further behind the playhead is removed. */
 const KEEP_BEHIND_S = 60;
-/** How long after a pause a `play` that nothing here asked for is undone (ms). */
-const PAUSE_HOLD_MS = 1500;
 /** A video that has not moved yet counts as standing at any time before this (s). */
 const AT_START_S = 0.1;
 /** So far into the first segment behind missing ones, where the sound has started too: `snap` leaves that alone. */
@@ -51,7 +51,7 @@ export function originalSource(id: string, d: DirectInfo): Source {
 }
 
 /** The chunks of one of Nightcap's Tracks, whose times are those of the video's chunks. */
-export function trackSource(id: string, t: TrackChunks, stream: 2 | 3 | 4 | 5): Source {
+export function trackSource(id: string, t: TrackChunks, stream: TrackStream): Source {
   const missing = new Set(t.missing);
   return {
     kind: "original",
@@ -237,11 +237,7 @@ export class MsePlayer {
 
   /** True when `[t, t + 0.5]` (or up to the end) is buffered. */
   private isBuffered(t: number) {
-    const b = this.video.buffered;
-    for (let i = 0; i < b.length; i++) {
-      if (b.start(i) <= t + 0.05 && b.end(i) >= Math.min(t + 0.5, this.count * this.segS - 0.1)) return true;
-    }
-    return false;
+    return isBuffered(this.video.buffered, t, Math.min(t + 0.5, this.count * this.segS - 0.1));
   }
 
   /**
