@@ -1045,23 +1045,21 @@ async fn preview_backend(
     if let Some(b) = read_setting::<Backend>(app, PREVIEW_BACKEND_KEY) {
         return b;
     }
-    if let Some(b) = *preview.detected.lock().expect("detected lock") {
-        return b;
-    }
-    if let Some(b) = read_setting::<Backend>(app, PREVIEW_DETECTED_KEY) {
-        *preview.detected.lock().expect("detected lock") = Some(b);
-        return b;
-    }
-    let cancel = CancellationToken::new();
-    let caps = capabilities(media, paths).await;
-    // Not the first one: that is deleted next, and a failed try would settle for software.
-    let chunk = thumbs::middle_chunk(inv).unwrap_or(inv.first);
-    let b = preview::transcode::detect(paths, &caps, dir, chunk, &preview.cache.tmp_dir(), &cancel).await;
-    *preview.detected.lock().expect("detected lock") = Some(b);
-    if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
-        log::warn!("could not store the preview backend: {}", e.full());
-    }
-    b
+    let detect = async {
+        if let Some(b) = read_setting::<Backend>(app, PREVIEW_DETECTED_KEY) {
+            return b;
+        }
+        let cancel = CancellationToken::new();
+        let caps = capabilities(media, paths).await;
+        // Not the first one: that is deleted next, and a failed try would settle for software.
+        let chunk = thumbs::middle_chunk(inv).unwrap_or(inv.first);
+        let b = preview::transcode::detect(paths, &caps, dir, chunk, &preview.cache.tmp_dir(), &cancel).await;
+        if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
+            log::warn!("could not store the preview backend: {}", e.full());
+        }
+        b
+    };
+    preview.detect_once(detect).await
 }
 
 /// Opens the preview of a session. When the original video may be played (`PreviewInfo::direct`),
