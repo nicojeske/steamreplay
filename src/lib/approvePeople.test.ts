@@ -26,7 +26,7 @@ describe("initialPeople", () => {
   });
 
   it("drops a guess whose tag isn't offered, keeping the others", () => {
-    const guessed = [{ tagId: 99, name: "Guest" }, { tagId: 1, name: "Nico" }];
+    const guessed = [{ tagId: 99, name: "Guest" }, { tagId: null, name: "Nico" }];
     expect(initialPeople(offered, guessed, ["Jan"])).toEqual(["Nico"]);
   });
 
