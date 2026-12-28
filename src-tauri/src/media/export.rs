@@ -454,7 +454,7 @@ impl Drop for Cleanup {
     }
 }
 
-/// Hard link (same filesystem) or copy. A missing source means Steam pruned it.
+/// Hard link (same filesystem) or copy. A missing source means Steam or Nightcap pruned it.
 async fn snapshot_file(src: &Path, dst: &Path) -> AppResult<()> {
     if std::fs::hard_link(src, dst).is_ok() {
         return Ok(());
@@ -462,7 +462,7 @@ async fn snapshot_file(src: &Path, dst: &Path) -> AppResult<()> {
     match tokio::fs::copy(src, dst).await {
         Ok(_) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Err(AppError::NotFound("part of the selection was removed by Steam".into()))
+            Err(AppError::NotFound("part of the selection is no longer on disk".into()))
         }
         Err(e) => Err(AppError::io(src.display(), e)),
     }

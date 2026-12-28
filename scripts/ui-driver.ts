@@ -35,8 +35,11 @@ const RUN_PREFIX = "steamreplay-ui-";
 const KEEP_RUNS_MS = 2 * 24 * 60 * 60 * 1000;
 /** Everything this run writes. `TMPDIR` moves it; `/tmp` is often in RAM. */
 export const runDir = mkdtempSync(join(tmpdir(), RUN_PREFIX));
-/** Where the app and the CLI keep their files in this run, instead of the user's folders. */
-export const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache") };
+/**
+ * Where the app and the CLI keep their files in this run, instead of the user's folders. `XDG_CONFIG_HOME` is
+ * also where Nightcap says where its recordings are: the user's own must never show up in a run.
+ */
+export const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache"), XDG_CONFIG_HOME: join(runDir, "config") };
 export const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
 const children: ChildProcess[] = [];
 

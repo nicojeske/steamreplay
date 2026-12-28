@@ -37,7 +37,8 @@ use steamreplay_core::media::pyramid::Samples;
 use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
 use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, audio, chunks};
 use steamreplay_core::steam::diagnostics;
-use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
+use steamreplay_core::steam::locate::{self, Discovery, RootCheck, SteamAccount};
+use steamreplay_core::steam::nightcap;
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
 use steamreplay_core::steam::zone;
 use steamreplay_core::stored_ranges;
@@ -49,6 +50,8 @@ use crate::settings::{read as read_setting, write as write_setting};
 pub struct DiscoveryInfo {
     pub checked_roots: Vec<RootCheck>,
     pub steam_roots: Vec<PathBuf>,
+    /// The root Nightcap's pointer file names; `null` without that file.
+    pub nightcap: Option<RootCheck>,
     pub accounts: Vec<SteamAccount>,
     pub recordings_root_override: Option<PathBuf>,
 }
@@ -60,13 +63,13 @@ fn read_path_setting(app: &AppHandle, key: &str) -> AppResult<Option<PathBuf>> {
 
 fn discover(app: &AppHandle) -> AppResult<DiscoveryInfo> {
     let recordings_root_override = read_path_setting(app, app_dirs::RECORDINGS_ROOT_OVERRIDE_KEY)?;
-    let found = locate::discover(&locate::candidate_roots(), recordings_root_override.as_deref());
-    Ok(DiscoveryInfo {
-        checked_roots: found.checked_roots,
-        steam_roots: found.steam_roots,
-        accounts: found.accounts,
-        recordings_root_override,
-    })
+    let found = locate::discover(
+        &locate::candidate_roots(),
+        nightcap::pointer_file().as_deref(),
+        recordings_root_override.as_deref(),
+    );
+    let Discovery { checked_roots, steam_roots, nightcap, accounts } = found;
+    Ok(DiscoveryInfo { checked_roots, steam_roots, nightcap, accounts, recordings_root_override })
 }
 
 /// Runs filesystem work off the async runtime.
@@ -149,13 +152,9 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
         let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
-        let report = diagnostics::report(
-            &info.checked_roots,
-            &info.steam_roots,
-            info.recordings_root_override.as_deref(),
-            &info.accounts,
-            &sessions,
-        );
+        let DiscoveryInfo { checked_roots, steam_roots, nightcap, accounts, recordings_root_override } = info;
+        let found = Discovery { checked_roots, steam_roots, nightcap, accounts };
+        let report = diagnostics::report(&found, recordings_root_override.as_deref(), &sessions);
         Ok(format!("SteamReplay {}\n{report}", app.package_info().version))
     })
     .await

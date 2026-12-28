@@ -61,10 +61,14 @@ pub(crate) fn ensure_not_trimmed(t: f64, by_s: f64, flag: &str) -> CliResult<()>
     Ok(())
 }
 
-/// The Steam installs and recording accounts the app would see. With `recordingsRootOverride`
+/// The Steam installs, Nightcap's root and the recording accounts the app would see. With `recordingsRootOverride`
 /// set, that folder is the only account, as in the app.
 pub(crate) fn discover(env: &Env, settings: &Settings) -> Discovery {
-    locate::discover(&env.steam_candidates, settings.recordings_root_override.as_deref())
+    locate::discover(
+        &env.steam_candidates,
+        env.nightcap_pointer.as_deref(),
+        settings.recordings_root_override.as_deref(),
+    )
 }
 
 /// The async runtime the commands that run the media pipelines block on.

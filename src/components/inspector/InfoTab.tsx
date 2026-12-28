@@ -4,6 +4,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Copy, FolderOpen } from "lucide-react";
 import type { PreviewInfo, SessionDetail, StreamInfo } from "../../bindings";
 import { BACKEND_NAMES } from "../../lib/backends";
+import { NIGHTCAP } from "../../lib/nightcap";
 import { formatBytes, formatDateTime, formatDuration, formatResolution } from "../../lib/format";
 import { failedBySystem } from "../../lib/failure";
 import { toast } from "../../state/toasts";
@@ -74,12 +75,12 @@ export function InfoTab({ detail, preview }: { detail: SessionDetail; preview: P
             {detail.markers.length}
             {detail.markersOutside > 0 && <span className="faint"> (+{detail.markersOutside} outside the video)</span>}
           </Fact>
-          <Fact label="Account">{s.accountId}</Fact>
+          {s.accountId === NIGHTCAP ? <Fact label="Recorded by">Nightcap</Fact> : <Fact label="Account">{s.accountId}</Fact>}
           <Fact label="App ID">{s.appId}</Fact>
           <Fact label="Folder">
             <span className="info-path">{s.dir}</span>
             <span className="row">
-              <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => revealItemInDir(s.dir).catch((e) => toast.error(failedBySystem("open the folder of the recording; Steam may have deleted it", e)))}>
+              <Button size="sm" icon={<FolderOpen size={14} />} onClick={() => revealItemInDir(s.dir).catch((e) => toast.error(failedBySystem("open the folder of the recording; it may have been deleted", e)))}>
                 Open folder
               </Button>
               <IconButton label="Copy folder path" size="sm" icon={<Copy size={14} />} onClick={() => void copy(s.dir)} />

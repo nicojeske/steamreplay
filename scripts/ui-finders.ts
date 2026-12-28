@@ -503,6 +503,10 @@ export const trackBlocks = (page: Page, name: string) =>
     name,
   );
 
+/** The markers in sight on the timeline: "First Win, 0:15". */
+export const markerLabels = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll('[aria-label="Timeline"] [aria-label="Markers"] .marker-pin')].map((m) => m.getAttribute("aria-label"))`);
+
 /** Puts the keyboard on the block of a track with this title. */
 export const focusBlock = (page: Page, name: string, title: string) =>
   page.js(
@@ -552,6 +556,7 @@ export const exportNotice = (saying: string) => `//*[contains(@class,"export-not
 
 export const exportNameField = `//input[@aria-label="Clip name"]`;
 export const exportFolderField = `//input[@aria-label="Export folder"]`;
+export const exportFolder = (page: Page) => page.js<string>(`return document.querySelector('input[aria-label="Export folder"]').value`);
 
 /** The Title field of the upload dialog. */
 export const uploadTitleField = `//*[@role="dialog"]//label[contains(.,"Title")]//input`;
