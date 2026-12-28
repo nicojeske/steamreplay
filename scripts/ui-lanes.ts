@@ -4,7 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type Page, dataDir, runDir, until, withFakeOpeners } from "./ui-driver.ts";
-import { type Track, recording, recordingIsOpen, recordingIsReady, shows, tracks } from "./ui-finders.ts";
+import { type Track, analysisButton, recording, recordingIsOpen, recordingIsReady, shows, tracks } from "./ui-finders.ts";
 import { type NightcapRecording, pointAt } from "./ui-nightcap.ts";
 
 /** The lanes from top to bottom. */
@@ -64,3 +64,12 @@ export const lanesAreRead = (page: Page) =>
     const all = await lanes(page);
     return all.length > 0 && all.every((l) => l.note !== "reading…") && all;
   }, 30_000);
+
+/** Cancels the analysis of the Mix. Its button comes late, and is not there to click before. */
+export async function cancelMix(page: Page) {
+  await until("the analysis to be cancelled", async () => {
+    if (await shows(page, analysisButton("Analyse again"))) return true;
+    await page.click(analysisButton("Cancel")).catch(() => undefined);
+    return false;
+  });
+}

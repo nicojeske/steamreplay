@@ -7,8 +7,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { close } from "./ui-cutting.ts";
 import { type Page, check, root as repo, sleep, until, withApp } from "./ui-driver.ts";
-import { laneWidth, mouser, moveTo, onTrackBesideWave, pinkColumns, press, recording, rulerTimes, shows, statusText, trackPoint } from "./ui-finders.ts";
-import { idOf, lanesAreRead, lanesProfile, nightcapRoot, open } from "./ui-lanes.ts";
+import { button, laneWidth, mouser, moveTo, onTrackBesideWave, pinkColumns, press, recording, rulerTimes, shows, statusText, trackPoint } from "./ui-finders.ts";
+import { cancelMix, idOf, lanesAreRead, lanesProfile, nightcapRoot, open, slowDecodes } from "./ui-lanes.ts";
 import { type NightcapRecording, laugh, makeNightcap } from "./ui-nightcap.ts";
 
 let made: NightcapRecording;
@@ -60,6 +60,26 @@ async function steps(page: Page) {
   for (const name of ["Mic", "Voice"]) await until(`the pink of ${name}, zoomed`, () => pinkAs(page, name));
   console.log("ok  zoomed to the selected moment, the lanes still agree with the Moments row");
   await page.screenshot("selected");
+
+  // Trimmed, and the Mix's new analysis is cancelled: the moments stay those of before, at their new place.
+  await page.click(button("Show the whole recording"));
+  const whole = await until("the whole recording's pink", async () => {
+    const pink = await pinkColumns(page, "Mic");
+    return close(pink[0], columns[0], 1) && pink;
+  });
+  slowDecodes(true);
+  made.trim(2);
+  made.append(1); // Something to decode, so that there is time to cancel.
+  await page.click(button("Refresh the recordings"));
+  await cancelMix(page);
+  await sleep(500);
+  const moved = whole[0] - (6 * width) / 60;
+  for (const name of ["Mic", "Voice"]) {
+    const first = (await pinkColumns(page, name))[0];
+    check(`trimmed by 6 s and not analysed again, the pink of ${name} is at its new place: ${first} px, ${Math.round(moved)} expected`, close(first, moved, 2));
+  }
+  await page.screenshot("trimmed, cancelled");
+  slowDecodes(false);
 }
 
 // Without the laughter model no laughs are found at all.

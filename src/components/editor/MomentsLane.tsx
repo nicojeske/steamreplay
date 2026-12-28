@@ -23,10 +23,12 @@ type Props = {
   finding: boolean;
   view: LaneView;
   width: number;
+  /** How much of the waveform's start was trimmed since it was made, s. */
+  goneS: number;
 };
 
 /** The waveform, pink where a moment is, with the moments' ranks. A double-click on a moment selects it and zooms to it. */
-export function MomentsLane({ tiles, spikes, clipped, finding, view, width }: Props) {
+export function MomentsLane({ tiles, spikes, clipped, finding, view, width, goneS }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
@@ -62,7 +64,7 @@ export function MomentsLane({ tiles, spikes, clipped, finding, view, width }: Pr
           />
         );
       })}
-      <Wave tiles={tiles} view={view} width={width} height={height} tints={tints} />
+      <Wave tiles={tiles} view={view} width={width} height={height} tints={tints} tilesFromS={goneS} />
       {numbers(spikes, shown, { view, width, clipped, selected }).map(({ index, x, label }) => (
         <span key={index} className="moment-number num" style={{ left: x }}>
           {label}

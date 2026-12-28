@@ -36,7 +36,7 @@ export const isThin = (wave: TrackWave) => wave.kind !== "failed" && !hasSound(w
  * How much of a waveform's start is gone from the open Recording, whose chunks are `chunks`, in s: it was made
  * before that was trimmed. Negative if it is the newer one: it was made after footage went that the open Recording still has.
  */
-export const goneSince = ({ firstChunk }: WaveformMeta, { first }: Pick<ChunkInventory, "first">, segS: number) => (first - firstChunk) * segS;
+export const goneSince = ({ firstChunk }: Pick<WaveformMeta, "firstChunk">, { first }: Pick<ChunkInventory, "first">, segS: number) => (first - firstChunk) * segS;
 
 /** A row of the timeline below the highlights: at least `least` px with its line, and more if it `grows`. */
 export type SharedRow = { least: number; grows: boolean };
