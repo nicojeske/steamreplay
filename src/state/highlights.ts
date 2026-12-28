@@ -960,6 +960,8 @@ function approve(
   const approved = () =>
     toast.replaceSuccess(toastId, `Approved “${saved.title}”`, undo);
   const show = showRunning(jobId);
+  // Kept from the job's end on, where its entry goes: the word of the Mix alone can arrive after it.
+  let undoneAtEnd = false;
 
   void fireshareJob(runJob(
     (events) =>
@@ -983,13 +985,15 @@ function approve(
       show(e);
     },
     () => {
-      if (!jobOf(jobId)?.undone) toast.info(mixAlone(saved.title));
+      const entry = jobOf(jobId);
+      if (!(entry ? entry.undone : undoneAtEnd)) toast.info(mixAlone(saved.title));
     },
   )).then(async (end) => {
     const kept = end.kind === "done" || (end.kind === "failed" ? end.phase === "upload" : jobOf(jobId)?.phase === "uploading");
     // A kept record's entry stays until the file is read, so that its clip counts throughout.
     if (kept) await refresh(recording);
     const entry = endJob(jobId);
+    undoneAtEnd = !!entry?.undone;
     if (!kept) await refresh(recording);
     // Undo puts things right.
     if (entry?.undone) return;
