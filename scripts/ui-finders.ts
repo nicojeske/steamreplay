@@ -1004,9 +1004,13 @@ export const trackStates = (page: Page) =>
 /** Each Track's element reports silence, as WebKitGTK does when an old volume of it arrives late. */
 export const dropTrackVolumes = (page: Page) => page.js(`for (const t of window.caughtTracks.slice(-4)) t.volume = 0`);
 
-/** How far the sound of each Track is ahead of the picture (ms). */
+/**
+ * How far the sound of each Track is ahead of the picture (ms). `null` while the video doesn't run, as at the end of
+ * the recording: the elements' times say nothing then, and WebKitGTK can report a Track seconds off there.
+ */
 export const trackOffsets = (page: Page) =>
-  page.js<number[]>(`const v = document.querySelector(".player video"); return window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);
+  page.js<number[] | null>(`const v = document.querySelector(".player video");
+    return v.paused ? null : window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);
 
 /** What the open Track sliders say below them. */
 export const trackVolumesNote = (page: Page) => page.js<string>(`return document.querySelector(".track-volumes-note")?.textContent ?? ""`);

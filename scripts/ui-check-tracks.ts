@@ -116,19 +116,26 @@ const allButGame = (l: Levels) => gone(l.game) && [l.mic, l.voice, l.other].ever
 /** Early sound shows from about 45 ms on, late sound from about 125 ms; a busy machine gets some more room. */
 const isInTime = (ms: number) => ms > -125 && ms < 90;
 
-/** The middle one of ten looks, as a single one can be off by 50 ms. The app may need a few tries. `rate`: the playback speed. */
+/**
+ * The middle one of ten looks, as a single one can be off by 50 ms. The app may need a few tries, as long as the video
+ * runs. `rate`: the playback speed. A failure shows every try.
+ */
 const inTime = async (page: Page, what: string, rate = 1) => {
-  let got: number[] = [];
-  for (let tries = 0; tries < 4 && (tries === 0 || !got.every(isInTime)); tries++) {
+  const tries: number[][] = [];
+  while (tries.length < 4 && !tries.at(-1)?.every(isInTime)) {
     await sleep(2_000);
     const looks: number[][] = [];
     for (let i = 0; i < 10; i++) {
-      looks.push(await trackOffsets(page));
+      const look = await trackOffsets(page);
+      if (!look) break;
+      looks.push(look);
       await sleep(100);
     }
-    got = [0, 1, 2, 3].map((track) => Math.round(looks.map((l) => l[track]).sort((x, y) => x - y)[5] / rate));
+    if (looks.length < 10) break;
+    tries.push([0, 1, 2, 3].map((track) => Math.round(looks.map((l) => l[track]).sort((x, y) => x - y)[5] / rate)));
   }
-  check(`${what}, the Tracks are in time with the picture: ${got.join(", ")} ms`, got.every(isInTime));
+  const got = tries.map((t) => t.join(", ")).join(" ms, then ");
+  check(`${what}, the Tracks are in time with the picture: ${got || "the video stopped at once"} ms`, !!tries.at(-1)?.every(isInTime));
 };
 
 /** Checks that the clip has the full Mix and every Track, alone and as loud as it was recorded. */
@@ -314,27 +321,39 @@ async function steps(page: Page) {
     // A click outside the player's column closed the sliders.
     await page.click(trackVolumesButton);
   };
-  growing.append(4);
+  // Enough of it for the tries of `inTime` on a busy machine: the video has to run for each.
+  growing.append(10);
   growing.age("recording");
-  await refreshed("1:21");
+  await refreshed("1:39");
   check("after Refresh its volumes are as they were set", (await trackSliderValues(page)).join() === "0,100,100,0");
-  await clickTimeline(page, 70, 81);
+  await clickTimeline(page, 70, 99);
   await leaveFocus(page);
   await page.key(" ");
   await inTime(page, "in new footage");
-  await clickTimeline(page, 70, 81);
+  await clickTimeline(page, 70, 99);
   await page.key(" ");
   await listen("in new footage, the Tracks are heard at their volumes", onlyMicAndVoice);
-  await clickTimeline(page, 62, 81);
+  await clickTimeline(page, 96, 99);
+  await page.key(" ");
+  await until("the recording to end", () => videoStandsStill(page), 30_000);
+  await page.key(" ");
+  const playsFromStart = async () => !(await videoStandsStill(page)) && (await playheadSeconds(page)) < 8;
+  await until("it to play from the start again", playsFromStart, 30_000).catch(async (e) => {
+    console.log(await states());
+    throw e;
+  });
+  await inTime(page, "played again from the start");
+  await listen("and from there they are heard", onlyMicAndVoice);
+  await clickTimeline(page, 62, 99);
   growing.trim(6);
-  await clickTimeline(page, 5, 81);
+  await clickTimeline(page, 5, 99);
   await page.key(" ");
   await inTime(page, "behind footage deleted since");
   await listen("and there they are heard", onlyMicAndVoice);
   await page.key("k");
   // Trimming leaves it finished, so its newest chunk counts too.
-  await refreshed("1:06");
-  await clickTimeline(page, 2, 66);
+  await refreshed("1:24");
+  await clickTimeline(page, 2, 84);
   await page.key(" ");
   await inTime(page, "after Refresh, with other times");
   await listen("and there they are heard", onlyMicAndVoice);
