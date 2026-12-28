@@ -23,7 +23,7 @@ pub enum ClipOf {
 /// video, which have no file, are [`AppError::Conflict`]. An error says only the reason, as the caller knows the title.
 /// A video that is out of date is found like any other.
 pub fn find(data_dir: &Path, recording: &str, of: &ClipOf) -> AppResult<PathBuf> {
-    let file = highlights::load(data_dir, recording)?;
+    let file = highlights::load(data_dir, recording, 0.0)?;
     let path = match of {
         ClipOf::Highlight(id) => {
             let record = file.records.iter().find(|r| &r.id == id).ok_or_else(highlights::record_gone)?;

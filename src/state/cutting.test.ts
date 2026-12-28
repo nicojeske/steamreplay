@@ -896,7 +896,7 @@ describe("approving a cut suggestion", () => {
   });
 
   it("saves the cut segments, and the edits are gone", async () => {
-    expect(mocks.publishHighlight.mock.calls[0][2]).toMatchObject({ saved: { segments: cutUp } });
+    expect(mocks.publishHighlight.mock.calls[0][3]).toMatchObject({ saved: { segments: cutUp } });
     const kept = { ...joke, segments: cutUp, status: "kept" as const };
     onDisk = [kept, gag];
     endJob({ kind: "done", record: kept, export: null, upload: null });
@@ -909,7 +909,7 @@ describe("approving a cut suggestion", () => {
   it("puts the earlier segments back on Undo", async () => {
     mocks.undoHighlightApprove.mockReturnValue(ok(null));
     useToasts.getState().toasts[0].actions?.[0].run();
-    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "joke", { segments: [seg(100, 160)], title: "joke" });
+    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", 0, "joke", { segments: [seg(100, 160)], title: "joke" });
     await flush();
     expect(savedSegments(joke)).toEqual([seg(100, 160)]);
     expect(undoSegments()).toBe(false);

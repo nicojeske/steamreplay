@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { CircleAlert, CircleCheck, CircleSlash, Clock, RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { RecentEntry_Serialize as RecentEntry } from "../../bindings";
+import { clipRange } from "../../lib/approvePeople";
 import { joinedLength } from "../../lib/cuts";
 import { presetLabel } from "../../lib/exportPresets";
 import { formatBytes, formatRelativeDate } from "../../lib/format";
@@ -81,7 +82,7 @@ function FileActions({ entry: { source, file, title }, link }: { entry: JobEntry
   } else if (source.kind === "recent") {
     const { recording, entry: e } = source.clip;
     upload = {
-      clip: { recording, segments: e.segments },
+      clip: clipRange(recording, e.segments),
       gameName: e.gameName,
       defaultTitle: e.name ?? defaultTitle(e.gameName, new Date(e.finishedAt)),
     };

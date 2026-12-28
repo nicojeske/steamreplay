@@ -6,7 +6,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { HighlightRecord } from "../../bindings";
-import type { ClipRange } from "../../lib/approvePeople";
+import { clipRange, type ClipRange } from "../../lib/approvePeople";
 import {
   cancelApprove,
   confirmApprove,
@@ -51,7 +51,7 @@ export function ApproveRow({
   // can't change the selection while it is open).
   const [clip] = useState((): ClipRange | null => {
     const recording = useHighlights.getState().id;
-    return recording ? { recording, segments: savedSegments(r) ?? [] } : null;
+    return recording ? clipRange(recording, savedSegments(r) ?? []) : null;
   });
   const options = usePickerOptions(connected, gameName, clip);
   const { selected, toggle, toggleKey } = usePeopleSelection(options);

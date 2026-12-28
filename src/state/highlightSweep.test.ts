@@ -84,9 +84,9 @@ const steps = (dir: 1 | -1, n: number) =>
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
   mocks.getHighlights.mockImplementation(() => ok({ ...onDisk }));
-  mocks.ignoreHighlight.mockImplementation((_r: string, id: string) => ok(setStatus(id, "ignored")));
-  mocks.restoreHighlight.mockImplementation((_r: string, id: string) => ok(setStatus(id, "suggested")));
-  mocks.undoHighlightApprove.mockImplementation((_r: string, id: string) => ok(setStatus(id, "suggested")));
+  mocks.ignoreHighlight.mockImplementation((_r: string, _at: number, id: string) => ok(setStatus(id, "ignored")));
+  mocks.restoreHighlight.mockImplementation((_r: string, _at: number, id: string) => ok(setStatus(id, "suggested")));
+  mocks.undoHighlightApprove.mockImplementation((_r: string, _at: number, id: string) => ok(setStatus(id, "suggested")));
   // The export never ends, so the approved record stays in flight.
   mocks.publishHighlight.mockImplementation(() => new Promise(() => {}));
   mocks.setFireshareLastPeople.mockReturnValue(ok(null));

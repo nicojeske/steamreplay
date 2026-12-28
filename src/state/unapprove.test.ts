@@ -98,7 +98,7 @@ describe("un-approving a kept highlight", () => {
     await unapprove(kept);
     press("Undo");
     await flush();
-    expect(mocks.undoUnapproveHighlight.mock.calls).toEqual([["rec", unapprovedOf(kept)]]);
+    expect(mocks.undoUnapproveHighlight.mock.calls).toEqual([["rec", 0, unapprovedOf(kept)]]);
     expect(statusShown()).toBe("kept");
     expect(texts()).toEqual([]);
     expect(mocks.discardSetAsideClip).not.toHaveBeenCalled();
@@ -109,7 +109,7 @@ describe("un-approving a kept highlight", () => {
     useHighlights.setState({ id: "other" });
     press("Undo");
     await flush();
-    expect(mocks.undoUnapproveHighlight).toHaveBeenCalledWith("rec", unapprovedOf(kept));
+    expect(mocks.undoUnapproveHighlight).toHaveBeenCalledWith("rec", 0, unapprovedOf(kept));
     expect(useHighlights.getState().id).toBe("other");
   });
 

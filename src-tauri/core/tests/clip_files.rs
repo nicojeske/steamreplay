@@ -27,15 +27,15 @@ fn gathered(dir: &Path) {
         reason: "Kehrt wieder".to_owned(),
         members: ["h1", "h2"].map(str::to_owned).to_vec(),
     };
-    highlights::add_suggestions(dir, ID, "opus", AT, &batch, false).unwrap();
-    highlights::add_suggestions_and_gags(dir, ID, "opus", AT, &[], &[draft], true).unwrap();
+    highlights::add_suggestions(dir, ID, 0.0, "opus", AT, &batch, false).unwrap();
+    highlights::add_suggestions_and_gags(dir, ID, 0.0, "opus", AT, &[], &[draft], true).unwrap();
 }
 
 /// Keeps h1 as "Überlebt".
 fn keep_h1(dir: &Path) {
     let saved =
         TitledSegments { segments: vec![Segment { start_s: 100.0, end_s: 120.0 }], title: "Überlebt".to_owned() };
-    highlights::approve(dir, ID, "h1", Status::Suggested, &saved, &[], |clip| {
+    highlights::approve(dir, ID, 0.0, "h1", Status::Suggested, &saved, &[], |clip| {
         std::fs::write(clip.out, b"clip").map_err(|e| AppError::io(clip.out.display(), e))
     })
     .unwrap();
@@ -77,12 +77,12 @@ fn an_un_approved_highlight_is_no_longer_kept_rather_than_gone() {
     let dir = tempfile::tempdir().unwrap();
     gathered(dir.path());
     keep_h1(dir.path());
-    let unapproved = highlights::unapprove(dir.path(), ID, "h1").unwrap();
+    let unapproved = highlights::unapprove(dir.path(), ID, 0.0, "h1").unwrap();
     let err = highlight(dir.path(), "h1").unwrap_err();
     assert!(matches!(err, AppError::Conflict(_)), "{err:?}");
     assert_eq!(err.to_string(), "It is not kept, so it has no clip");
 
-    highlights::undo_unapprove(dir.path(), ID, &unapproved).unwrap();
+    highlights::undo_unapprove(dir.path(), ID, 0.0, &unapproved).unwrap();
     assert!(highlight(dir.path(), "h1").unwrap().is_file());
 }
 
@@ -108,7 +108,7 @@ fn a_gags_video_is_found_also_when_it_is_out_of_date() {
     std::fs::write(&video, b"video").unwrap();
     // None of its members is kept, so it is out of date.
     highlights::record_gag_video(dir.path(), ID, "g1", &video, &["h1".to_owned(), "h2".to_owned()]).unwrap();
-    assert_eq!(highlights::list(dir.path(), ID).unwrap().stale_gag_videos, ["g1"]);
+    assert_eq!(highlights::list(dir.path(), ID, 0.0).unwrap().stale_gag_videos, ["g1"]);
     assert_eq!(gag(dir.path(), "g1").unwrap(), video);
 
     std::fs::remove_file(&video).unwrap();

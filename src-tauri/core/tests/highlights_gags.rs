@@ -25,11 +25,16 @@ fn draft(title: &str, members: &[&str]) -> GagDraft {
 /// A recording with records h1..h6 (starts 100, 300, ...) and no gags.
 fn gathered(dir: &std::path::Path) -> Vec<String> {
     let batch: Vec<Suggestion> = (1..=6).map(|n| suggestion(f64::from(n) * 200.0 - 100.0)).collect();
-    highlights::add_suggestions(dir, ID, "opus", AT, &batch, false).unwrap().added.into_iter().map(|r| r.id).collect()
+    highlights::add_suggestions(dir, ID, 0.0, "opus", AT, &batch, false)
+        .unwrap()
+        .added
+        .into_iter()
+        .map(|r| r.id)
+        .collect()
 }
 
 fn create(dir: &std::path::Path, drafts: &[GagDraft]) -> Result<Vec<Gag>, AppError> {
-    highlights::add_suggestions_and_gags(dir, ID, "opus", AT, &[], drafts, true).map(|s| s.gags)
+    highlights::add_suggestions_and_gags(dir, ID, 0.0, "opus", AT, &[], drafts, true).map(|s| s.gags)
 }
 
 fn on_disk(dir: &std::path::Path) -> String {
@@ -37,7 +42,7 @@ fn on_disk(dir: &std::path::Path) -> String {
 }
 
 fn gags(dir: &std::path::Path) -> Vec<Gag> {
-    highlights::list(dir, ID).unwrap().gags
+    highlights::list(dir, ID, 0.0).unwrap().gags
 }
 
 #[test]
@@ -53,7 +58,7 @@ fn creating_gags_stores_them_with_new_ids_and_returns_them() {
     assert_eq!(made[0].members, [ids[0].clone(), ids[2].clone()]);
     assert_eq!((made[0].model.as_str(), made[0].created_at.as_str()), ("opus", AT));
     assert_eq!(gags(dir.path()), made);
-    assert!(highlights::list(dir.path(), ID).unwrap().gathered);
+    assert!(highlights::list(dir.path(), ID, 0.0).unwrap().gathered);
 }
 
 #[test]
@@ -86,7 +91,7 @@ fn a_file_with_gags_round_trips_and_one_without_has_no_gags_field() {
     create(dir.path(), &[draft("Claw", &[&ids[0], &ids[1]])]).unwrap();
     let with = on_disk(dir.path());
     assert!(with.contains("\"gags\""));
-    highlights::ignore(dir.path(), ID, &ids[5]).unwrap();
+    highlights::ignore(dir.path(), ID, 0.0, &ids[5]).unwrap();
     let value: serde_json::Value = serde_json::from_str(&on_disk(dir.path())).unwrap();
     assert_eq!(value["gags"][0]["id"], "g1");
     assert_eq!(value["gags"][0]["members"], serde_json::json!([ids[0], ids[1]]));
@@ -134,11 +139,11 @@ fn deleting_a_gag_removes_only_the_grouping() {
     let dir = tempfile::tempdir().unwrap();
     let ids = gathered(dir.path());
     create(dir.path(), &[draft("Claw", &[&ids[0], &ids[1]]), draft("Feed", &[&ids[2], &ids[3]])]).unwrap();
-    let records = highlights::list(dir.path(), ID).unwrap().records;
+    let records = highlights::list(dir.path(), ID, 0.0).unwrap().records;
 
     highlights::delete_gag(dir.path(), ID, "g1").unwrap();
 
-    let after = highlights::list(dir.path(), ID).unwrap();
+    let after = highlights::list(dir.path(), ID, 0.0).unwrap();
     assert_eq!(after.records, records);
     assert_eq!(after.gags.iter().map(|g| g.id.as_str()).collect::<Vec<_>>(), ["g2"]);
     assert!(matches!(highlights::delete_gag(dir.path(), ID, "g1"), Err(AppError::NotFound(_))));
@@ -179,19 +184,19 @@ fn a_refused_change_says_the_reason_in_words_for_the_person() {
     let dir = tempfile::tempdir().unwrap();
     let ids = gathered(dir.path());
     let made = create(dir.path(), &[draft("Claw", &[&ids[0], &ids[1]])]).unwrap();
-    highlights::ignore(dir.path(), ID, &ids[2]).unwrap();
+    highlights::ignore(dir.path(), ID, 0.0, &ids[2]).unwrap();
     let says = |e: AppError| e.full();
 
-    assert_eq!(says(highlights::ignore(dir.path(), ID, &ids[2]).unwrap_err()), "It is ignored now");
-    assert_eq!(says(highlights::restore(dir.path(), ID, &ids[0], None).unwrap_err()), "It is pending now");
-    assert_eq!(says(highlights::ignore(dir.path(), ID, "h99").unwrap_err()), "It is not on record any more");
+    assert_eq!(says(highlights::ignore(dir.path(), ID, 0.0, &ids[2]).unwrap_err()), "It is ignored now");
+    assert_eq!(says(highlights::restore(dir.path(), ID, 0.0, &ids[0], None).unwrap_err()), "It is pending now");
+    assert_eq!(says(highlights::ignore(dir.path(), ID, 0.0, "h99").unwrap_err()), "It is not on record any more");
     let no_gag = "The running gag is not on record any more";
     assert_eq!(says(highlights::delete_gag(dir.path(), ID, "g9").unwrap_err()), no_gag);
-    assert_eq!(says(highlights::ignore_rest_of_gag(dir.path(), ID, "g9").unwrap_err()), no_gag);
+    assert_eq!(says(highlights::ignore_rest_of_gag(dir.path(), ID, 0.0, "g9").unwrap_err()), no_gag);
 
     highlights::delete_gag(dir.path(), ID, "g1").unwrap();
     create(dir.path(), &[draft("Neu", &[&ids[1], &ids[3]])]).unwrap();
-    let title = &highlights::list(dir.path(), ID).unwrap().records[1].title;
+    let title = &highlights::list(dir.path(), ID, 0.0).unwrap().records[1].title;
     let taken = says(highlights::restore_gag(dir.path(), ID, &made[0]).unwrap_err());
     assert_eq!(taken, format!("“{title}” is in “Neu” now"));
 }
@@ -214,10 +219,11 @@ fn ignoring_the_rest_ignores_only_pending_members_in_one_write() {
     let dir = tempfile::tempdir().unwrap();
     let ids = gathered(dir.path());
     create(dir.path(), &[draft("Claw", &[&ids[0], &ids[1], &ids[2], &ids[3]])]).unwrap();
-    highlights::ignore(dir.path(), ID, &ids[1]).unwrap();
+    highlights::ignore(dir.path(), ID, 0.0, &ids[1]).unwrap();
     let kept = highlights::approve(
         dir.path(),
         ID,
+        0.0,
         &ids[2],
         Status::Suggested,
         &highlights::TitledSegments {
@@ -228,9 +234,10 @@ fn ignoring_the_rest_ignores_only_pending_members_in_one_write() {
         |req| std::fs::write(req.out, "clip").map_err(|e| AppError::io("clip", e)),
     )
     .unwrap();
-    let status = |id: &str| highlights::list(dir.path(), ID).unwrap().records.into_iter().find(|r| r.id == id).unwrap();
+    let status =
+        |id: &str| highlights::list(dir.path(), ID, 0.0).unwrap().records.into_iter().find(|r| r.id == id).unwrap();
 
-    let changed = highlights::ignore_rest_of_gag(dir.path(), ID, "g1").unwrap();
+    let changed = highlights::ignore_rest_of_gag(dir.path(), ID, 0.0, "g1").unwrap();
 
     assert_eq!(changed.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), [ids[0].as_str(), ids[3].as_str()]);
     assert_eq!(status(&ids[0]).status, Status::Ignored);
@@ -238,7 +245,7 @@ fn ignoring_the_rest_ignores_only_pending_members_in_one_write() {
     assert_eq!(status(&ids[1]).status, Status::Ignored);
     assert_eq!(status(&ids[2]), kept);
     assert_eq!(status(&ids[4]).status, Status::Suggested);
-    assert!(highlights::ignore_rest_of_gag(dir.path(), ID, "g1").unwrap().is_empty());
+    assert!(highlights::ignore_rest_of_gag(dir.path(), ID, 0.0, "g1").unwrap().is_empty());
 }
 
 #[test]

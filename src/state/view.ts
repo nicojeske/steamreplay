@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { NO_STEPS, type Steps } from "../lib/cuts";
+import { moved } from "./videoStart";
 import { clampView as clampLaneView, fitView, followView, itemInTime, revealView, zoomAround, type LaneView } from "../lib/laneGeometry";
 
 /** Smallest visible span when zooming in. */
@@ -62,6 +63,8 @@ type ViewState = {
    * selected, cut or played as the selection. Any other seek clears them.
    */
   skips: readonly Gap[];
+  /** Bumped by `moveTimes`: the times changed, not what they are of. */
+  movedSeq: number;
   /** Bumped when the settings dialog closes; panels reload what it may have changed. */
   settingsSeq: number;
   /** Bumped after the caches were cleared; the open session analyses again. */
@@ -70,6 +73,11 @@ type ViewState = {
   reset: (durationS: number) => void;
   /** Corrects the duration (the analysis knows it exactly) and keeps the playhead, view and selection. */
   setDuration: (durationS: number) => void;
+  /**
+   * The oldest footage was trimmed (or the recording's start is known better): everything here moves
+   * by `byS`, to where its footage is now. What is of footage that is gone goes, an end in it stops at 0.
+   */
+  moveTimes: (byS: number, durationS: number) => void;
   /** Moves the playhead without moving the video (used by the video itself). */
   setPlayhead: (t: number) => void;
   /** The user wants to go to `t`: moves the playhead and the video, and clears the gaps to skip. */
@@ -158,6 +166,7 @@ export const useView = create<ViewState>((set, get) => ({
   cutFromS: null,
   loop: false,
   skips: [],
+  movedSeq: 0,
   settingsSeq: 0,
   cacheSeq: 0,
   reset: (durationS) =>
@@ -185,6 +194,30 @@ export const useView = create<ViewState>((set, get) => ({
       const [viewStartS, viewEndS] = whole ? [0, durationS] : clampView(st.viewStartS, st.viewEndS, durationS);
       const sel = st.inS !== null && st.outS !== null ? selection(st.inS, st.outS, durationS) : {};
       return { durationS, viewStartS, viewEndS, playheadS: clampTime(st.playheadS, durationS), ...sel };
+    }),
+  moveTimes: (byS, durationS) =>
+    set((st) => {
+      const at = (t: number) => clampTime(moved(t, byS), durationS);
+      const whole = st.viewStartS <= 0 && st.viewEndS >= st.durationS - 1e-6;
+      const [viewStartS, viewEndS] = whole ? [0, durationS] : clampView(st.viewStartS + byS, st.viewEndS + byS, durationS);
+      const sel = st.inS !== null && st.outS !== null ? movedSelection({ inS: st.inS, outS: st.outS, cuts: st.cuts }, byS, durationS) : null;
+      const steps = (all: readonly CutSelection[]) => all.flatMap((s) => movedSelection(s, byS, durationS) ?? []);
+      return {
+        durationS,
+        viewStartS,
+        viewEndS,
+        playheadS: at(st.playheadS),
+        seekTarget: at(st.seekTarget),
+        // An index into the moments of before.
+        selectedSpike: null,
+        momentSeek: null,
+        ...(sel ?? { inS: null, outS: null, cuts: [] }),
+        cutSteps: sel ? { past: steps(st.cutSteps.past), future: steps(st.cutSteps.future) } : NO_STEPS,
+        selectionSeq: st.inS !== null && !sel ? st.selectionSeq + 1 : st.selectionSeq,
+        cutFromS: sel && st.cutFromS !== null && st.cutFromS + byS >= 0 ? at(st.cutFromS) : null,
+        skips: movedGaps(st.skips, byS),
+        movedSeq: st.movedSeq + 1,
+      };
     }),
   setPlayhead: (t) => set((st) => ({ playheadS: clampTime(t, st.durationS) })),
   seek: (t) => set((st) => ({ ...seekTo(t, st), skips: [] })),
@@ -233,6 +266,19 @@ export const useView = create<ViewState>((set, get) => ({
 function selection(a: number, b: number, duration: number) {
   const [x, y] = [clampTime(a, duration), clampTime(b, duration)];
   return { inS: Math.min(x, y), outS: Math.max(x, y) };
+}
+
+/** `gaps` moved by `byS`, without those whose footage is gone. */
+const movedGaps = (gaps: readonly Gap[], byS: number) =>
+  gaps.map((g) => ({ fromS: moved(g.fromS, byS), toS: moved(g.toS, byS) })).filter((g) => g.toS > 0);
+
+/** `sel` moved by `byS` as far as its footage is there; null when it is all gone. */
+function movedSelection({ inS, outS, cuts }: CutSelection, byS: number, duration: number): CutSelection | null {
+  const [start, end] = [moved(inS, byS), moved(outS, byS)];
+  const left = movedGaps(cuts, byS);
+  // A start that is gone, where a cut now is at 0: what is left begins after it.
+  const from = start < 0 && left.length > 0 && left[0].fromS <= 0 ? left[0].toS : start;
+  return end <= 0 || from >= end ? null : { ...selection(from, end, duration), cuts: left.filter((g) => g.toS > from) };
 }
 
 /** What replacing the selection as a whole with the one from `a` to `b` changes. */
