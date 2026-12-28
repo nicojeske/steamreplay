@@ -22,6 +22,7 @@ import {
   trackOffsets,
   trackSlider,
   trackSliderValues,
+  trackStates,
   trackVolumesButton,
   videoStandsStill,
 } from "./ui-finders.ts";
@@ -78,10 +79,15 @@ const there = (db: number) => Math.abs(db + 18) < 3;
 const gone = (db: number) => db < -60;
 const say = (l: Levels) => JSON.stringify(l);
 
+/** What the page says of the Tracks, set once there is a page. */
+let states: () => Promise<string>;
+
 async function listen(what: string, ok: (l: Levels) => boolean) {
   if (!canListen) return console.log(`--  not listened to (no PipeWire): ${what}`);
   await sleep(300);
+  const before = await states();
   const levels = heardLevels();
+  if (!ok(levels)) console.log(`the page before listening: ${before}\nand after: ${await states()}`);
   check(`${what}: ${say(levels)}`, ok(levels));
 }
 const all = (l: Levels) => Object.values(l).every(there);
@@ -120,6 +126,7 @@ async function exportClip(page: Page, from: number, to: number, meanwhile?: () =
 }
 
 async function steps(page: Page) {
+  states = () => trackStates(page);
   await until("the recordings", () => shows(page, recording(idOf(first))), 30_000);
   await catchTracks(page);
   await open(page, idOf(first));

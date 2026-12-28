@@ -910,6 +910,13 @@ export const catchTracks = (page: Page) =>
   page.js(`const Real = window.Audio; window.caughtTracks = [];
     window.Audio = function (...args) { const el = new Real(...args); window.caughtTracks.push(el); return el; }; return null`);
 
+/** What the page says about the video and each Track's element, for a failure to show. */
+export const trackStates = (page: Page) =>
+  page.js<string>(`const of = (m) => m && { t: Math.round(m.currentTime * 100) / 100, paused: m.paused, ended: m.ended, seeking: m.seeking,
+      ready: m.readyState, volume: m.volume, muted: m.muted, rate: m.playbackRate,
+      buffered: Array.from({ length: m.buffered.length }, (_, i) => m.buffered.start(i).toFixed(1) + "-" + m.buffered.end(i).toFixed(1)).join(",") };
+    return JSON.stringify({ video: of(document.querySelector(".player video")), tracks: window.caughtTracks.slice(-4).map(of) })`);
+
 /** How far the sound of each Track is ahead of the picture (ms). */
 export const trackOffsets = (page: Page) =>
   page.js<number[]>(`const v = document.querySelector(".player video"); return window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);
