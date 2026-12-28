@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { RotateCcw, VideoOff } from "lucide-react";
 import { commands, type PreviewInfo } from "../../bindings";
 import { errorMessage, Failure, unwrap } from "../../lib/ipc";
@@ -20,6 +20,11 @@ type Props = {
   id: string;
   /** The preview opened (for the Info tab). */
   onInfo: (info: PreviewInfo | null) => void;
+  /**
+   * Set when this player goes while it plays. `Editor`'s next one for the recording then goes on playing: it makes
+   * another one when footage was added or deleted. Whatever takes the `Editor` itself away takes this with it.
+   */
+  playingOn: RefObject<boolean>;
 };
 
 /** Playhead updates from the video, at most this often. */
@@ -33,14 +38,8 @@ type Load = { kind: "opening" } | { kind: "ready"; info: PreviewInfo } | { kind:
 /** Sessions whose original video failed to play; they use the transcoded preview until restart. */
 const fellBack = new Set<string>();
 
-/**
- * The recording whose player went while it played. Its next one goes on playing: `Editor` makes another player when
- * footage was added to the recording or deleted from it.
- */
-let playingOn: string | null = null;
-
 /** The preview video, synced with the playhead, with the transport bar below it. */
-export function Player({ id, onInfo }: Props) {
+export function Player({ id, onInfo, playingOn }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<MsePlayer | null>(null);
   const trackSoundRef = useRef<TrackSound | null>(null);
@@ -56,13 +55,20 @@ export function Player({ id, onInfo }: Props) {
     onInfoRef.current = onInfo;
   });
 
+  // Before the effect below, so that its cleanup still finds the player. Not on a Retry, which is the same player.
+  useEffect(
+    () => () => {
+      if (playerRef.current?.playing) playingOn.current = true;
+    },
+    [playingOn],
+  );
+
   // Open the preview and create the player: the original video when the webview can decode it,
   // else (or after it failed to play) the transcoded preview.
   useEffect(() => {
     let active = true;
     // Play asked for while there is no player (a suggestion clicked as the preview opens) is for the next one.
     let playedSeq = useView.getState().playSeq;
-    if (playingOn !== id) playingOn = null;
     const start = (info: PreviewInfo, original: boolean) => {
       const video = videoRef.current;
       if (!active || !video) return;
@@ -82,8 +88,8 @@ export function Player({ id, onInfo }: Props) {
       });
       playerRef.current = player;
       player.seek(useView.getState().playheadS);
-      if (useView.getState().playSeq !== playedSeq || playingOn === id) player.play();
-      playingOn = null;
+      if (useView.getState().playSeq !== playedSeq || playingOn.current) player.play();
+      playingOn.current = false;
       setLoad({ kind: "ready", info });
       onInfoRef.current(info);
     };
@@ -112,14 +118,13 @@ export function Player({ id, onInfo }: Props) {
       .catch((e: unknown) => active && setLoad({ kind: "failed", message: errorMessage(e) }));
     return () => {
       active = false;
-      if (playerRef.current?.playing) playingOn = id;
       playerRef.current?.destroy();
       playerRef.current = null;
       useView.getState().setPlaying(false);
       onInfoRef.current(null);
       void commands.previewClose(id);
     };
-  }, [id, attempt]);
+  }, [id, attempt, playingOn]);
 
   // Volume and mute from the transport. Properties of the element, so they survive a new MsePlayer.
   useEffect(() => followVolume(() => videoRef.current), []);

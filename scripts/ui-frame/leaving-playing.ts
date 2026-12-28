@@ -33,6 +33,7 @@ async function steps(page: Page) {
   await page.key(ENTER);
   await see("it to await its review", highlightRow(FIRST, "Awaiting review"));
 
+  await page.key("k");
   await until("the video to stop", () => videoStandsStill(page));
   await page.key(" ");
   await until("it to play", async () => !(await videoStandsStill(page)));
