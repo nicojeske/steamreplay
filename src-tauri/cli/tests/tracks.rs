@@ -6,8 +6,9 @@ mod common;
 use common::TestEnv;
 use common::fireshare::{FakeFireshare, Reply, TOKEN};
 use serde_json::{Value, json};
-use steamreplay_core::app::TRANSCRIPT_CACHE_DIR;
+use steamreplay_core::app::{SOUNDS_CACHE_DIR, TRANSCRIPT_CACHE_DIR};
 use steamreplay_core::media::ffmpeg;
+use steamreplay_core::media::laughter::sounds;
 use steamreplay_core::media::listen::Listen;
 use steamreplay_core::transcript;
 use steamreplay_testkit::nightcap::{self, Recording, SAMPLE_RATE, Sound, Sounds, Spec, Track, level_db};
@@ -146,6 +147,42 @@ fn a_transcript_of_the_mix_or_of_one_track_is_not_taken_for_the_whole() {
     t.place_words_of(&id, Listen::Voice, &[]);
     assert_eq!(cached(), Some(1));
     assert_eq!(segments(&t, &id), [json!([10.0, "mic", "Recorder", "wo"])]);
+}
+
+/// Explosions are on Game, voices on Mic and Voice: each curve is looked for where its sound is.
+#[test]
+fn the_crash_curve_is_the_mixs_and_laughs_and_shouts_are_the_mics_and_voices() {
+    let Some((t, id, _)) = recording() else { return };
+    let mut people = t.quiet_curves(&id);
+    (people.laugh[20], people.shout[20], people.crash[20]) = (0.5, 0.25, 0.75);
+    t.place_curves(&id, &people);
+    let mut mix = t.quiet_curves(&id);
+    (mix.laugh[30], mix.shout[30], mix.crash[30]) = (0.5, 0.25, 0.125);
+    t.place_mix_curves(&id, &mix);
+    let r = t.run(&["scores", "--recording", &id, "--from", "15", "--to", "35"]).ok();
+    let raw = |signal: &str| [r["signals"][signal]["raw"][5].as_f64(), r["signals"][signal]["raw"][15].as_f64()];
+    assert_eq!(raw("laugh"), [Some(0.5), Some(0.0)]);
+    assert_eq!(raw("shout"), [Some(0.25), Some(0.0)]);
+    assert_eq!(raw("crash"), [Some(0.0), Some(0.125)]);
+}
+
+/// A warm-up of before the crash curve came from the Mix has only the caches of Mic and Voice: the Mix
+/// is listened to then, and only then.
+#[test]
+fn analyze_listens_to_the_mix_for_crashes_when_that_cache_is_missing() {
+    let Some((t, id, _)) = recording() else { return };
+    if steamreplay_core::app::find_model(steamreplay_core::media::laughter::MODEL_FILE, None).is_err() {
+        return eprintln!("the laughter model is missing (run `pnpm fetch-model`), skipping");
+    }
+    let cache = |dir: &str| t.env.cache_root.join(dir).read_dir().unwrap().count();
+    assert_eq!(cache(SOUNDS_CACHE_DIR), 2);
+    let detail = t.detail(&id);
+    let mix = sounds::cache_path(&t.env.cache_root.join(SOUNDS_CACHE_DIR), &id, detail.chunks.first, detail.chunks.last);
+    std::fs::remove_file(&mix).unwrap();
+    let step = |t: &TestEnv| t.run(&["analyze", "--recording", &id]).ok()["steps"]["sounds"]["cached"].clone();
+    assert_eq!(step(&t), json!(false));
+    assert!(sounds::load(&mix).is_some());
+    assert_eq!(step(&t), json!(true));
 }
 
 /// The Recording loses its oldest 9 s, so that all it says comes 9 s earlier.

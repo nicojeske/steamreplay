@@ -18,9 +18,15 @@ pub enum Listen {
 }
 
 impl Listen {
-    /// What the laughter pass listens to.
+    /// Where laughs and shouts are looked for: the people, without the game where that can be told apart.
     pub fn for_sounds(detail: &SessionDetail) -> Self {
         if detail.separate_tracks { Self::MicAndVoice } else { Self::Mix }
+    }
+
+    /// Where crashes are looked for, when that isn't [`Self::for_sounds`]: explosions are on the Game Track, so
+    /// they take a pass over the Mix of their own. Only the CLI reads the crash curve, so only it runs that.
+    pub fn for_crashes(detail: &SessionDetail) -> Option<Self> {
+        detail.separate_tracks.then_some(Self::Mix)
     }
 
     /// What is transcribed, each on its own.

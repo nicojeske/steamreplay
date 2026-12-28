@@ -309,9 +309,16 @@ pub struct Files {
 impl Files {
     /// The files of the recording as it is now, under `cache_root`.
     pub fn of(cache_root: &Path, detail: &SessionDetail) -> Self {
+        Self::heard_in(cache_root, detail, Listen::for_sounds(detail))
+    }
+
+    /// The files of a pass over `listen`.
+    pub fn heard_in(cache_root: &Path, detail: &SessionDetail, listen: Listen) -> Self {
+        let id = listen.cache_id(&detail.summary.id);
+        let (first, last) = (detail.chunks.first, detail.chunks.last);
         Self {
-            laugh: cache_file(&cache_root.join(LAUGHTER_CACHE_DIR), detail),
-            sounds: sounds::cache_file(&cache_root.join(SOUNDS_CACHE_DIR), detail),
+            laugh: cache_path(&cache_root.join(LAUGHTER_CACHE_DIR), &id, first, last),
+            sounds: sounds::cache_path(&cache_root.join(SOUNDS_CACHE_DIR), &id, first, last),
         }
     }
 
