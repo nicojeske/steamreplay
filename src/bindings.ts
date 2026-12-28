@@ -369,10 +369,25 @@ export const commands = {
 	setFireshareLastPeople: (people: string[]) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_last_people", { people })),
 	/**
 	 *  The people whose Speaker guesses fall inside `ranges` (the Segments an approve would save) of
-	 *  recording `id`, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
+	 *  recording `id`, and the "You are" Person when they speak there on the Mic Track, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
 	 *  means nobody. The approve picker starts with them ticked.
 	 */
 	getGuessedPeople: (id: string, offsetS: number | null, ranges: Segment[]) => typedError<GuessedPerson[], AppError>(__TAURI_INVOKE("get_guessed_people", { id, offsetS, ranges })),
+	/**  The "You are" Person, who speaks on the Mic Track; `null` when nobody is chosen. */
+	getYouAre: () => typedError<{
+	personId: number,
+	/**  The Person's name when Fireshare last listed them. */
+	name: string,
+	/**  The Fireshare server the Person is on. */
+	server: string,
+} | null, AppError>(__TAURI_INVOKE("get_you_are")),
+	/**  Chooses the "You are" Person among those of the connected Fireshare, or nobody. */
+	setYouAre: (person: {
+	id: number,
+	name: string,
+} | null) => typedError<null, AppError>(__TAURI_INVOKE("set_you_are", { person })),
+	/**  Every Person on the connected Fireshare. Brings the name in "You are" up to date. */
+	firesharePersons: () => typedError<Person[], AppError>(__TAURI_INVOKE("fireshare_persons")),
 	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
 	listUploadedClips: () => typedError<UploadedClip[], AppError>(__TAURI_INVOKE("list_uploaded_clips")),
 	/**
@@ -931,7 +946,8 @@ export type Gap = {
  *  tag on Fireshare and their name when the guess was fetched.
  */
 export type GuessedPerson = {
-	tagId: number,
+	/**  `None` for the "You are" Person: their tag is the one with this name. */
+	tagId: number | null,
 	name: string,
 };
 
@@ -1539,6 +1555,18 @@ export type WaveformMeta = {
 	durationS: number,
 	/**  Missing chunks, drawn hatched. */
 	gaps: Gap[],
+};
+
+/**
+ *  The Person on Fireshare who records on this PC, as chosen in "You are". Their name labels the lines of
+ *  the Mic Track, also while Fireshare isn't connected.
+ */
+export type You = {
+	personId: number,
+	/**  The Person's name when Fireshare last listed them. */
+	name: string,
+	/**  The Fireshare server the Person is on. */
+	server: string,
 };
 
 /* Tauri Specta runtime */

@@ -56,6 +56,8 @@ pub struct Wav {
     pub seconds: f64,
     /// Root mean square of the samples, 0 to 1 (mono 16-bit only, else 0).
     pub rms: f64,
+    /// The samples, -1 to 1 (mono 16-bit only, else none).
+    pub samples: Vec<f32>,
 }
 
 pub struct FakeFireshare {
@@ -203,13 +205,12 @@ fn read_wav(data: &[u8]) -> Wav {
     let len = u32_at(40) as usize;
     assert_eq!(data.len(), 44 + len, "the data chunk fills the file");
     let frame = usize::from(channels) * usize::from(bits / 8);
-    let samples = &data[44..];
-    let rms = if (channels, bits) == (1, 16) && !samples.is_empty() {
-        let sum: f64 =
-            samples.as_chunks::<2>().0.iter().map(|b| (f64::from(i16::from_le_bytes(*b)) / 32768.0).powi(2)).sum();
-        (sum / (samples.len() / 2) as f64).sqrt()
+    let samples: Vec<f32> = if (channels, bits) == (1, 16) {
+        data[44..].as_chunks::<2>().0.iter().map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0).collect()
     } else {
-        0.0
+        Vec::new()
     };
-    Wav { rate, channels, bits, seconds: (len / frame) as f64 / f64::from(rate), rms }
+    let sum: f64 = samples.iter().map(|s| f64::from(*s).powi(2)).sum();
+    let rms = (sum / samples.len().max(1) as f64).sqrt();
+    Wav { rate, channels, bits, seconds: (len / frame) as f64 / f64::from(rate), rms, samples }
 }

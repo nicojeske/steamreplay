@@ -19,6 +19,7 @@ use super::vad::{Speech, Vad, WINDOW};
 use crate::error::{AppError, AppResult};
 use crate::media::audio::{self, Block};
 use crate::media::ffmpeg::FfmpegPaths;
+use crate::media::listen::Listen;
 use crate::steam::recordings::ChunkInventory;
 use crate::transcript::{Segment, Word};
 
@@ -394,7 +395,13 @@ fn segment(r: &Recognized, map: &TimeMap) -> Option<Segment> {
         .collect();
     let (first, last) = (words.first()?, words.last()?);
     let text: String = r.tokens.iter().map(|t| t.0.as_str()).collect();
-    Some(Segment { start_s: first.start_s, end_s: last.end_s, text: text.trim().to_owned(), words })
+    Some(Segment {
+        start_s: first.start_s,
+        end_s: last.end_s,
+        text: text.trim().to_owned(),
+        words,
+        ..Default::default()
+    })
 }
 
 /// The segments and the speech from `resume` on of a stream of `total` placed samples at [`RATE`].
@@ -434,13 +441,14 @@ pub fn transcribe_blocks(
     Ok(Found { segments, speech: pieces.iter().map(|p| (p.start, p.end)).collect(), chunks })
 }
 
-/// Decodes the recording's audio at 16 kHz and transcribes it from `resume` on. `cancel` stops it.
+/// Decodes the recording's sound `listen` at 16 kHz and transcribes it from `resume` on. `cancel` stops it.
 #[allow(clippy::too_many_arguments)]
 pub async fn transcribe(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    listen: Listen,
     resume: Resume,
     files: Files,
     threads: usize,
@@ -456,7 +464,7 @@ pub async fn transcribe(
     // The sound of a chunk can start up to half a second after its picture.
     let from_s = (resume.listen_from() as f64 / f64::from(RATE) - 0.5).max(0.0);
     let from = inv.first + (from_s / segment_s) as u32;
-    let decoded = audio::stream_placed(paths, dir, inv, segment_s, from, RATE, None, &tx, &job).await;
+    let decoded = audio::stream_placed(paths, dir, inv, segment_s, listen, from, RATE, None, &tx, &job).await;
     if decoded.is_err() {
         // Before `tx` goes: the feeder must not take a failed decode for the end of the audio.
         job.cancel();

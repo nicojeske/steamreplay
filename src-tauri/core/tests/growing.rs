@@ -12,6 +12,7 @@ use std::time::Duration;
 use steamreplay_core::error::AppError;
 use steamreplay_core::media::ffmpeg::FfmpegPaths;
 use steamreplay_core::media::laughter::{self, SoundCurves, model::Model, sounds};
+use steamreplay_core::media::listen::Listen;
 use steamreplay_core::media::{self, Analysis};
 use steamreplay_core::steam::locate::SteamAccount;
 use steamreplay_core::steam::recordings::{SessionDetail, get_session};
@@ -71,8 +72,19 @@ impl Fixture {
         };
         let (dir, cancel) = (&detail.summary.dir, CancellationToken::new());
         let progress: media::ffmpeg::ProgressFn = Arc::new(|_| {});
-        let made =
-            laughter::analyze_sounds(&self.ffmpeg, dir, inv, 3.0, &files, model.clone(), 2, progress, &cancel).await;
+        let made = laughter::analyze_sounds(
+            &self.ffmpeg,
+            dir,
+            inv,
+            3.0,
+            Listen::Mix,
+            &files,
+            model.clone(),
+            2,
+            progress,
+            &cancel,
+        )
+        .await;
         let made = made.unwrap();
         assert_eq!(files.load().expect("both files are there").laugh, made.laugh);
         made
@@ -254,6 +266,7 @@ fn transcript(words: &[(f64, f64, &str)]) -> Transcript {
             end_s,
             text: text.into(),
             words: vec![Word::new(start_s, end_s, text)],
+            ..Default::default()
         })
         .collect();
     Transcript { model: steamreplay_core::asr::model_id(), duration_s: 18.0, speech_s: 3.0, segments }
@@ -273,7 +286,7 @@ async fn a_trimmed_recording_keeps_its_transcript_and_needs_no_model_for_it() {
     let (detail, no_models) = (f.detail(), f.cache("no models"));
     let path = transcript_path(&f, &detail);
     let cancel = CancellationToken::new();
-    let t = transcript::transcribe(&detail, &path, None, Some(&no_models), 1, &cancel).await.unwrap();
+    let t = transcript::transcribe(&detail, Listen::Mix, &path, None, Some(&no_models), 1, &cancel).await.unwrap();
     assert_eq!(t.segments, transcript(&[(1.0, 2.0, "stays"), (10.0, 11.0, "last")]).segments);
     assert_eq!(t.duration_s, 12.0);
     assert_eq!(transcript::load(&path), Some(t));
@@ -289,7 +302,7 @@ async fn a_transcript_goes_on_shortly_before_the_new_footage() {
     }
     let make = async |detail: &SessionDetail| {
         let path = transcript_path(&f, detail);
-        transcript::transcribe(detail, &path, None, None, 2, &CancellationToken::new()).await.unwrap()
+        transcript::transcribe(detail, Listen::Mix, &path, None, None, 2, &CancellationToken::new()).await.unwrap()
     };
     make(&f.detail()).await;
     f.r.append(2);

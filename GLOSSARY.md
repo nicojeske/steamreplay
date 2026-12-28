@@ -17,12 +17,16 @@ A 30-minute stretch of a recording written out for Claude to read in time order:
 _Avoid_: Dossier, chunk, excerpt
 
 **Recording transcript**:
-The machine-written text of what was said in a recording's voice chat, with times, read by gather runs.
+The machine-written text of what was said in a recording's voice chat, with times, read by gather runs. In a recording with separate Tracks it has the lines of the Mic and of the Voice Track and says which is which.
 _Avoid_: Transcript (on its own), subtitles, captions
 
 **Speaker guess**:
-The Person whose Voice Profile best matches one line of a **Recording transcript**, if the score reaches the cutoff. Fireshare makes it from a short excerpt of the recording's audio. It is a guess: nobody confirms or corrects it.
+The Person whose Voice Profile best matches one line of a **Recording transcript**, if the score reaches the cutoff. Fireshare makes it from a short excerpt of the recording's audio. It is a guess: nobody confirms or corrects it. A line of the Mic Track never gets one: it is from **You are**.
 _Avoid_: Speaker (that is Fireshare's per-clip voice in a **Clip transcript**), voice match, diarization
+
+**You are**:
+The Person on Fireshare who records on this PC, chosen in the settings. Everything on the Mic Track is theirs. Until it is chosen, those lines say "Recorder".
+_Avoid_: Me, own user, account
 
 **Marker**:
 A point in a recording's timeline that Steam or Nightcap itself stores, such as an achievement, a game event, or a point the player marked with a hotkey while playing.
