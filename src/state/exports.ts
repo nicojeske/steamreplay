@@ -20,6 +20,7 @@ import { fileName } from "../lib/format";
 import { Failure, unwrap } from "../lib/ipc";
 import { deedOfJob, fileOfJob, isActive } from "../lib/jobList";
 import { jobError, runJob } from "../lib/jobs";
+import { mixAlone } from "../lib/nightcap";
 import { sameExport, sameRequest } from "../lib/sameExport";
 import { fireshareJob, isConfigured, useFireshare, type UploadRequest } from "./fireshare";
 import { useHighlights } from "./highlights";
@@ -302,7 +303,7 @@ export const useExports = create<ExportsState>((set, get) => {
       if (e.phase === "upload" && now?.kind === "running" && now.phase === "export") bumpRecent();
       const file = e.exported ?? (now?.kind === "running" ? now.file : undefined);
       update(job.jobId, { kind: "running", phase: e.phase, fraction: e.fraction, file });
-    });
+    }, () => void toast.info(mixAlone(clipName({ job }, { withGame: true }))));
     const end = await fireshareJob(running);
     // A Clip was written, or a link attached; a job that did neither (cancelled, a failed export) changes nothing.
     if (end.kind === "done" || (end.kind === "failed" && end.path !== null)) bumpRecent();

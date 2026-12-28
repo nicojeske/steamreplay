@@ -114,6 +114,16 @@ describe("approving a suggestion runs one publish job", () => {
     ]);
   });
 
+  it("says that the clip has only the Mix, unless it was undone meanwhile", () => {
+    approveWithUpload(2);
+    jobs[0].send({ kind: "tracksUnreadable" });
+    const told = "“Ace!” has only the Mix, because a Track of the recording couldn't be read.";
+    expect(toastTexts()).toEqual(["Saving “Ace!”…", told]);
+    useHighlights.setState((s) => ({ inFlight: s.inFlight.map((j) => ({ ...j, undone: true })) }));
+    jobs[0].send({ kind: "tracksUnreadable" });
+    expect(toastTexts()).toHaveLength(2);
+  });
+
   it("asks for no upload without Fireshare", () => {
     confirmApprove(suggestion, "Ace!", null);
     expect(mocks.publishHighlight.mock.calls[0][4]).toBeNull();

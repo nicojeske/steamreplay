@@ -54,6 +54,9 @@ pub enum JobEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         exported: Option<PathBuf>,
     },
+    /// The clip was exported with the Mix alone, as a Track of its Recording couldn't be read. Said once, before the
+    /// job ends or goes on.
+    TracksUnreadable,
     /// The job ended well.
     Done {
         /// A Highlight publish: the record as stored at the end (`None` if it is gone).
@@ -274,6 +277,8 @@ pub(crate) mod stub {
     pub enum Stub {
         /// Writes `bytes` as the clip, reporting half way and done.
         Writes(&'static [u8]),
+        /// Writes a clip with the Mix alone, as from a Recording with a broken Track.
+        WritesMixAlone,
         Fails,
         /// Reports that it started, then runs until it is cancelled.
         Hangs,
@@ -292,7 +297,8 @@ pub(crate) mod stub {
                 };
                 (job.progress)(0.5);
                 match self {
-                    Stub::Writes(bytes) => {
+                    Stub::Writes(_) | Stub::WritesMixAlone => {
+                        let bytes = if let Stub::Writes(bytes) = self { bytes } else { &b"clip"[..] };
                         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                         std::fs::write(&path, bytes).unwrap();
                     }
@@ -317,7 +323,7 @@ pub(crate) mod stub {
                     Target::Folder { name, .. } => name.map(str::to_owned),
                     Target::File { .. } => None,
                 };
-                Ok(Clip { result, name, has_tracks: false })
+                Ok(Clip { result, name, has_tracks: false, tracks_unreadable: matches!(self, Stub::WritesMixAlone) })
             })
         }
     }

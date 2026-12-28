@@ -31,7 +31,8 @@ export function sameExport(logged: readonly RecentEntry[], asked: AskedExport): 
           name: entry.name ?? null,
           opts: entry.opts,
           dir: entry.path.slice(0, Math.max(entry.path.lastIndexOf("/"), entry.path.lastIndexOf("\\")) + 1),
-          hasTracks: entry.hasTracks,
+          // One that had to do without the Tracks is what a new export would give: the damage is on disk.
+          hasTracks: entry.tracksUnreadable ? asked.hasTracks : entry.hasTracks,
         },
         asked,
       ),

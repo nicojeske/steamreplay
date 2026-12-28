@@ -18,6 +18,7 @@ use super::preview::Backend;
 use steamreplay_core::error::{AppError, AppResult, Message};
 use steamreplay_core::highlights::{ClipRequest, Segment};
 use steamreplay_core::media::ffmpeg::{FfmpegPaths, ProgressFn};
+use steamreplay_core::steam::nightcap::TracksNote;
 use steamreplay_core::steam::recordings::SessionDetail;
 use steamreplay_core::tracks::has_tracks;
 
@@ -123,6 +124,8 @@ pub struct Clip {
     pub name: Option<String>,
     /// It holds the Tracks beside the Mix.
     pub has_tracks: bool,
+    /// It has the Mix alone because a Track of the Recording couldn't be read.
+    pub tracks_unreadable: bool,
 }
 
 fn segment_s(detail: &SessionDetail) -> f64 {
@@ -155,6 +158,12 @@ fn source_size(detail: &SessionDetail) -> Option<(u32, u32)> {
 /// The sound of a clip of `detail`'s recording: its Tracks too, always, when they are separate.
 fn clip_sound(detail: &SessionDetail) -> ClipSound {
     if detail.separate_tracks { ClipSound::Tracks } else { ClipSound::Mix }
+}
+
+/// Whether a clip of `detail`'s recording that got `sound` had to do without Tracks because one can't be read. One
+/// whose init file is missing has cost the recording all of them already.
+fn tracks_unreadable(detail: &SessionDetail, sound: ClipSound) -> bool {
+    sound == ClipSound::Mix && (detail.separate_tracks || detail.tracks_note == Some(TracksNote::Incomplete))
 }
 
 /// The encoder of an encode with `opts` and `sound` from a source of size `src`, and its software fallback.
@@ -233,7 +242,12 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
         encoder: done.encoder,
         fell_back: done.fell_back,
     };
-    Ok(Clip { result, name, has_tracks: enc.sound == ClipSound::Tracks })
+    Ok(Clip {
+        result,
+        name,
+        has_tracks: done.sound == ClipSound::Tracks,
+        tracks_unreadable: tracks_unreadable(detail, done.sound),
+    })
 }
 
 /// The segments of `req`, each cut exactly with its options and joined with a crossfade.
@@ -282,7 +296,12 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
         encoder: done.encoder,
         fell_back: done.fell_back,
     };
-    Ok(Clip { result, name, has_tracks: enc.sound == ClipSound::Tracks })
+    Ok(Clip {
+        result,
+        name,
+        has_tracks: done.sound == ClipSound::Tracks,
+        tracks_unreadable: tracks_unreadable(detail, done.sound),
+    })
 }
 
 /// Writes `inputs` (each a range of a file, with the streams of `sound`) into `out` as one clip: each input cut exactly, joined
@@ -1287,6 +1306,191 @@ pub(crate) mod tests {
                 assert_eq!(audio_streams(&paths, &out, "codec_name").await, ["aac"]);
                 let got = levels_at_both_ends(&paths, &out, 0);
                 assert!(got.iter().flatten().all(|db| (db + 18.0).abs() < 1.0), "{segments:?}: {got:?}");
+            }
+        }
+
+        /// The init file (`None`) or a chunk of the Voice Track of `detail`'s recording.
+        fn voice(detail: &SessionDetail, chunk: Option<u32>) -> PathBuf {
+            use steamreplay_core::media::chunks::{stream_chunk, stream_init};
+            let stream = nightcap::Track::Voice.stream();
+            detail.summary.dir.join(chunk.map_or_else(|| stream_init(stream), |n| stream_chunk(stream, n)))
+        }
+
+        /// Checks that `clip` says that it had to do without Tracks, and that it is one with one sound: the full Mix.
+        async fn check_mix_alone(paths: &FfmpegPaths, clip: &Clip, what: &str) {
+            assert!(!clip.has_tracks && clip.tracks_unreadable, "{what}");
+            let file = &clip.result.path;
+            assert!(!has_tracks(paths, file, &CancellationToken::new()).await.unwrap(), "{what}");
+            assert_eq!(audio_streams(paths, file, "codec_name").await, ["aac"], "{what}");
+            let got = levels_at_both_ends(paths, file, 0);
+            assert!(got.iter().flatten().all(|db| (db + 18.0).abs() < 1.0), "{what}: {got:?}");
+        }
+
+        /// Chunk 3 is in the single cut, and in the second segment of the joined ones only.
+        #[tokio::test]
+        async fn a_track_that_cannot_be_read_gives_a_clip_with_the_mix_alone() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let deps = real_deps(paths.clone()).await;
+            type Damage = fn(&SessionDetail);
+            let damages: [(&str, Damage); 7] = [
+                ("a broken init file", |d| std::fs::write(voice(d, None), "nothing to play").unwrap()),
+                ("no init file", |d| std::fs::remove_file(voice(d, None)).unwrap()),
+                ("a broken chunk", |d| std::fs::write(voice(d, Some(3)), "nothing to play").unwrap()),
+                ("an empty chunk", |d| std::fs::write(voice(d, Some(3)), "").unwrap()),
+                ("half a chunk", |d| {
+                    let whole = std::fs::read(voice(d, Some(3))).unwrap();
+                    std::fs::write(voice(d, Some(3)), &whole[..whole.len() / 2]).unwrap();
+                }),
+                ("no chunk", |d| std::fs::remove_file(voice(d, Some(3))).unwrap()),
+                ("a chunk that is no file", |d| {
+                    std::fs::remove_file(voice(d, Some(3))).unwrap();
+                    std::fs::create_dir(voice(d, Some(3))).unwrap();
+                }),
+            ];
+            for (what, damage) in damages {
+                let root = tempfile::tempdir().unwrap();
+                let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+                damage(&detail);
+                for segments in [&ONE[..], &TWO_SHORT] {
+                    let target = Target::Folder { dir: root.path(), name: Some("clip") };
+                    let exported = Request { segments, opts: opts(VideoCodec::H264), target };
+                    let out = root.path().join("highlight.mp4");
+                    let highlight = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
+                    for req in [exported, highlight] {
+                        let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+                        check_mix_alone(&paths, &clip, &format!("{what}, {} segments", segments.len())).await;
+                    }
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn a_broken_chunk_outside_the_clip_costs_it_nothing() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+            std::fs::write(voice(&detail, Some(4)), "nothing to play").unwrap();
+            let out = root.path().join("clip.mp4");
+            let req = highlight_request(&ClipRequest { out: &out, segments: &ONE, title: "Ace" });
+            let clip = export(&real_deps(paths.clone()).await, &detail, &req, &job(root.path())).await.unwrap();
+            assert!(clip.has_tracks && !clip.tracks_unreadable);
+            check_tracks(&paths, &out, None).await;
+        }
+
+        /// What else goes wrong ends the export as it would without Tracks.
+        #[tokio::test]
+        async fn other_failures_are_not_taken_for_a_broken_track() {
+            use steamreplay_core::media::chunks::{stream_chunk, stream_init};
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let deps = real_deps(paths.clone()).await;
+            type Damage = fn(&Path, &Path);
+            type Expected = fn(&AppError) -> bool;
+            let gone: Expected = |e| matches!(e, AppError::NotFound(_));
+            let failures: [(&str, Damage, Expected); 4] = [
+                (
+                    "footage deleted",
+                    |dir, _| (0..6).for_each(|k| std::fs::remove_file(dir.join(stream_chunk(k, 3))).unwrap()),
+                    gone,
+                ),
+                (
+                    "a broken picture",
+                    |dir, _| std::fs::write(dir.join(stream_init(0)), "nothing to play").unwrap(),
+                    |e| matches!(e, AppError::Ffmpeg(_)),
+                ),
+                (
+                    "a broken Mix",
+                    |dir, _| std::fs::write(dir.join(stream_init(1)), "nothing to play").unwrap(),
+                    |e| matches!(e, AppError::Ffmpeg(_)),
+                ),
+                (
+                    // Stands for a full drive, too: the chunk can be read, but its copy not be written.
+                    "no place for the copy",
+                    |_, job| {
+                        for input in ["", "input0", "input1"] {
+                            std::fs::create_dir_all(job.join(input).join(stream_chunk(4, 1))).unwrap();
+                            std::fs::create_dir_all(job.join(input).join(stream_chunk(4, 3))).unwrap();
+                        }
+                    },
+                    |e| matches!(e, AppError::Io(_)),
+                ),
+            ];
+            for (what, damage, expected) in failures {
+                for segments in [&ONE[..], &TWO_SHORT] {
+                    let root = tempfile::tempdir().unwrap();
+                    let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+                    let job = job(root.path());
+                    damage(&detail.summary.dir, &job.dir);
+                    let out = root.path().join("clip.mp4");
+                    let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
+                    let e = export(&deps, &detail, &req, &job).await.expect_err(what);
+                    assert!(expected(&e), "{what}: {e:?}");
+                    assert!(!out.exists() && !job.dir.exists(), "{what}");
+                }
+            }
+        }
+
+        /// The footage is deleted after the picture was copied, before the Tracks are.
+        #[tokio::test]
+        async fn footage_deleted_while_it_is_copied_fails_the_export() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+            let dir = detail.summary.dir.clone();
+            // 4 files of 6 streams are the first half: at 0.2 the picture and the Mix are copied.
+            let progress = Arc::new(move |f: f64| {
+                if f > 0.2 && dir.exists() {
+                    std::fs::remove_dir_all(&dir).unwrap();
+                }
+            });
+            let out = root.path().join("clip.mp4");
+            let req = highlight_request(&ClipRequest { out: &out, segments: &ONE, title: "Ace" });
+            let job = Job { progress, ..job(root.path()) };
+            let e = export(&real_deps(paths).await, &detail, &req, &job).await.unwrap_err();
+            assert!(matches!(e, AppError::NotFound(_)), "{e:?}");
+        }
+
+        #[tokio::test]
+        async fn an_export_cancelled_as_it_looks_at_a_broken_track_ends_cancelled() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+            std::fs::write(voice(&detail, None), "nothing to play").unwrap();
+            let cancel = CancellationToken::new();
+            let stop = cancel.clone();
+            // The first half is the copying, which this waits for.
+            let progress = Arc::new(move |f: f64| {
+                if f >= 0.5 {
+                    stop.cancel()
+                }
+            });
+            let out = root.path().join("clip.mp4");
+            let req = highlight_request(&ClipRequest { out: &out, segments: &ONE, title: "Ace" });
+            let job = Job { progress, cancel, ..job(root.path()) };
+            let e = export(&real_deps(paths).await, &detail, &req, &job).await.unwrap_err();
+            assert!(matches!(e, AppError::Cancelled), "{e:?}");
+            assert!(!out.exists() && !job.dir.exists());
+        }
+
+        #[cfg_attr(not(unix), ignore = "the ffmpeg without an encoder is a shell script")]
+        #[tokio::test]
+        async fn a_missing_encoder_fails_the_export_whether_the_tracks_can_be_read_or_not() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+            let script = format!(
+                "case \" $* \" in *\" libx265 \"*) echo 'Unknown encoder' >&2; exit 1;; esac\nexec '{}' \"$@\"",
+                paths.ffmpeg.display()
+            );
+            let ffmpeg = with_stub_ffmpeg::stub(root.path(), &script);
+            let deps = Deps { paths: FfmpegPaths { ffmpeg, ..paths.clone() }, ..real_deps(paths).await };
+            for broken in [false, true] {
+                if broken {
+                    std::fs::write(voice(&detail, None), "nothing to play").unwrap();
+                }
+                let out = root.path().join("clip.mp4");
+                let req = highlight_request(&ClipRequest { out: &out, segments: &ONE, title: "Ace" });
+                let e = export(&deps, &detail, &req, &job(root.path())).await.unwrap_err();
+                assert!(e.full().contains("Unknown encoder"), "{e:?}");
             }
         }
 
