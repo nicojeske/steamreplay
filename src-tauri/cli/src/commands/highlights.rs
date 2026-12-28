@@ -3,10 +3,10 @@ use std::io::Read;
 use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use steamreplay_core::app::Settings;
-use steamreplay_core::context::format_time;
+use steamreplay_core::context::format_range;
 use steamreplay_core::highlights::{self, Gag, HighlightRecord, Kind, KindCounts, Overlap, Run, Segment, Suggested};
 
-use super::find_recording;
+use super::{find_recording, since_pages};
 use crate::{CliError, CliResult, Env};
 
 #[derive(Serialize)]
@@ -28,7 +28,7 @@ pub fn list(env: &Env, recording: &str, since: Option<&str>) -> CliResult<Listed
     let since = since.map(parse_since).transpose()?;
     let settings = Settings::read(&env.data_dir)?;
     let rec = find_recording(env, &settings, recording)?;
-    let file = highlights::load(&env.data_dir, &rec.id)?;
+    let file = highlights::load(&env.data_dir, &rec.id, rec.offset_s)?;
     let mut records = file.records_by_time();
     let all_records = records.clone();
     if let Some(since) = since {
@@ -46,8 +46,7 @@ impl Listed {
     /// instant or has a member listed, and then with all its members, listed or not.
     pub fn lines(&self) -> String {
         let times = |r: &HighlightRecord| -> String {
-            let times: Vec<String> =
-                r.segments.iter().map(|s| format!("{}–{}", format_time(s.start_s), format_time(s.end_s))).collect();
+            let times: Vec<String> = r.segments.iter().map(|s| format_range(s.start_s, s.end_s)).collect();
             times.join(" + ")
         };
         let mut out: String = self
@@ -148,20 +147,31 @@ impl From<Suggested> for SuggestReply {
 
 /// Adds the suggestions on `stdin` (a list, or `{suggestions, gags}`) to a recording as
 /// `suggested` records. With `done`, closes the gather run afterwards, creates the running gags,
-/// and the suggestions may be empty.
-pub fn suggest(env: &Env, recording: &str, model: &str, done: bool, stdin: &mut dyn Read) -> CliResult<SuggestReply> {
+/// and the suggestions may be empty. Their times, and those of the reply, are the ones of the pages
+/// with `offset` (see [`since_pages`]); a suggestion whose footage was trimmed since is stored all the same.
+pub fn suggest(
+    env: &Env,
+    recording: &str,
+    model: &str,
+    done: bool,
+    offset: Option<f64>,
+    stdin: &mut dyn Read,
+) -> CliResult<SuggestReply> {
     let settings = Settings::read(&env.data_dir)?;
     let rec = find_recording(env, &settings, recording)?;
     if model.trim().is_empty() {
         return Err(CliError::Usage("--model must not be empty".into()));
     }
+    let offset_s = offset.unwrap_or(rec.offset_s);
+    // The recording's end, in the caller's times.
+    let duration_s = rec.duration_s - since_pages(&rec, offset);
     let mut input = String::new();
     stdin.read_to_string(&mut input).map_err(|e| CliError::Usage(format!("could not read stdin: {e}")))?;
     // Empty input and `[]` both mean "no suggestions", which is only an answer to give with `--done`.
     let highlights::Input { suggestions: batch, gags } = if input.trim().is_empty() {
         highlights::Input { suggestions: Vec::new(), gags: Vec::new() }
     } else {
-        highlights::parse_input(&input, rec.duration_s).map_err(CliError::Invalid)?
+        highlights::parse_input(&input, duration_s).map_err(CliError::Invalid)?
     };
     if !gags.is_empty() && !done {
         return Err(CliError::Invalid("running gags are only accepted with --done, in the closing call".into()));
@@ -170,8 +180,19 @@ pub fn suggest(env: &Env, recording: &str, model: &str, done: bool, stdin: &mut 
         return Err(CliError::Invalid("no suggestions on stdin (an empty list is only allowed with --done)".into()));
     }
     if !gags.is_empty() {
-        highlights::check_gag_drafts(&highlights::load(&env.data_dir, &rec.id)?, &gags).map_err(CliError::Invalid)?;
+        let file = highlights::load(&env.data_dir, &rec.id, offset_s)?;
+        highlights::check_gag_drafts(&file, &gags).map_err(CliError::Invalid)?;
     }
     let created_at = env.now.to_rfc3339_opts(SecondsFormat::AutoSi, false);
-    Ok(highlights::add_suggestions_and_gags(&env.data_dir, &rec.id, model, &created_at, &batch, &gags, done)?.into())
+    let stored = highlights::add_suggestions_and_gags(
+        &env.data_dir,
+        &rec.id,
+        offset_s,
+        model,
+        &created_at,
+        &batch,
+        &gags,
+        done,
+    )?;
+    Ok(stored.into())
 }

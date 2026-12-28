@@ -68,7 +68,7 @@ describe("Make video", () => {
     jobs[0].end({ kind: "done", record: null, export: null, upload: null });
     await flush();
     expect(gagJobs()).toEqual([]);
-    expect(mocks.getHighlights).toHaveBeenCalledWith("rec");
+    expect(mocks.getHighlights).toHaveBeenCalledWith("rec", 0);
     expect(toastTexts()).toEqual([]);
     expect(failed()).toEqual([]);
   });

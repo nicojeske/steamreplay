@@ -19,7 +19,7 @@ const { useUi } = await import("./ui");
 const ok = (data: unknown) => ({ status: "ok", data });
 const failed = (message: string) => ({ status: "error", error: { kind: "io", message } });
 const startedAt = `${new Date().toLocaleDateString("sv")}T20:15:00`;
-const summary = (id: string) => ({ id, gameName: "Goblin Tunnels", durationS: 60, startedAt }) as SessionSummary;
+const summary = (id: string) => ({ id, gameName: "Goblin Tunnels", durationS: 60, offsetS: 0, startedAt }) as SessionSummary;
 const folders = { checkedRoots: [{ path: "/steam", exists: true }], recordingsRootOverride: null } as unknown as DiscoveryInfo;
 const state = () => useRecordings.getState();
 const toasts = () => useToasts.getState().toasts.map((t) => t.text);

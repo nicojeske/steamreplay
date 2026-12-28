@@ -48,7 +48,7 @@ pub(crate) fn find_gag<'a>(file: &'a HighlightsFile, id: &str) -> AppResult<&'a 
 /// members ([`AppError::Conflict`] otherwise), and each needs its clip file: a missing one fails
 /// with [`AppError::NotFound`] naming that member, so no partial video is made.
 pub fn plan(data_dir: &Path, recording: &str, gag: &str) -> AppResult<Plan> {
-    let file = highlights::load(data_dir, recording)?;
+    let file = highlights::load(data_dir, recording, 0.0)?;
     let found = find_gag(&file, gag)?;
     let kept = kept_members(&file, found);
     if kept.len() < 2 {
@@ -72,7 +72,7 @@ pub fn plan(data_dir: &Path, recording: &str, gag: &str) -> AppResult<Plan> {
 /// What an upload of the video of gag `gag` says, as the gag and its members are now. The video
 /// file must exist ([`AppError::Conflict`] otherwise: make it first).
 pub fn upload_details(data_dir: &Path, recording: &str, gag: &str) -> AppResult<UploadDetails> {
-    let file = highlights::load(data_dir, recording)?;
+    let file = highlights::load(data_dir, recording, 0.0)?;
     let found = find_gag(&file, gag)?;
     let video = match highlights::gag_video_path(data_dir, recording, found) {
         Some(video) if video.is_file() => video,

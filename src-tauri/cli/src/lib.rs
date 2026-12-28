@@ -137,6 +137,9 @@ enum Command {
         /// Worker threads for any missing cache (default: cores minus 2, at most 8).
         #[arg(long)]
         threads: Option<usize>,
+        /// The `offsetS` of the `context` reply whose pages the times come from. The recording may have been trimmed since they were written; without it, times count from the first footage there is now.
+        #[arg(long, value_name = "SECONDS")]
+        offset: Option<f64>,
     },
     /// A contact sheet (JPEG) of frames around a time of a recording, to see what the game did.
     Frames {
@@ -152,6 +155,9 @@ enum Command {
         /// Frames on the sheet, three per row (1 to 12, default 6).
         #[arg(long)]
         tiles: Option<u32>,
+        /// The `offsetS` of the `context` reply whose pages the times come from. The recording may have been trimmed since they were written; without it, times count from the first footage there is now.
+        #[arg(long, value_name = "SECONDS")]
+        offset: Option<f64>,
     },
     /// A recording's highlights.
     Highlights {
@@ -185,6 +191,9 @@ enum HighlightsCommand {
         /// Closes the gather run after this batch (an empty batch is allowed with it) and creates the running gags, which only this call accepts.
         #[arg(long)]
         done: bool,
+        /// The `offsetS` of the `context` reply whose pages the times come from. The recording may have been trimmed since they were written; without it, times count from the first footage there is now.
+        #[arg(long, value_name = "SECONDS")]
+        offset: Option<f64>,
     },
 }
 
@@ -210,18 +219,18 @@ pub fn run(args: impl IntoIterator<Item = OsString>, stdin: &mut dyn Read, env: 
         Command::Context { recording, page, threads } => {
             commands::context(env, &recording, page, threads).map(|r| json(&r))
         }
-        Command::Scores { recording, from, to, threads } => {
-            commands::scores(env, &recording, from, to, threads).map(|r| json(&r))
+        Command::Scores { recording, from, to, threads, offset } => {
+            commands::scores(env, &recording, from, to, threads, offset).map(|r| json(&r))
         }
-        Command::Frames { recording, at, span, tiles } => {
-            commands::frames(env, &recording, at, span, tiles).map(|r| json(&r))
+        Command::Frames { recording, at, span, tiles, offset } => {
+            commands::frames(env, &recording, at, span, tiles, offset).map(|r| json(&r))
         }
         Command::Highlights { command: HighlightsCommand::List { recording, since, lines } } => {
             commands::highlights_list(env, &recording, since.as_deref())
                 .map(|r| if lines { r.lines() } else { json(&r) })
         }
-        Command::Highlights { command: HighlightsCommand::Suggest { recording, model, done } } => {
-            commands::highlights_suggest(env, &recording, &model, done, stdin).map(|r| json(&r))
+        Command::Highlights { command: HighlightsCommand::Suggest { recording, model, done, offset } } => {
+            commands::highlights_suggest(env, &recording, &model, done, offset, stdin).map(|r| json(&r))
         }
     };
     match result {

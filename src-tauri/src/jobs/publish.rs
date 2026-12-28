@@ -38,6 +38,8 @@ pub struct GameChoice {
 /// One Highlight publish.
 pub struct Publish {
     pub recording: String,
+    /// The offset of the video time that the segments to save and the job's record are in.
+    pub offset_s: f64,
     pub id: String,
     /// Approve first; `None` starts at the upload step (Upload or Retry from a row).
     pub approve: Option<Approval>,
@@ -124,6 +126,7 @@ impl Publishing {
         &self,
         data_dir: &Path,
         recording: &str,
+        offset_s: f64,
         id: &str,
         before: &TitledSegments,
     ) -> AppResult<Option<HighlightRecord>> {
@@ -131,9 +134,9 @@ impl Publishing {
         self.slot(&key, |slot| slot.jobs.iter().for_each(|(_, cancel)| cancel.cancel()));
         let (data_dir, recording, id, before) =
             (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
-        self.in_turn(&key, move || match find(&data_dir, &recording, &id)? {
+        self.in_turn(&key, move || match find(&data_dir, &recording, offset_s, &id)? {
             Some(r) if r.status == Status::Kept => {
-                highlights::restore(&data_dir, &recording, &id, Some(&before)).map(Some)
+                highlights::restore(&data_dir, &recording, offset_s, &id, Some(&before)).map(Some)
             }
             _ => Ok(None),
         })
@@ -146,11 +149,12 @@ impl Publishing {
         &self,
         data_dir: &Path,
         recording: &str,
+        offset_s: f64,
         unapproved: Unapproved,
     ) -> AppResult<HighlightRecord> {
         let (data_dir, recording) = (data_dir.to_owned(), recording.to_owned());
         let key = key(&recording, &unapproved.record.id);
-        self.in_turn(&key, move || highlights::undo_unapprove(&data_dir, &recording, &unapproved)).await
+        self.in_turn(&key, move || highlights::undo_unapprove(&data_dir, &recording, offset_s, &unapproved)).await
     }
 
     /// Does `work` on the record once the jobs before it have ended; later jobs wait for it.
@@ -172,10 +176,10 @@ impl Publishing {
 
 /// Runs the steps of `job`.
 async fn run(ctx: &Ctx, job: Publish) -> JobEvent {
-    let Publish { recording, id, approve, upload } = job;
+    let Publish { recording, offset_s, id, approve, upload } = job;
     let mut record = None;
     if let Some(approval) = approve {
-        match keep(ctx, &recording, &id, approval).await {
+        match keep(ctx, &recording, offset_s, &id, approval).await {
             Ok(kept) => record = Some(kept),
             Err(e) => return JobEvent::stopped(JobPhase::Export, e, None),
         }
@@ -189,7 +193,7 @@ async fn run(ctx: &Ctx, job: Publish) -> JobEvent {
             None => JobEvent::stopped(JobPhase::Upload, not_connected(), None),
         };
     };
-    match send(ctx, client, &recording, &id, game).await {
+    match send(ctx, client, &recording, offset_s, &id, game).await {
         Ok(Sent { record, upload }) => JobEvent::Done { record, export: None, upload },
         Err(e) => JobEvent::stopped(JobPhase::Upload, e, None),
     }
@@ -205,13 +209,20 @@ struct Sent {
 
 /// Uploads the clip of the record as it is stored now, with its current title and people, and
 /// stores the link on it. A record that is no longer kept is not uploaded.
-async fn send(ctx: &Ctx, client: &Client, recording: &str, id: &str, game: GameChoice) -> AppResult<Sent> {
+async fn send(
+    ctx: &Ctx,
+    client: &Client,
+    recording: &str,
+    offset_s: f64,
+    id: &str,
+    game: GameChoice,
+) -> AppResult<Sent> {
     if ctx.cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
     let current = blocking({
         let (data_dir, recording, id) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned());
-        move || find(&data_dir, &recording, &id)
+        move || find(&data_dir, &recording, offset_s, &id)
     })
     .await?;
     let clip = match &current {
@@ -237,7 +248,7 @@ async fn send(ctx: &Ctx, client: &Client, recording: &str, id: &str, game: GameC
     let record = match blocking({
         let (data_dir, recording, id, url) =
             (ctx.data_dir.clone(), recording.to_owned(), id.to_owned(), upload.url.clone());
-        move || highlights::record_upload(&data_dir, &recording, &id, &url)
+        move || highlights::record_upload(&data_dir, &recording, offset_s, &id, &url)
     })
     .await
     {
@@ -252,8 +263,8 @@ async fn send(ctx: &Ctx, client: &Client, recording: &str, id: &str, game: GameC
 }
 
 /// The record as stored now; `None` if it is gone.
-fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<Option<HighlightRecord>> {
-    match highlights::list(data_dir, recording) {
+fn find(data_dir: &Path, recording: &str, offset_s: f64, id: &str) -> AppResult<Option<HighlightRecord>> {
+    match highlights::list(data_dir, recording, offset_s) {
         Ok(listing) => Ok(listing.records.into_iter().find(|r| r.id == id)),
         Err(AppError::NotFound(_)) => Ok(None),
         Err(e) => Err(e),
@@ -291,7 +302,7 @@ pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T>
 
 /// Exports the clip and keeps the record (see [`highlights::approve`]); a failed or cancelled export
 /// changes nothing.
-async fn keep(ctx: &Ctx, recording: &str, id: &str, approval: Approval) -> AppResult<HighlightRecord> {
+async fn keep(ctx: &Ctx, recording: &str, offset_s: f64, id: &str, approval: Approval) -> AppResult<HighlightRecord> {
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
     let Approval { exporter, expected, saved, people } = approval;
     let (data_dir, recording, id, job) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned(), ctx.export_job());
@@ -299,7 +310,7 @@ async fn keep(ctx: &Ctx, recording: &str, id: &str, approval: Approval) -> AppRe
     let runtime = tokio::runtime::Handle::current();
     blocking(move || {
         let out = highlights::clip_path(&data_dir, &recording, &id);
-        let kept = highlights::approve(&data_dir, &recording, &id, expected, &saved, &people, |clip| {
+        let kept = highlights::approve(&data_dir, &recording, offset_s, &id, expected, &saved, &people, |clip| {
             runtime.block_on(exporter.export(&highlight_request(clip), &job)).map(|_| ())
         });
         // Also what goes wrong around the export, e.g. the drive being full.
@@ -329,7 +340,8 @@ mod tests {
             quote: None,
             rank: 3,
         }];
-        highlights::add_suggestions(data.path(), RECORDING, "test", "2026-10-15T22:00:00+00:00", &batch, true).unwrap();
+        highlights::add_suggestions(data.path(), RECORDING, 0.0, "test", "2026-10-15T22:00:00+00:00", &batch, true)
+            .unwrap();
         data
     }
 
@@ -347,11 +359,17 @@ mod tests {
     }
 
     fn approve(stub: Stub, upload: Option<GameChoice>) -> Publish {
-        Publish { recording: RECORDING.into(), id: "h1".into(), approve: Some(approval(stub, &["anna"])), upload }
+        Publish {
+            recording: RECORDING.into(),
+            offset_s: 0.0,
+            id: "h1".into(),
+            approve: Some(approval(stub, &["anna"])),
+            upload,
+        }
     }
 
     fn record(data: &Path) -> HighlightRecord {
-        highlights::list(data, RECORDING).unwrap().records.into_iter().find(|r| r.id == "h1").unwrap()
+        highlights::list(data, RECORDING, 0.0).unwrap().records.into_iter().find(|r| r.id == "h1").unwrap()
     }
 
     #[tokio::test]
@@ -475,7 +493,7 @@ mod tests {
     /// Upload or Retry from a row: the job from the upload step, with the game remembered for the Steam game.
     fn upload_only() -> Publish {
         let game = GameChoice { picked: None, remembered: Some(2) };
-        Publish { recording: RECORDING.into(), id: "h1".into(), approve: None, upload: Some(game) }
+        Publish { recording: RECORDING.into(), offset_s: 0.0, id: "h1".into(), approve: None, upload: Some(game) }
     }
 
     #[tokio::test]
@@ -483,7 +501,7 @@ mod tests {
         let data = with_suggestion();
         let (ctx, _) = stub::ctx(data.path(), None);
         Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
-        highlights::unapprove(data.path(), RECORDING, "h1").unwrap();
+        highlights::unapprove(data.path(), RECORDING, 0.0, "h1").unwrap();
         let (base, seen) = mock(vec![]).await;
         let (ctx, events) = stub::ctx(data.path(), Some(test_client(&base)));
         let end = Publishing::default().publish(&ctx, upload_only()).await;
@@ -510,7 +528,7 @@ mod tests {
         let (ctx, _) = stub::ctx(data.path(), None);
         Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
         // Re-approved meanwhile with another title and people.
-        highlights::unapprove(data.path(), RECORDING, "h1").unwrap();
+        highlights::unapprove(data.path(), RECORDING, 0.0, "h1").unwrap();
         let again = Approval {
             expected: Status::Ignored,
             saved: TitledSegments { title: "Ace again".into(), ..saved() },
@@ -539,7 +557,7 @@ mod tests {
         ctx.report = Arc::new(move |e| {
             if matches!(e, JobEvent::Running { phase: JobPhase::Upload, fraction, .. } if fraction > 0.0) {
                 once.call_once(|| {
-                    highlights::unapprove(&dir, RECORDING, "h1").unwrap();
+                    highlights::unapprove(&dir, RECORDING, 0.0, "h1").unwrap();
                 });
             }
         });
@@ -644,7 +662,7 @@ mod tests {
         let (ctx, _) = stub::ctx(data.path(), None);
         // The job is registered, its setup is still running.
         let entry = publishing.enter(RECORDING, "h1", ctx.cancel.clone());
-        let restored = publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap();
+        let restored = publishing.undo(data.path(), RECORDING, 0.0, "h1", &before()).await.unwrap();
         assert_eq!(restored, None);
         let end = entry.publish(&ctx, approve(Stub::Writes(CLIP), picked(2))).await;
         assert!(matches!(end, JobEvent::Cancelled), "{end:?}");
@@ -658,7 +676,7 @@ mod tests {
         let publishing = Publishing::default();
         let (ctx, _) = stub::ctx(data.path(), None);
         publishing.publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
-        publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap();
+        publishing.undo(data.path(), RECORDING, 0.0, "h1", &before()).await.unwrap();
         drop(publishing.enter(RECORDING, "h1", CancellationToken::new()));
         assert_eq!(publishing.records.lock().unwrap().len(), 0);
     }
@@ -674,7 +692,7 @@ mod tests {
             async move { publishing.publish(&ctx, approve(Stub::Hangs, picked(2))).await }
         });
         wait_for(&mut rx, JobPhase::Export).await;
-        let restored = publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap();
+        let restored = publishing.undo(data.path(), RECORDING, 0.0, "h1", &before()).await.unwrap();
         assert_eq!(restored, None);
         assert!(matches!(job.await.unwrap(), JobEvent::Cancelled));
         assert_eq!(std::fs::read(highlights::path(data.path(), RECORDING)).unwrap(), file_before);
@@ -692,7 +710,7 @@ mod tests {
             async move { publishing.publish(&ctx, approve(Stub::Writes(b"held upload"), picked(2))).await }
         });
         wait_for(&mut rx, JobPhase::Upload).await;
-        let restored = publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap().expect("restored");
+        let restored = publishing.undo(data.path(), RECORDING, 0.0, "h1", &before()).await.unwrap().expect("restored");
         assert!(matches!(job.await.unwrap(), JobEvent::Cancelled));
         assert_eq!(restored, record(data.path()));
         assert_eq!(restored.status, Status::Suggested);
@@ -708,7 +726,7 @@ mod tests {
         let publishing = Publishing::default();
         let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
         publishing.publish(&ctx, approve(Stub::Writes(b"0123456789cd"), picked(2))).await;
-        let restored = publishing.undo(data.path(), RECORDING, "h1", &before()).await.unwrap().expect("restored");
+        let restored = publishing.undo(data.path(), RECORDING, 0.0, "h1", &before()).await.unwrap().expect("restored");
         assert_eq!(restored.status, Status::Suggested);
         assert!(restored.fireshare_url.is_some(), "the video is still on Fireshare");
     }
@@ -717,7 +735,7 @@ mod tests {
     async fn unapproved(data: &Path) -> Unapproved {
         let (ctx, _) = stub::ctx(data, None);
         Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
-        highlights::unapprove(data, RECORDING, "h1").unwrap()
+        highlights::unapprove(data, RECORDING, 0.0, "h1").unwrap()
     }
 
     /// Approving `h1` once more after it was un-approved.
@@ -737,7 +755,7 @@ mod tests {
         let turn = publishing.slot(&entry.key, |slot| slot.turn.clone()).lock_owned().await;
         let undo = tokio::spawn({
             let (publishing, dir, unapproved) = (publishing.clone(), data.path().to_owned(), unapproved.clone());
-            async move { publishing.undo_unapprove(&dir, RECORDING, unapproved).await }
+            async move { publishing.undo_unapprove(&dir, RECORDING, 0.0, unapproved).await }
         });
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert_eq!(record(data.path()).status, Status::Ignored);
@@ -761,7 +779,7 @@ mod tests {
         let end = publishing.publish(&ctx, approve_again(Stub::Fails)).await;
         assert!(matches!(end, JobEvent::Failed { .. }), "{end:?}");
 
-        let back = publishing.undo_unapprove(data.path(), RECORDING, unapproved).await.unwrap();
+        let back = publishing.undo_unapprove(data.path(), RECORDING, 0.0, unapproved).await.unwrap();
         assert_eq!((back.status, &back), (Status::Kept, &record(data.path())));
         assert_eq!(std::fs::read(back.clip.unwrap()).unwrap(), CLIP);
     }

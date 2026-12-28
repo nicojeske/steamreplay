@@ -73,6 +73,15 @@ pub struct SessionSummary {
     /// From the chunk inventory, not `mediaPresentationDuration`.
     #[specta(type = specta_typescript::Number)]
     pub duration_s: f64,
+    /// Seconds from the Recording's start to video time 0 ([`video_offset`]): what lies between video
+    /// time and the times stored of it (see [`crate::stored_ranges`]).
+    #[specta(type = specta_typescript::Number)]
+    pub offset_s: f64,
+    /// Whether `offset_s` can be told now. Not without footage, nor for a saved clip whose manifest can't
+    /// be read: only that says where in its session it was cut from.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub offset_known: bool,
     pub marker_count: u32,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
@@ -311,7 +320,8 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>, zone
         (ChunkInventory::default(), 0)
     });
     let mpd_path = c.dir.join("session.mpd");
-    let (mpd, mpd_error) = if mpd_path.is_file() {
+    let has_mpd = mpd_path.is_file();
+    let (mpd, mpd_error) = if has_mpd {
         match read_mpd(&mpd_path) {
             Ok(m) => (Some(m), None),
             Err(e) => {
@@ -353,6 +363,8 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>, zone
         started_utc,
         zone,
         duration_s,
+        offset_s,
+        offset_known: chunks.count > 0 && (mpd.is_some() || (!has_mpd && c.kind == SessionKind::Background)),
         marker_count: markers.len() as u32,
         size_bytes,
         dir: c.dir,

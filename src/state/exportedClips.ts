@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { commands, type ExportedClip_Serialize as ExportedClip } from "../bindings";
 import { errorMessage, unwrap } from "../lib/ipc";
 import { useExports } from "./exports";
+import { movedClip, onVideoMoved, sinceThen, videoStart } from "./videoStart";
 
 type Store = {
   /** The recording the clips belong to. */
@@ -23,7 +24,9 @@ export const useExportedClips = create<Store>((set, get) => ({
     if (get().id !== id) set({ id, clips: [], error: null });
     let clips: readonly ExportedClip[];
     try {
-      clips = await unwrap(commands.getExportedClips(id));
+      const offsetS = videoStart(id);
+      const read = await unwrap(commands.getExportedClips(id, offsetS));
+      clips = read.map((c) => movedClip(c, sinceThen(id, offsetS)));
     } catch (e) {
       // The Exports track says so.
       if (get().id === id) set({ error: errorMessage(e) });
@@ -33,6 +36,11 @@ export const useExportedClips = create<Store>((set, get) => ({
     if (get().id === id) set({ clips, error: null });
   },
 }));
+
+onVideoMoved((recording, byS) => {
+  const { id, clips } = useExportedClips.getState();
+  if (id === recording) useExportedClips.setState({ clips: clips.map((c) => movedClip(c, byS)) });
+});
 
 /**
  * Loads the open recording's exported clips and reloads them whenever an export or upload
