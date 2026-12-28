@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { VideoOff } from "lucide-react";
+import { Info, VideoOff } from "lucide-react";
 import type { PreviewInfo, SessionDetail } from "../../bindings";
+import { TRACKS_NOTE } from "../../lib/nightcap";
 import { useReportAnalysis } from "../../state/analysis";
 import { useLoadExportedClips } from "../../state/exportedClips";
 import { useLoadHighlights } from "../../state/highlights";
@@ -30,7 +31,15 @@ export function Editor({ detail }: { detail: SessionDetail }) {
       player={
         hasMedia ? (
           // Its time 0 is the first chunk: another one, another player.
-          <Player key={`${detail.summary.id} ${detail.chunks.first}`} id={detail.summary.id} onInfo={setPreview} />
+          <>
+            <Player key={`${detail.summary.id} ${detail.chunks.first}`} id={detail.summary.id} onInfo={setPreview} />
+            {detail.tracksNote && (
+              <p className="tracks-note">
+                <Info size={14} aria-hidden />
+                {TRACKS_NOTE[detail.tracksNote]}
+              </p>
+            )}
+          </>
         ) : (
           <EmptyState icon={<VideoOff size={28} />} title="This recording is empty">
             <p className="muted">There are no video chunks for it on disk (any more). Info shows what is left.</p>

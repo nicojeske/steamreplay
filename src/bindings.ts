@@ -1268,10 +1268,11 @@ export type SessionDetail = {
 	timelineEndS: number | null,
 	/**
 	 *  Whether the Game, Mic, Voice and Other Tracks (streams 2 to 5) can be used. Without them the
-	 *  recording has its one sound, stream 1: Steam's, and Nightcap's with another format version
-	 *  than ours in `nightcap.json` or without that file.
+	 *  recording has its one sound, stream 1: Steam's, and Nightcap's with a [`Self::tracks_note`].
 	 */
 	separateTracks: boolean,
+	/**  Why a Recording of Nightcap's has no separate Tracks; `None` with them, and for Steam's. */
+	tracksNote: TracksNote | null,
 };
 
 export type SessionKind = "background" | "clip";
@@ -1394,6 +1395,15 @@ export type TitledSegments = {
 
 /**  What a test of the connection found: the token's user, or that the server rejected the token. */
 export type TokenCheck = { kind: "connected"; user: string } | { kind: "rejected"; message: string };
+
+/**  Why a Recording of Nightcap's plays with the Mix alone, like one of Steam's. */
+export type TracksNote = 
+/**  `nightcap.json` has a format version we don't know: a newer SteamReplay may. */
+"otherFormat" | 
+/**  `nightcap.json` is missing, can't be read or names no format. */
+"noInfo" | 
+/**  The format is ours, but not all of streams 2 to 5 are there. */
+"incomplete";
 
 export type TranscriptSpeaker = {
 	/**  `speaker_0`, `speaker_1`, … */
