@@ -3,17 +3,21 @@
 use std::borrow::Cow;
 
 use crate::steam::recordings::SessionDetail;
-use crate::tracks::{MIC_STREAM, MIX_STREAM, VOICE_STREAM};
+use crate::tracks::{GAME_STREAM, MIC_STREAM, MIX_STREAM, OTHER_STREAM, Track, VOICE_STREAM};
 
 /// A sound of a recording, made of one or more of its streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listen {
     /// Stream 1: the only sound of a Steam Recording, and all of Nightcap's Tracks together.
     Mix,
+    /// The Game Track alone.
+    Game,
     /// The Mic Track alone: what the person who recorded says.
     Mic,
     /// The Voice Track alone: what the others say in the voice chat.
     Voice,
+    /// The Other Track alone.
+    Other,
     /// Mic and Voice added together: everyone, without the game and the music.
     MicAndVoice,
 }
@@ -39,8 +43,10 @@ impl Listen {
     pub fn streams(self) -> &'static [u8] {
         match self {
             Self::Mix => &[MIX_STREAM],
+            Self::Game => &[GAME_STREAM],
             Self::Mic => &[MIC_STREAM],
             Self::Voice => &[VOICE_STREAM],
+            Self::Other => &[OTHER_STREAM],
             Self::MicAndVoice => &[MIC_STREAM, VOICE_STREAM],
         }
     }
@@ -50,10 +56,23 @@ impl Listen {
     pub fn cache_id(self, session_id: &str) -> Cow<'_, str> {
         let sound = match self {
             Self::Mix => return session_id.into(),
+            Self::Game => "game",
             Self::Mic => "mic",
             Self::Voice => "voice",
+            Self::Other => "other",
             Self::MicAndVoice => "mic+voice",
         };
         format!("{session_id}|{sound}").into()
+    }
+}
+
+impl From<Track> for Listen {
+    fn from(track: Track) -> Self {
+        match track {
+            Track::Game => Self::Game,
+            Track::Mic => Self::Mic,
+            Track::Voice => Self::Voice,
+            Track::Other => Self::Other,
+        }
     }
 }

@@ -83,7 +83,7 @@ export function useAnalysis(detail: SessionDetail) {
     };
     const progress = new Channel<Progress>();
     progress.onmessage = (p) => active && setStatus({ kind: "running", fraction: p.fraction });
-    unwrap(commands.analyzeAudio(id, jobId, progress))
+    unwrap(commands.analyzeAudio(id, null, jobId, progress))
       .then(async (meta) => {
         const p = await unwrap(commands.getSpikeParams(appId));
         const found = await unwrap(commands.getSpikes(id, p));

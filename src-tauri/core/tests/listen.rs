@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use steamreplay_core::media;
 use steamreplay_core::media::audio::{Block, stream_placed};
 use steamreplay_core::media::ffmpeg::FfmpegPaths;
 use steamreplay_core::media::laughter::{self, Files, model::Model};
@@ -73,13 +74,43 @@ async fn each_sound_has_its_own_tracks_and_no_others() {
     let d = detail(dir.path(), &r);
     for (listen, tracks) in [
         (Listen::Mix, &Track::ALL[..]),
+        (Listen::Game, &[Track::Game]),
         (Listen::Mic, &[Track::Mic]),
         (Listen::Voice, &[Track::Voice]),
+        (Listen::Other, &[Track::Other]),
         (Listen::MicAndVoice, &[Track::Mic, Track::Voice]),
     ] {
         let samples = heard(&ff, &d, listen).await;
         // The middle: the tones neither start nor end there.
         assert_eq!(tones(&samples[SAMPLE_RATE as usize..11 * SAMPLE_RATE as usize]), tracks, "{listen:?}");
+    }
+}
+
+/// Heard only in second `at`.
+fn beep(at: u32) -> Sound {
+    Sound::Lavfi(format!("aevalsrc='0.5*sin(2*PI*440*t)*between(t,{at},{at}+1)':s=48000"))
+}
+
+#[tokio::test]
+async fn the_waveform_of_a_track_has_its_own_sound_and_no_others() {
+    let Some(ff) = common::ffmpeg_or_skip() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let sounds = Sounds { game: beep(1), mic: beep(3), voice: beep(5), other: beep(7) };
+    let r = nightcap::make(&ff.ffmpeg, dir.path(), Spec { chunks: 3, sounds, ..Default::default() });
+    let d = detail(dir.path(), &r);
+    // One folder for all, as in the app.
+    let cache = dir.path().join("cache");
+    for (listen, beeps) in [
+        (Listen::Mix, &[1, 3, 5, 7][..]),
+        (Listen::Game, &[1]),
+        (Listen::Mic, &[3]),
+        (Listen::Voice, &[5]),
+        (Listen::Other, &[7]),
+    ] {
+        let a = media::analyze(&ff, &cache, &d, listen, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        // The middle half of each second: the sound starts a little after the picture.
+        let loud = |s: &usize| a.pyramid.level0()[s * 100 + 25..s * 100 + 75].iter().all(|b| b[1] > 0.1);
+        assert_eq!((0..9).filter(loud).collect::<Vec<_>>(), beeps, "{listen:?}");
     }
 }
 

@@ -127,13 +127,14 @@ impl Work<'_> {
     pub(super) fn waveform(&self) -> Result<Cached<Analysis>, AppError> {
         let dir = self.env.cache_root.join(app::WAVEFORM_CACHE_DIR);
         self.load_or_make(
-            || media::load_cached(&dir, &self.detail),
+            || media::load_cached(&dir, &self.detail, Listen::Mix),
             || {
                 let paths: FfmpegPaths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
                 self.runtime.block_on(media::analyze(
                     &paths,
                     &dir,
                     &self.detail,
+                    Listen::Mix,
                     progress("waveform"),
                     &CancellationToken::new(),
                 ))

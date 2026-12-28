@@ -10,10 +10,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use steamreplay_core::error::AppError;
+use steamreplay_core::media::audio::Gap;
 use steamreplay_core::media::ffmpeg::FfmpegPaths;
 use steamreplay_core::media::frames;
 use steamreplay_core::media::laughter::{self, SoundCurves, model::Model, sounds};
 use steamreplay_core::media::listen::Listen;
+use steamreplay_core::media::pyramid;
 use steamreplay_core::media::{self, Analysis};
 use steamreplay_core::steam::locate::SteamAccount;
 use steamreplay_core::steam::recordings::{SessionDetail, get_session};
@@ -24,6 +26,9 @@ use tokio_util::sync::CancellationToken;
 const SEGMENT_S: usize = 3;
 const BINS_PER_CHUNK: usize = SEGMENT_S * 100;
 
+/// The Mix and one Track: a waveform is made of either.
+const SOUNDS: [Listen; 2] = [Listen::Mix, Listen::Voice];
+
 struct Fixture {
     dir: tempfile::TempDir,
     ffmpeg: FfmpegPaths,
@@ -31,16 +36,17 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// A Recording whose Mix is another one at every moment. `None` (with a note) without ffmpeg.
+    /// A Recording whose Mix is another one at every moment, and so is its Voice Track. `None` (with a note) without ffmpeg.
     fn new(chunks: u32) -> Option<Self> {
         let ffmpeg = common::ffmpeg_or_skip()?;
         let dir = tempfile::tempdir().unwrap();
         // Low, so that a fraction of a sample hardly matters, and its loudness another one in every bin.
         let game = "aevalsrc=exprs='(0.05+0.4*abs(sin(5.3*t+0.05*t*t)))*sin(2*PI*200*t)':s=48000";
+        let voice = "aevalsrc=exprs='(0.05+0.4*abs(sin(3.7*t+0.07*t*t)))*sin(2*PI*150*t)':s=48000";
         let sounds = Sounds {
             game: Sound::Lavfi(game.into()),
             mic: Sound::Silence,
-            voice: Sound::Silence,
+            voice: Sound::Lavfi(voice.into()),
             other: Sound::Silence,
         };
         let r = nightcap::make(&ffmpeg.ffmpeg, &dir.path().join("root"), Spec { chunks, sounds, ..Default::default() });
@@ -57,12 +63,19 @@ impl Fixture {
         self.dir.path().join(name)
     }
 
-    async fn try_waveform(&self, cache: &str, detail: &SessionDetail) -> Result<Analysis, AppError> {
-        media::analyze(&self.ffmpeg, &self.cache(cache), detail, Arc::new(|_| {}), &CancellationToken::new()).await
+    async fn try_waveform(&self, cache: &str, detail: &SessionDetail, listen: Listen) -> Result<Analysis, AppError> {
+        let (cache, cancel) = (self.cache(cache), CancellationToken::new());
+        media::analyze(&self.ffmpeg, &cache, detail, listen, Arc::new(|_| {}), &cancel).await
     }
 
-    async fn waveform(&self, cache: &str, detail: &SessionDetail) -> Vec<[f32; 3]> {
-        self.try_waveform(cache, detail).await.unwrap().pyramid.level0().to_vec()
+    async fn waveform(&self, cache: &str, detail: &SessionDetail, listen: Listen) -> Vec<[f32; 3]> {
+        self.try_waveform(cache, detail, listen).await.unwrap().pyramid.level0().to_vec()
+    }
+
+    /// Of each of [`SOUNDS`], all in one cache folder, as in the app.
+    async fn waveforms(&self, cache: &str) -> [Vec<[f32; 3]>; 2] {
+        let detail = self.detail();
+        [self.waveform(cache, &detail, SOUNDS[0]).await, self.waveform(cache, &detail, SOUNDS[1]).await]
     }
 
     async fn sounds(&self, cache: &str, detail: &SessionDetail, model: &Arc<Model>) -> SoundCurves {
@@ -165,11 +178,11 @@ async fn the_analysis_of_a_recording_being_written_has_no_newest_chunk() {
     // What isn't whole yet isn't even read.
     let newest = fs::read(f.r.chunk(1, 4)).unwrap();
     fs::write(f.r.chunk(1, 4), &newest[..newest.len() / 2]).unwrap();
-    assert_eq!(f.waveform("live", &f.detail()).await.len(), 3 * BINS_PER_CHUNK);
+    assert_eq!(f.waveform("live", &f.detail(), Listen::Mix).await.len(), 3 * BINS_PER_CHUNK);
     fs::write(f.r.chunk(1, 4), &newest).unwrap();
     f.r.set_age(Duration::from_secs(6));
-    let all = f.waveform("live", &f.detail()).await;
-    assert_same_bins(&all, &f.waveform("full", &f.detail()).await);
+    let all = f.waveform("live", &f.detail(), Listen::Mix).await;
+    assert_same_bins(&all, &f.waveform("full", &f.detail(), Listen::Mix).await);
     assert!(all[3 * BINS_PER_CHUNK + 100..][..150].iter().all(|b| b[2] > 0.0), "the newest chunk has its sound");
 }
 
@@ -177,66 +190,106 @@ async fn the_analysis_of_a_recording_being_written_has_no_newest_chunk() {
 async fn a_chunk_that_vanished_is_silent_and_the_rest_goes_on() {
     let Some(f) = Fixture::new(6) else { return };
     let detail = f.detail();
-    let whole = f.waveform("whole", &detail).await;
+    let whole = f.waveforms("whole").await;
     for (gone, name) in [(4..=4, "middle"), (1..=2, "start"), (6..=6, "end")] {
         let kept: Vec<_> = gone.clone().flat_map(|n| (0..6).map(move |s| (s, n))).collect();
         let kept: Vec<_> =
             kept.into_iter().map(|(s, n)| (f.r.chunk(s, n), fs::read(f.r.chunk(s, n)).unwrap())).collect();
         f.delete(gone.clone());
-        let a = f.try_waveform(name, &detail).await.unwrap();
-        let bins = a.pyramid.level0();
-        assert_eq!(bins.len(), whole.len(), "{name}");
-        for n in 1..=6u32 {
-            // Away from the edges: the sound of a chunk doesn't start with its picture.
-            let at = (n as usize - 1) * BINS_PER_CHUNK;
-            let part = at + 50..at + BINS_PER_CHUNK - 50;
-            if gone.contains(&n) {
-                assert!(bins[part].iter().all(|b| *b == [0.0; 3]), "{name}: chunk {n} is silent");
-            } else {
-                assert_same_bins(&bins[part.clone()], &whole[part]);
+        for (listen, whole) in SOUNDS.into_iter().zip(&whole) {
+            let bins = f.waveform(name, &detail, listen).await;
+            assert_eq!(bins.len(), whole.len(), "{name}");
+            for n in 1..=6u32 {
+                // Away from the edges: the sound of a chunk doesn't start with its picture.
+                let at = (n as usize - 1) * BINS_PER_CHUNK;
+                let part = at + 50..at + BINS_PER_CHUNK - 50;
+                if gone.contains(&n) {
+                    assert!(bins[part].iter().all(|b| *b == [0.0; 3]), "{name}: chunk {n} is silent");
+                } else {
+                    assert_same_bins(&bins[part.clone()], &whole[part]);
+                }
             }
         }
         kept.into_iter().for_each(|(path, data)| fs::write(path, data).unwrap());
     }
     f.delete(1..=6);
-    let e = f.try_waveform("none", &detail).await.err().expect("nothing is left");
+    let e = f.try_waveform("none", &detail, Listen::Mix).await.err().expect("nothing is left");
     assert!(matches!(e, AppError::NotFound(_)), "{e:?}");
 }
 
 #[tokio::test]
 async fn the_waveform_of_new_footage_is_added_to_the_one_there_is() {
     let Some(f) = Fixture::new(5) else { return };
-    f.waveform("kept", &f.detail()).await;
+    f.waveforms("kept").await;
     f.r.append(2);
-    let full = f.waveform("full", &f.detail()).await;
+    let full = f.waveforms("full").await;
     f.spoil(2..=4); // The first one tells where the video starts, the fifth leads into the new ones.
-    let grown = f.waveform("kept", &f.detail()).await;
-    assert_eq!(grown.len(), 7 * BINS_PER_CHUNK);
-    assert_same_bins(&grown, &full);
+    for (grown, full) in f.waveforms("kept").await.iter().zip(&full) {
+        assert_eq!(grown.len(), 7 * BINS_PER_CHUNK);
+        assert_same_bins(grown, full);
+    }
 }
 
 #[tokio::test]
 async fn trimmed_footage_goes_from_the_waveform_without_a_decode() {
     let Some(f) = Fixture::new(6) else { return };
-    f.waveform("kept", &f.detail()).await;
+    f.waveforms("kept").await;
     f.r.trim(2);
-    let full = f.waveform("full", &f.detail()).await;
+    let full = f.waveforms("full").await;
     f.spoil(3..=6);
-    let cut = f.waveform("kept", &f.detail()).await;
-    assert_eq!(cut.len(), 4 * BINS_PER_CHUNK);
-    // A decoder that starts in the middle needs a moment, in the full one.
-    assert_same_bins(&cut[50..], &full[50..]);
+    for (cut, full) in f.waveforms("kept").await.iter().zip(&full) {
+        assert_eq!(cut.len(), 4 * BINS_PER_CHUNK);
+        // A decoder that starts in the middle needs a moment, in the full one.
+        assert_same_bins(&cut[50..], &full[50..]);
+    }
 }
 
 #[tokio::test]
 async fn a_recording_that_grew_and_was_trimmed_keeps_its_middle() {
     let Some(f) = Fixture::new(6) else { return };
-    f.waveform("kept", &f.detail()).await;
+    f.waveforms("kept").await;
     f.r.append(1);
     f.r.trim(2);
-    let full = f.waveform("full", &f.detail()).await;
+    let full = f.waveforms("full").await;
     f.spoil(4..=5);
-    assert_same_bins(&f.waveform("kept", &f.detail()).await[50..], &full[50..]);
+    for (kept, full) in f.waveforms("kept").await.iter().zip(&full) {
+        assert_same_bins(&kept[50..], &full[50..]);
+    }
+}
+
+#[tokio::test]
+async fn a_chunk_missing_on_one_track_is_a_gap_of_that_track_only() {
+    let Some(f) = Fixture::new(4) else { return };
+    fs::remove_file(f.r.chunk(4, 2)).unwrap();
+    let detail = f.detail();
+    let gaps = async |listen| f.try_waveform("cache", &detail, listen).await.unwrap().gaps;
+    assert_eq!(gaps(Listen::Voice).await, [Gap { start_s: 3.0, end_s: 6.0 }]);
+    assert_eq!(gaps(Listen::Mix).await, []);
+}
+
+#[tokio::test]
+async fn opened_again_each_sound_has_its_own_waveform_without_a_decode() {
+    let Some(f) = Fixture::new(3) else { return };
+    let made = f.waveforms("cache").await;
+    f.spoil(1..=3);
+    let detail = f.detail();
+    let cached = |listen| media::load_cached(&f.cache("cache"), &detail, listen).map(|a| a.pyramid.level0().to_vec());
+    assert_eq!(SOUNDS.map(cached), made.map(Some));
+    assert_eq!(cached(Listen::Mic), None, "Mic was never read");
+}
+
+#[test]
+fn a_mix_cached_before_there_were_waveforms_of_tracks_still_loads_and_is_no_tracks() {
+    let Some(f) = Fixture::new(1) else { return };
+    let (detail, dir) = (f.detail(), f.cache("cache"));
+    // Its name then: the SHA-1 of the recording's id, and the chunks.
+    let bins = vec![[-0.25, 0.5, 0.125]; BINS_PER_CHUNK];
+    pyramid::save(&pyramid::cache_path(&dir, &detail.summary.id, 1, 1), &bins).unwrap();
+    let cached = |listen| media::load_cached(&dir, &detail, listen).map(|a| a.pyramid.level0().to_vec());
+    assert_eq!(cached(Listen::Mix), Some(bins));
+    for track in [Listen::Game, Listen::Mic, Listen::Voice, Listen::Other] {
+        assert_eq!(cached(track), None, "{track:?}");
+    }
 }
 
 #[tokio::test]

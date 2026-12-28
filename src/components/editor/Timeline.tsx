@@ -4,6 +4,8 @@ import { blocksHeight, highlightRows } from "../../lib/blockLayout";
 import type { LaneMark } from "../../lib/exportMarks";
 import { formatDuration } from "../../lib/format";
 import { itemInTime, segmentBoxes, STRIP_H, timeToPx } from "../../lib/laneGeometry";
+import { hasSound, TRACK_LANE_H, type TrackWaves } from "../../lib/trackLanes";
+import { TRACKS } from "../../lib/tracks";
 import { formatLaughThreshold } from "../../lib/spikeTuning";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
 import type { WaveformTiles } from "../../lib/waveform";
@@ -27,6 +29,7 @@ import { LoudnessLane } from "./LoudnessLane";
 import { MarkersLane } from "./MarkersLane";
 import { MomentsLane } from "./MomentsLane";
 import { Playhead, TimelineOver } from "./TimelineOver";
+import { TrackLanes } from "./TrackLanes";
 import { setTimelineHover } from "./timelineHover";
 import { panTimeline, useTimelineGestures } from "./useTimelineGestures";
 
@@ -49,6 +52,10 @@ type Props = {
   laughs: boolean;
   /** Laughs are still being found. */
   finding: boolean;
+  /** The waveforms of a Nightcap Recording's Tracks; `null`: it has none, and no lanes for them. */
+  trackWaves: TrackWaves | null;
+  /** The Mix's analysis failed or was cancelled. */
+  noMix: boolean;
   exports: readonly LaneMark[];
   /** Why the exports could not be read, and reads them again. */
   exportsError: string | null;
@@ -91,6 +98,8 @@ export function Timeline({
   clipped,
   laughs,
   finding,
+  trackWaves,
+  noMix,
   exports,
   exportsError,
   onRetryExports,
@@ -120,6 +129,7 @@ export function Timeline({
   const thinOr = (track: TrackId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
   const others =
     thinOr("moments", WAVE_H) +
+    (trackWaves ? TRACKS.reduce((sum, { key }) => sum + thinOr(key, TRACK_LANE_H, !hasSound(trackWaves[key])), 0) : 0) +
     thinOr("exports", ROW_H, noExports) +
     thinOr("markers", ROW_H, markers.length === 0) +
     (curve ? thinOr("curve", CURVE_H + 1) : 0);
@@ -189,6 +199,7 @@ export function Timeline({
           {!tiles && analysisStatus}
           {drawn && tiles && <MomentsLane tiles={tiles} spikes={spikes} clipped={clipped} finding={finding} view={view} width={width} />}
         </Track>
+        {trackWaves && <TrackLanes waves={trackWaves} noMix={noMix} eye={eye} view={view} width={drawn ? width : 0} />}
         <Track
           eye={eye("exports")}
           name="Exports"

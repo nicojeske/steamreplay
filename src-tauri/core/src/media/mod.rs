@@ -21,14 +21,16 @@ use tokio_util::sync::CancellationToken;
 
 use audio::{BIN_MS, Bin, Gap};
 use ffmpeg::{FfmpegPaths, ProgressFn};
+use listen::Listen;
 use pyramid::{Earlier, FACTOR, Pyramid};
 use spikes::Curves;
 
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::SessionDetail;
+use crate::tracks::TRACK_STREAMS;
 
-/// Analyses kept in memory.
-const LOADED_CAPACITY: usize = 4;
+/// Analyses kept in memory: the Mix and all Tracks of two Recordings. The timeline draws from all five at once.
+const LOADED_CAPACITY: usize = 2 * (1 + TRACK_STREAMS.len());
 /// Used when the session has no readable manifest. Steam always writes 3 s segments.
 const DEFAULT_SEGMENT_S: f64 = 3.0;
 
@@ -61,6 +63,9 @@ pub struct WaveformMeta {
     pub duration_s: f64,
     /// Missing chunks, drawn hatched.
     pub gaps: Vec<Gap>,
+    /// The loudest sample of all, 1 being full scale.
+    #[specta(type = specta_typescript::Number)]
+    pub peak: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -95,6 +100,12 @@ impl Analysis {
         self.curves.lock().expect("curves lock").as_ref().map(|(_, c)| c.clone())
     }
 
+    /// The loudest sample. The top level has the extremes of all bins below it.
+    fn peak(&self) -> f32 {
+        let top = self.pyramid.levels.last().expect("a pyramid has a level");
+        top.iter().fold(0.0, |peak, [min, max, _]| peak.max(-min).max(*max))
+    }
+
     pub fn meta(&self) -> WaveformMeta {
         let mut bin_ms = u32::from(BIN_MS);
         let levels = self
@@ -112,6 +123,7 @@ impl Analysis {
             levels,
             duration_s: self.pyramid.level0().len() as f64 * f64::from(BIN_MS) / 1000.0,
             gaps: self.gaps.clone(),
+            peak: self.peak(),
         }
     }
 }
@@ -219,26 +231,26 @@ pub fn round_s(seconds: f64) -> f64 {
     (seconds * 100.0).round() / 100.0
 }
 
-pub fn cache_file(cache_dir: &Path, detail: &SessionDetail) -> PathBuf {
-    pyramid::cache_path(cache_dir, &detail.summary.id, detail.chunks.first, detail.chunks.last)
+pub fn cache_file(cache_dir: &Path, detail: &SessionDetail, listen: Listen) -> PathBuf {
+    pyramid::cache_path(cache_dir, &listen.cache_id(&detail.summary.id), detail.chunks.first, detail.chunks.last)
 }
 
 fn finish(detail: &SessionDetail, level0: Vec<Bin>, gaps: Vec<Gap>) -> Analysis {
     Analysis::new(Pyramid::build(level0), gaps, detail.chunks.first, detail.chunks.last)
 }
 
-/// Loads the analysis from the disk cache. Blocking.
-pub fn load_cached(cache_dir: &Path, detail: &SessionDetail) -> Option<Analysis> {
+/// Loads the analysis of `listen` from the disk cache. Blocking.
+pub fn load_cached(cache_dir: &Path, detail: &SessionDetail, listen: Listen) -> Option<Analysis> {
     if detail.chunks.count == 0 {
         return None;
     }
-    let level0 = pyramid::load(&cache_file(cache_dir, detail))?;
+    let level0 = pyramid::load(&cache_file(cache_dir, detail, listen))?;
     let seg = segment_s(detail);
     if level0.len() != audio::total_bins(&detail.chunks, seg) {
         return None;
     }
     // Gaps are not stored in the file; the inventory gives them again.
-    let gaps = audio::gaps(&audio::plan_runs(&detail.summary.dir, &detail.chunks), &detail.chunks, seg);
+    let gaps = audio::gaps(&audio::plan_runs(&detail.summary.dir, &detail.chunks, listen), &detail.chunks, seg);
     Some(finish(detail, level0, gaps))
 }
 
@@ -246,17 +258,18 @@ pub fn load_cached(cache_dir: &Path, detail: &SessionDetail) -> Option<Analysis>
 /// chunk can be in the next one.
 const SEAM_S: f64 = 0.5;
 
-/// The waveform of the session: what the cache has of an earlier chunk range, and the rest decoded.
+/// The waveform of `listen`, a sound of one stream: what the cache has of an earlier chunk range, and the rest decoded.
 /// Writes the cache once it is complete.
 pub async fn analyze(
     paths: &FfmpegPaths,
     cache_dir: &Path,
     detail: &SessionDetail,
+    listen: Listen,
     on_progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Analysis> {
     let (dir, inv, seg) = (&detail.summary.dir, &detail.chunks, segment_s(detail));
-    let path = cache_file(cache_dir, detail);
+    let path = cache_file(cache_dir, detail, listen);
     let total = audio::total_bins(inv, seg);
     let known = Earlier::beside(&path).and_then(|e| {
         let trimmed = (f64::from(inv.first - e.first) * seg * audio::BINS_PER_S).round() as usize;
@@ -272,14 +285,14 @@ pub async fn analyze(
         known => {
             let (mut bins, from) = known.unwrap_or((Vec::new(), inv.first));
             if from > inv.first {
-                log::info!("waveform of {}: only chunks {from}–{} are new", detail.summary.id, inv.last);
+                log::info!("waveform of {}, {listen:?}: only chunks {from}–{} are new", detail.summary.id, inv.last);
             }
-            let new = audio::extract(paths, dir, inv, seg, from, on_progress, cancel).await?;
+            let new = audio::extract(paths, dir, inv, seg, listen, from, on_progress, cancel).await?;
             bins.extend_from_slice(&new[bins.len()..]);
             bins
         }
     };
-    let gaps = audio::gaps(&audio::plan_runs(dir, inv), inv, seg);
+    let gaps = audio::gaps(&audio::plan_runs(dir, inv, listen), inv, seg);
     save_and_build(path, level0, gaps, (inv.first, inv.last)).await
 }
 
@@ -357,6 +370,29 @@ mod tests {
         assert_eq!(*c1, spikes::curves(a.pyramid.level0(), 250, 30.0));
     }
 
+    #[test]
+    fn the_layout_says_how_loud_the_loudest_sample_is() {
+        let peak = |level0: Vec<Bin>| Analysis::new(Pyramid::build(level0), Vec::new(), 1, 1).meta().peak;
+        let mut bins = vec![[-0.01, 0.02, 0.01]; 9000];
+        assert_eq!(peak(bins.clone()), 0.02);
+        bins[7777] = [-0.5, 0.1, 0.2];
+        assert_eq!(peak(bins), 0.5);
+        assert_eq!(peak(vec![[0.0; 3]; 9000]), 0.0);
+        assert_eq!(peak(Vec::new()), 0.0);
+    }
+
+    #[test]
+    fn two_recordings_with_all_their_tracks_stay_in_memory() {
+        let state = MediaState::default();
+        let sounds = [Listen::Mix, Listen::Game, Listen::Mic, Listen::Voice, Listen::Other];
+        let ids: Vec<_> = ["a", "b"].iter().flat_map(|id| sounds.map(|s| s.cache_id(id).into_owned())).collect();
+        for id in &ids {
+            state.put(id, Arc::new(Analysis::new(Pyramid::build(Vec::new()), Vec::new(), 1, 1)));
+        }
+        let gone: Vec<_> = ids.iter().filter(|id| state.get(id, None).is_none()).collect();
+        assert!(gone.is_empty(), "{gone:?}");
+    }
+
     /// 32-bit float mono WAV.
     fn write_wav(path: &Path, samples: &[f32], rate: u32) {
         let data_len = (samples.len() * 4) as u32;
@@ -407,7 +443,9 @@ mod tests {
         let t_samples = t.elapsed();
         write_wav(&out.join("audio.wav"), &samples, RATE);
         let level0 =
-            audio::extract(&paths, &dir, &inv, DEFAULT_SEGMENT_S, inv.first, Arc::new(|_| {}), &cancel).await.unwrap();
+            audio::extract(&paths, &dir, &inv, DEFAULT_SEGMENT_S, Listen::Mix, inv.first, Arc::new(|_| {}), &cancel)
+                .await
+                .unwrap();
 
         // Alignment check: the first audible sample and bin must agree to within a bin.
         let first_sample = samples.iter().position(|s| s.abs() > 1e-3).unwrap_or(0) as f64 / f64::from(RATE);
@@ -442,10 +480,19 @@ mod tests {
         let (inv, _) = inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let t = Instant::now();
-        let level0 = audio::extract(&paths, &dir, &inv, 3.0, inv.first, Arc::new(|_| {}), &CancellationToken::new())
-            .await
-            .unwrap();
-        let gaps = audio::gaps(&audio::plan_runs(&dir, &inv), &inv, 3.0);
+        let level0 = audio::extract(
+            &paths,
+            &dir,
+            &inv,
+            3.0,
+            Listen::Mix,
+            inv.first,
+            Arc::new(|_| {}),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let gaps = audio::gaps(&audio::plan_runs(&dir, &inv, Listen::Mix), &inv, 3.0);
         let t_extract = t.elapsed();
         let t = Instant::now();
         let p = Pyramid::build(level0);
