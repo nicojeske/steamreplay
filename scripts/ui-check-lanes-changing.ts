@@ -1,0 +1,152 @@
+// The Track lanes of a Recording that changes: it grows, also while its Tracks are being read, a silent Track
+// gets sound, old footage is trimmed; and a Track that can't be read, with a retry.
+//
+//   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-lanes-changing.ts [--visible]
+
+import { copyFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { close, seek } from "./ui-cutting.ts";
+import { type Page, check, ESC, sleep, until, withApp } from "./ui-driver.ts";
+import { button, lengthText, playheadSeconds, recording, settingsTab, shows, themeButton, waveHeight } from "./ui-finders.ts";
+import { LANE, LANES, THIN, idOf, lane, lanes, lanesAreRead, lanesProfile, nightcapRoot, open, slowDecodes } from "./ui-lanes.ts";
+import { type NightcapRecording, makeNightcap } from "./ui-nightcap.ts";
+
+let growing: NightcapRecording;
+let broken: NightcapRecording;
+
+/** A loud tone during `spans` (s), else silence. */
+const during = (...spans: [number, number][]) => ({
+  lavfi: `aevalsrc='0.8*sin(2*PI*300*t)*(${spans.map(([from, to]) => `between(t,${from},${to})`).join("+")})':s=48000`,
+});
+
+const voiceInit = () => join(broken.dir, "init-stream4.m4s");
+
+function seed(): NodeJS.ProcessEnv {
+  growing = makeNightcap(nightcapRoot, {
+    appid: 10,
+    game: "Growing",
+    start: "2026-12-26T18:00:00Z",
+    chunks: 20,
+    // Voice is silent for the first minute.
+    sounds: { game: during([5, 10], [80, 83]), mic: during([20, 25], [80, 83]), voice: during([62, 70], [80, 83]), other: during([40, 45], [80, 83]) },
+  });
+  broken = makeNightcap(nightcapRoot, { appid: 20, game: "Broken", start: "2026-12-26T19:00:00Z", chunks: 20 });
+  copyFileSync(voiceInit(), `${voiceInit()}.whole`);
+  writeFileSync(voiceInit(), "nothing to play");
+  return lanesProfile();
+}
+
+const laneText = (page: Page, name: string) =>
+  page.js<string>(`return document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] .track-lane').innerText`, name);
+const retry = (name: string) => `//*[@aria-label="Timeline"]//*[@aria-label="${name}"]//button[normalize-space(.)="Retry"]`;
+
+async function steps(page: Page) {
+  await until("the recordings", () => shows(page, recording(idOf(growing))), 30_000);
+  /** Seconds of the open recording. */
+  let length = 60;
+  const refresh = async (newLength: number) => {
+    length = newLength;
+    const text = `${Math.floor(length / 60)}:${`${length % 60}`.padStart(2, "0")}`;
+    await page.click(button("Refresh the recordings"));
+    await until(`the length ${text}`, async () => (await lengthText(page)).includes(text), 30_000);
+  };
+  /** Whether a lane has its sound from `from` to `to` s and none in the 3 s before and after. */
+  const soundsAt = async (name: string, from: number, to: number) => {
+    const high = (a: number, b: number) => waveHeight(page, name, a, b, length);
+    return (await high(from + 1, to - 1)) > 10 && (await high(from - 4, from - 1)) <= 2 && (await high(to + 1, to + 4)) <= 2;
+  };
+  /** Waits until `done`; what the lanes said that they mustn't meanwhile. */
+  const watch = async (what: string, done: () => Promise<boolean>) => {
+    const wrong = new Set<string>();
+    await until(what, async () => {
+      for (const l of await lanes(page)) if (l.note === "reading…" || (l.height === THIN && l.name !== "Voice")) wrong.add(`${l.name} ${l.note}`);
+      return done();
+    }, 40_000);
+    return [...wrong];
+  };
+
+  await open(page, idOf(growing));
+  const before = await lanesAreRead(page);
+  check("Voice is silent at first", before.every((l) => (l.name === "Voice" ? l.note === "silent" : l.height === LANE)));
+
+  slowDecodes(true);
+  growing.append(4);
+  await refresh(72);
+  check("grown, the lanes show what they had, at its place", (await soundsAt("Mic", 20, 25)) && (await soundsAt("Game", 5, 10)));
+  await page.screenshot("grown, being read");
+  let wrong = await watch("Voice to get its sound", async () => (await lane(page, "Voice"))?.height === LANE && soundsAt("Voice", 62, 70));
+  check(`no lane went back to “reading…” or to a thin line: ${wrong.join(", ")}`, wrong.length === 0);
+  await page.screenshot("Voice has sound");
+
+  // Grown twice, the second time while Mic or Voice is read after the first.
+  growing.append(2);
+  await refresh(78);
+  await sleep(3_000);
+  growing.append(3);
+  await refresh(87);
+  const complete = async () => {
+    for (const name of LANES) if (!(await soundsAt(name, 80, 83))) return false;
+    return true;
+  };
+  wrong = await watch("all lanes to be complete", complete);
+  check("grown again while being read, each lane is complete and none was gone meanwhile", wrong.length === 0);
+  await sleep(5_000);
+  check("and stays so", await complete());
+
+  growing.trim(4);
+  growing.append(1);
+  await refresh(78);
+  check("trimmed, the lanes are at their new place before they are read again", (await soundsAt("Mic", 8, 13)) && (await soundsAt("Voice", 50, 58)));
+  await page.screenshot("trimmed, being read");
+  // Gone before its turn, and not known to the open recording.
+  growing.trim(2);
+  await sleep(12_000);
+  const cut = await lanesAreRead(page);
+  check(`footage that went while they were read is no error: ${cut.map((l) => `${l.name} ${l.height}`).join(", ")}`, cut.every((l) => l.height === LANE));
+  const inLine = async () => (await soundsAt("Mic", 20 - (87 + 3 - length), 25 - (87 + 3 - length))) && (await soundsAt("Voice", 62 - (90 - length), 70 - (90 - length)));
+  check("and they are in line with the picture", await inLine());
+  slowDecodes(false);
+  await refresh(72);
+  await until("the lanes at their place after another Refresh", inLine);
+  await until("the Mix in line with them", async () => (await waveHeight(page, "Loud moments", 3, 6, length)) > 10 && (await waveHeight(page, "Loud moments", 9, 12, length)) <= 2);
+  await page.screenshot("trimmed");
+
+  await open(page, idOf(broken));
+  const all = await lanesAreRead(page);
+  const says = await laneText(page, "Voice");
+  check(`Voice can't be read and says why, as high as a lane: ${says}`, all.every((l) => l.height === LANE) && says.includes("Voice could not be read: "));
+  for (const name of ["Game", "Mic", "Other"]) await until(`the waveform of ${name}`, async () => (await waveHeight(page, name, 20, 40)) > 2);
+  check("the Mix and the moments' track are there", (await waveHeight(page, "Loud moments", 20, 40)) > 2);
+  await seek(page, 5);
+  await page.key(" ");
+  await until("it to play", async () => (await playheadSeconds(page)) >= 7);
+  await page.key("k");
+  await seek(page, 5);
+  slowDecodes(true);
+  await page.click(retry("Voice"));
+  await until("Voice to be read again", async () => (await lane(page, "Voice"))?.note === "reading…");
+  check("a retry leaves the other lanes", (await lanes(page)).filter((l) => l.height === LANE).length === 3);
+  await until("the error again", () => shows(page, retry("Voice")), 20_000);
+  check("and doesn't seek", close(await playheadSeconds(page), 5, 0.2));
+
+  for (const theme of ["Dark", "Light"] as const) {
+    await page.click(button("Settings"));
+    await page.click(settingsTab("General"));
+    await page.click(themeButton(theme));
+    await page.key(ESC);
+    for (const [width, height] of [[1440, 900], [960, 600]]) {
+      await page.resize(width, height);
+      await sleep(300);
+      await page.screenshot(`broken ${theme} ${width}x${height}`);
+    }
+    await page.resize(1440, 900);
+  }
+
+  renameSync(`${voiceInit()}.whole`, voiceInit());
+  await page.click(retry("Voice"));
+  await until("the lane of Voice", async () => (await lane(page, "Voice"))?.height === LANE && (await waveHeight(page, "Voice", 20, 40)) > 2, 20_000);
+  check("readable again, its lane shows after a retry", !(await shows(page, retry("Voice"))) && close(await playheadSeconds(page), 5, 0.2));
+  await page.screenshot("retried");
+}
+
+await withApp(steps, { seed });

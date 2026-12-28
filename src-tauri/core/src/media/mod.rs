@@ -59,6 +59,8 @@ pub struct LevelInfo {
 pub struct WaveformMeta {
     pub bin_ms: u16,
     pub levels: Vec<LevelInfo>,
+    /// The chunk its time 0 is the start of: a later one once footage was trimmed.
+    pub first_chunk: u32,
     #[specta(type = specta_typescript::Number)]
     pub duration_s: f64,
     /// Missing chunks, drawn hatched.
@@ -121,6 +123,7 @@ impl Analysis {
         WaveformMeta {
             bin_ms: BIN_MS,
             levels,
+            first_chunk: self.first,
             duration_s: self.pyramid.level0().len() as f64 * f64::from(BIN_MS) / 1000.0,
             gaps: self.gaps.clone(),
             peak: self.peak(),
@@ -167,21 +170,27 @@ impl MediaState {
         *self.ffmpeg.lock().expect("ffmpeg lock") = paths;
     }
 
-    /// The loaded analysis, if it still matches the chunk range on disk.
+    /// The loaded analysis, if it still matches the chunk range on disk. An outdated one is forgotten.
     pub fn get(&self, id: &str, range: Option<(u32, u32)>) -> Option<Arc<Analysis>> {
         let mut loaded = self.loaded.lock().expect("loaded lock");
         let a = loaded.get(id)?.clone();
         match range {
             Some(r) if r != (a.first, a.last) => {
-                loaded.pop(id);
+                if pyramid::is_newer(r, (a.first, a.last)) {
+                    loaded.pop(id);
+                }
                 None
             }
             _ => Some(a),
         }
     }
 
+    /// Keeps `a`, unless there is one of newer footage already: an analysis can end after a later one.
     pub fn put(&self, id: &str, a: Arc<Analysis>) {
-        self.loaded.lock().expect("loaded lock").put(id.to_owned(), a);
+        let mut loaded = self.loaded.lock().expect("loaded lock");
+        if loaded.peek(id).is_none_or(|there| !pyramid::is_newer((there.first, there.last), (a.first, a.last))) {
+            loaded.put(id.to_owned(), a);
+        }
     }
 
     /// Forgets every loaded analysis (after the disk cache was cleared).
@@ -391,6 +400,25 @@ mod tests {
         }
         let gone: Vec<_> = ids.iter().filter(|id| state.get(id, None).is_none()).collect();
         assert!(gone.is_empty(), "{gone:?}");
+    }
+
+    #[test]
+    fn an_older_analysis_that_ends_late_replaces_no_newer_one() {
+        let state = MediaState::default();
+        let put = |first, last| {
+            state.put("x", Arc::new(Analysis::new(Pyramid::build(Vec::new()), Vec::new(), first, last)));
+            state.get("x", None).map(|a| (a.first, a.last))
+        };
+        assert_eq!(put(1, 10), Some((1, 10)));
+        assert_eq!(put(1, 12), Some((1, 12)), "grown");
+        assert_eq!(put(1, 11), Some((1, 12)));
+        assert_eq!(put(3, 12), Some((3, 12)), "trimmed");
+        assert_eq!(put(1, 12), Some((3, 12)));
+        // One that starts late with an earlier list of chunks doesn't throw it out either.
+        assert!(state.get("x", Some((1, 12))).is_none());
+        assert!(state.get("x", Some((3, 12))).is_some());
+        assert!(state.get("x", Some((3, 13))).is_none());
+        assert!(state.get("x", None).is_none(), "outdated");
     }
 
     /// 32-bit float mono WAV.

@@ -19,7 +19,7 @@ export const isSilent = ({ peak }: WaveformMeta) => peak < SILENT_PEAK;
 /** The waveform of a Recording's Mix, or of one of its Tracks, analysed with `analyzeAudio`. */
 export function recordingTiles(sessionId: string, meta: WaveformMeta, track: TrackKey | null = null): WaveformTiles {
   return new WaveformTiles(track ? `${sessionId}|${track}` : sessionId, meta, (level, start, count) =>
-    unwrap(commands.getWaveform(sessionId, track, level, start, count)),
+    unwrap(commands.getWaveform(sessionId, track, meta.firstChunk, level, start, count)),
   );
 }
 
@@ -89,9 +89,10 @@ export class WaveformTiles {
 
   /**
    * Min, max and RMS over `[t0, t1)` seconds at `level`. Returns `null` while nothing covering
-   * the range is loaded yet.
+   * the range is loaded yet, and where the waveform has no part of it.
    */
   summarize(level: number, t0: number, t1: number): Summary | null {
+    if (t1 <= 0 || t0 >= this.meta.durationS) return null;
     for (let l = level; l < this.meta.levels.length; l++) {
       const r = this.summarizeLevel(l, t0, t1, l === level);
       if (r) return r;

@@ -15,12 +15,14 @@ type Props = {
   tints?: readonly WaveTint[];
   /** The whole recording at its coarsest, without the inner part: for a strip. */
   coarse?: boolean;
+  /** The time in `tiles` of the view's time 0, s: not 0 for a waveform made before footage was trimmed. */
+  tilesFromS?: number;
 };
 
 const NO_TINTS: readonly WaveTint[] = [];
 
 /** The waveform of `view`: min/max bars per pixel column, with the RMS as an inner part. */
-export function Wave({ tiles, view: { start, end }, width, height, tints = NO_TINTS, coarse = false }: Props) {
+export function Wave({ tiles, view: { start, end }, width, height, tints = NO_TINTS, coarse = false, tilesFromS = 0 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   /** Goes up when the same stretch has to be drawn again: more of the waveform is loaded, or the theme changed. */
   const [redraws, setRedraws] = useState(0);
@@ -48,7 +50,7 @@ export function Wave({ tiles, view: { start, end }, width, height, tints = NO_TI
     const level = coarse ? tiles.topLevel : tiles.pickLevel(sPerPx);
     const half = height / 2;
     for (let x = 0; x < width; x++) {
-      const s = tiles.summarize(level, start + x * sPerPx, start + (x + 1) * sPerPx);
+      const s = tiles.summarize(level, tilesFromS + start + x * sPerPx, tilesFromS + start + (x + 1) * sPerPx);
       if (!s) continue;
       const tint = tintAt[x];
       const top = half - Math.min(1, s.max) * half;
@@ -62,7 +64,7 @@ export function Wave({ tiles, view: { start, end }, width, height, tints = NO_TI
       ctx.fillStyle = tint ? tinted : inner;
       ctx.fillRect(x, half - rms, 1, Math.max(1, 2 * rms));
     }
-  }, [tiles, start, end, width, height, tints, coarse, redraws]);
+  }, [tiles, start, end, width, height, tints, coarse, tilesFromS, redraws]);
 
   return <canvas ref={canvasRef} style={{ width, height }} />;
 }

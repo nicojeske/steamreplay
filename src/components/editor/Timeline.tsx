@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import type { Gap, Marker, Spike } from "../../bindings";
+import type { ChunkInventory, Gap, Marker, Spike } from "../../bindings";
 import { blocksHeight, highlightRows } from "../../lib/blockLayout";
 import type { LaneMark } from "../../lib/exportMarks";
 import { formatDuration } from "../../lib/format";
 import { itemInTime, segmentBoxes, STRIP_H, timeToPx } from "../../lib/laneGeometry";
-import { hasSound, TRACK_LANE_H, type TrackWaves } from "../../lib/trackLanes";
+import { isThin, TRACK_LANE_H, type TrackWaves } from "../../lib/trackLanes";
 import { TRACKS } from "../../lib/tracks";
 import { formatLaughThreshold } from "../../lib/spikeTuning";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
@@ -62,6 +62,8 @@ type Props = {
   onRetryExports: () => void;
   markers: Marker[];
   gaps: Gap[];
+  /** The Recording's chunks. */
+  chunks: Pick<ChunkInventory, "first">;
   /** Chunk length: the hover frames are one per chunk. */
   segS: number;
   /** Laughter or Loudness as a track of its own, with this threshold; `null`: switched off. */
@@ -105,6 +107,7 @@ export function Timeline({
   onRetryExports,
   markers,
   gaps,
+  chunks,
   segS,
   curve,
 }: Props) {
@@ -129,7 +132,7 @@ export function Timeline({
   const thinOr = (track: TrackId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
   const others =
     thinOr("moments", WAVE_H) +
-    (trackWaves ? TRACKS.reduce((sum, { key }) => sum + thinOr(key, TRACK_LANE_H, !hasSound(trackWaves[key])), 0) : 0) +
+    (trackWaves ? TRACKS.reduce((sum, { key }) => sum + thinOr(key, TRACK_LANE_H, isThin(trackWaves[key])), 0) : 0) +
     thinOr("exports", ROW_H, noExports) +
     thinOr("markers", ROW_H, markers.length === 0) +
     (curve ? thinOr("curve", CURVE_H + 1) : 0);
@@ -199,7 +202,7 @@ export function Timeline({
           {!tiles && analysisStatus}
           {drawn && tiles && <MomentsLane tiles={tiles} spikes={spikes} clipped={clipped} finding={finding} view={view} width={width} />}
         </Track>
-        {trackWaves && <TrackLanes waves={trackWaves} noMix={noMix} eye={eye} view={view} width={drawn ? width : 0} />}
+        {trackWaves && <TrackLanes waves={trackWaves} noMix={noMix} chunks={chunks} segS={segS} eye={eye} view={view} width={drawn ? width : 0} />}
         <Track
           eye={eye("exports")}
           name="Exports"

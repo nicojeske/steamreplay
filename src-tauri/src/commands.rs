@@ -289,19 +289,26 @@ pub async fn analyze_audio(
     Ok(analysis.meta())
 }
 
-/// Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin`, of the Mix or of `track`.
+/// Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin`, of the Mix or of `track`. `first_chunk` is
+/// the layout's: bins count from there, so an analysis of a Recording trimmed since has other ones.
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)]
 pub async fn get_waveform(
     app: AppHandle,
     state: State<'_, MediaState>,
     id: String,
     track: Option<Track>,
+    first_chunk: u32,
     level: u8,
     start_bin: u32,
     count: u32,
 ) -> AppResult<Samples> {
-    loaded(&app, &state, &id, sound_of(track)).await?.pyramid.slice(level.into(), start_bin as usize, count as usize)
+    let analysis = loaded(&app, &state, &id, sound_of(track)).await?;
+    if analysis.first != first_chunk {
+        return Err(AppError::NotFound(format!("{id} was trimmed since this waveform was made")));
+    }
+    analysis.pyramid.slice(level.into(), start_bin as usize, count as usize)
 }
 
 /// The waveform of an uploaded Clip's file: the loaded one, the disk cache, or (`decode`) a fresh
