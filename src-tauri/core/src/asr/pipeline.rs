@@ -32,7 +32,7 @@ const MIN_CHUNK: usize = RATE as usize / 10;
 const VAD_BATCH: usize = 1024;
 /// Zeros are fed in blocks of this many samples.
 const ZERO_BLOCK: usize = 1 << 14;
-/// 10 s.
+/// 10 s. The pieces it finds then start and end up to 0.1 s elsewhere than in one go; more doesn't bring them closer.
 const VAD_WARM_UP: i64 = 10 * RATE as i64;
 
 /// The ASR files: the Parakeet folder and the Silero file.

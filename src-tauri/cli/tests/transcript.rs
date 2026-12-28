@@ -174,7 +174,7 @@ fn a_real_recording_is_transcribed_cached_and_warmed_up() {
 }
 
 /// Opt-in like the test above: five minutes of the real recording, as they grow by one and lose one. What
-/// is kept and added has the words of a transcript of all of it made in one go.
+/// is kept are the words of the transcript before, and what is added are those of one made in one go.
 #[test]
 #[ignore]
 fn a_recording_that_grows_and_is_trimmed_has_the_words_of_a_whole_transcript() {
@@ -204,18 +204,26 @@ fn a_recording_that_grows_and_is_trimmed_has_the_words_of_a_whole_transcript() {
         }
         last.unwrap()
     };
-    let whole = transcript_of(&[0..=119]);
-    let grown = transcript_of(&[0..=99, 0..=109, 0..=119]);
-    assert!(!words(&whole).is_empty());
-    assert_eq!(words(&grown), words(&whole), "grown in two steps");
-    assert_eq!(grown["speechS"], whole["speechS"]);
+    // How many words `b` has at about the same time in `a`.
+    let same = |a: &[(f64, f64, String)], b: &[(f64, f64, String)]| {
+        b.iter().filter(|b| a.iter().any(|a| a.2 == b.2 && (a.0 - b.0).abs() < 0.3)).count()
+    };
+    let whole = words(&transcript_of(&[0..=119]));
+    let grown = words(&transcript_of(&[0..=99, 0..=109, 0..=119]));
+    eprintln!("grown: {} words, {} in one go, {} the same", grown.len(), whole.len(), same(&whole, &grown));
+    assert!(!whole.is_empty());
+    // Only what is around the seam is heard a second time, from a little elsewhere.
+    assert!(same(&whole, &grown) as f64 >= 0.95 * whole.len().max(grown.len()) as f64);
 
-    let whole = words(&transcript_of(&[20..=119]));
     let cut = words(&transcript_of(&[0..=119, 20..=119]));
-    // The recognizer hears other pieces together when it starts later, so a word can differ.
-    let same = cut.iter().filter(|c| whole.iter().any(|w| w.2 == c.2 && (w.0 - c.0).abs() < 0.3)).count();
-    eprintln!("trimmed: {} words, {} in a whole one, {same} the same", cut.len(), whole.len());
-    assert!(same as f64 > 0.9 * cut.len().max(whole.len()) as f64);
+    let left: Vec<_> = whole.iter().filter(|w| w.0 >= 60.0).collect();
+    assert_eq!(cut.len(), left.len());
+    for (c, w) in cut.iter().zip(left) {
+        assert!(c.2 == w.2 && (c.0 + 60.0 - w.0).abs() < 0.011, "{c:?} was {w:?}");
+    }
+    // Not asserted: made anew, the recognizer hears other pieces together and writes some words differently.
+    let anew = words(&transcript_of(&[20..=119]));
+    eprintln!("trimmed: {} words, {} made anew, {} the same", cut.len(), anew.len(), same(&anew, &cut));
 }
 
 /// Opt-in like the test above: ten minutes of the real recording copied into a temp tree, without
