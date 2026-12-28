@@ -77,6 +77,8 @@ export type Upload = {
   folder: string | null;
   fileName: string;
   bytes: number;
+  /** The Person on its Mic, by id; sent for a clip with Tracks. */
+  recorderId: string | null;
   /** When its first frame was recorded, ISO 8601 with a UTC offset. */
   recordedAt: string | null;
   kind: string | null;
@@ -431,6 +433,7 @@ export class FireshareMock {
       folder: form.folder ?? null,
       fileName: form.fileName,
       bytes: Number(form.fileSize),
+      recorderId: form.recorder_id ?? null,
       recordedAt: form.recordedAt ?? null,
       kind: form.kind ?? null,
       reason: form.reason ?? null,

@@ -77,7 +77,7 @@ pub async fn run(ctx: &Ctx, job: QueueJob) -> JobEvent {
     };
     // Nobody said why this one was picked.
     let meta = UploadMeta { facts: ClipFacts { recorded_at, ..Default::default() }, ..meta };
-    match upload_clip(ctx, &path, recording, &meta).await {
+    match upload_clip(ctx, &path, recording, meta).await {
         Ok(upload) => JobEvent::Done { record: None, export: exported, upload: Some(upload) },
         Err(e) => JobEvent::stopped(JobPhase::Upload, e, Some(path)),
     }
@@ -85,13 +85,19 @@ pub async fn run(ctx: &Ctx, job: QueueJob) -> JobEvent {
 
 /// Uploads the file, unless the server already has it, and attaches the share link to its Clip in
 /// the Clip ledger: in the log of `recording` when it is known, else wherever the ledger finds it.
-async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &UploadMeta) -> AppResult<UploadResult> {
+async fn upload_clip(
+    ctx: &Ctx,
+    path: &Path,
+    recording: Option<String>,
+    mut meta: UploadMeta,
+) -> AppResult<UploadResult> {
     let Some(client) = &ctx.fireshare else {
         return Err(not_connected());
     };
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
+    meta.facts.recorder_id = ctx.recorder_id(client, path, None).await?;
     let started = std::time::Instant::now();
-    let upload = client.upload(path, meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
+    let upload = client.upload(path, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
     log::info!(
         "{} {} at {} in {:?}",
         if upload.duplicate { "found" } else { "uploaded" },
@@ -99,7 +105,7 @@ async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &U
         upload.url,
         started.elapsed()
     );
-    let (data_dir, path, url, title) = (ctx.data_dir.clone(), path.to_owned(), upload.url.clone(), meta.title.clone());
+    let (data_dir, path, url, title) = (ctx.data_dir.clone(), path.to_owned(), upload.url.clone(), meta.title);
     update_ledger("could not store the share link in the Clip ledger", move || {
         ledger::attach_link(&data_dir, &path, recording.as_deref(), &url, title.as_deref())
     })
@@ -153,9 +159,12 @@ async fn update_ledger(what: &'static str, update: impl FnOnce() -> AppResult<()
 mod tests {
     use super::super::stub::{self, Stub};
     use super::*;
-    use crate::fireshare::test_server::{HOLD, chunks_field, mock, test_client};
+    use crate::fireshare::test_server::{HOLD, chunks_field, in_two_chunks, mock, test_client};
     use crate::jobs::ClipExporter;
     use crate::media::clip_export::tests::with_ffmpeg;
+    use steamreplay_core::app::You;
+    use steamreplay_core::media::ffmpeg::FfmpegPaths;
+    use steamreplay_testkit::clip_file::{self, Stream, TRACK_STREAMS};
 
     /// A whole upload of a 10-byte clip in 4-byte chunks.
     const UPLOAD: [(u16, &str); 4] = [
@@ -187,6 +196,106 @@ mod tests {
 
     fn job(export: Option<QueueExport>, upload: Option<UploadMeta>) -> QueueJob {
         QueueJob { export, path: None, recording: None, upload }
+    }
+
+    /// A whole upload of a clip in two chunks.
+    const TWO_CHUNKS: [(u16, &str); 3] =
+        [(200, r#"{"exists":false}"#), (202, r#"{"received":1,"total":2}"#), (201, r#"{"status":"accepted"}"#)];
+
+    /// Uploads a file with `streams` as Recent exports does, with `you` chosen, to a server that gives `options`
+    /// (empty: it is never asked for them); the `recorder_id` that every chunk had.
+    async fn recorder_sent(
+        paths: &FfmpegPaths,
+        streams: &[Stream],
+        you: Option<You>,
+        options: &[(u16, &'static str)],
+    ) -> Option<String> {
+        let data = tempfile::tempdir().unwrap();
+        let clip = data.path().join("clip.mp4");
+        clip_file::with_streams(&paths.ffmpeg, &clip, 1.0, streams);
+        let (base, seen) = mock([options, &TWO_CHUNKS].concat()).await;
+        let (mut ctx, _) = stub::ctx(data.path(), Some(in_two_chunks(&base, &clip)));
+        ctx.ffmpeg = Some(paths.clone());
+        // "" stands for the server of this upload.
+        ctx.you = stub::chosen_or_nobody(you.map(|you| match you.server.as_str() {
+            "" => You { server: base.clone(), ..you },
+            _ => you,
+        }));
+        let end = run(&ctx, QueueJob { export: None, path: Some(clip), recording: None, upload: meta() }).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), options.len() + TWO_CHUNKS.len(), "{seen:?}");
+        chunks_field(&seen, "recorder_id")
+    }
+
+    fn you(person_id: u32, name: &str, server: &str) -> Option<You> {
+        Some(You { person_id, name: name.into(), server: server.into() })
+    }
+
+    #[tokio::test]
+    async fn a_clip_with_tracks_is_uploaded_naming_the_you_are_person_as_the_server_has_them() {
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let options = [(200, stub::PERSONS)];
+        let sent = async |you| recorder_sent(&paths, &TRACK_STREAMS, you, &options).await;
+        // Chosen on this server, and renamed since.
+        assert_eq!(sent(you(3, "Anna", "")).await.as_deref(), Some("3"));
+        // Deleted and made again.
+        assert_eq!(sent(you(9, "Ana", "")).await.as_deref(), Some("3"));
+        // Chosen on another server, where another Person has the id.
+        assert_eq!(sent(you(4, "Ana", "https://home.example.com")).await.as_deref(), Some("3"));
+        // Not listed here: nothing rather than someone else.
+        assert_eq!(sent(you(3, "Cara", "https://home.example.com")).await, None);
+    }
+
+    #[tokio::test]
+    async fn an_upload_names_nobody_with_nobody_chosen_or_for_a_clip_with_one_sound() {
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        // Neither asks the server for its options.
+        assert_eq!(recorder_sent(&paths, &TRACK_STREAMS, None, &[]).await, None);
+        assert_eq!(recorder_sent(&paths, &TRACK_STREAMS[..1], you(3, "Ana", ""), &[]).await, None);
+    }
+
+    #[tokio::test]
+    async fn an_export_whose_options_cant_be_read_keeps_the_file_and_retry_uploads_it() {
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let data = tempfile::tempdir().unwrap();
+        let detail = with_ffmpeg::footage_with_tracks(data.path(), &paths).await;
+        let deps = with_ffmpeg::real_deps(paths.clone()).await;
+        let exporter = Arc::new(ClipExporter { deps, detail, offset_s: 0.0 });
+        let spec = QueueExport { exporter, ..export(Stub::Fails, data.path()) };
+        let (base, seen) = mock(vec![(500, "boom")]).await;
+        let (mut ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        ctx.ffmpeg = Some(paths.clone());
+        ctx.you = stub::chosen_or_nobody(you(3, "Ana", &base));
+
+        let end = run(&ctx, job(Some(spec), meta())).await;
+
+        let JobEvent::Failed { phase: JobPhase::Upload, path: Some(path), .. } = end else { panic!("{end:?}") };
+        assert!(path.is_file());
+        assert_eq!(seen.lock().unwrap().len(), 1, "nothing was sent after the options");
+        assert_eq!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0].path, path);
+
+        let (base, seen) = mock([vec![(200, stub::PERSONS)], TWO_CHUNKS.to_vec()].concat()).await;
+        ctx.fireshare = Some(in_two_chunks(&base, &path));
+        let retry = QueueJob { export: None, path: Some(path), recording: Some(RECORDING.into()), upload: meta() };
+        let end = run(&ctx, retry).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        assert_eq!(chunks_field(&seen.lock().unwrap(), "recorder_id").as_deref(), Some("3"));
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_gone_is_reported_by_the_upload_itself() {
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let data = tempfile::tempdir().unwrap();
+        let (base, seen) = mock(vec![]).await;
+        let (mut ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        ctx.ffmpeg = Some(paths);
+        ctx.you = stub::chosen_or_nobody(you(3, "Ana", &base));
+        let gone = Some(data.path().join("gone.mp4"));
+        let end = run(&ctx, QueueJob { export: None, path: gone, recording: None, upload: meta() }).await;
+        let JobEvent::Failed { error, .. } = end else { panic!("{end:?}") };
+        assert!(!matches!(error, AppError::Ffmpeg(_)), "{error:?}");
+        assert!(seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

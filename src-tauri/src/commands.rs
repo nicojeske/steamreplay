@@ -750,14 +750,16 @@ pub struct HighlightUpload {
 
 /// What a job needs of the app: the data folder, its job folder in the export cache, the cancel
 /// token of job `job_id` (for `cancel_job`), and its events going down `events`.
-fn job_ctx(
+async fn job_ctx(
     app: &AppHandle,
     job: &steamreplay_core::media::JobGuard<'_>,
     job_id: &str,
     fireshare: Option<fireshare::Client>,
     events: Channel<JobEvent>,
 ) -> AppResult<jobs::Ctx> {
+    let ffmpeg = ffmpeg_paths(app, &app.state::<MediaState>()).await;
     Ok(jobs::Ctx {
+        ffmpeg: ffmpeg.inspect_err(|e| log::warn!("uploads go without the Recorder: {}", e.full())).ok(),
         data_dir: app_dirs::data_dir()?,
         work_dir: export_cache_dir()?.join(job_id),
         fireshare,
@@ -817,7 +819,7 @@ pub async fn publish_highlight(
             }
             None => None,
         };
-        let ctx = job_ctx(&app, &job, &job_id, fireshare, events)?;
+        let ctx = job_ctx(&app, &job, &job_id, fireshare, events).await?;
         Ok((ctx, Publish { recording: recording.clone(), offset_s, id: highlight.clone(), approve, upload: game }))
     };
     // A job that could not start failed in its first step; the command itself never fails.
@@ -875,7 +877,7 @@ pub async fn publish_gag_video(
         } else {
             None
         };
-        let ctx = job_ctx(&app, &job, &job_id, fireshare, events)?;
+        let ctx = job_ctx(&app, &job, &job_id, fireshare, events).await?;
         Ok((ctx, GagVideo { recording: recording.clone(), gag: gag.clone(), make, upload: game }))
     };
     // A job that could not start failed in its first step; the command itself never fails.
@@ -1369,7 +1371,7 @@ pub async fn run_export_job(
             None => None,
         };
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
-        let ctx = job_ctx(&app, &job, &job_id, fireshare, events)?;
+        let ctx = job_ctx(&app, &job, &job_id, fireshare, events).await?;
         Ok((ctx, QueueJob { export, path, recording, upload }))
     };
     // A job that could not start failed in its first step; the command itself never fails.
