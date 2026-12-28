@@ -3,6 +3,7 @@
 import { commands, type SessionDetail } from "../bindings";
 import { unwrap } from "../lib/ipc";
 import { useHighlightCounts } from "./highlightCounts";
+import { openTracks, readDefaults } from "./trackVolumes";
 import { useUi, type TopTab } from "./ui";
 import { setVideoStart, videoStart } from "./videoStart";
 import { useView } from "./view";
@@ -29,7 +30,10 @@ async function openingTab(id: string): Promise<TopTab> {
  * times move to where their footage is now.
  */
 export async function readRecording(id: string): Promise<{ detail: SessionDetail; show: () => void }> {
-  const [detail, topTab] = await Promise.all([unwrap(commands.getSession(id)), shownId === id ? null : openingTab(id)]);
+  const [[detail, defaults], topTab] = await Promise.all([
+    unwrap(commands.getSession(id)).then(async (detail) => [detail, await readDefaults(detail)] as const),
+    shownId === id ? null : openingTab(id),
+  ]);
   const show = () => {
     const byS = setVideoStart(id, detail.offsetS);
     if (shownId === id) {
@@ -38,6 +42,7 @@ export async function readRecording(id: string): Promise<{ detail: SessionDetail
     }
     shownId = id;
     useView.getState().reset(detail.summary.durationS);
+    openTracks(id, defaults);
     if (topTab) useUi.getState().set({ topTab });
   };
   return { detail, show };

@@ -125,6 +125,7 @@ fn clip(in_s: f64) -> ExportedClip {
         mode: ExportModeKind::Precise,
         preset: None,
         opts: None,
+        tracks: None,
         size_bytes: 1,
         finished_at: "2026-12-12T20:15:00+01:00".to_owned(),
         fireshare_url: None,

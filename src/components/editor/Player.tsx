@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { RotateCcw, VideoOff } from "lucide-react";
 import { commands, type PreviewInfo } from "../../bindings";
-import { errorMessage, unwrap } from "../../lib/ipc";
+import { errorMessage, Failure, unwrap } from "../../lib/ipc";
 import { canPlayOriginal, MsePlayer, originalSource, transcodeSource, type PlayerStatus } from "../../lib/msePlayer";
 import { useShortcut } from "../../lib/shortcuts";
+import { isMix } from "../../lib/tracks";
+import { TrackSound } from "../../lib/trackSound";
+import { toast } from "../../state/toasts";
+import { useTrackVolumes } from "../../state/trackVolumes";
 import { followVolume } from "../../state/volume";
 import { selectionSegments, startPass } from "../../state/cutting";
 import { followPlayhead, useView } from "../../state/view";
@@ -31,6 +35,7 @@ const fellBack = new Set<string>();
 export function Player({ id, onInfo }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<MsePlayer | null>(null);
+  const trackSoundRef = useRef<TrackSound | null>(null);
   const [load, setLoad] = useState<Load>({ kind: "opening" });
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<PlayerStatus>({ kind: "idle" });
@@ -108,11 +113,45 @@ export function Player({ id, onInfo }: Props) {
   // Volume and mute from the transport. Properties of the element, so they survive a new MsePlayer.
   useEffect(() => followVolume(() => videoRef.current), []);
 
+  // The Tracks beside the video, instead of its own sound: once one was turned down, or their sliders were opened.
+  const tracks = load.kind === "ready" ? load.info.tracks : null;
+  const playTracks = useTrackVolumes((s) => !s.failed && (s.wanted || !isMix(s.volumes)));
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !tracks || !playTracks) return;
+    const sound = new TrackSound(video, {
+      id,
+      chunks: tracks,
+      volumes: useTrackVolumes.getState().volumes,
+      at: playerRef.current?.seeking ? useView.getState().playheadS : video.currentTime,
+      main: {
+        get seeking() {
+          return playerRef.current?.seeking ?? true;
+        },
+        pause: () => playerRef.current?.pause(),
+      },
+      onFailed: (message) => {
+        useTrackVolumes.setState({ failed: true });
+        toast.error(new Failure("The Tracks of this recording can't be played, so you hear the Mix. Clips still get the volumes you set.", message));
+      },
+    });
+    trackSoundRef.current = sound;
+    const stop = useTrackVolumes.subscribe((s, prev) => s.volumes !== prev.volumes && sound.setVolumes(s.volumes));
+    return () => {
+      stop();
+      sound.destroy();
+      trackSoundRef.current = null;
+    };
+  }, [id, tracks, playTracks]);
+
   // Seeks from the timeline, the moments list and keys.
   useEffect(
     () =>
       useView.subscribe((s, prev) => {
-        if (s.seekSeq !== prev.seekSeq) playerRef.current?.seek(s.seekTarget);
+        if (s.seekSeq !== prev.seekSeq) {
+          playerRef.current?.seek(s.seekTarget);
+          trackSoundRef.current?.seek(s.seekTarget);
+        }
         if (s.playSeq !== prev.playSeq) {
           setReverse(0);
           playerRef.current?.play();

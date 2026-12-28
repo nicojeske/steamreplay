@@ -162,7 +162,7 @@ impl Exporter for ClipExporter {
             if segments.iter().any(|s| s.end_s <= 0.0) {
                 return Err(AppError::NotFound(TRIMMED.into()));
             }
-            let req = Request { segments: &segments, opts: req.opts, target: req.target };
+            let req = Request { segments: &segments, ..*req };
             let mut clip = clip_export::export(&self.deps, &self.detail, &req, job).await?;
             clip.result = clip.result.moved(trimmed_s);
             Ok(clip)

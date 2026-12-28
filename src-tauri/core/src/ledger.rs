@@ -23,6 +23,7 @@ use crate::error::{AppError, AppResult};
 use crate::highlights::{self, Segment, file_error, moved_segments, read, write_atomic};
 use crate::steam::recordings::file_stem;
 use crate::stored_ranges::{self, moved};
+use crate::tracks::TrackVolumes;
 
 /// The newest file format version this build reads, and the one it writes. Version 1 has ranges in video
 /// time, version 2 counts them from the Recording's start.
@@ -134,6 +135,9 @@ pub struct ExportedClip {
     /// before the ledger kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opts: Option<EncodeOpts>,
+    /// The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracks: Option<TrackVolumes>,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// RFC 3339 local time.
@@ -547,6 +551,7 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
                     clips.push(ExportedClip {
                         preset: None,
                         opts: None,
+                        tracks: None,
                         path: entry.path,
                         name: entry.name,
                         game_name: entry.game_name,

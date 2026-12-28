@@ -9,6 +9,7 @@ use steamreplay_core::highlights::{self, ClipRequest, Segment, Status, Suggestio
 use steamreplay_core::ledger::{
     self, EncodeOpts, ExportModeKind, ExportedClip, Quality, RECENT_LIMIT, UploadKind, UploadedClip, VideoCodec,
 };
+use steamreplay_core::tracks::TrackVolumes;
 
 const BG: &str = "115461900/bg/bg_1445790_20261015_210120";
 const CLIP: &str = "115461900/clip/clip_1623730_20261010_164846";
@@ -26,6 +27,7 @@ fn clip(file: &str, in_s: f64) -> ExportedClip {
         mode: ExportModeKind::Precise,
         preset: None,
         opts: None,
+        tracks: None,
         size_bytes: 1_234_567,
         finished_at: "2026-12-12T20:15:00+01:00".to_owned(),
         fireshare_url: Some("https://fireshare.example/w/abc".to_owned()),
@@ -103,6 +105,21 @@ fn a_clip_keeps_its_encode_options_and_one_logged_without_them_has_none() {
     );
     // The old entry is written back as it was, without options.
     assert!(stored["clips"][0].get("opts").is_none(), "{stored}");
+}
+
+#[test]
+fn a_clip_keeps_the_volumes_of_its_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let tracks = Some(TrackVolumes { game: 0, voice: 60, ..Default::default() });
+    ledger::record(dir.path(), BG, 0.0, &clip("mix.mp4", 1.0)).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &ExportedClip { tracks, ..clip("quiet.mp4", 20.0) }).unwrap();
+
+    let clips = ledger::clips_of(dir.path(), BG, 0.0).unwrap();
+    assert_eq!(clips.iter().map(|c| c.tracks).collect::<Vec<_>>(), [None, tracks]);
+    let stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(ledger::log_path(dir.path(), BG)).unwrap()).unwrap();
+    assert!(stored["clips"][0].get("tracks").is_none(), "{stored}");
+    assert_eq!(stored["clips"][1]["tracks"], json!({"game": 0, "mic": 100, "voice": 60, "other": 100}));
 }
 
 #[test]
@@ -567,6 +584,7 @@ fn the_import_adds_an_entry_whose_clip_is_missing_from_its_log() {
             mode: ExportModeKind::Fast,
             preset: None,
             opts: None,
+            tracks: None,
             size_bytes: 77,
             finished_at: "2026-11-01T18:00:00+01:00".to_owned(),
             fireshare_url: Some("https://x/w/1".to_owned()),
