@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use steamreplay_core::media::{self, ffmpeg};
+use steamreplay_testkit::clip_file::{FIRST_PEAK, five_streams};
 use tokio_util::sync::CancellationToken;
 
 use common::ffmpeg_or_skip;
@@ -69,4 +70,19 @@ async fn a_replaced_clip_file_is_not_served_from_the_old_cache() {
     assert!(media::load_cached_clip(&cache, &clip).is_none());
     let err = media::analyze_clip(&paths, &cache, &clip, Arc::new(|_| {}), &CancellationToken::new()).await;
     assert!(err.is_err(), "undecodable audio is an error");
+}
+
+#[tokio::test]
+async fn a_clip_with_tracks_draws_its_first_audio_stream() {
+    let Some(paths) = ffmpeg_or_skip() else { return };
+    let tmp = tempfile::tempdir().unwrap();
+    let clip = tmp.path().join("tracks.mp4");
+    five_streams(&paths.ffmpeg, &clip, 2.0);
+    let cache = tmp.path().join("waveform");
+    let a = media::analyze_clip(&paths, &cache, &clip, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+
+    // The other streams' tones are a fifth as loud.
+    let rms = FIRST_PEAK / std::f64::consts::SQRT_2;
+    let middle = &a.pyramid.level0()[50..150];
+    assert!(middle.iter().all(|b| (f64::from(b[2]) - rms).abs() < 0.03), "RMS {}", middle[0][2]);
 }
