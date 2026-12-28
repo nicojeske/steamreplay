@@ -112,7 +112,7 @@ function ClippedCheck({ names }: { names: readonly string[] | null }) {
   );
 }
 
-/** Laughs (or loud moments) and Steam markers in one list, with the detection tuning on top. */
+/** Laughs (or loud moments) and markers in one list, with the detection tuning on top. */
 export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analysis: Analysis }) {
   const { spikes, params, busy, detector } = analysis;
   const laughs = detector === "laughter";
@@ -184,7 +184,7 @@ export function MomentsTab({ detail, analysis }: { detail: SessionDetail; analys
         <EmptyState icon={<MomentIcon size={22} />} title={running ? "Analysing audio…" : "Nothing here"} className={`compact ${running ? "late" : ""}`}>
           <p className="muted">
             {filter === "markers"
-              ? "No Steam markers in this recording."
+              ? "No markers in this recording."
               : ready
                 ? `No ${laughs ? "laughs" : "loud moments"} found. Try a higher sensitivity.`
                 : running

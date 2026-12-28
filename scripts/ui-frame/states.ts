@@ -61,7 +61,7 @@ async function steps(page: Page) {
   await page.click(refresh);
   await says("no recordings", noRecordingText, "No recordings found");
   const empty = (await noRecordingText(page)) ?? "";
-  check("it lists the checked folders and offers to choose one", empty.includes("Checked these Steam folders") && empty.includes(recordings) && empty.includes("Choose recordings folder…"));
+  check("it lists the checked folders and offers to choose one", empty.includes("Checked these folders") && empty.includes(recordings) && empty.includes("Choose recordings folder…"));
   check("the Library says so too", (await libraryText(page)).includes("No recordings"));
   await page.screenshot("no recordings");
   renameSync(`${recordings}-away`, recordings);

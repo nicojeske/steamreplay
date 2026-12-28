@@ -17,6 +17,8 @@ pub struct Info {
     cache_dir: PathBuf,
     settings_file: PathBuf,
     steam_roots: Vec<PathBuf>,
+    /// The root Nightcap's pointer file names, there or not.
+    nightcap_root: Option<PathBuf>,
     recordings_roots: Vec<PathBuf>,
     ffmpeg: Lookup<Ffmpeg>,
     laughter_model: Lookup<PathBuf>,
@@ -73,6 +75,7 @@ pub fn info(env: &Env) -> CliResult<Info> {
         cache_dir: env.cache_root.clone(),
         settings_file: app::settings_file(&env.data_dir),
         steam_roots: found.steam_roots,
+        nightcap_root: found.nightcap.map(|c| c.path),
         recordings_roots: found.accounts.into_iter().map(|a| a.recordings_root).collect(),
         ffmpeg: ffmpeg.into(),
         laughter_model: app::find_model_in(laughter::MODEL_FILE, settings.models_dir.as_deref()).into(),

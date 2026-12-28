@@ -2,8 +2,9 @@
 // by the Rust tests' own fixture (`src-tauri/testkit`), whose `nightcap::Spec` says what each field does.
 
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { bin } from "./ui-driver.ts";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { bin, profile } from "./ui-driver.ts";
 
 /** What a Track plays; a tone in Hz, an ffmpeg audio source, or a file. Silent once that ends. */
 type Sound = { tone: number } | "silence" | { lavfi: string } | { file: string };
@@ -54,6 +55,13 @@ export function makeNightcap(root: string, spec: Partial<NightcapSpec> = {}): Ni
     trim: (chunks) => void fixture(["trim", dir, `${chunks}`]),
     age: (seconds) => void fixture(["age", dir, `${seconds}`]),
   };
+}
+
+/** Writes Nightcap's pointer file into this run's profile, so that the app and the CLI find the recordings in `root`. */
+export function pointAt(root: string) {
+  const dir = join(profile.XDG_CONFIG_HOME, "nightcap");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "root"), `${root}\n`);
 }
 
 /** How loud each Track's own tone is in a media file, such as an exported clip (dBFS): about -18 if it is there, under -60 if not. */

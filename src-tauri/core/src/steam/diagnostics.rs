@@ -1,18 +1,13 @@
 //! Plain-text report that remote teammates paste when discovery goes wrong.
 
 use std::fmt::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::locate::{self, RootCheck, SteamAccount};
+use super::locate::{self, Discovery, RootCheck};
 use super::recordings::{SessionKind, SessionSummary};
 
-pub fn report(
-    checks: &[RootCheck],
-    roots: &[PathBuf],
-    override_root: Option<&Path>,
-    accounts: &[SteamAccount],
-    sessions: &[SessionSummary],
-) -> String {
+pub fn report(found: &Discovery, override_root: Option<&Path>, sessions: &[SessionSummary]) -> String {
+    let Discovery { checked_roots, steam_roots, nightcap, accounts } = found;
     let mut s = String::new();
     // Writing to a String cannot fail.
     let _ = writeln!(s, "SteamReplay {} diagnostics", env!("CARGO_PKG_VERSION"));
@@ -20,14 +15,15 @@ pub fn report(
     let _ = writeln!(s, "Override: {}", override_root.map_or("none".into(), |p| p.display().to_string()));
 
     let _ = writeln!(s, "\nChecked Steam roots:");
-    for c in checks {
-        let mark = if c.exists { "x" } else { " " };
-        let canon = c.canonical.as_ref().map(|p| format!(" -> {}", p.display())).unwrap_or_default();
-        let _ = writeln!(s, "  [{mark}] {}{canon}", c.path.display());
+    for c in checked_roots {
+        let _ = writeln!(s, "  {}", check_line(c));
     }
 
+    let _ = writeln!(s, "\nNightcap's root:");
+    let _ = writeln!(s, "  {}", nightcap.as_ref().map_or("no pointer file".into(), check_line));
+
     let _ = writeln!(s, "\nSteam roots used:");
-    for root in roots {
+    for root in steam_roots {
         let _ = writeln!(s, "  {}", root.display());
         for id in locate::account_ids(root) {
             let cfg = locate::localconfig_path(root, &id);
@@ -71,4 +67,11 @@ pub fn report(
         );
     }
     s
+}
+
+/// `[x] <path> -> <canonical path>`; `[ ]` for one that is not there.
+fn check_line(c: &RootCheck) -> String {
+    let mark = if c.exists { "x" } else { " " };
+    let canon = c.canonical.as_ref().map(|p| format!(" -> {}", p.display())).unwrap_or_default();
+    format!("[{mark}] {}{canon}", c.path.display())
 }

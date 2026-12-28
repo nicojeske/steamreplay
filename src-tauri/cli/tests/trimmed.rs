@@ -22,13 +22,15 @@ fn recording() -> Option<(TestEnv, Recording, String)> {
             return None;
         }
     };
-    let t = TestEnv::new();
-    let root = t.recordings_root();
+    let mut t = TestEnv::new();
+    let root = t.scratch().join("nightcap");
     let mic = Sound::Lavfi("aevalsrc=exprs='0.125*sin(2*PI*(400+200*floor(t/3))*t)':s=48000".into());
     let sounds = Sounds { mic, ..Default::default() };
     let r = nightcap::make(&ff.ffmpeg, &root, Spec { first_chunk: 101, chunks: 8, sounds, ..Default::default() });
-    t.set_setting("recordingsRootOverride", Value::String(root.to_string_lossy().into_owned()));
-    let id = t.id_of(&r.dir);
+    let pointer = t.scratch().join("pointer");
+    std::fs::write(&pointer, format!("{}\n", root.display())).unwrap();
+    t.env.nightcap_pointer = Some(pointer);
+    let id = format!("nightcap/bg/{}", r.folder);
     Some((t, r, id))
 }
 

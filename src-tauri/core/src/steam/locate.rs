@@ -1,5 +1,5 @@
-//! Finding Steam installs, accounts, their recording folders and game names.
-//! Everything here only reads from Steam's folders.
+//! Finding Steam installs, accounts, their recording folders and game names, and Nightcap's root.
+//! Everything here only reads from these folders.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -9,15 +9,25 @@ use keyvalues_parser::{Obj, Value as VdfValue};
 use serde::Serialize;
 use specta::Type;
 
+use super::nightcap;
+
+/// One source of recordings: a Steam account, the folder override, or Nightcap's root.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SteamAccount {
+    /// Steam's number, `custom` or [`nightcap::ACCOUNT_ID`].
     pub account_id: String,
     pub recordings_root: PathBuf,
     pub export_dir: Option<PathBuf>,
 }
 
-/// A Steam root candidate and what was found there (for the empty state and diagnostics).
+impl SteamAccount {
+    pub fn is_nightcap(&self) -> bool {
+        self.account_id == nightcap::ACCOUNT_ID
+    }
+}
+
+/// A Steam root candidate, or Nightcap's root, and what was found there (for the empty state and diagnostics).
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RootCheck {
@@ -200,24 +210,37 @@ fn read_settings(steam_root: &Path, account_id: &str) -> BTreeMap<String, String
     }
 }
 
-/// What the app and the CLI see of Steam: which candidate roots exist, the Steam installs among
-/// them and the accounts with recordings.
+/// What the app and the CLI see of Steam and Nightcap: which candidate roots exist, the Steam installs
+/// among them, Nightcap's root and the accounts with recordings.
 #[derive(Debug, Clone)]
 pub struct Discovery {
     pub checked_roots: Vec<RootCheck>,
     pub steam_roots: Vec<PathBuf>,
+    /// The root Nightcap's pointer file names; `None` without that file.
+    pub nightcap: Option<RootCheck>,
     pub accounts: Vec<SteamAccount>,
 }
 
-/// The whole discovery chain over `candidates`. With an override, that folder is the only account.
-pub fn discover(candidates: &[PathBuf], override_root: Option<&Path>) -> Discovery {
+/// The whole discovery chain over `candidates` and Nightcap's pointer file (see [`nightcap::pointer_file`]).
+/// With an override, that folder is the only account.
+pub fn discover(candidates: &[PathBuf], nightcap_pointer: Option<&Path>, override_root: Option<&Path>) -> Discovery {
     let checked_roots = check_roots(candidates);
     let steam_roots = steam_roots(&checked_roots);
-    let accounts = discover_accounts(&steam_roots, override_root);
-    Discovery { checked_roots, steam_roots, accounts }
+    let mut accounts = discover_accounts(&steam_roots, override_root);
+    let nightcap = nightcap_pointer.and_then(nightcap::read_pointer).and_then(|root| check_roots(&[root]).pop());
+    if override_root.is_none()
+        && let Some(root) = nightcap.as_ref().and_then(|c| c.canonical.clone())
+    {
+        accounts.push(SteamAccount {
+            account_id: nightcap::ACCOUNT_ID.into(),
+            recordings_root: root,
+            export_dir: None,
+        });
+    }
+    Discovery { checked_roots, steam_roots, nightcap, accounts }
 }
 
-/// All accounts that have recordings. With an override, only that folder is used.
+/// All Steam accounts that have recordings. With an override, only that folder is used.
 pub fn discover_accounts(roots: &[PathBuf], override_root: Option<&Path>) -> Vec<SteamAccount> {
     let mut found = Vec::new();
     for root in roots {
