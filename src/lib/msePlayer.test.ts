@@ -65,7 +65,7 @@ beforeEach(() => {
   const waiting: (() => void)[] = [];
   vi.stubGlobal("MediaSource", FakeMediaSource);
   vi.stubGlobal("URL", { createObjectURL: () => "blob:x", revokeObjectURL: () => {} });
-  vi.stubGlobal("fetch", () => new Promise((resolve) => waiting.push(() => resolve({ status: 200, ok: true, arrayBuffer: async () => new ArrayBuffer(0) }))));
+  vi.stubGlobal("fetch", () => new Promise((resolve) => waiting.push(() => resolve({ status: 200, ok: true, arrayBuffer: async () => new ArrayBuffer(8) }))));
   vi.spyOn(performance, "now").mockImplementation(() => now);
   now = 1000;
   video = new FakeVideo();
@@ -211,5 +211,40 @@ describe("footage that was deleted since the recording was opened", () => {
     await land();
     expect(video.currentTime).toBeCloseTo(15.01);
     expect(video.paused).toBe(true);
+  });
+});
+
+describe("a new MediaSource", () => {
+  /** What the video was told, in order. */
+  const recorded = () => {
+    const told: string[] = [];
+    let at = 0;
+    Object.defineProperty(video, "currentTime", {
+      get: () => at,
+      set: (t: number) => {
+        at = t;
+        told.push(`to ${t}`);
+      },
+    });
+    vi.spyOn(FakeSourceBuffer.prototype, "appendBuffer").mockImplementation(function (this: FakeSourceBuffer) {
+      told.push("append");
+      queueMicrotask(() => this.dispatchEvent(new Event("updateend")));
+    });
+    return told;
+  };
+
+  it("is told where to go before it gets footage, and not again after: WebKitGTK can lock up", async () => {
+    const told = recorded();
+    player.seek(121);
+    await land();
+    expect(told.slice(0, 2)).toEqual(["to 121", "append"]);
+    expect(told.filter((t) => t !== "append")).toEqual(["to 121"]);
+  });
+
+  it("is not told to go to the start, where it stands", async () => {
+    const told = recorded();
+    player.seek(0);
+    await land();
+    expect(told.filter((t) => t !== "append")).toEqual([]);
   });
 });

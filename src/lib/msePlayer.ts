@@ -10,6 +10,10 @@ const KEEP_BEHIND_S = 60;
 const PAUSE_HOLD_MS = 1500;
 /** A video that has not moved yet counts as standing at any time before this (s). */
 const AT_START_S = 0.1;
+/** So far into the first segment behind missing ones, where the sound has started too: `snap` leaves that alone. */
+const BEHIND_GAP_S = 0.05;
+/** Times closer than this are the same place; `snap` moves by at least as much. */
+const SAME_S = 0.0005;
 
 const isQuota = (e: unknown) => e instanceof DOMException && e.name === "QuotaExceededError";
 
@@ -105,6 +109,8 @@ export class MsePlayer {
   private quotaReloaded = false;
   private destroyed = false;
   private failedSegment: number | null = null;
+  /** Nothing but init segments was appended to this MediaSource. */
+  private empty = true;
   /** An append failed between two pieces of a segment: only a fresh MediaSource can go on. */
   private halfAppended = false;
 
@@ -158,6 +164,7 @@ export class MsePlayer {
     this.sbs = [];
     this.next = null;
     this.halfAppended = false;
+    this.empty = true;
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
     this.objectUrl = URL.createObjectURL(ms);
     this.video.src = this.objectUrl;
@@ -373,7 +380,7 @@ export class MsePlayer {
     if (!responses || responses[0]?.status === 404) {
       // A segment with no chunks on disk: leave a gap and continue after it.
       this.next = s + 1;
-      if (this.target !== null && this.segmentOf(this.target) === s) this.target = (s + 1) * this.segS;
+      if (this.target !== null && this.segmentOf(this.target) === s) this.target = (s + 1) * this.segS + BEHIND_GAP_S;
       this.enqueueAppend(gen, s + 1);
       return;
     }
@@ -394,6 +401,11 @@ export class MsePlayer {
     }
     this.check(gen);
     if (this.sbs.length === 0) throw new Error("Preview not available");
+    // Setting `currentTime` flushes the pipeline. While the decoder is being set up, which the first
+    // segment starts, WebKitGTK's main thread can lock up with it for good: the window stops
+    // answering. So a new MediaSource is told where to go before it gets any footage.
+    if (this.empty && this.target !== null && this.target >= AT_START_S) this.video.currentTime = this.target;
+    this.empty = false;
     for (const [i, sb] of this.sbs.entries()) {
       const d = data[i];
       if (!d) continue;
@@ -421,10 +433,8 @@ export class MsePlayer {
     }
     if (this.target !== null && this.segmentOf(this.target) === s) {
       const at = this.snap(this.target);
-      // Setting `currentTime` flushes the pipeline, also to where the video stands. On a new
-      // MediaSource the decoder is just being set up then, and WebKitGTK's main thread can lock up
-      // with it for good: the window stops answering.
-      if (this.video.currentTime !== 0 || at >= AT_START_S) this.video.currentTime = at;
+      // Not again to where the video stands, or was sent before the append: that would flush, see above.
+      if (Math.abs(this.video.currentTime - at) > SAME_S && (this.video.currentTime !== 0 || at >= AT_START_S)) this.video.currentTime = at;
       this.target = null;
       this.opts.onStatus({ kind: "idle" });
       if (this.resume) {
