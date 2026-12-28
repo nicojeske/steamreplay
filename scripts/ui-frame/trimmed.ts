@@ -109,6 +109,8 @@ async function steps(page: Page) {
   check(`nothing is selected or played for it: ${await selectionText(page)}`, (await selectionTimes(page)).length === 0 && close(await playheadSeconds(page), 40, 0.2));
   await page.click(rowButton(GONE, "Approve"));
   check("it can't be approved", !(await shows(page, pickerButton("Approve"))));
+  const hints = (await toastTexts(page)).filter((t) => t.includes("no longer in the recording")).length;
+  check(`the hint is not said a second time under itself: ${hints}`, hints === 1);
   await page.resize(960, 600);
   await until("the narrowest right column", async () => (await panelSize(page, "Highlights and Moments"))?.width === 300);
   const cut = await cutOffControls(page);
