@@ -395,13 +395,58 @@ pub fn attach_link(
     }
 }
 
+/// Where a logged Clip starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipStart {
+    pub recording: String,
+    /// Where its first segment starts, counted from the Recording's start.
+    pub start_s: f64,
+}
+
+/// Where the Clip at `clip_path` starts, by its newest entry: in the log of `recording` when it is known,
+/// else in any. `None` when no log that can be read has it, or when that log is still in video time.
+pub fn start_of(data_dir: &Path, clip_path: &Path, recording: Option<&str>) -> Option<ClipStart> {
+    let warn = |what: &str, e: AppError| log::warn!("not looking for a clip's start in {what}: {}", e.full());
+    let ids = match recording {
+        Some(id) => vec![id.to_owned()],
+        None => logged_recordings(data_dir).unwrap_or_else(|e| {
+            warn("the export logs", e);
+            Vec::new()
+        }),
+    };
+    let mut newest = None;
+    for id in ids {
+        let file = match load(&log_path(data_dir, &id)) {
+            Ok(Some(file)) => file,
+            Ok(None) => continue,
+            Err(e) => {
+                warn(&format!("the exports of {id}"), e);
+                continue;
+            }
+        };
+        for clip in file.clips.iter().filter(|c| c.path == clip_path) {
+            let finished = finished(clip);
+            if newest.as_ref().is_none_or(|(at, _)| finished >= *at) {
+                let start_s = clip.segments.first().map_or(clip.in_s, |s| s.start_s);
+                let start = (file.version > VIDEO_TIME_VERSION).then(|| ClipStart { recording: id.clone(), start_s });
+                newest = Some((finished, start));
+            }
+        }
+    }
+    newest?.1
+}
+
 // --- Recent exports ------------------------------------------------------------------------------
+
+/// When the Clip was finished; `None`, the oldest, for a time that can't be read.
+fn finished(clip: &ExportedClip) -> Option<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(&clip.finished_at).ok()
+}
 
 /// The newest [`RECENT_LIMIT`] Clips across all logs, newest first, each with whether its file still
 /// exists. Their times are the stored ones, from their Recording's start (video time in a log that
 /// [`migrate`] hasn't converted yet). A Clip removed from Recent is left out of those, not replaced by an older one; a file exported to again shows its newest Clip once.
 pub fn recent(data_dir: &Path) -> AppResult<Vec<RecentEntry>> {
-    let finished = |c: &ExportedClip| DateTime::<FixedOffset>::parse_from_rfc3339(&c.finished_at).ok();
     let mut clips: Vec<(String, ExportedClip)> = all_logged(data_dir)?
         .into_iter()
         .flat_map(|(id, clips)| clips.into_iter().map(move |c| (id.clone(), c)))

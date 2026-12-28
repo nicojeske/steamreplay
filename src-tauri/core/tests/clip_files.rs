@@ -107,7 +107,7 @@ fn a_gags_video_is_found_also_when_it_is_out_of_date() {
     std::fs::create_dir_all(clips(dir.path())).unwrap();
     std::fs::write(&video, b"video").unwrap();
     // None of its members is kept, so it is out of date.
-    highlights::record_gag_video(dir.path(), ID, "g1", &video, &["h1".to_owned(), "h2".to_owned()]).unwrap();
+    highlights::record_gag_video(dir.path(), ID, "g1", &video, &["h1".to_owned(), "h2".to_owned()], None).unwrap();
     assert_eq!(highlights::list(dir.path(), ID, 0.0).unwrap().stale_gag_videos, ["g1"]);
     assert_eq!(gag(dir.path(), "g1").unwrap(), video);
 
