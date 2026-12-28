@@ -51,6 +51,8 @@ type Prefs = {
   hideShort: boolean;
   detectionOpen: boolean;
   loudnessLane: boolean;
+  /** The timeline's lanes of a Nightcap Recording's Tracks; off, none is read either. */
+  trackLanes: boolean;
   /** The timeline tracks hidden with their eye: a thin line each. */
   hiddenTracks: readonly TrackId[];
   momentsFilter: MomentsFilter;
@@ -109,6 +111,7 @@ const DEFAULTS: Prefs = {
   hideShort: true,
   detectionOpen: false,
   loudnessLane: false,
+  trackLanes: true,
   hiddenTracks: [],
   momentsFilter: "all",
   momentsSort: "rank",

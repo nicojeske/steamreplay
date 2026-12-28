@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { ChunkInventory, Gap, Marker, Spike } from "../../bindings";
-import { blocksHeight, highlightRows } from "../../lib/blockLayout";
+import { blocksHeight } from "../../lib/blockLayout";
 import type { LaneMark } from "../../lib/exportMarks";
 import { formatDuration } from "../../lib/format";
 import { itemInTime, segmentBoxes, STRIP_H, timeToPx } from "../../lib/laneGeometry";
-import { isThin, TRACK_LANE_H, type TrackWaves } from "../../lib/trackLanes";
+import { hasSound, isThin, timelineHeights, TRACK_LANE_H, type TrackWaves } from "../../lib/trackLanes";
 import { TRACKS } from "../../lib/tracks";
 import { formatLaughThreshold } from "../../lib/spikeTuning";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
@@ -33,7 +33,7 @@ import { TrackLanes } from "./TrackLanes";
 import { setTimelineHover } from "./timelineHover";
 import { panTimeline, useTimelineGestures } from "./useTimelineGestures";
 
-/** A track with one row of exports or markers, and the least height of the waveform. */
+/** A track with one row of exports or markers, and the least height of the Mix's waveform. */
 const ROW_H = 24;
 const WAVE_H = 62;
 
@@ -52,7 +52,7 @@ type Props = {
   laughs: boolean;
   /** Laughs are still being found. */
   finding: boolean;
-  /** The waveforms of a Nightcap Recording's Tracks; `null`: it has none, and no lanes for them. */
+  /** The waveforms of a Nightcap Recording's Tracks; `null`: it has none, or their lanes are switched off. */
   trackWaves: TrackWaves | null;
   /** The Mix's analysis failed or was cancelled. */
   noMix: boolean;
@@ -130,14 +130,28 @@ export function Timeline({
   });
   const noExports = exports.length === 0 && exportsError === null;
   const thinOr = (track: TrackId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
-  const others =
-    thinOr("moments", WAVE_H) +
-    (trackWaves ? TRACKS.reduce((sum, { key }) => sum + thinOr(key, TRACK_LANE_H, isThin(trackWaves[key])), 0) : 0) +
-    thinOr("exports", ROW_H, noExports) +
-    thinOr("markers", ROW_H, markers.length === 0) +
-    (curve ? thinOr("curve", CURVE_H + 1) : 0);
-  // What the other tracks leave, less this one's line below.
-  const rows = highlightRows(room - others - 1, highlights.length);
+  /** One that takes its share of extra room with the others like it if it has a waveform (`sound`), unless it is hidden. */
+  const shares = (track: TrackId, height: number, { empty, sound }: { empty: boolean; sound: boolean }) => ({
+    least: thinOr(track, height, empty),
+    grows: sound && !hidden.includes(track),
+  });
+  // An error is as high as a lane but needs no more.
+  const lanes = trackWaves
+    ? TRACKS.map(({ key }) => shares(key, TRACK_LANE_H, { empty: isThin(trackWaves[key]), sound: hasSound(trackWaves[key]) }))
+    : [];
+  const noHighlights = highlights.length === 0 || hidden.includes("highlights");
+  const {
+    highlightRows: rows,
+    heights: [, ...laneHeights],
+  } = timelineHeights(
+    room,
+    noHighlights ? null : highlights.length,
+    [shares("moments", WAVE_H, { empty: false, sound: true }), ...lanes],
+    (noHighlights ? THIN_H : 0) +
+      thinOr("exports", ROW_H, noExports) +
+      thinOr("markers", ROW_H, markers.length === 0) +
+      (curve ? thinOr("curve", CURVE_H + 1) : 0),
+  );
 
   const stepHighlight = (dir: 1 | -1) => {
     const { playheadS } = useView.getState();
@@ -202,7 +216,7 @@ export function Timeline({
           {!tiles && analysisStatus}
           {drawn && tiles && <MomentsLane tiles={tiles} spikes={spikes} clipped={clipped} finding={finding} view={view} width={width} />}
         </Track>
-        {trackWaves && <TrackLanes waves={trackWaves} noMix={noMix} chunks={chunks} segS={segS} eye={eye} view={view} width={drawn ? width : 0} />}
+        {trackWaves && <TrackLanes waves={trackWaves} noMix={noMix} chunks={chunks} segS={segS} heights={laneHeights} eye={eye} view={view} width={drawn ? width : 0} />}
         <Track
           eye={eye("exports")}
           name="Exports"

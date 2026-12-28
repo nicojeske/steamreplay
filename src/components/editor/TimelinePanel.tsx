@@ -1,14 +1,15 @@
 import { useMemo } from "react";
-import { AudioLines, Crosshair, Maximize2, ScanSearch, ZoomIn, ZoomOut } from "lucide-react";
+import { AudioLines, Crosshair, Maximize2, Rows4, ScanSearch, ZoomIn, ZoomOut } from "lucide-react";
 import type { SessionDetail } from "../../bindings";
 import { formatDuration } from "../../lib/format";
 import { laneMarks } from "../../lib/exportMarks";
 import { knownGaps } from "../../lib/gaps";
 import { useShortcut } from "../../lib/shortcuts";
+import { TRACKS } from "../../lib/tracks";
 import { useClippedMoments } from "../../state/clippedMoments";
 import { useExports } from "../../state/exports";
 import { useExportedClips } from "../../state/exportedClips";
-import { useUi } from "../../state/ui";
+import { useUi, type TrackId } from "../../state/ui";
 import { useView, zoomBy, zoomFit, zoomToRange } from "../../state/view";
 import { IconButton } from "../ui/Button";
 import { AnalysisStatus } from "./AnalysisStatus";
@@ -31,6 +32,14 @@ function toggleCurve() {
   set({ loudnessLane: !loudnessLane, hiddenTracks: hiddenTracks.filter((t) => t !== "curve") });
 }
 
+/** Switches the lanes of the Tracks. On, their eyes are as they were; had those hidden all four, all show. */
+function toggleTrackLanes() {
+  const { trackLanes, hiddenTracks, set } = useUi.getState();
+  const lanes: readonly TrackId[] = TRACKS.map((t) => t.key);
+  const allHidden = lanes.every((lane) => hiddenTracks.includes(lane));
+  set({ trackLanes: !trackLanes, hiddenTracks: !trackLanes && allHidden ? hiddenTracks.filter((t) => !lanes.includes(t)) : hiddenTracks });
+}
+
 /** The timeline with its toolbar. Until the audio is analysed, only the waveform, the moments and the curve are missing. */
 export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; analysis: Analysis }) {
   const { status, tiles, params, spikes, detector, laugh } = analysis;
@@ -38,6 +47,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   const hasSelection = useView((s) => s.inS !== null);
   const span = useView((s) => s.viewEndS - s.viewStartS);
   const lane = useUi((s) => s.loudnessLane);
+  const lanesOn = useUi((s) => s.trackLanes);
   const id = detail.summary.id;
   const clips = useExportedClips((s) => (s.id === id ? s.clips : null));
   const exportsError = useExportedClips((s) => (s.id === id ? s.error : null));
@@ -46,7 +56,8 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   const clipped = useClippedMoments(id, spikes);
   const segS = detail.mpd?.segmentDurationS ?? 3;
   const chunkGaps = useMemo(() => knownGaps(detail.chunks, segS), [detail.chunks, segS]);
-  const trackWaves = useTrackWaves(detail, status.kind === "ready" ? status.meta : null);
+  // Switched off, no Track is read, and what is being read stops.
+  const trackWaves = useTrackWaves(detail, lanesOn && status.kind === "ready" ? status.meta : null);
   const ready = status.kind === "ready" && tiles !== null && params !== null;
 
   useShortcut("zoomIn", () => zoomBy(1 / ZOOM_STEP));
@@ -90,6 +101,15 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
           disabled={!ready}
           onClick={toggleCurve}
         />
+        {detail.separateTracks && (
+          <IconButton
+            label="Track lanes: Game, Mic, Voice and Other, each with its own waveform"
+            size="sm"
+            icon={<Rows4 size={16} />}
+            active={lanesOn}
+            onClick={toggleTrackLanes}
+          />
+        )}
         <span className="toolbar-sep" />
         <SelectionControls />
         <span className="toolbar-text toolbar-span faint num">{span > 0 && `${formatDuration(span)} visible`}</span>
@@ -106,7 +126,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         clipped={clipped}
         laughs={detector === "laughter"}
         finding={laugh.kind === "idle" || laugh.kind === "running"}
-        trackWaves={trackWaves}
+        trackWaves={lanesOn ? trackWaves : null}
         noMix={status.kind === "failed" || status.kind === "cancelled"}
         exports={exportMarks}
         exportsError={exportsError}

@@ -515,6 +515,24 @@ export const tracks = (page: Page) =>
     note: t.querySelector(".track-note")?.textContent ?? "",
     height: Math.round(t.getBoundingClientRect().height) }))`);
 
+/** The button of the timeline's toolbar that switches the Track lanes off and on. */
+export const lanesButton = `//button[starts-with(@aria-label, "Track lanes")]`;
+/** "true" or "false" as that button is pressed or not; `null`: there is none. */
+export const lanesPressed = (page: Page) =>
+  page.js<string | null>(`return document.querySelector('button[aria-label^="Track lanes"]')?.getAttribute("aria-pressed") ?? null`);
+
+/** The area of the timeline's rows: its height, how much of them is out of sight below, and how high they are together, px. */
+export const rowsRoom = (page: Page) =>
+  page.js<{ height: number; scrolls: number; used: number }>(
+    `const el = document.querySelector('[aria-label="Timeline"] .tracks-scroll');
+     const used = [...el.querySelectorAll('.track')].reduce((sum, t) => sum + t.getBoundingClientRect().height, 0);
+     return { height: el.clientHeight, scrolls: el.scrollHeight - el.clientHeight, used: Math.round(used) }`,
+  );
+
+/** How much of the timeline's toolbar is free, px. */
+export const toolbarSpare = (page: Page) =>
+  page.js<number>(`return Math.round(document.querySelector(".timeline-toolbar .spacer").getBoundingClientRect().width)`);
+
 /** The point at `t` seconds on a track by its name, or on a strip ("Whole recording", "Whole clip"). For a track, all of the recording or clip, `shown` seconds long, must be in sight. */
 export const trackPoint = (page: Page, name: string, t: number, shown = SHOWN_S) =>
   page.js<{ x: number; y: number }>(
