@@ -27,9 +27,10 @@ use spikes::Curves;
 
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::SessionDetail;
+use crate::tracks::TRACK_STREAMS;
 
-/// Analyses kept in memory.
-const LOADED_CAPACITY: usize = 4;
+/// Analyses kept in memory: the Mix and all Tracks of two Recordings. The timeline draws from all five at once.
+const LOADED_CAPACITY: usize = 2 * (1 + TRACK_STREAMS.len());
 /// Used when the session has no readable manifest. Steam always writes 3 s segments.
 const DEFAULT_SEGMENT_S: f64 = 3.0;
 
@@ -62,6 +63,9 @@ pub struct WaveformMeta {
     pub duration_s: f64,
     /// Missing chunks, drawn hatched.
     pub gaps: Vec<Gap>,
+    /// The loudest sample of all, 1 being full scale.
+    #[specta(type = specta_typescript::Number)]
+    pub peak: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Type)]
@@ -96,6 +100,12 @@ impl Analysis {
         self.curves.lock().expect("curves lock").as_ref().map(|(_, c)| c.clone())
     }
 
+    /// The loudest sample. The top level has the extremes of all bins below it.
+    fn peak(&self) -> f32 {
+        let top = self.pyramid.levels.last().expect("a pyramid has a level");
+        top.iter().fold(0.0, |peak, [min, max, _]| peak.max(-min).max(*max))
+    }
+
     pub fn meta(&self) -> WaveformMeta {
         let mut bin_ms = u32::from(BIN_MS);
         let levels = self
@@ -113,6 +123,7 @@ impl Analysis {
             levels,
             duration_s: self.pyramid.level0().len() as f64 * f64::from(BIN_MS) / 1000.0,
             gaps: self.gaps.clone(),
+            peak: self.peak(),
         }
     }
 }
@@ -357,6 +368,29 @@ mod tests {
         assert!(!Arc::ptr_eq(&c1, &c2));
         assert!(Arc::ptr_eq(&c2, &a.cached_curves().unwrap()));
         assert_eq!(*c1, spikes::curves(a.pyramid.level0(), 250, 30.0));
+    }
+
+    #[test]
+    fn the_layout_says_how_loud_the_loudest_sample_is() {
+        let peak = |level0: Vec<Bin>| Analysis::new(Pyramid::build(level0), Vec::new(), 1, 1).meta().peak;
+        let mut bins = vec![[-0.01, 0.02, 0.01]; 9000];
+        assert_eq!(peak(bins.clone()), 0.02);
+        bins[7777] = [-0.5, 0.1, 0.2];
+        assert_eq!(peak(bins), 0.5);
+        assert_eq!(peak(vec![[0.0; 3]; 9000]), 0.0);
+        assert_eq!(peak(Vec::new()), 0.0);
+    }
+
+    #[test]
+    fn two_recordings_with_all_their_tracks_stay_in_memory() {
+        let state = MediaState::default();
+        let sounds = [Listen::Mix, Listen::Game, Listen::Mic, Listen::Voice, Listen::Other];
+        let ids: Vec<_> = ["a", "b"].iter().flat_map(|id| sounds.map(|s| s.cache_id(id).into_owned())).collect();
+        for id in &ids {
+            state.put(id, Arc::new(Analysis::new(Pyramid::build(Vec::new()), Vec::new(), 1, 1)));
+        }
+        let gone: Vec<_> = ids.iter().filter(|id| state.get(id, None).is_none()).collect();
+        assert!(gone.is_empty(), "{gone:?}");
     }
 
     /// 32-bit float mono WAV.

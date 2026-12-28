@@ -15,6 +15,7 @@ import { AnalysisStatus } from "./AnalysisStatus";
 import { SelectionControls } from "./SelectionControls";
 import { Timeline } from "./Timeline";
 import type { Analysis } from "./useAnalysis";
+import { useTrackWaves } from "./useTrackWaves";
 
 const ZOOM_STEP = 1.6;
 
@@ -45,6 +46,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
   const clipped = useClippedMoments(id, spikes);
   const segS = detail.mpd?.segmentDurationS ?? 3;
   const chunkGaps = useMemo(() => knownGaps(detail.chunks, segS), [detail.chunks, segS]);
+  const trackWaves = useTrackWaves(detail, status.kind === "ready" ? status.meta : null);
   const ready = status.kind === "ready" && tiles !== null && params !== null;
 
   useShortcut("zoomIn", () => zoomBy(1 / ZOOM_STEP));
@@ -104,6 +106,8 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         clipped={clipped}
         laughs={detector === "laughter"}
         finding={laugh.kind === "idle" || laugh.kind === "running"}
+        trackWaves={trackWaves}
+        noMix={status.kind === "failed" || status.kind === "cancelled"}
         exports={exportMarks}
         exportsError={exportsError}
         onRetryExports={() => void useExportedClips.getState().load(id)}

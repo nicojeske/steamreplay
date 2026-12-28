@@ -504,13 +504,15 @@ export const exportsTrackPoint = (page: Page, t: number) => trackPoint(page, "Ex
 /** True once something is on the Exports track. */
 export const hasExportsTrack = (page: Page) => page.js<boolean>(`return !!document.querySelector('[aria-label="Exports"] .block')`);
 
-export type Track = { name: string; count: string; height: number };
+/** `note`: why a thin one has nothing on it, such as "silent". */
+export type Track = { name: string; count: string; note: string; height: number };
 
 /** The timeline's tracks from top to bottom; a hidden or empty one is 18 px high. */
 export const tracks = (page: Page) =>
   page.js<Track[]>(`return [...document.querySelectorAll('[aria-label="Timeline"] .track')].map((t) => ({
     name: t.getAttribute("aria-label"),
     count: t.querySelector(".track-count")?.textContent ?? "",
+    note: t.querySelector(".track-note")?.textContent ?? "",
     height: Math.round(t.getBoundingClientRect().height) }))`);
 
 /** The point at `t` seconds on a track by its name, or on a strip ("Whole recording", "Whole clip"). For a track, all of the recording or clip, `shown` seconds long, must be in sight. */
@@ -520,6 +522,27 @@ export const trackPoint = (page: Page, name: string, t: number, shown = SHOWN_S)
      return { x: Math.round(r.left + r.width * arguments[1] / arguments[2]), y: Math.round(r.top + r.height / 2) }`,
     name,
     t,
+    shown,
+  );
+
+/** How high the waveform is drawn on a track of the timeline between two times, px: its highest column. As in `trackPoint`, `shown` seconds are in sight. */
+export const waveHeight = (page: Page, name: string, from: number, to: number, shown = SHOWN_S) =>
+  page.js<number>(
+    `const canvas = document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] canvas');
+     if (!canvas) return 0;
+     const { width, height } = canvas;
+     const [x0, x1] = [arguments[1], arguments[2]].map((t) => Math.round(width * t / arguments[3]));
+     const { data } = canvas.getContext("2d").getImageData(x0, 0, x1 - x0, height);
+     let highest = 0;
+     for (let x = 0; x < x1 - x0; x++) {
+       let drawn = 0;
+       for (let y = 0; y < height; y++) if (data[(y * (x1 - x0) + x) * 4 + 3] > 0) drawn++;
+       highest = Math.max(highest, drawn);
+     }
+     return highest * canvas.getBoundingClientRect().height / height`,
+    name,
+    from,
+    to,
     shown,
   );
 

@@ -1,5 +1,6 @@
 import { commands, type WaveformMeta } from "../bindings";
 import { unwrap } from "./ipc";
+import type { TrackKey } from "./tracks";
 
 /** Bins per tile; tiles are fetched and cached per level. */
 export const TILE_BINS = 4096;
@@ -9,10 +10,16 @@ export type Summary = { min: number; max: number; rms: number };
 /** Reads `count` bins of `level` from `start` as flat `[min, max, rms]*`. */
 export type FetchBins = (level: number, start: number, count: number) => Promise<number[]>;
 
-/** The waveform of a Recording, analysed with `analyzeAudio`. */
-export function recordingTiles(sessionId: string, meta: WaveformMeta): WaveformTiles {
-  return new WaveformTiles(sessionId, meta, (level, start, count) =>
-    unwrap(commands.getWaveform(sessionId, level, start, count)),
+/** A sound whose loudest sample is quieter than this, -80 dBFS, is silence: a real microphone's noise is well above it. */
+const SILENT_PEAK = 1e-4;
+
+/** Whether there is no sound in all of the Recording. */
+export const isSilent = ({ peak }: WaveformMeta) => peak < SILENT_PEAK;
+
+/** The waveform of a Recording's Mix, or of one of its Tracks, analysed with `analyzeAudio`. */
+export function recordingTiles(sessionId: string, meta: WaveformMeta, track: TrackKey | null = null): WaveformTiles {
+  return new WaveformTiles(track ? `${sessionId}|${track}` : sessionId, meta, (level, start, count) =>
+    unwrap(commands.getWaveform(sessionId, track, level, start, count)),
   );
 }
 
@@ -32,7 +39,7 @@ export class WaveformTiles {
   private tiles = new Map<string, Float32Array>();
   private pending = new Set<string>();
   private listeners = new Set<() => void>();
-  /** Names the source: a Recording's session id, or `clip:<path>`. */
+  /** Names the source: a Recording's session id, for a Track with `|<track>` behind it, or `clip:<path>`. */
   readonly key: string;
   readonly meta: WaveformMeta;
   private readonly fetch: FetchBins;
