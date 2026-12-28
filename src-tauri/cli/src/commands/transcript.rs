@@ -50,15 +50,14 @@ impl Work<'_> {
         self.load_or_make(
             || transcript::load(&path),
             || {
-                let t = self.runtime.block_on(transcript::transcribe(
+                self.runtime.block_on(transcript::transcribe(
                     detail,
+                    &path,
                     self.ffmpeg_dir.as_deref(),
                     self.asr_dir.as_deref(),
                     self.threads,
                     &CancellationToken::new(),
-                ))?;
-                transcript::save(&path, &t)?;
-                Ok(t)
+                ))
             },
         )
     }

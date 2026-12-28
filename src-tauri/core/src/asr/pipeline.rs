@@ -32,6 +32,8 @@ const MIN_CHUNK: usize = RATE as usize / 10;
 const VAD_BATCH: usize = 1024;
 /// Zeros are fed in blocks of this many samples.
 const ZERO_BLOCK: usize = 1 << 14;
+/// 10 s. The pieces it finds then start and end up to 0.1 s elsewhere than in one go; more doesn't bring them closer.
+const VAD_WARM_UP: i64 = 10 * RATE as i64;
 
 /// The ASR files: the Parakeet folder and the Silero file.
 pub struct Files {
@@ -46,6 +48,32 @@ struct Piece {
     start: i64,
     end: i64,
     part: usize,
+}
+
+/// Where to begin in a recording whose start is transcribed already.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Resume {
+    /// The first sample from video time 0 that is new, at [`RATE`]. Where a chunk of speech started earlier
+    /// ([`Found::chunks`]), so that the chunks from there on are packed as in one go; or in silence.
+    pub at: i64,
+}
+
+impl Resume {
+    /// The first sample to decode: a few seconds earlier, for the VAD to get to know the sound. On the
+    /// VAD's grid of frames.
+    fn listen_from(self) -> i64 {
+        (self.at - VAD_WARM_UP).max(0) / WINDOW as i64 * WINDOW as i64
+    }
+}
+
+/// What the pipeline makes of a recording.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Found {
+    pub segments: Vec<Segment>,
+    /// The speech, `[start, end)` in samples from video time 0 at [`RATE`].
+    pub speech: Vec<(i64, i64)>,
+    /// Where each chunk of speech starts that went to the recognizer as one: at the start of a piece of `speech`.
+    pub chunks: Vec<i64>,
 }
 
 /// Concatenated pieces of one part, at most [`MAX_CHUNK`] samples, on their way to Parakeet.
@@ -79,6 +107,8 @@ struct Feeder<'a> {
     /// Missing stretches between runs, `[start, end)`.
     gaps: Vec<(i64, i64)>,
     pieces: Vec<Piece>,
+    /// Where each chunk starts.
+    chunks: Vec<i64>,
     /// Samples in all pieces so far.
     concat: i64,
     chunk: Option<Chunk>,
@@ -154,13 +184,13 @@ impl Feeder<'_> {
         Ok(())
     }
 
-    fn finish(mut self) -> AppResult<(Vec<Piece>, Option<Chunk>)> {
+    fn finish(mut self) -> AppResult<(Vec<Piece>, Vec<i64>, Option<Chunk>)> {
         self.zeros(self.total)?;
         self.process(true)?;
         let tail = &self.buf[(self.read - self.base) as usize..];
         self.vad.finish(tail, self.total, &mut self.stamps)?;
         self.take_stamps()?;
-        Ok((self.pieces, self.chunk))
+        Ok((self.pieces, self.chunks, self.chunk))
     }
 
     /// Cuts the finished stamps at the gaps and adds the pieces to chunks.
@@ -196,10 +226,9 @@ impl Feeder<'_> {
             let full = self.chunk.take().expect("checked");
             send(&self.jobs, full)?;
         }
-        let chunk = self.chunk.get_or_insert_with(|| Chunk {
-            offset: self.concat,
-            part: p.part,
-            audio: Vec::with_capacity(MAX_CHUNK),
+        let chunk = self.chunk.get_or_insert_with(|| {
+            self.chunks.push(p.start);
+            Chunk { offset: self.concat, part: p.part, audio: Vec::with_capacity(MAX_CHUNK) }
         });
         let at = (p.start - self.base) as usize;
         chunk.audio.extend_from_slice(&self.buf[at..at + len]);
@@ -217,25 +246,29 @@ fn send(jobs: &std_mpsc::SyncSender<Chunk>, chunk: Chunk) -> AppResult<()> {
     jobs.send(chunk).map_err(|_| AppError::Cancelled)
 }
 
-/// Reads the blocks through the VAD into chunks for the recognizer. Returns all pieces.
+/// Reads the blocks through the VAD into chunks for the recognizer. Returns all pieces and where the
+/// chunks start.
 fn feed(
     mut rx: mpsc::Receiver<Block>,
     total: usize,
+    resume: Resume,
     vad: &Path,
     jobs: std_mpsc::SyncSender<Chunk>,
     cancel: &CancellationToken,
-) -> AppResult<Vec<Piece>> {
+) -> AppResult<(Vec<Piece>, Vec<i64>)> {
+    let start = resume.listen_from();
     let mut f = Feeder {
-        vad: Vad::load(vad)?,
+        vad: Vad::load(vad, start / WINDOW as i64, resume.at)?,
         total: total as i64,
         buf: Vec::new(),
-        base: 0,
-        pos: 0,
-        read: 0,
+        base: start,
+        pos: start,
+        read: start,
         skip: 0,
         started: false,
         gaps: Vec::new(),
         pieces: Vec::new(),
+        chunks: Vec::new(),
         concat: 0,
         chunk: None,
         jobs: jobs.clone(),
@@ -255,11 +288,11 @@ fn feed(
     if cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
-    let (pieces, last) = f.finish()?;
+    let (pieces, chunks, last) = f.finish()?;
     if let Some(c) = last {
         send(&jobs, c)?;
     }
-    Ok(pieces)
+    Ok((pieces, chunks))
 }
 
 /// Recognizes chunks until the feeder is done. Loads Parakeet with the first chunk.
@@ -364,15 +397,16 @@ fn segment(r: &Recognized, map: &TimeMap) -> Option<Segment> {
     Some(Segment { start_s: first.start_s, end_s: last.end_s, text: text.trim().to_owned(), words })
 }
 
-/// The segments and the speech time of a stream of `total` placed samples at [`RATE`]. Blocking:
-/// the VAD runs on this thread, Parakeet on another with `threads` threads.
+/// The segments and the speech from `resume` on of a stream of `total` placed samples at [`RATE`].
+/// Blocking: the VAD runs on this thread, Parakeet on another with `threads` threads.
 pub fn transcribe_blocks(
     rx: mpsc::Receiver<Block>,
     total: usize,
+    resume: Resume,
     files: &Files,
     threads: usize,
     cancel: &CancellationToken,
-) -> AppResult<(Vec<Segment>, f64)> {
+) -> AppResult<Found> {
     let (jobs_tx, jobs) = std_mpsc::sync_channel::<Chunk>(2);
     let (fed, recognized) = std::thread::scope(|s| {
         let worker = s.spawn(|| {
@@ -382,43 +416,47 @@ pub fn transcribe_blocks(
             }
             r
         });
-        let fed = feed(rx, total, &files.vad, jobs_tx, cancel);
+        let fed = feed(rx, total, resume, &files.vad, jobs_tx, cancel);
         if fed.is_err() {
             cancel.cancel();
         }
         (fed, worker.join().expect("the ASR worker panicked"))
     });
-    let (pieces, recognized) = match (fed, recognized) {
+    let ((pieces, chunks), recognized) = match (fed, recognized) {
         (Ok(p), Ok(r)) => (p, r),
         // A real error beats the `Cancelled` it caused on the other side.
         (Err(e), Err(AppError::Cancelled)) | (Err(AppError::Cancelled), Err(e)) | (Err(e), _) | (_, Err(e)) => {
             return Err(e);
         }
     };
-    let speech: i64 = pieces.iter().map(|p| p.end - p.start).sum();
     let map = TimeMap::new(&pieces);
     let segments = recognized.iter().filter_map(|r| segment(r, &map)).collect();
-    Ok((segments, round2(speech as f64 / f64::from(RATE))))
+    Ok(Found { segments, speech: pieces.iter().map(|p| (p.start, p.end)).collect(), chunks })
 }
 
-/// Decodes the recording's audio at 16 kHz and transcribes it. `cancel` stops it.
+/// Decodes the recording's audio at 16 kHz and transcribes it from `resume` on. `cancel` stops it.
+#[allow(clippy::too_many_arguments)]
 pub async fn transcribe(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    resume: Resume,
     files: Files,
     threads: usize,
     cancel: &CancellationToken,
-) -> AppResult<(Vec<Segment>, f64)> {
+) -> AppResult<Found> {
     let total = audio::total_samples(inv, segment_s, RATE);
     let job = cancel.child_token();
     let (tx, rx) = mpsc::channel::<Block>(16);
     let compute = {
         let job = job.clone();
-        tokio::task::spawn_blocking(move || transcribe_blocks(rx, total, &files, threads, &job))
+        tokio::task::spawn_blocking(move || transcribe_blocks(rx, total, resume, &files, threads, &job))
     };
-    let decoded = audio::stream_placed(paths, dir, inv, segment_s, RATE, None, &tx, &job).await;
+    // The sound of a chunk can start up to half a second after its picture.
+    let from_s = (resume.listen_from() as f64 / f64::from(RATE) - 0.5).max(0.0);
+    let from = inv.first + (from_s / segment_s) as u32;
+    let decoded = audio::stream_placed(paths, dir, inv, segment_s, from, RATE, None, &tx, &job).await;
     if decoded.is_err() {
         // Before `tx` goes: the feeder must not take a failed decode for the end of the audio.
         job.cancel();
@@ -468,7 +506,9 @@ mod tests {
         let threads = crate::media::laughter::default_threads();
         let t = std::time::Instant::now();
         let files = Files { parakeet_dir, vad };
-        let (segments, speech) = transcribe_blocks(rx, total, &files, threads, &CancellationToken::new()).unwrap();
+        let Found { segments, speech, .. } =
+            transcribe_blocks(rx, total, Resume::default(), &files, threads, &CancellationToken::new()).unwrap();
+        let speech = speech.iter().map(|(a, b)| b - a).sum::<i64>() as f64 / f64::from(RATE);
         let runtime = t.elapsed().as_secs_f64();
         reader.join().unwrap();
         let audio_s = total as f64 / f64::from(RATE);

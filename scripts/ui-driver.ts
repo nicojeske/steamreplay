@@ -7,7 +7,7 @@
 // Everything a run writes, screenshots included, is in one temp folder that it prints and leaves behind.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -125,6 +125,12 @@ export function withFakeOpeners(): string {
 /** Fills the profile before the app starts; returns env the app gets on top. For a library other than the default one. */
 export type Seed = (fireshare: FireshareMock | undefined) => NodeJS.ProcessEnv;
 
+/** Makes the recording in `dir` one that was finished an hour ago. While its manifest is new it counts as being written, and its newest chunk is left out. */
+export function finished(dir: string) {
+  const at = Date.now() / 1000 - 3600;
+  utimesSync(join(dir, "session.mpd"), at, at);
+}
+
 /** A `gamerecordings` folder with one recording in Steam's layout: test picture, tone with a loud part. */
 function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessEnv {
   const recordings = join(runDir, "gamerecordings");
@@ -142,6 +148,7 @@ function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessE
     ...["-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s"],
     join(dir, "session.mpd"),
   ]);
+  finished(dir);
   mkdirSync(dataDir, { recursive: true });
   const settings = {
     recordingsRootOverride: recordings,
@@ -163,7 +170,7 @@ function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessE
 export function moreRecordings(count: number): () => void {
   const videos = join(runDir, "gamerecordings", "video");
   const copies = Array.from({ length: count }, (_, i) => join(videos, SESSION.replace("20261015", `202610${String(i + 1).padStart(2, "0")}`)));
-  for (const copy of copies) cpSync(join(videos, SESSION), copy, { recursive: true });
+  for (const copy of copies) cpSync(join(videos, SESSION), copy, { recursive: true, preserveTimestamps: true });
   return () => copies.forEach((copy) => rmSync(copy, { recursive: true, force: true }));
 }
 

@@ -30,9 +30,9 @@ export function Editor({ detail }: { detail: SessionDetail }) {
       hasMedia={hasMedia}
       player={
         hasMedia ? (
-          // Its time 0 is the first chunk: another one, another player.
+          // Its time 0 is the first chunk, and it knows no chunk after the last: with other ones, another player.
           <>
-            <Player key={`${detail.summary.id} ${detail.chunks.first}`} id={detail.summary.id} onInfo={setPreview} />
+            <Player key={`${detail.summary.id} ${detail.chunks.first} ${detail.chunks.last}`} id={detail.summary.id} onInfo={setPreview} />
             {detail.tracksNote && (
               <p className="tracks-note">
                 <Info size={14} aria-hidden />

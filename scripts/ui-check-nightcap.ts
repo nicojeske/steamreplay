@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { close, seek } from "./ui-cutting.ts";
-import { type Page, check, combo, CTRL, dataDir, ESC, runDir, until, withApp, withFakeOpeners } from "./ui-driver.ts";
+import { type Page, check, combo, CTRL, dataDir, ESC, finished, runDir, until, withApp, withFakeOpeners } from "./ui-driver.ts";
 import {
   button,
   exportCardText,
@@ -48,6 +48,7 @@ function seed(): NodeJS.ProcessEnv {
     ..."-f dash -seg_duration 3 -use_template 1 -use_timeline 0 -init_seg_name init-stream$RepresentationID$.m4s".split(" "),
     ...["-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s", join(dir, "session.mpd")],
   ]);
+  finished(dir);
   const markers = [{ timeMs: 6_000 }, { timeMs: 33_000 }, { timeMs: 45_000, achievement: "First Win" }];
   // Trimmed already, so its video starts 30 s into the Recording and the first marker is gone.
   shortcut = makeNightcap(nightcapRoot, { appid: 3_111_222_333, game: "My Shortcut", firstChunk: 11, chunks: 20, markers: markers.slice(1) });

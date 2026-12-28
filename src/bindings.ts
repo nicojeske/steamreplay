@@ -512,7 +512,10 @@ export type ChangedBy = {
 	at: string | null,
 };
 
-/**  Based on the video stream files that exist on disk. */
+/**
+ *  Based on the video stream files that exist on disk. Of a recording that is being written or trimmed
+ *  the newest chunk is left out, here and so in everything that is shown or made of the recording.
+ */
 export type ChunkInventory = {
 	first: number,
 	last: number,

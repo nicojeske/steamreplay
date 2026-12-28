@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeNightcap, pointAt } from "./ui-nightcap.ts";
-import { type Seed, bin, dataDir, profile, runDir, withFakeOpeners } from "./ui-driver.ts";
+import { type Seed, bin, dataDir, finished, profile, runDir, withFakeOpeners } from "./ui-driver.ts";
 
 /** Nightcap's root, beside Steam's folder. */
 export const nightcapRoot = join(runDir, "nightcap");
@@ -86,6 +86,7 @@ function writeSession(dir: string, { from, seconds, silent }: Pick<Session, "fro
     ...["-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s"],
     join(dir, "session.mpd"),
   );
+  finished(dir);
 }
 
 /** A Steam clip: a cut of a session, which records where in that session it sits. */
@@ -171,6 +172,7 @@ export const seedTrialLibrary: Seed = (fireshare) => {
     for (const stream of [0, 1]) rmSync(join(sessionDir(kart), `chunk-stream${stream}-${`${n}`.padStart(5, "0")}.m4s`));
   }
   writeFileSync(join(sessionDir(siege), "session.mpd"), "<MPD><Period");
+  finished(sessionDir(siege));
   mkdirSync(sessionDir({ account: ANA, app: KART, start: "20261215_220000" })); // Steam emptied this one.
 
   makeNightcaps();

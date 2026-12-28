@@ -5,6 +5,7 @@
 //! `init-stream1.m4s` + `chunk-stream1-N.m4s`… (plain fragmented MP4). This also handles pruning
 //! after the manifest was written, and needs no long `concat:` command line (Windows limit).
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, probe_start, video_chunk};
+use super::chunks::{AUDIO_INIT, audio_chunk, is_gone, probe_start, probe_video_start};
 use super::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::ChunkInventory;
@@ -91,16 +92,30 @@ pub fn total_bins(inv: &ChunkInventory, segment_s: f64) -> usize {
 }
 
 /// Folds a stream of samples into bins.
-#[derive(Default)]
 pub struct Binner {
     pub bins: Vec<Bin>,
     min: f32,
     max: f32,
     sum_sq: f64,
     n: usize,
+    /// Samples until the current bin is full.
+    left: usize,
+}
+
+impl Default for Binner {
+    fn default() -> Self {
+        Self::starting_at(0)
+    }
 }
 
 impl Binner {
+    /// For samples whose first one is sample `at` from video time 0. The bins lie on the grid of video
+    /// time, so they don't depend on where a decode starts; the first can be a partial one.
+    pub fn starting_at(at: i64) -> Self {
+        let left = SAMPLES_PER_BIN - at.rem_euclid(SAMPLES_PER_BIN as i64) as usize;
+        Self { bins: Vec::new(), min: 0.0, max: 0.0, sum_sq: 0.0, n: 0, left }
+    }
+
     pub fn push(&mut self, s: f32) {
         if self.n == 0 {
             self.min = s;
@@ -111,7 +126,8 @@ impl Binner {
         }
         self.sum_sq += f64::from(s) * f64::from(s);
         self.n += 1;
-        if self.n == SAMPLES_PER_BIN {
+        self.left -= 1;
+        if self.left == 0 {
             self.flush();
         }
     }
@@ -121,6 +137,7 @@ impl Binner {
         self.bins.push([self.min, self.max, rms]);
         self.sum_sq = 0.0;
         self.n = 0;
+        self.left = SAMPLES_PER_BIN;
     }
 
     /// Keeps a last partial bin; it still counts as 10 ms.
@@ -132,15 +149,23 @@ impl Binner {
     }
 }
 
-/// Where `decode_run` puts the samples: bins for the waveform, or the samples themselves.
-pub trait Sink: Default + Send + 'static {
-    type Out: Send + 'static;
+/// Where a run's samples go: bins for the waveform, or the samples themselves.
+pub trait Sink: Send + 'static {
+    type Item: Copy + Default + Send + 'static;
+    /// Samples per item.
+    const SAMPLES: usize;
+    /// For a run whose first sample is sample `at` from video time 0.
+    fn starting_at(at: i64) -> Self;
     fn push(&mut self, s: f32);
-    fn finish(self) -> Self::Out;
+    fn finish(self) -> Vec<Self::Item>;
 }
 
 impl Sink for Binner {
-    type Out = Vec<Bin>;
+    type Item = Bin;
+    const SAMPLES: usize = SAMPLES_PER_BIN;
+    fn starting_at(at: i64) -> Self {
+        Binner::starting_at(at)
+    }
     fn push(&mut self, s: f32) {
         Binner::push(self, s);
     }
@@ -155,7 +180,11 @@ pub struct RawSamples(Vec<f32>);
 
 #[cfg(test)]
 impl Sink for RawSamples {
-    type Out = Vec<f32>;
+    type Item = f32;
+    const SAMPLES: usize = 1;
+    fn starting_at(_at: i64) -> Self {
+        Self::default()
+    }
     fn push(&mut self, s: f32) {
         self.0.push(s);
     }
@@ -165,8 +194,7 @@ impl Sink for RawSamples {
 }
 
 /// Reads ffmpeg's f32le output into a sink.
-async fn read_into<S: Sink>(mut stdout: ChildStdout) -> std::io::Result<S::Out> {
-    let mut sink = S::default();
+async fn read_into<S: Sink>(mut stdout: ChildStdout, mut sink: S) -> std::io::Result<Vec<S::Item>> {
     let mut buf = vec![0u8; 1 << 16];
     let mut carry = 0usize;
     loop {
@@ -214,8 +242,9 @@ async fn read_to_channel(mut stdout: ChildStdout, tx: mpsc::Sender<Block>) -> st
 }
 
 /// Decodes one run to mono at `rate`, through the ffmpeg audio `filter` if any; `read` consumes
-/// ffmpeg's stdout. `written` counts bytes fed
-/// to ffmpeg for progress.
+/// ffmpeg's stdout. `written` counts bytes fed to ffmpeg for progress.
+///
+/// A chunk that was deleted since the run was planned ends the run there; its number comes back too.
 #[allow(clippy::too_many_arguments)]
 async fn decode_run<R: Send + 'static>(
     paths: &FfmpegPaths,
@@ -228,7 +257,7 @@ async fn decode_run<R: Send + 'static>(
     cancel: &CancellationToken,
     filter: Option<&str>,
     read: impl FnOnce(ChildStdout) -> JoinHandle<std::io::Result<R>>,
-) -> AppResult<R> {
+) -> AppResult<(R, Option<u32>)> {
     let mut cmd = ffmpeg::ffmpeg_command(paths, false);
     cmd.args(["-i", "pipe:0", "-map", "0:a:0", "-vn"]);
     if let Some(f) = filter {
@@ -241,12 +270,17 @@ async fn decode_run<R: Send + 'static>(
     let mut child = ffmpeg::spawn(&mut cmd)?;
 
     let mut stdin = child.stdin.take().expect("stdin is piped");
-    let files: Vec<PathBuf> =
-        std::iter::once(dir.join(AUDIO_INIT)).chain((run.first..=run.last).map(|n| dir.join(audio_chunk(n)))).collect();
+    let init = (None, dir.join(AUDIO_INIT));
+    let files: Vec<(Option<u32>, PathBuf)> =
+        std::iter::once(init).chain((run.first..=run.last).map(|n| (Some(n), dir.join(audio_chunk(n))))).collect();
     let writer = tokio::spawn(async move {
         let mut last_reported = 0.0;
-        for f in files {
-            let data = tokio::fs::read(&f).await.map_err(|e| AppError::io(f.display(), e))?;
+        for (n, f) in files {
+            let data = match tokio::fs::read(&f).await {
+                Ok(data) => data,
+                Err(_) if n.is_some() && is_gone(&f) => return Ok(n),
+                Err(e) => return Err(AppError::io(f.display(), e)),
+            };
             if stdin.write_all(&data).await.is_err() {
                 break; // ffmpeg exited; its stderr tells why
             }
@@ -257,7 +291,7 @@ async fn decode_run<R: Send + 'static>(
                 on_progress(fraction.min(1.0));
             }
         }
-        Ok::<_, AppError>(())
+        Ok::<_, AppError>(None)
     });
 
     let reader = read(child.stdout.take().expect("stdout is piped"));
@@ -270,9 +304,11 @@ async fn decode_run<R: Send + 'static>(
         .await
         .map_err(|e| AppError::Io(format!("reader task: {e}").into()))?
         .map_err(|e| AppError::Ffmpeg(format!("reading ffmpeg output: {e}").into()))?;
-    ffmpeg::check_exit(status, stderr, "audio decode").await?;
-    write_result?;
-    Ok(out)
+    // Without even one chunk ffmpeg has nothing to decode and says so.
+    if !matches!(write_result, Ok(Some(n)) if n == run.first) {
+        ffmpeg::check_exit(status, stderr, "audio decode").await?;
+    }
+    Ok((out, write_result?))
 }
 
 /// Bytes `decode_run` will feed for all runs, for progress.
@@ -287,115 +323,166 @@ fn input_bytes(dir: &Path, runs: &[Run]) -> AppResult<u64> {
         + init_len * runs.len() as u64)
 }
 
-/// Video-time start of each run.
-///
-/// Video time 0 is the start of the first video chunk. The audio track starts a bit later
-/// (0.358 s in the sample session); raw f32 output drops that, so each run is placed by its own
-/// probed start time. Falls back to the nominal chunk time when probing fails.
-async fn run_starts(
-    paths: &FfmpegPaths,
-    dir: &Path,
-    inv: &ChunkInventory,
-    runs: &[Run],
+/// Goes through the runs of an inventory one after the other, each planned again when it is its turn:
+/// footage may be deleted meanwhile.
+struct Runs<'a> {
+    paths: &'a FfmpegPaths,
+    dir: &'a Path,
+    inv: &'a ChunkInventory,
     segment_s: f64,
-    cancel: &CancellationToken,
-) -> AppResult<Vec<f64>> {
-    let video_start = match probe_start(paths, dir, VIDEO_INIT, &video_chunk(inv.first), cancel).await {
-        Err(AppError::Cancelled) => return Err(AppError::Cancelled),
-        Err(e) => {
-            log::warn!("probing video start: {}; assuming audio and video start together", e.full());
-            None
+    todo: VecDeque<Run>,
+    /// Start time of the first video chunk, `None` when it can't be told.
+    video_start: Option<f64>,
+}
+
+impl<'a> Runs<'a> {
+    /// The runs of `inv` from chunk `from` on. `NotFound` without any.
+    async fn plan(
+        paths: &'a FfmpegPaths,
+        dir: &'a Path,
+        inv: &'a ChunkInventory,
+        segment_s: f64,
+        from: u32,
+        cancel: &CancellationToken,
+    ) -> AppResult<Self> {
+        let todo: VecDeque<Run> = plan_runs(dir, inv)
+            .into_iter()
+            .filter(|r| r.last >= from)
+            .map(|r| Run { first: r.first.max(from), ..r })
+            .collect();
+        if todo.is_empty() {
+            return Err(AppError::NotFound(format!("no audio chunks in {}", dir.display())));
         }
-        Ok(t) => Some(t),
-    };
-    let mut out = Vec::with_capacity(runs.len());
-    for run in runs {
-        let nominal = f64::from(run.first - inv.first) * segment_s;
-        out.push(match video_start {
-            Some(v0) => match probe_start(paths, dir, AUDIO_INIT, &audio_chunk(run.first), cancel).await {
-                Ok(a) => a - v0,
+        let video_start = match probe_video_start(paths, dir, inv, segment_s, cancel).await {
+            Err(AppError::Cancelled) => return Err(AppError::Cancelled),
+            Err(e) => {
+                log::warn!("probing video start: {}; assuming audio and video start together", e.full());
+                None
+            }
+            Ok(t) => Some(t),
+        };
+        Ok(Self { paths, dir, inv, segment_s, todo, video_start })
+    }
+
+    /// The next run and where it starts in video time.
+    ///
+    /// Video time 0 is the start of the first video chunk. The audio track starts a bit later
+    /// (0.358 s in the sample session); raw f32 output drops that, so each run is placed by its own
+    /// probed start time. Falls back to the nominal chunk time when probing fails.
+    async fn next(&mut self, cancel: &CancellationToken) -> AppResult<Option<(Run, f64)>> {
+        while let Some(run) = self.todo.pop_front() {
+            let nominal = f64::from(run.first - self.inv.first) * self.segment_s;
+            let chunk = audio_chunk(run.first);
+            let start = match self.video_start {
+                Some(v0) => probe_start(self.paths, self.dir, AUDIO_INIT, &chunk, cancel).await.map(|a| a - v0),
+                None => Ok(nominal),
+            };
+            match start {
+                Ok(at) => return Ok(Some((run, at))),
                 Err(AppError::Cancelled) => return Err(AppError::Cancelled),
+                Err(_) if is_gone(&self.dir.join(&chunk)) => self.skip(&run, run.first),
                 Err(e) => {
                     log::warn!("probing audio start of chunk {}: {}", run.first, e.full());
-                    nominal
+                    return Ok(Some((run, nominal)));
                 }
-            },
-            None => nominal,
-        });
+            }
+        }
+        Ok(None)
     }
-    Ok(out)
+
+    /// Chunk `gone` of `run` was deleted: goes on with the next one that is there.
+    fn skip(&mut self, run: &Run, gone: u32) {
+        let next = (gone + 1..=run.last).find(|n| self.dir.join(audio_chunk(*n)).is_file());
+        let end = next.map_or(run.last, |n| n - 1);
+        log::warn!("chunks {gone}–{end} of {} were deleted before their turn; skipped", self.dir.display());
+        if let Some(first) = next {
+            self.todo.push_front(Run { first, last: run.last });
+        }
+    }
+}
+
+/// Every chunk was deleted while it was to be read.
+fn no_audio_left(dir: &Path) -> AppError {
+    AppError::NotFound(format!("no audio left in {}", dir.display()))
 }
 
 /// Decodes every run at `rate` and copies the output into a buffer of `total` items that starts
-/// at video time 0. `per_s` items make one second. Missing chunks stay `T::default()`.
+/// at video time 0. Missing chunks, and all before chunk `from`, stay `Item::default()`.
 #[allow(clippy::too_many_arguments)]
-async fn decode_placed<S: Sink<Out = Vec<T>>, T: Copy + Default + Send + 'static>(
+async fn decode_placed<S: Sink>(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    from: u32,
     rate: u32,
-    (total, per_s): (usize, f64),
+    total: usize,
     on_progress: ProgressFn,
     cancel: &CancellationToken,
-) -> AppResult<(Vec<T>, Vec<Run>)> {
-    let runs = plan_runs(dir, inv);
-    if runs.is_empty() {
-        return Err(AppError::NotFound(format!("no audio chunks in {}", dir.display())));
-    }
-    let total_bytes = input_bytes(dir, &runs)?;
-    let starts = run_starts(paths, dir, inv, &runs, segment_s, cancel).await?;
+) -> AppResult<Vec<S::Item>> {
+    let mut runs = Runs::plan(paths, dir, inv, segment_s, from, cancel).await?;
+    let total_bytes = input_bytes(dir, runs.todo.make_contiguous())?;
     let written = Arc::new(AtomicU64::new(0));
-    let mut out = vec![T::default(); total];
-    for (run, start_s) in runs.iter().zip(starts) {
-        let items =
-            decode_run(paths, dir, run, rate, written.clone(), on_progress.clone(), total_bytes, cancel, None, |out| {
-                tokio::spawn(read_into::<S>(out))
-            })
-            .await?;
-        let offset = (start_s * per_s).round() as i64;
+    let mut out = vec![S::Item::default(); total];
+    let mut decoded = false;
+    while let Some((run, start_s)) = runs.next(cancel).await? {
+        let at = (start_s * f64::from(rate)).round() as i64;
+        let (written, on_progress) = (written.clone(), on_progress.clone());
+        let read = |out| tokio::spawn(read_into(out, S::starting_at(at)));
+        let (items, gone) =
+            decode_run(paths, dir, &run, rate, written, on_progress, total_bytes, cancel, None, read).await?;
+        let offset = at.div_euclid(S::SAMPLES as i64);
         log::info!("audio run {}–{}: {} items at {offset}", run.first, run.last, items.len());
+        decoded |= gone != Some(run.first);
         for (i, b) in items.into_iter().enumerate() {
             let at = offset + i as i64;
             if (0..total as i64).contains(&at) {
                 out[at as usize] = b;
             }
         }
+        if let Some(gone) = gone {
+            runs.skip(&run, gone);
+        }
+    }
+    if !decoded {
+        return Err(no_audio_left(dir));
     }
     on_progress(1.0);
-    Ok((out, runs))
+    Ok(out)
 }
 
 /// Like [`decode_placed`], but sends the samples to `tx` instead of collecting them: a
 /// [`Block::Run`] with each run's start index (samples at `rate` from video time 0), then its
-/// samples, through the ffmpeg audio `filter` if any. Memory stays small however long the session is. The receiver must keep reading until
-/// `tx` is dropped, or cancel `cancel` (ffmpeg then gets killed).
+/// samples, through the ffmpeg audio `filter` if any. `from` is the first chunk to decode, `inv.first`
+/// for all; the times count from `inv.first` anyway. Memory stays small however long the session is.
+/// The receiver must keep reading until `tx` is dropped, or cancel `cancel` (ffmpeg then gets killed).
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_placed(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    from: u32,
     rate: u32,
     filter: Option<&str>,
     tx: &mpsc::Sender<Block>,
     cancel: &CancellationToken,
 ) -> AppResult<()> {
-    let runs = plan_runs(dir, inv);
-    if runs.is_empty() {
-        return Err(AppError::NotFound(format!("no audio chunks in {}", dir.display())));
-    }
-    let starts = run_starts(paths, dir, inv, &runs, segment_s, cancel).await?;
-    for (run, start_s) in runs.iter().zip(starts) {
+    let mut runs = Runs::plan(paths, dir, inv, segment_s, from, cancel).await?;
+    let mut decoded = false;
+    while let Some((run, start_s)) = runs.next(cancel).await? {
         let at = (start_s * f64::from(rate)).round() as i64;
         tx.send(Block::Run(at)).await.map_err(|_| AppError::Cancelled)?;
         let tx = tx.clone();
-        decode_run(paths, dir, run, rate, Arc::new(AtomicU64::new(0)), Arc::new(|_| {}), 1, cancel, filter, |out| {
-            tokio::spawn(read_to_channel(out, tx))
-        })
-        .await?;
+        let read = |out| tokio::spawn(read_to_channel(out, tx));
+        let (written, no_progress) = (Arc::new(AtomicU64::new(0)), Arc::new(|_| {}));
+        let ((), gone) = decode_run(paths, dir, &run, rate, written, no_progress, 1, cancel, filter, read).await?;
+        decoded |= gone != Some(run.first);
+        if let Some(gone) = gone {
+            runs.skip(&run, gone);
+        }
     }
-    Ok(())
+    if decoded { Ok(()) } else { Err(no_audio_left(dir)) }
 }
 
 /// Number of samples at `rate` for the chunk range of the inventory (the length [`stream_placed`]
@@ -408,21 +495,19 @@ pub fn total_samples(inv: &ChunkInventory, segment_s: f64, rate: u32) -> usize {
     }
 }
 
-/// Decodes all audio of the inventory into level-0 bins that start at video time 0.
-/// Missing chunks become silent (zero) bins.
+/// Decodes the audio of the inventory from chunk `from` on into level-0 bins that start at video time 0.
+/// Missing chunks, and all before `from`, become silent (zero) bins.
 pub async fn extract(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    from: u32,
     on_progress: ProgressFn,
     cancel: &CancellationToken,
-) -> AppResult<(Vec<Bin>, Vec<Gap>)> {
+) -> AppResult<Vec<Bin>> {
     let total = total_bins(inv, segment_s);
-    let (bins, runs) =
-        decode_placed::<Binner, Bin>(paths, dir, inv, segment_s, SAMPLE_RATE, (total, BINS_PER_S), on_progress, cancel)
-            .await?;
-    Ok((bins, gaps(&runs, inv, segment_s)))
+    decode_placed::<Binner>(paths, dir, inv, segment_s, from, SAMPLE_RATE, total, on_progress, cancel).await
 }
 
 /// Length of a media file in seconds per ffprobe, or `None` if it can't tell.
@@ -455,7 +540,7 @@ pub async fn extract_file(
         .arg(SAMPLE_RATE.to_string())
         .args(["-f", "f32le", "pipe:1"]);
     let mut child = ffmpeg::spawn(&mut cmd)?;
-    let reader = tokio::spawn(read_into::<Binner>(child.stdout.take().expect("stdout is piped")));
+    let reader = tokio::spawn(read_into(child.stdout.take().expect("stdout is piped"), Binner::default()));
     let stderr = ffmpeg::collect_stderr(
         child.stderr.take().expect("stderr is piped"),
         duration.map(|d| (d, on_progress.clone())),
@@ -507,12 +592,8 @@ pub async fn extract_samples(
     rate: u32,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<f32>> {
-    let per_s = f64::from(rate);
     let total = total_samples(inv, segment_s, rate);
-    let (samples, _) =
-        decode_placed::<RawSamples, f32>(paths, dir, inv, segment_s, rate, (total, per_s), Arc::new(|_| {}), cancel)
-            .await?;
-    Ok(samples)
+    decode_placed::<RawSamples>(paths, dir, inv, segment_s, inv.first, rate, total, Arc::new(|_| {}), cancel).await
 }
 
 #[cfg(test)]
@@ -530,6 +611,11 @@ mod tests {
         assert_eq!(bins.len(), 2);
         assert_eq!(bins[0], [-0.5, 0.5, 0.5]);
         assert_eq!(bins[1], [-0.5, 0.5, 0.5]); // partial bin is kept
+
+        // Samples that start 2 before a bin's end: that bin is partial, the next one whole.
+        let mut b = Binner::starting_at(-2);
+        [0.1, 0.1].into_iter().chain([0.2; SAMPLES_PER_BIN]).for_each(|s| b.push(s));
+        assert_eq!(b.finish().iter().map(|b| b[1]).collect::<Vec<_>>(), [0.1, 0.2]);
     }
 
     #[test]
@@ -562,9 +648,8 @@ mod tests {
         let paths = ffmpeg::locate(None).unwrap();
         let inv = ChunkInventory { first: 1, last: 2, count: 2, missing: vec![] };
         // The fixture has no video chunks, so the video probe fails and runs use nominal times.
-        let (bins, gaps) = extract(&paths, &dir, &inv, 3.0, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        let bins = extract(&paths, &dir, &inv, 3.0, 1, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
         assert_eq!(bins.len(), 600);
-        assert!(gaps.is_empty());
         let silent_tail = bins.iter().rev().take_while(|b| b[2] == 0.0).count();
         assert!(silent_tail <= 3, "decoded audio should cover ≈6 s, {silent_tail} empty bins at the end");
         assert!(bins.iter().any(|b| b[2] > 1e-4));

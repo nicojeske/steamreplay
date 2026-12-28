@@ -36,6 +36,9 @@ impl Fixture {
         }
         let mpd = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/session_1623730_pruned.mpd");
         fs::copy(mpd, f.mpd()).unwrap();
+        // One just written would mean that the Recording is still being written.
+        let manifest = fs::File::options().write(true).open(f.mpd()).unwrap();
+        manifest.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
         fs::create_dir_all(f.data().join("highlights")).unwrap();
         fs::create_dir_all(f.data().join("exports")).unwrap();
         f

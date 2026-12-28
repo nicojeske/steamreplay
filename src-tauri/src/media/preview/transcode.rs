@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use super::SegmentPlan;
 use crate::media::encoders::Capabilities;
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
+use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, is_gone, read_files, video_chunk};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 
 /// How a segment is decoded, scaled and encoded.
@@ -183,7 +183,8 @@ pub struct Source<'a> {
     pub tmp_dir: &'a Path,
 }
 
-/// Transcodes `plan` into `out`. Writes `<out>.part` first and renames it when ffmpeg succeeded.
+/// Transcodes `plan` into `out`. Writes `<out>.part` first and renames it when ffmpeg succeeded. A chunk that
+/// was deleted since is left out; `NotFound` when all were.
 pub async fn transcode(
     src: &Source<'_>,
     backend: Backend,
@@ -209,9 +210,14 @@ pub async fn transcode(
     let audio = if audio_chunks.is_empty() {
         None
     } else {
-        let mut names = vec![AUDIO_INIT.to_owned()];
-        names.extend(audio_chunks);
-        let data = steamreplay_core::media::chunks::read_files(dir, &names).await?;
+        let mut data = read_files(dir, &[AUDIO_INIT.to_owned()]).await?;
+        for name in audio_chunks {
+            match read_files(dir, std::slice::from_ref(&name)).await {
+                Ok(chunk) => data.extend(chunk),
+                Err(_) if is_gone(&dir.join(&name)) => {} // told with its video
+                Err(e) => return Err(e),
+            }
+        }
         tokio::fs::write(&audio_path, data).await.map_err(|e| AppError::io(audio_path.display(), e))?;
         Some(audio_path.as_path())
     };
@@ -222,22 +228,35 @@ pub async fn transcode(
 
     // Video: init + chunks streamed into stdin (about 8 MB per chunk).
     let mut stdin = child.stdin.take().expect("stdin is piped");
-    let files: Vec<PathBuf> =
-        std::iter::once(dir.join(VIDEO_INIT)).chain(plan.chunks.iter().map(|&n| dir.join(video_chunk(n)))).collect();
+    let init = dir.join(VIDEO_INIT);
+    let files: Vec<PathBuf> = plan.chunks.iter().map(|&n| dir.join(video_chunk(n))).collect();
     let writer = tokio::spawn(async move {
-        for f in files {
-            let data = tokio::fs::read(&f).await.map_err(|e| AppError::io(f.display(), e))?;
+        let mut any = false;
+        for f in std::iter::once(init.clone()).chain(files) {
+            let data = match tokio::fs::read(&f).await {
+                Ok(data) => data,
+                Err(_) if is_gone(&f) => {
+                    log::warn!("{} was deleted while it was to be read; skipped", f.display());
+                    continue;
+                }
+                Err(e) => return Err(AppError::io(f.display(), e)),
+            };
+            any |= f != init;
             if stdin.write_all(&data).await.is_err() {
-                break; // ffmpeg exited; its stderr tells why
+                return Ok(true); // ffmpeg exited; its stderr tells why
             }
         }
-        Ok::<_, AppError>(())
+        Ok::<_, AppError>(any)
     });
     let stderr = ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), None);
 
     let status = ffmpeg::wait_or_kill(&mut child, cancel).await;
     let write_result = writer.await.map_err(|e| AppError::Io(format!("writer task: {e}").into()))?;
-    ffmpeg::check_exit(status?, stderr, "preview transcode").await?;
+    let status = status?;
+    if matches!(write_result, Ok(false)) {
+        return Err(AppError::NotFound(format!("the footage of segment {} is gone", plan.index)));
+    }
+    ffmpeg::check_exit(status, stderr, "preview transcode").await?;
     write_result?;
     tokio::fs::rename(&part, out).await.map_err(|e| AppError::io(out.display(), e))?;
     Ok(())
@@ -261,11 +280,11 @@ pub async fn detect(
     paths: &FfmpegPaths,
     caps: &Capabilities,
     dir: &Path,
-    first_chunk: u32,
+    chunk: u32,
     tmp_dir: &Path,
     cancel: &CancellationToken,
 ) -> Backend {
-    let plan = SegmentPlan { index: 0, chunks: vec![first_chunk], partial_last: Some(first_chunk) };
+    let plan = SegmentPlan { index: 0, chunks: vec![chunk], partial_last: Some(chunk) };
     for backend in available(caps) {
         let out = tmp_dir.join(temp_name("probe.mp4"));
         let started = std::time::Instant::now();
@@ -343,6 +362,47 @@ mod tests {
         // VAAPI encoder without the vaapi hwaccel is not usable for the preview.
         assert_eq!(available(&caps), [Backend::Cuda, Backend::Software]);
         assert_eq!(available(&Capabilities::default()), []);
+    }
+
+    #[tokio::test]
+    async fn a_chunk_that_was_deleted_since_is_left_out() {
+        use steamreplay_testkit::nightcap;
+        let Ok(paths) = ffmpeg::locate(None) else {
+            eprintln!("ffmpeg not found, skipping");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let r = nightcap::make(&paths.ffmpeg, tmp.path(), nightcap::Spec::default());
+        let (inv, _) = steamreplay_core::steam::recordings::inventory(&r.dir).unwrap();
+        let plan = super::super::segment_plan(&inv, 0).unwrap();
+        assert_eq!(plan.chunks, [1, 2, 3, 4]);
+        let cancel = CancellationToken::new();
+        let source = Source { paths: &paths, dir: &r.dir, v0: 0.0, tmp_dir: tmp.path() };
+        let out = tmp.path().join("out.mp4");
+
+        for stream in 0..2 {
+            std::fs::remove_file(r.chunk(stream, 1)).unwrap();
+        }
+        transcode(&source, Backend::Software, &plan, &out, &cancel).await.unwrap();
+        let mut cmd = ffmpeg::ffprobe_command(&paths);
+        cmd.args(["-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"]).arg(&out);
+        let pts = String::from_utf8(ffmpeg::run(cmd, None, None, &cancel).await.unwrap()).unwrap();
+        let times: Vec<f64> = pts.lines().filter_map(|l| l.trim().trim_end_matches(',').parse().ok()).collect();
+        // Chunks 2 and 3, and the start of 4; at the times they had.
+        assert!((times[0] - 3.0).abs() < 0.1, "starts at {}", times[0]);
+        assert!(times[times.len() - 1] > 8.9, "ends at {}", times[times.len() - 1]);
+
+        // A program that stops at once isn't footage that is gone: the player would skip that without a word.
+        let broken = ffmpeg::FfmpegPaths { ffmpeg: paths.ffprobe.clone(), ..paths.clone() };
+        let e =
+            transcode(&Source { paths: &broken, ..source }, Backend::Software, &plan, &out, &cancel).await.unwrap_err();
+        assert!(matches!(e, AppError::Ffmpeg(_)), "{e:?}");
+
+        for n in 2..=4 {
+            std::fs::remove_file(r.chunk(0, n)).unwrap();
+        }
+        let e = transcode(&source, Backend::Software, &plan, &out, &cancel).await.unwrap_err();
+        assert!(matches!(e, AppError::NotFound(_)), "{e:?}");
     }
 
     /// Needs ffmpeg/ffprobe on PATH and a real bg folder with at least 2 chunks, e.g. the saved

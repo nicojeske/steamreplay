@@ -114,6 +114,8 @@ impl Machine {
 struct Padder {
     /// The last stamp, its start padded, its end not yet.
     last: Option<Speech>,
+    /// Where the first stamp can start at the earliest.
+    floor: i64,
 }
 
 impl Padder {
@@ -130,7 +132,7 @@ impl Padder {
                 }
                 out.push(last);
             }
-            None => next.start = (next.start - SPEECH_PAD).max(0),
+            None => next.start = (next.start - SPEECH_PAD).max(self.floor),
         }
         self.last = Some(next);
     }
@@ -160,8 +162,10 @@ pub(super) struct Vad {
     c: Vec<f32>,
     /// The last samples of the previous frame.
     context: [f32; CONTEXT],
-    /// Frames run so far.
+    /// Frames from the start of the recording to the next one to run.
     frames: i64,
+    /// Before this sample the model only listens, to be in the state it has after longer footage.
+    speech_from: i64,
     machine: Machine,
     padder: Padder,
     rows: Vec<f32>,
@@ -169,15 +173,18 @@ pub(super) struct Vad {
 }
 
 impl Vad {
-    pub fn load(path: &Path) -> AppResult<Self> {
+    /// For a stream that starts at frame `first_frame` of the recording and whose stamps start at sample
+    /// `speech_from` or later: 0 and 0 for all of it.
+    pub fn load(path: &Path, first_frame: i64, speech_from: i64) -> AppResult<Self> {
         Ok(Self {
             session: session(path, 1)?,
             h: vec![0.0; STATE],
             c: vec![0.0; STATE],
             context: [0.0; CONTEXT],
-            frames: 0,
+            frames: first_frame,
+            speech_from,
             machine: Machine::default(),
-            padder: Padder::default(),
+            padder: Padder { last: None, floor: speech_from },
             rows: Vec::new(),
             raw: Vec::new(),
         })
@@ -200,6 +207,9 @@ impl Vad {
         for p in probs {
             let pos = self.frames * WINDOW as i64;
             self.frames += 1;
+            if pos < self.speech_from {
+                continue;
+            }
             self.raw.clear();
             self.machine.step(pos, p, &mut self.raw);
             for &s in &self.raw {
