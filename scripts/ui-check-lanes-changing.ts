@@ -7,7 +7,7 @@ import { copyFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { close, seek } from "./ui-cutting.ts";
 import { type Page, check, ESC, sleep, until, withApp } from "./ui-driver.ts";
-import { button, lengthText, playheadSeconds, recording, settingsTab, shows, themeButton, waveHeight } from "./ui-finders.ts";
+import { button, laneText, lengthText, playheadSeconds, recording, retryOnTrack as retry, settingsTab, shows, themeButton, waveHeight } from "./ui-finders.ts";
 import { LANE, LANES, THIN, idOf, lane, lanes, lanesAreRead, lanesProfile, nightcapRoot, open, slowDecodes } from "./ui-lanes.ts";
 import { type NightcapRecording, makeNightcap } from "./ui-nightcap.ts";
 
@@ -35,10 +35,6 @@ function seed(): NodeJS.ProcessEnv {
   writeFileSync(voiceInit(), "nothing to play");
   return lanesProfile();
 }
-
-const laneText = (page: Page, name: string) =>
-  page.js<string>(`return document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] .track-lane').innerText`, name);
-const retry = (name: string) => `//*[@aria-label="Timeline"]//*[@aria-label="${name}"]//button[normalize-space(.)="Retry"]`;
 
 async function steps(page: Page) {
   await until("the recordings", () => shows(page, recording(idOf(growing))), 30_000);
