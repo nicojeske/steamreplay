@@ -150,8 +150,10 @@ async function steps(page: Page) {
     await until(`${percent} beside the error`, async () => (await lanePercentages(page))[2] === percent);
     check(`at ${percent} the error stays as it is`, (await lane(page, "Voice"))?.height === LANE && (await laneText(page, "Voice")) === says);
   }
-  await page.key(ESC);
   await page.screenshot("broken at 0 %");
+  await page.key(KEYS.End);
+  await until("100 % again", async () => (await lanePercentages(page))[2] === "");
+  await page.key(ESC);
   slowDecodes(true);
   await page.click(retry("Voice"));
   await until("Voice to be read again", async () => (await lane(page, "Voice"))?.note === "reading…");
