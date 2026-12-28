@@ -3,12 +3,11 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-mix-alone.ts [--visible]
 
-import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { seek } from "./ui-cutting.ts";
-import { type Page, bin, check, combo, CTRL, dataDir, ENTER, profile, runDir, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
-import { focusedTitle, highlightRow, highlightRowByTitle, recording, shows, tab, toast, toastTexts } from "./ui-finders.ts";
+import { approveByKeys, exportClip, suggest } from "./ui-cutting.ts";
+import { type Page, check, combo, CTRL, dataDir, runDir, sleep, storedRecords, until, withApp } from "./ui-driver.ts";
+import { recording, shows, tab, toast, toastTexts } from "./ui-finders.ts";
 import { idOf, lanesProfile, makeAt, open, screenshotThemes } from "./ui-lanes.ts";
 import { type NightcapRecording, audioStreams, trackLevels } from "./ui-nightcap.ts";
 
@@ -27,31 +26,13 @@ function seed(): NodeJS.ProcessEnv {
   writeFileSync(join(holes.dir, "chunk-stream3-00008.m4s"), "nothing to play");
   rmSync(join(holes.dir, "chunk-stream3-00016.m4s"));
   const env = lanesProfile();
-  execFileSync(bin("steamreplay-cli"), ["highlights", "suggest", "--recording", idOf(noVoice), "--model", "ui-check"], {
-    input: JSON.stringify([{ startS: 30, endS: 38, kind: "funny", title: SUGGESTION, reason: "Seeded", rank: 3 }]),
-    env: { ...process.env, ...profile, ...env },
-  });
+  suggest(idOf(noVoice), env, SUGGESTION, 30, 38);
   return env;
 }
 
 const clips = () => (existsSync(exportsDir) ? readdirSync(exportsDir) : []).filter((f) => f.endsWith(".mp4") && !f.endsWith(".part.mp4"));
 const told = async (page: Page) => (await toastTexts(page)).filter((t) => t.includes(TOLD));
 const quiet = (page: Page) => until("the toasts to go", async () => (await toastTexts(page)).length === 0, 20_000);
-
-/** Exports what is between `from` and `to`, without what is between the times of `cut`. */
-async function exportClip(page: Page, from: number, to: number, cut: number[] = []) {
-  const before = clips();
-  await seek(page, from);
-  await page.key("i");
-  await seek(page, to);
-  await page.key("o");
-  for (const t of cut) {
-    await seek(page, t);
-    await page.key("c");
-  }
-  await combo(page, CTRL, "e");
-  return join(exportsDir, await until("the clip", () => clips().find((f) => !before.includes(f)), 60_000));
-}
 
 function checkMix(what: string, clip: string) {
   const levels = trackLevels(clip, 0, 2);
@@ -64,7 +45,7 @@ async function steps(page: Page) {
   await open(page, idOf(noVoice));
   await page.click(tab("Export"));
   await quiet(page);
-  const clip = await exportClip(page, 10, 14);
+  const clip = await exportClip(page, exportsDir, 10, 14);
   await until("the message", async () => (await told(page)).length === 1);
   check(`an export says why it has only the Mix: ${(await told(page)).join()}`, (await told(page))[0].includes("No voice"));
   checkMix("it", clip);
@@ -79,11 +60,7 @@ async function steps(page: Page) {
   await quiet(page);
 
   await page.click(tab("Highlights"));
-  await page.click(highlightRow(SUGGESTION));
-  await page.key("a");
-  await until("the title field to take the focus", () => focusedTitle(page));
-  await page.key(ENTER);
-  await until("the highlight to be kept", async () => (await highlightRowByTitle(page, SUGGESTION))?.status === "kept", 60_000);
+  await approveByKeys(page, SUGGESTION);
   await until("the message", async () => (await told(page)).length === 1);
   check("approving says so too, and that it is approved", (await told(page))[0].includes(SUGGESTION) && (await shows(page, toast(`Approved “${SUGGESTION}”`))));
   await page.screenshot("approved");
@@ -92,19 +69,19 @@ async function steps(page: Page) {
   await open(page, idOf(holes));
   await page.click(tab("Export"));
   await quiet(page);
-  const whole = await exportClip(page, 4, 8);
+  const whole = await exportClip(page, exportsDir, 4, 8);
   await sleep(1_000);
   check(`away from the damage, a clip has its Tracks: ${audioStreams(whole).join()}`, audioStreams(whole).length === 5 && (await told(page)).length === 0);
-  checkMix("a joined clip with the broken chunk in its last segment", await exportClip(page, 10, 23, [14, 19]));
+  checkMix("a joined clip with the broken chunk in its last segment", await exportClip(page, exportsDir, 10, 23, [14, 19]));
   await until("the message", async () => (await told(page)).length === 1);
   await quiet(page);
-  checkMix("a clip where a chunk is missing", await exportClip(page, 44, 49));
+  checkMix("a clip where a chunk is missing", await exportClip(page, exportsDir, 44, 49));
   await until("the message", async () => (await told(page)).length === 1);
 
-  type Log = { clips: { hasTracks: boolean; tracksUnreadable?: boolean }[] };
+  type Log = { clips: { sound: string }[] };
   const logs = readdirSync(join(dataDir, "exports")).map((f) => JSON.parse(readFileSync(join(dataDir, "exports", f), "utf8")) as Log);
   const logged = logs.flatMap((l) => l.clips);
-  const [withTracks, without] = [logged.filter((c) => c.hasTracks), logged.filter((c) => !c.hasTracks && c.tracksUnreadable)];
+  const [withTracks, without] = [logged.filter((c) => c.sound === "tracks"), logged.filter((c) => c.sound === "tracksUnreadable")];
   check("the Clip ledger says which have Tracks", withTracks.length === 1 && without.length === 3 && logged.length === 4);
 }
 

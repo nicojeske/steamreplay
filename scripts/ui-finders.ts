@@ -473,6 +473,51 @@ export const selectionTimes = (page: Page) =>
 /** All of the selection in the timeline's toolbar, "No selection" included. */
 export const selectionText = (page: Page) => page.js<string>(`return document.querySelector(".selection-readout").textContent`);
 
+/** The volume slider of a Nightcap Recording's Track. */
+export const trackSlider = (name: string) => `//*[@role="slider"][@aria-label="${name} volume"]`;
+
+/** What the four Track sliders stand at (%), in their order. */
+export const trackSliderValues = (page: Page) =>
+  page.js<number[]>(`return [...document.querySelectorAll('.track-volumes [role="slider"]')].map((e) => Number(e.getAttribute("aria-valuenow")))`);
+
+/** Puts the focus on a Track's slider, for its keys. */
+export const focusTrackSlider = (page: Page, name: string) => page.js(`document.querySelector('[role="slider"][aria-label="${name} volume"]').focus()`);
+
+/** Takes the focus off whatever has it. */
+export const leaveFocus = (page: Page) => page.js(`document.activeElement.blur()`);
+
+/** What opens the Track sliders, whatever they stand at. */
+export const trackVolumesButton = `//button[starts-with(@aria-label,"Track volumes")]`;
+
+/** Keeps hold of the elements that play the Tracks from now on, which are in no document, for `trackOffsets`. */
+export const catchTracks = (page: Page) =>
+  page.js(`const Real = window.Audio; window.caughtTracks = [];
+    window.Audio = function (...args) { const el = new Real(...args); window.caughtTracks.push(el); return el; }; return null`);
+
+/** What the page says about the video and each Track's element, for a failure to show. */
+export const trackStates = (page: Page) =>
+  page.js<string>(`const of = (m) => m && { t: Math.round(m.currentTime * 100) / 100, paused: m.paused, ended: m.ended, seeking: m.seeking,
+      ready: m.readyState, volume: m.volume, muted: m.muted, rate: m.playbackRate,
+      buffered: Array.from({ length: m.buffered.length }, (_, i) => m.buffered.start(i).toFixed(1) + "-" + m.buffered.end(i).toFixed(1)).join(",") };
+    return JSON.stringify({ video: of(document.querySelector(".player video")), tracks: window.caughtTracks.slice(-4).map(of) })`);
+
+/** Each Track's element reports silence, as WebKitGTK does when an old volume of it arrives late. */
+export const dropTrackVolumes = (page: Page) => page.js(`for (const t of window.caughtTracks.slice(-4)) t.volume = 0`);
+
+/**
+ * How far the sound of each Track is ahead of the picture (ms). `null` while the video doesn't run, as at the end of
+ * the recording: the elements' times say nothing then, and WebKitGTK can report a Track seconds off there.
+ */
+export const trackOffsets = (page: Page) =>
+  page.js<number[] | null>(`const v = document.querySelector(".player video");
+    return v.paused ? null : window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);
+
+/** What the open Track sliders say below them. */
+export const trackVolumesNote = (page: Page) => page.js<string>(`return document.querySelector(".track-volumes-note")?.textContent ?? ""`);
+
+/** The outline of the panel with the Track sliders, `none` when it has no ring. */
+export const trackPanelOutline = (page: Page) => page.js<string>(`return getComputedStyle(document.querySelector(".track-volumes")).outlineStyle`);
+
 // --- Timeline ---
 
 /** True once the recording can be played and its audio is analysed, so the timeline has its waveform. */
@@ -981,51 +1026,6 @@ export const watchClipPlayhead = (page: Page, ms: number) =>
 export const loopButton = button("Loop the selected words");
 export const loopIsOn = (page: Page) => page.js<boolean>(`return document.querySelector('button[aria-label="Loop the selected words"]')?.getAttribute("aria-pressed") === "true"`);
 
-/** The volume slider of a Nightcap Recording's Track. */
-export const trackSlider = (name: string) => `//*[@role="slider"][@aria-label="${name} volume"]`;
-
-/** What the four Track sliders stand at (%), in their order. */
-export const trackSliderValues = (page: Page) =>
-  page.js<number[]>(`return [...document.querySelectorAll('.track-volumes [role="slider"]')].map((e) => Number(e.getAttribute("aria-valuenow")))`);
-
-/** Puts the focus on a Track's slider, for its keys. */
-export const focusTrackSlider = (page: Page, name: string) => page.js(`document.querySelector('[role="slider"][aria-label="${name} volume"]').focus()`);
-
-/** Takes the focus off whatever has it. */
-export const leaveFocus = (page: Page) => page.js(`document.activeElement.blur()`);
-
-/** What opens the Track sliders, whatever they stand at. */
-export const trackVolumesButton = `//button[starts-with(@aria-label,"Track volumes")]`;
-
-/** Keeps hold of the elements that play the Tracks from now on, which are in no document, for `trackOffsets`. */
-export const catchTracks = (page: Page) =>
-  page.js(`const Real = window.Audio; window.caughtTracks = [];
-    window.Audio = function (...args) { const el = new Real(...args); window.caughtTracks.push(el); return el; }; return null`);
-
-/** What the page says about the video and each Track's element, for a failure to show. */
-export const trackStates = (page: Page) =>
-  page.js<string>(`const of = (m) => m && { t: Math.round(m.currentTime * 100) / 100, paused: m.paused, ended: m.ended, seeking: m.seeking,
-      ready: m.readyState, volume: m.volume, muted: m.muted, rate: m.playbackRate,
-      buffered: Array.from({ length: m.buffered.length }, (_, i) => m.buffered.start(i).toFixed(1) + "-" + m.buffered.end(i).toFixed(1)).join(",") };
-    return JSON.stringify({ video: of(document.querySelector(".player video")), tracks: window.caughtTracks.slice(-4).map(of) })`);
-
-/** Each Track's element reports silence, as WebKitGTK does when an old volume of it arrives late. */
-export const dropTrackVolumes = (page: Page) => page.js(`for (const t of window.caughtTracks.slice(-4)) t.volume = 0`);
-
-/**
- * How far the sound of each Track is ahead of the picture (ms). `null` while the video doesn't run, as at the end of
- * the recording: the elements' times say nothing then, and WebKitGTK can report a Track seconds off there.
- */
-export const trackOffsets = (page: Page) =>
-  page.js<number[] | null>(`const v = document.querySelector(".player video");
-    return v.paused ? null : window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);
-
-/** What the open Track sliders say below them. */
-export const trackVolumesNote = (page: Page) => page.js<string>(`return document.querySelector(".track-volumes-note")?.textContent ?? ""`);
-
-/** The outline of the panel with the Track sliders, `none` when it has no ring. */
-export const trackPanelOutline = (page: Page) => page.js<string>(`return getComputedStyle(document.querySelector(".track-volumes")).outlineStyle`);
-
 /** The Speakers' headers from top to bottom: the number key with its colour, and what the Person picker shows. */
 export const speakerHeaders = (page: Page) =>
   page.js<{ name: string; key: string; color: string; shown: string; choices: string[] }[]>(`return [...document.querySelectorAll('section[aria-label="Speaker tracks"] .speaker-track')].map((t) => {
@@ -1047,6 +1047,15 @@ export const newLineSpeakers = (page: Page) => page.js<string[]>(`return [...doc
 /** Which of the video's audio streams play, in the file's order. */
 export const clipAudioTracks = (page: Page) =>
   page.js<boolean[] | null>(`const a = document.querySelector('section[aria-label="Clip editor"] video, video')?.audioTracks; return a ? [...a].map((t) => t.enabled) : null`);
+
+/**
+ * Has the video's audio stream `n` play alone, as a player that picks another than the first would, and then loads
+ * the video's details once more, as far as the app can tell.
+ */
+export const pickClipAudioTrack = (page: Page, n: number) =>
+  page.js(`const video = document.querySelector('section[aria-label="Clip editor"] video, video');
+    [...video.audioTracks].forEach((t, i) => (t.enabled = i === ${n}));
+    video.dispatchEvent(new Event("loadedmetadata")); return null`);
 
 /**
  * The loudest frequency in Hz of what the clip's video sounds while it plays. It is measured on the way to a gain of

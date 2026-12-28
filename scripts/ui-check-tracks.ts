@@ -4,18 +4,14 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-tracks.ts [--visible]
 
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { clickTimeline, seek } from "./ui-cutting.ts";
-import { type Page, bin, check, combo, CTRL, dataDir, ENTER, ESC, KEYS, profile, runDir, sleep, storedRecords, until, withApp, withFakeOpeners } from "./ui-driver.ts";
+import { approveByKeys, clickTimeline, exportClip, seek, suggest } from "./ui-cutting.ts";
+import { type Page, check, dataDir, ESC, KEYS, runDir, sleep, storedRecords, until, withApp, withFakeOpeners } from "./ui-driver.ts";
 import {
   button,
   catchTracks,
-  focusedTitle,
   focusTrackSlider,
-  highlightRow,
-  highlightRowByTitle,
   leaveFocus,
   lengthText,
   playheadSeconds,
@@ -73,10 +69,7 @@ function seed(): NodeJS.ProcessEnv {
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ exportDirOverride: exportsDir, youAre: YOU }));
   const env = { HOME: join(runDir, "home"), PATH: withFakeOpeners(), ...sound };
-  execFileSync(bin("steamreplay-cli"), ["highlights", "suggest", "--recording", idOf(first), "--model", "ui-check"], {
-    input: JSON.stringify([{ startS: 30, endS: 38, kind: "funny", title: SUGGESTION, reason: "Seeded", rank: 3 }]),
-    env: { ...process.env, ...profile, ...env },
-  });
+  suggest(idOf(first), env, SUGGESTION, 30, 38);
   return env;
 }
 
@@ -152,24 +145,6 @@ function checkTracks(what: string, clip: string) {
   }
 }
 
-/** Exports what is between `from` and `to`, without what is between the times of `cut`. */
-async function exportClip(page: Page, from: number, to: number, cut: number[] = []): Promise<string> {
-  const before = existsSync(exportsDir) ? readdirSync(exportsDir) : [];
-  await page.key("k");
-  await seek(page, from);
-  await page.key("i");
-  await seek(page, to);
-  await page.key("o");
-  for (const t of cut) {
-    await seek(page, t);
-    await page.key("c");
-  }
-  await combo(page, CTRL, "e");
-  const isNew = () => (existsSync(exportsDir) ? readdirSync(exportsDir) : []).find((f) => f.endsWith(".mp4") && !f.endsWith(".part.mp4") && !before.includes(f));
-  const file = await until("the clip", isNew, 60_000);
-  return join(exportsDir, file);
-}
-
 async function steps(page: Page) {
   states = () => trackStates(page);
   await until("the recordings", () => shows(page, recording(idOf(first))), 30_000);
@@ -229,15 +204,11 @@ async function steps(page: Page) {
   await page.key(ESC);
   check("Esc closes the sliders", !(await shows(page, trackSlider("Game"))));
 
-  checkTracks("a clip exported with Game at 0 %", await exportClip(page, 10, 14));
-  checkTracks("a joined one", await exportClip(page, 16, 26, [19, 22]));
+  checkTracks("a clip exported with Game at 0 %", await exportClip(page, exportsDir, 10, 14));
+  checkTracks("a joined one", await exportClip(page, exportsDir, 16, 26, [19, 22]));
 
   await page.click(tab("Highlights"));
-  await page.click(highlightRow(SUGGESTION));
-  await page.key("a");
-  await until("the title field to take the focus", () => focusedTitle(page));
-  await page.key(ENTER);
-  await until("the highlight to be kept", async () => (await highlightRowByTitle(page, SUGGESTION))?.status === "kept", 60_000);
+  await approveByKeys(page, SUGGESTION);
   checkTracks("a highlight approved with it", storedRecords(idOf(first))[0].clip!);
   await page.click(tab("Export"));
 
@@ -387,14 +358,14 @@ async function steps(page: Page) {
     await page.key(" ");
     await listen("and plays its one sound, whatever the defaults", all);
     await page.click(tab("Export"));
-    const clip = await exportClip(page, 10, 14);
+    const clip = await exportClip(page, exportsDir, 10, 14);
     check(`and exports it: ${say(trackLevels(clip))}`, all(trackLevels(clip)) && audioStreams(clip).length === 1);
   }
-  type Log = { clips: { hasTracks: boolean; tracks?: unknown }[] };
+  type Log = { clips: { sound: string; tracks?: unknown }[] };
   const logs = readdirSync(join(dataDir, "exports")).map((f) => JSON.parse(readFileSync(join(dataDir, "exports", f), "utf8")) as Log);
   const clips = logs.flatMap((l) => l.clips);
   check("no clip's record holds volumes", clips.length === 4 && clips.every((c) => c.tracks === undefined));
-  check("and the two of the Nightcap Recording say that they have Tracks", clips.filter((c) => c.hasTracks).length === 2);
+  check("and the two of the Nightcap Recording say that they have Tracks", clips.filter((c) => c.sound === "tracks").length === 2);
 }
 
 await withApp(steps, { seed });

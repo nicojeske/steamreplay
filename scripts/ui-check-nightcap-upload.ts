@@ -4,12 +4,11 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-nightcap-upload.ts [--visible]
 
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { mockFireshare } from "./fireshare-mock.ts";
-import { seek } from "./ui-cutting.ts";
-import { type Page, bin, check, combo, CTRL, dataDir, ENTER, ESC, profile, runDir, until, withApp, withFakeOpeners } from "./ui-driver.ts";
+import { seek, suggest } from "./ui-cutting.ts";
+import { type Page, check, combo, CTRL, dataDir, ENTER, ESC, runDir, until, withApp, withFakeOpeners } from "./ui-driver.ts";
 import {
   chooseYouAre,
   dialog,
@@ -49,10 +48,7 @@ function seed(): NodeJS.ProcessEnv {
   const settings = { exportDirOverride: exportsDir, fireshareUrl: fireshare.url, fireshareToken: fireshare.token };
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify(settings));
   const env = { HOME: join(runDir, "home"), PATH: withFakeOpeners() };
-  execFileSync(bin("steamreplay-cli"), ["highlights", "suggest", "--recording", id(), "--model", "ui-check"], {
-    input: JSON.stringify([{ startS: 15, endS: 21, kind: "funny", title: SUGGESTION, reason: "Seeded by ui-check", rank: 3 }]),
-    env: { ...process.env, ...profile, ...env },
-  });
+  suggest(id(), env, SUGGESTION, 15, 21);
   return env;
 }
 
