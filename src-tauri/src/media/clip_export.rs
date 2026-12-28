@@ -1194,6 +1194,28 @@ pub(crate) mod tests {
             }
         }
 
+        /// Everyone who gets the file can read its tags. Only the names of its streams say what it holds.
+        #[tokio::test]
+        async fn a_clip_with_tracks_has_no_other_tag_than_one_without() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let tracks = nightcap(&paths, root.path(), nightcap::Spec::default());
+            let mix = SessionDetail { separate_tracks: false, ..tracks.clone() };
+            let deps = real_deps(paths.clone()).await;
+            let mut tags = Vec::new();
+            for detail in [tracks, mix] {
+                let out = root.path().join("clip.mp4");
+                let req = highlight_request(&ClipRequest { out: &out, segments: &ONE, title: "Ace" });
+                export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+                let mut cmd = ffmpeg::ffprobe_command(&paths);
+                cmd.args(["-v", "error", "-show_entries", "format_tags", "-of", "default=nw=1"]).arg(&out);
+                let out = ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.unwrap();
+                tags.push(String::from_utf8(out).unwrap());
+            }
+            assert!(tags[0].contains("title=Ace"), "{}", tags[0]);
+            assert_eq!(tags[0], tags[1]);
+        }
+
         /// As Nightcap's in a format that isn't known: the streams are there, but what they hold isn't.
         #[tokio::test]
         async fn a_recording_without_separate_tracks_gives_a_clip_with_one_sound() {
