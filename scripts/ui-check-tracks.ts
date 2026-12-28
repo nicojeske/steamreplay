@@ -1,16 +1,21 @@
 // The volumes of a Nightcap Recording's Tracks: heard in the preview at once and in time with the picture,
-// in the clips, kept for that Recording only unless saved as default, and none of it for other recordings.
+// kept for that Recording only unless saved as default, and none of it for other recordings. Clips take no
+// notice of them: exports and approved highlights have the full Mix.
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-tracks.ts [--visible]
 
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { clickTimeline, seek } from "./ui-cutting.ts";
-import { type Page, check, combo, CTRL, dataDir, ESC, KEYS, runDir, sleep, until, withApp, withFakeOpeners } from "./ui-driver.ts";
+import { type Page, bin, check, combo, CTRL, dataDir, ENTER, ESC, KEYS, profile, runDir, sleep, storedRecords, until, withApp, withFakeOpeners } from "./ui-driver.ts";
 import {
   button,
   catchTracks,
+  focusedTitle,
   focusTrackSlider,
+  highlightRow,
+  highlightRowByTitle,
   leaveFocus,
   lengthText,
   playheadSeconds,
@@ -26,6 +31,7 @@ import {
   recordingIsOpen,
   trackStates,
   trackVolumesButton,
+  trackVolumesNote,
   videoStandsStill,
 } from "./ui-finders.ts";
 import { type NightcapRecording, makeNightcap, pointAt, trackLevels } from "./ui-nightcap.ts";
@@ -35,6 +41,9 @@ const nightcapRoot = join(runDir, "nightcap");
 const exportsDir = join(runDir, "exports");
 const steamRoot = join(runDir, "home/.local/share/Steam");
 const STEAM = "bg_70_20261226_180000";
+const SUGGESTION = "A moment on the Mix";
+const NOTE = "For the preview only. Clips keep every Track as it was recorded.";
+const NO_TRACKS = "The Tracks can't be played here, so you hear the Mix.";
 let first: NightcapRecording;
 let second: NightcapRecording;
 let broken: NightcapRecording;
@@ -63,7 +72,12 @@ function seed(): NodeJS.ProcessEnv {
   pointAt(nightcapRoot);
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ exportDirOverride: exportsDir, youAre: YOU }));
-  return { HOME: join(runDir, "home"), PATH: withFakeOpeners(), ...sound };
+  const env = { HOME: join(runDir, "home"), PATH: withFakeOpeners(), ...sound };
+  execFileSync(bin("steamreplay-cli"), ["highlights", "suggest", "--recording", idOf(first), "--model", "ui-check"], {
+    input: JSON.stringify([{ startS: 30, endS: 38, kind: "funny", title: SUGGESTION, reason: "Seeded", rank: 3 }]),
+    env: { ...process.env, ...profile, ...env },
+  });
+  return env;
 }
 
 const open = async (page: Page, id: string) => {
@@ -117,7 +131,7 @@ const inTime = async (page: Page, what: string, rate = 1) => {
   check(`${what}, the Tracks are in time with the picture: ${got.join(", ")} ms`, got.every(isInTime));
 };
 
-async function exportClip(page: Page, from: number, to: number, meanwhile?: () => Promise<void>): Promise<string> {
+async function exportClip(page: Page, from: number, to: number): Promise<string> {
   const before = existsSync(exportsDir) ? readdirSync(exportsDir) : [];
   await page.key("k");
   await seek(page, from);
@@ -125,7 +139,6 @@ async function exportClip(page: Page, from: number, to: number, meanwhile?: () =
   await seek(page, to);
   await page.key("o");
   await combo(page, CTRL, "e");
-  await meanwhile?.();
   const isNew = () => (existsSync(exportsDir) ? readdirSync(exportsDir) : []).find((f) => f.endsWith(".mp4") && !f.endsWith(".part.mp4") && !before.includes(f));
   const file = await until("the clip", isNew, 60_000);
   return join(exportsDir, file);
@@ -143,6 +156,7 @@ async function steps(page: Page) {
   await page.click(button("Track volumes"));
   await until("the sliders", () => shows(page, trackSlider("Game")));
   check("they start at 100 %", (await trackSliderValues(page)).join() === "100,100,100,100");
+  check("they say that they are for the preview only", (await trackVolumesNote(page)) === NOTE);
   await page.screenshot("sliders");
   await inTime(page, "once the sliders are open");
   await listen("all Tracks at 100 % sound like the Mix", all);
@@ -190,15 +204,23 @@ async function steps(page: Page) {
   check("Esc closes the sliders", !(await shows(page, trackSlider("Game"))));
 
   const clip = trackLevels(await exportClip(page, 10, 14));
-  check(`the clip has no Game and the others at their level: ${say(clip)}`, allButGame(clip));
+  check(`a clip exported with Game at 0 % has the full Mix: ${say(clip)}`, all(clip));
 
-  // Asked for with other volumes, then another Recording is opened at once.
+  await page.click(tab("Highlights"));
+  await page.click(highlightRow(SUGGESTION));
+  await page.key("a");
+  await until("the title field to take the focus", () => focusedTitle(page));
+  await page.key(ENTER);
+  await until("the highlight to be kept", async () => (await highlightRowByTitle(page, SUGGESTION))?.status === "kept", 60_000);
+  const approved = trackLevels(storedRecords(idOf(first))[0].clip!);
+  check(`and so has a highlight approved with it: ${say(approved)}`, all(approved));
+  await page.click(tab("Export"));
+
+  // A change that isn't saved, then another Recording is opened.
   await page.click(button("Track volumes (changed)"));
   await setTrack(page, "Voice", KEYS.Home);
   await page.key(ESC);
-  const kept = await exportClip(page, 5, 25, () => open(page, idOf(second)));
-  const both = trackLevels(kept);
-  check(`a clip keeps the volumes it was asked for with, also with another Recording open: ${say(both)}`, gone(both.game) && gone(both.voice) && there(both.mic));
+  await open(page, idOf(second));
   await open(page, idOf(first));
   await page.click(button("Track volumes"));
   check("a change is forgotten when the Recording closes", (await trackSliderValues(page)).join() === "100,100,100,100");
@@ -310,11 +332,13 @@ async function steps(page: Page) {
   await page.key("k");
 
   await open(page, idOf(broken));
-  await until("the message", () => shows(page, toast("so you hear the Mix")), 30_000);
+  await until("the message", () => shows(page, toast(NO_TRACKS)), 30_000);
+  check("it promises nothing about clips", !(await shows(page, toast("Clips"))));
   await seek(page, 5);
   await page.key(" ");
   await listen("a Recording whose Tracks can't be played plays the Mix", all);
   await page.click(trackVolumesButton);
+  check("and the sliders say the same", (await trackVolumesNote(page)) === NO_TRACKS);
   await page.screenshot("cannot be played");
   await page.key(ESC);
   await page.key("k");
@@ -330,7 +354,7 @@ async function steps(page: Page) {
     check(`and exports it: ${say(levels)}`, all(levels));
   }
   const logs = readdirSync(join(dataDir, "exports")).map((f) => readFileSync(join(dataDir, "exports", f), "utf8"));
-  check("only the clips with changed volumes have them in their records", logs.filter((l) => l.includes('"tracks"')).length === 1 && logs.some((l) => /"game": ?0/.test(l) && /"voice": ?0/.test(l)));
+  check("no clip's record holds volumes", logs.length > 0 && !logs.some((l) => l.includes('"tracks"')));
 }
 
 await withApp(steps, { seed });

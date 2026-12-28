@@ -15,7 +15,6 @@ use crate::fireshare::{Client, FireshareOptions, UploadMeta, UploadResult};
 use crate::media::clip_export::{self, highlight_request};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{self, HighlightRecord, Status, TitledSegments, Unapproved};
-use steamreplay_core::tracks::TrackVolumes;
 
 /// The approve step: what the person confirmed in the picker.
 pub struct Approval {
@@ -25,8 +24,6 @@ pub struct Approval {
     pub saved: TitledSegments,
     /// Fireshare tag names.
     pub people: Vec<String>,
-    /// The volumes of the Recording's Tracks in the clip; `None`: the Mix.
-    pub tracks: Option<TrackVolumes>,
 }
 
 /// The upload step's Fireshare game.
@@ -307,14 +304,14 @@ pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T>
 /// changes nothing.
 async fn keep(ctx: &Ctx, recording: &str, offset_s: f64, id: &str, approval: Approval) -> AppResult<HighlightRecord> {
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
-    let Approval { exporter, expected, saved, people, tracks } = approval;
+    let Approval { exporter, expected, saved, people } = approval;
     let (data_dir, recording, id, job) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned(), ctx.export_job());
     // `approve` calls its exporter on this thread and keeps the record once the clip is written.
     let runtime = tokio::runtime::Handle::current();
     blocking(move || {
         let out = highlights::clip_path(&data_dir, &recording, &id);
         let kept = highlights::approve(&data_dir, &recording, offset_s, &id, expected, &saved, &people, |clip| {
-            runtime.block_on(exporter.export(&highlight_request(clip, tracks), &job)).map(|_| ())
+            runtime.block_on(exporter.export(&highlight_request(clip), &job)).map(|_| ())
         });
         // Also what goes wrong around the export, e.g. the drive being full.
         kept.map_err(|e| clip_export::plain_error(e, out.parent().expect("a clip path has a folder")))
@@ -358,7 +355,6 @@ mod tests {
             expected: Status::Suggested,
             saved: saved(),
             people: people.iter().map(|p| (*p).to_owned()).collect(),
-            tracks: None,
         }
     }
 

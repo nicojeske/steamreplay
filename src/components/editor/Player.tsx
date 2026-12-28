@@ -150,7 +150,7 @@ export function Player({ id, onInfo, playingOn }: Props) {
       },
       onFailed: (message) => {
         useTrackVolumes.setState({ failed: true });
-        toast.error(new Failure("The Tracks of this recording can't be played, so you hear the Mix. Clips still get the volumes you set.", message));
+        toast.error(new Failure("The Tracks can't be played here, so you hear the Mix.", message));
       },
     });
     trackSoundRef.current = sound;

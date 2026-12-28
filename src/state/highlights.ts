@@ -10,7 +10,6 @@ import {
   type Segment,
   type Status,
   type TitledSegments,
-  type TrackVolumes,
   type Unapproved,
 } from "../bindings";
 import { gapsBetween, NO_STEPS, stepBy, type Steps, stepTaken } from "../lib/cuts";
@@ -25,7 +24,6 @@ import { loadHighlightCounts } from "./highlightCounts";
 import { openPanel } from "./panels";
 import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
-import { tracksFor } from "./trackVolumes";
 import { useUi } from "./ui";
 import {
   isTrimmed,
@@ -134,8 +132,6 @@ export type FailedJob = {
       recordTitle: string;
       people: string[];
       upload: HighlightUpload | null;
-      /** The volumes of the Recording's Tracks when it was approved. */
-      tracks: TrackVolumes | null;
     }
   /** The record is kept, its upload failed. */
   | { kind: "upload"; id: string; gameName: string }
@@ -918,7 +914,6 @@ export function confirmApprove(
           game: fireshare.game === undefined ? null : (fireshare.game ?? NO_GAME),
         }
       : null,
-    tracksFor(recording),
   );
   if (people) {
     unwrap(commands.setFireshareLastPeople(people)).catch((e: unknown) =>
@@ -936,7 +931,7 @@ export function confirmApprove(
 }
 
 /**
- * Approves `r` with `saved`, `people` and the Track volumes `tracks` as one publish job: exports the clip and keeps the record,
+ * Approves `r` with `saved` and `people` as one publish job: exports the clip and keeps the record,
  * then uploads it when `upload` is given and Fireshare is connected. Undo cancels the job, or restores
  * the record with the range and title it had. A failed export leaves it as it was, a failed upload
  * leaves it kept without a link; both stay as a failed job, with Retry.
@@ -947,7 +942,6 @@ function approve(
   saved: TitledSegments,
   people: string[],
   upload: HighlightUpload | null,
-  tracks: TrackVolumes | null,
 ) {
   const jobId = crypto.randomUUID();
   const offsetS = videoStart(recording);
@@ -972,7 +966,7 @@ function approve(
         recording,
         offsetS,
         r.id,
-        { expected: r.status, saved, people, tracks },
+        { expected: r.status, saved, people },
         upload,
         jobId,
         events,
@@ -1006,7 +1000,7 @@ function approve(
     } else if (end.phase === "export") {
       toast.dismiss(toastId);
       jobFailed(
-        { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, recordTitle: r.title, people, upload, tracks },
+        { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, recordTitle: r.title, people, upload },
         end,
       );
     } else if (upload) uploadFailed(jobId, recording, r.id, saved.title, upload.steamGame, end);
@@ -1068,7 +1062,7 @@ export async function retryFailed(jobId: string) {
     const title = r.title === job.recordTitle ? job.title : r.title;
     const segments = [...onFootage(segmentsNow(job.recording, r))];
     if (r.status === job.from && segments.length === 0) nothing(`the footage of “${job.title}” is no longer in the recording`);
-    else if (r.status === job.from) approve(job.recording, r, { segments, title }, job.people, job.upload, job.tracks);
+    else if (r.status === job.from) approve(job.recording, r, { segments, title }, job.people, job.upload);
     else nothing(`“${job.title}” is ${r.status === "kept" ? "already kept" : r.status === "ignored" ? "ignored now" : "pending again"}`);
   } else if (r.status === "kept") upload(job.recording, r.id, r.title, job.gameName);
   else nothing(`“${job.title}” is no longer kept`);
