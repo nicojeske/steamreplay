@@ -243,7 +243,7 @@ pub async fn transcode(
             };
             any |= f != init;
             if stdin.write_all(&data).await.is_err() {
-                break; // ffmpeg exited; its stderr tells why
+                return Ok(true); // ffmpeg exited; its stderr tells why
             }
         }
         Ok::<_, AppError>(any)
@@ -253,10 +253,11 @@ pub async fn transcode(
     let status = ffmpeg::wait_or_kill(&mut child, cancel).await;
     let write_result = writer.await.map_err(|e| AppError::Io(format!("writer task: {e}").into()))?;
     let status = status?;
-    if !write_result? {
+    if matches!(write_result, Ok(false)) {
         return Err(AppError::NotFound(format!("the footage of segment {} is gone", plan.index)));
     }
     ffmpeg::check_exit(status, stderr, "preview transcode").await?;
+    write_result?;
     tokio::fs::rename(&part, out).await.map_err(|e| AppError::io(out.display(), e))?;
     Ok(())
 }
@@ -390,6 +391,12 @@ mod tests {
         // Chunks 2 and 3, and the start of 4; at the times they had.
         assert!((times[0] - 3.0).abs() < 0.1, "starts at {}", times[0]);
         assert!(times[times.len() - 1] > 8.9, "ends at {}", times[times.len() - 1]);
+
+        // A program that stops at once isn't footage that is gone: the player would skip that without a word.
+        let broken = ffmpeg::FfmpegPaths { ffmpeg: paths.ffprobe.clone(), ..paths.clone() };
+        let e =
+            transcode(&Source { paths: &broken, ..source }, Backend::Software, &plan, &out, &cancel).await.unwrap_err();
+        assert!(matches!(e, AppError::Ffmpeg(_)), "{e:?}");
 
         for n in 2..=4 {
             std::fs::remove_file(r.chunk(0, n)).unwrap();
