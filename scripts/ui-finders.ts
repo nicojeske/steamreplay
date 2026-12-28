@@ -289,6 +289,9 @@ export const libraryText = (page: Page) => page.js<string>(`return document.quer
 /** A recording in the Library; part of its id is enough. */
 export const recording = (id: string) => `//*[@role="option"][contains(@data-id,"${id}")]`;
 
+/** That recording in the Library while it is the open one. */
+export const recordingIsOpen = (id: string) => `${recording(id)}[@aria-selected="true"]`;
+
 /** Gives the Library's first recording the keyboard, without a click, which would open it. False without one. */
 export const focusFirstRecording = (page: Page) =>
   page.js<boolean>(`const card = document.querySelector('[role="option"][data-row]'); card?.focus(); return !!card && document.activeElement === card`);
@@ -916,6 +919,9 @@ export const trackStates = (page: Page) =>
       ready: m.readyState, volume: m.volume, muted: m.muted, rate: m.playbackRate,
       buffered: Array.from({ length: m.buffered.length }, (_, i) => m.buffered.start(i).toFixed(1) + "-" + m.buffered.end(i).toFixed(1)).join(",") };
     return JSON.stringify({ video: of(document.querySelector(".player video")), tracks: window.caughtTracks.slice(-4).map(of) })`);
+
+/** Each Track's element reports silence, as WebKitGTK does when an old volume of it arrives late. */
+export const dropTrackVolumes = (page: Page) => page.js(`for (const t of window.caughtTracks.slice(-4)) t.volume = 0`);
 
 /** How far the sound of each Track is ahead of the picture (ms). */
 export const trackOffsets = (page: Page) =>

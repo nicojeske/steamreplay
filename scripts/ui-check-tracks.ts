@@ -22,6 +22,8 @@ import {
   trackOffsets,
   trackSlider,
   trackSliderValues,
+  dropTrackVolumes,
+  recordingIsOpen,
   trackStates,
   trackVolumesButton,
   videoStandsStill,
@@ -65,7 +67,11 @@ function seed(): NodeJS.ProcessEnv {
 }
 
 const open = async (page: Page, id: string) => {
-  await page.click(recording(id));
+  // A click while the Library is read again can miss its row, which moves; the recording before it would pass for ready.
+  await until("it to be the open one", async () => {
+    if (!(await shows(page, recordingIsOpen(id)))) await page.click(recording(id));
+    return shows(page, recordingIsOpen(id));
+  });
   await until("the recording", () => recordingIsReady(page), 30_000);
 };
 
@@ -175,6 +181,8 @@ async function steps(page: Page) {
   await listen("muted, nothing is heard", (l) => Object.values(l).every(gone));
   await page.key("m");
   await listen("and unmuted, the Tracks as before", allButGame);
+  await dropTrackVolumes(page);
+  await listen("a late report of an old silence doesn't silence them", allButGame);
   await page.key("k");
   await until("the video to stop", () => videoStandsStill(page));
   await listen("paused, nothing is heard", (l) => Object.values(l).every(gone));

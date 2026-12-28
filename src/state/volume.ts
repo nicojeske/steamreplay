@@ -23,16 +23,21 @@ export function applyVolume(player: HTMLMediaElement) {
     // Playback starting: both once more.
     player.addEventListener("play", () => set(player));
     player.addEventListener("playing", () => set(player));
-    // The video reporting an old value. Mute only: a volume it rounds would be set and reported for ever.
-    player.addEventListener("volumechange", () => keepMute(player));
+    // The video reporting an old value. Of the volume only an old silence is put right: one it merely rounds would
+    // be set and reported for ever.
+    player.addEventListener("volumechange", () => {
+      if (player.volume === 0 && wantedVolume(player) > 0) player.volume = wantedVolume(player);
+      keepMute(player);
+    });
   }
   set(player);
 }
 
+/** Squared: a linear slider spends most of its travel on barely audible changes. */
+const wantedVolume = (player: HTMLMediaElement) => Math.min(1, Math.max(0, useUi.getState().volume)) ** 2 * shareOf(player);
+
 function set(player: HTMLMediaElement) {
-  const { volume } = useUi.getState();
-  // Squared: a linear slider spends most of its travel on barely audible changes.
-  player.volume = Math.min(1, Math.max(0, volume)) ** 2 * shareOf(player);
+  player.volume = wantedVolume(player);
   keepMute(player);
 }
 
