@@ -37,6 +37,7 @@ let second: NightcapRecording;
 let broken: NightcapRecording;
 let unknown: NightcapRecording;
 let growing: NightcapRecording;
+const YOU = { personId: 1, name: "Seer", server: "http://127.0.0.1" };
 const idOf = (r: NightcapRecording) => `nightcap/bg/${basename(r.dir)}`;
 
 const sound = canListen ? await startSound() : {};
@@ -58,7 +59,7 @@ function seed(): NodeJS.ProcessEnv {
   writeFileSync(join(steamRoot, "steamapps/appmanifest_70.acf"), `"AppState"\n{\n\t"appid"\t\t"70"\n\t"name"\t\t"Goblin Tunnels"\n}\n`);
   pointAt(nightcapRoot);
   mkdirSync(dataDir, { recursive: true });
-  writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ exportDirOverride: exportsDir }));
+  writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ exportDirOverride: exportsDir, youAre: YOU }));
   return { HOME: join(runDir, "home"), PATH: withFakeOpeners(), ...sound };
 }
 
@@ -208,7 +209,12 @@ async function steps(page: Page) {
   check("another Recording opens at 100 %", (await trackSliderValues(page)).join() === "100,100,100,100");
   await setTrack(page, "Other", KEYS.Home);
   await page.click(button("Save as default"));
-  await until("the default to be stored", () => /"other": ?0/.test(readFileSync(join(dataDir, "settings.json"), "utf8")));
+  const settings = () => JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")) as { trackVolumes?: { other: number }; youAre?: { name: string } };
+  await until("the default to be stored", () => settings().trackVolumes?.other === 0);
+  check("“You are” is still set then", settings().youAre?.name === YOU.name);
+  await page.js(`return window.__TAURI_INTERNALS__.invoke("set_you_are", { person: null })`);
+  await until("“You are” to be nobody", () => !settings().youAre);
+  check("and the default volumes stay when that changes", settings().trackVolumes?.other === 0);
   await page.key(ESC);
   await open(page, idOf(first));
   await page.click(button("Track volumes (changed)"));
