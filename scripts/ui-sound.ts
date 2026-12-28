@@ -66,7 +66,8 @@ const PIECES = 5;
  * as a short hiccup of a busy machine makes a whole recording measure quieter than it is.
  */
 export function heardLevels(seconds = 1.5): ReturnType<typeof trackLevels> {
-  const file = join(runDir, `heard-${++recorded}.wav`);
+  // In a folder, which goes when the check passes.
+  const file = join(runDir, "sound", `heard-${++recorded}.wav`);
   const record = ["-hide_banner", "-nostdin", "-v", "error", "-f", "pulse", "-i", "nowhere.monitor"];
   execFileSync("ffmpeg", [...record, "-t", `${seconds}`, file], { env: env! });
   const pieces = Array.from({ length: PIECES }, (_, i) => {
