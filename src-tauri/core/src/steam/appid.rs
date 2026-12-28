@@ -50,6 +50,7 @@ mod tests {
         let bg = format!("115461900/bg/bg_{SHORTCUT}_20261222_201530");
         assert_eq!(of_session_id(&bg), Some(SHORTCUT_APPID));
         assert_eq!(of_session_id("custom/clip/clip_730_20261222_201530"), Some(730));
+        assert_eq!(of_session_id(&format!("nightcap/bg/bg_{SHORTCUT_APPID}_20261222_201530")), Some(SHORTCUT_APPID));
         assert_eq!(of_session_id("rec"), None);
     }
 }

@@ -152,11 +152,15 @@ impl Games {
 
     /// Gives every appid that a by-name entry stands for that entry, unless it has its own: the id
     /// in an "App <id>" name, and the appids of the `seen` recordings (name, appid) called so.
-    /// The by-name entries stay. True when something was added.
+    /// Where two entries stand for one appid, an "App <id>" one wins over a name, and of two such
+    /// the one with the 32-bit id. The by-name entries stay. True when something was added.
     fn migrate(&mut self, seen: &[(&str, u32)]) -> bool {
         let before = self.by_app.len();
-        for (name, game) in &self.by_name {
-            let in_name = name.strip_prefix("App ").and_then(appid::of_app_id);
+        let id_in = |name: &str| name.strip_prefix("App ").and_then(|id| id.parse::<u64>().ok());
+        let mut entries: Vec<_> = self.by_name.iter().collect();
+        entries.sort_by_key(|(name, _)| (id_in(name).map_or(2, |id| u8::from(u32::try_from(id).is_err())), *name));
+        for (name, game) in entries {
+            let in_name = id_in(name).map(appid::settings_appid);
             let of_recordings = seen.iter().filter(|(n, _)| n == name).map(|(_, a)| *a);
             for a in in_name.into_iter().chain(of_recordings) {
                 self.by_app.entry(a).or_insert(Some(*game));
@@ -229,6 +233,21 @@ mod tests {
         assert_eq!(games.by_app, HashMap::from([(SHORTCUT, Some(14)), (1_623_730, Some(9)), (77, Some(9))]));
         assert_eq!(games.by_name.len(), 3, "nothing is dropped");
         assert_eq!(games.remembered("Goblin Tunnels", Some(SHORTCUT)), Some(14));
+    }
+
+    #[test]
+    fn of_two_old_entries_for_one_appid_the_one_with_the_id_wins_the_32_bit_one_first() {
+        let appid_name = format!("App {SHORTCUT}");
+        let seen = [("Goblin Tunnels", SHORTCUT)];
+        // Again and again: the order of a map is another one each time.
+        for _ in 0..50 {
+            let mut games = by_name(&[("Goblin Tunnels", 6), (STEAM_NAME, 14)]);
+            games.migrate(&seen);
+            assert_eq!(games.by_app[&SHORTCUT], Some(14));
+            let mut games = by_name(&[("Goblin Tunnels", 6), (STEAM_NAME, 14), (&appid_name, 3)]);
+            games.migrate(&seen);
+            assert_eq!(games.by_app[&SHORTCUT], Some(3));
+        }
     }
 
     #[test]
