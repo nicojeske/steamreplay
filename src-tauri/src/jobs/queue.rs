@@ -4,13 +4,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
-use crate::fireshare::{UploadMeta, UploadResult};
+use super::{Ctx, Exporter, JobEvent, JobPhase, blocking, not_connected};
+use crate::fireshare::{ClipFacts, UploadMeta, UploadResult};
 use crate::media::clip_export::{self, Request, Target};
 use crate::media::export::{EncodeOpts, ExportModeKind, ExportPreset, ExportResult};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::Segment;
-use steamreplay_core::ledger::{self, ExportedClip};
+use steamreplay_core::ledger::{self, ClipStart, ExportedClip};
 use steamreplay_core::tracks::TrackVolumes;
 
 /// The export step: the selection of a Recording, written into `dir`.
@@ -48,12 +48,15 @@ pub struct QueueJob {
 /// Runs `job` to its end and returns the end event (also the cancelled or failed one).
 pub async fn run(ctx: &Ctx, job: QueueJob) -> JobEvent {
     let QueueJob { export, mut path, mut recording, upload } = job;
-    let mut exported = None;
+    let (mut exported, mut start) = (None, None);
     if let Some(spec) = export {
         recording = Some(spec.recording.clone());
+        let offset_s = spec.offset_s;
         match export_clip(ctx, spec).await {
             Ok(result) => {
                 path = Some(result.path.clone());
+                start =
+                    recording.clone().map(|recording| ClipStart { recording, start_s: result.actual_in_s + offset_s });
                 if upload.is_some() {
                     let exported = Some(result.path.clone());
                     (ctx.report)(JobEvent::Running { phase: JobPhase::Upload, fraction: 0.0, exported });
@@ -67,6 +70,16 @@ pub async fn run(ctx: &Ctx, job: QueueJob) -> JobEvent {
     let Some(path) = path else {
         return JobEvent::stopped(JobPhase::Upload, AppError::NotFound("nothing to upload".into()), None);
     };
+    if start.is_none() {
+        let (data_dir, path, recording) = (ctx.data_dir.clone(), path.clone(), recording.clone());
+        start = blocking(move || Ok(ledger::start_of(&data_dir, &path, recording.as_deref()))).await.unwrap_or(None);
+    }
+    let recorded_at = match start {
+        Some(start) => ctx.recorded_at(&start.recording, Some(start.start_s)).await,
+        None => None,
+    };
+    // Nobody said why this one was picked.
+    let meta = UploadMeta { facts: ClipFacts { recorded_at, ..Default::default() }, ..meta };
     match upload_clip(ctx, &path, recording, &meta).await {
         Ok(upload) => JobEvent::Done { record: None, export: exported, upload: Some(upload) },
         Err(e) => JobEvent::stopped(JobPhase::Upload, e, Some(path)),
@@ -143,7 +156,7 @@ async fn update_ledger(what: &'static str, update: impl FnOnce() -> AppResult<()
 mod tests {
     use super::super::stub::{self, Stub};
     use super::*;
-    use crate::fireshare::test_server::{HOLD, mock, test_client};
+    use crate::fireshare::test_server::{HOLD, chunks_field, mock, test_client};
     use crate::jobs::ClipExporter;
     use crate::media::clip_export::tests::with_ffmpeg;
 
@@ -156,7 +169,7 @@ mod tests {
     ];
 
     fn meta() -> Option<UploadMeta> {
-        Some(UploadMeta { title: Some("Ace".into()), game_id: Some(2), tag_ids: vec![1], folder: None })
+        Some(UploadMeta { title: Some("Ace".into()), game_id: Some(2), tag_ids: vec![1], ..Default::default() })
     }
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
@@ -324,6 +337,151 @@ mod tests {
         assert_eq!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0].fireshare_url, Some(upload.url));
         let events = events.lock().unwrap();
         assert!(events.iter().all(|e| matches!(e, JobEvent::Running { phase: JobPhase::Upload, .. })), "{events:?}");
+    }
+
+    /// Uploads the file at `path` as Recent exports does, or with its `recording`; what the server got.
+    async fn sent(
+        data: &Path,
+        path: &Path,
+        recording: Option<&str>,
+        find_start: crate::jobs::FindStart,
+    ) -> Vec<String> {
+        let (base, seen) = mock(UPLOAD.to_vec()).await;
+        let (mut ctx, _) = stub::ctx(data, Some(test_client(&base)));
+        ctx.find_start = find_start;
+        let (path, recording) = (Some(path.to_owned()), recording.map(str::to_owned));
+        let end = run(&ctx, QueueJob { export: None, path, recording, upload: meta() }).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        seen.lock().unwrap().clone()
+    }
+
+    /// No Recording is on disk.
+    fn gone() -> crate::jobs::FindStart {
+        Arc::new(|_| None)
+    }
+
+    /// Exports `spec` without an upload; the file.
+    async fn exported(data: &Path, spec: QueueExport) -> PathBuf {
+        let (ctx, _) = stub::ctx(data, None);
+        let end = run(&ctx, job(Some(spec), None)).await;
+        let JobEvent::Done { export: Some(result), .. } = end else { panic!("{end:?}") };
+        result.path
+    }
+
+    #[tokio::test]
+    async fn an_export_then_upload_says_when_its_first_segment_was_recorded_and_no_reason() {
+        let data = tempfile::tempdir().unwrap();
+        let (base, seen) = mock(UPLOAD.to_vec()).await;
+        let (ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        let segments = vec![Segment { start_s: 1.5, end_s: 3.0 }, Segment { start_s: 5.0, end_s: 8.0 }];
+        // Of a Recording whose first 600 s are gone.
+        let spec = QueueExport { segments, offset_s: 600.0, ..export(Stub::Writes(b"0123456-30"), data.path()) };
+        let end = run(&ctx, job(Some(spec), meta())).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        let seen = seen.lock().unwrap();
+        assert_eq!(chunks_field(&seen, "recordedAt").as_deref(), Some("2026-10-15T21:11:21.500+00:00"));
+        for name in ["kind", "reason", "quote"] {
+            assert_eq!(chunks_field(&seen, name), None, "{name}");
+        }
+    }
+
+    /// An account in `root` with a background Recording of five chunks from 00:59:50 UTC on the night the
+    /// clocks go back at 01:00 UTC, and a clip that Steam saved.
+    fn steam(root: &Path) -> steamreplay_core::steam::locate::SteamAccount {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("core/tests/fixtures");
+        let clip = root.join("clips/clip_1478500_20260913_011121/video/bg_1478500_20260912_225341");
+        for (dir, chunks) in [(&root.join("video").join("bg_1_20261025_005950"), 5), (&clip, 2)] {
+            std::fs::create_dir_all(dir).unwrap();
+            for n in 1..=chunks {
+                std::fs::write(dir.join(format!("chunk-stream0-{n:05}.m4s")), b"v").unwrap();
+            }
+        }
+        std::fs::copy(fixtures.join("session_clip_1478500.mpd"), clip.join("session.mpd")).unwrap();
+        steamreplay_core::steam::locate::SteamAccount {
+            account_id: "1".into(),
+            recordings_root: root.to_owned(),
+            export_dir: None,
+        }
+    }
+
+    const OVER_THE_CHANGE: &str = "1/bg/bg_1_20261025_005950";
+    const SAVED_CLIP: &str = "1/clip/clip_1478500_20260913_011121";
+
+    /// The Recording `id` in the folder of [`steam`] as it is now.
+    fn summary(
+        account: &steamreplay_core::steam::locate::SteamAccount,
+        id: &str,
+    ) -> AppResult<steamreplay_core::steam::recordings::SessionSummary> {
+        let accounts = std::slice::from_ref(account);
+        Ok(steamreplay_core::steam::recordings::get_session(accounts, &Default::default(), id, |utc| utc)?.summary)
+    }
+
+    #[tokio::test]
+    async fn recent_exports_upload_the_same_time_when_the_recording_is_trimmed_and_when_it_is_gone() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("gamerecordings");
+        let account = steam(&root);
+        let footage = root.join("video/bg_1_20261025_005950");
+        let trim = |chunks: std::ops::RangeInclusive<u32>| {
+            chunks.for_each(|n| std::fs::remove_file(footage.join(format!("chunk-stream0-{n:05}.m4s"))).unwrap());
+        };
+        trim(1..=2);
+        let offset_s = summary(&account, OVER_THE_CHANGE).unwrap().offset_s;
+        assert_eq!(offset_s, 6.0);
+        let spec = |bytes, name: &str| QueueExport {
+            recording: OVER_THE_CHANGE.into(),
+            offset_s,
+            segments: vec![Segment { start_s: 5.0, end_s: 8.0 }],
+            name: Some(name.into()),
+            ..export(Stub::Writes(bytes), data.path())
+        };
+        let first = exported(data.path(), spec(b"0123trim-1", "one")).await;
+        let second = exported(data.path(), spec(b"0123gone-2", "two")).await;
+        // 11 s after the start, past the change: 02:00:01 on a clock in Berlin.
+        let want = Some("2026-10-25T01:00:01.000+00:00".to_owned());
+
+        trim(3..=4);
+        let seen = sent(data.path(), &first, None, gone()).await;
+        assert_eq!(chunks_field(&seen, "recordedAt"), want);
+        assert_eq!(chunks_field(&seen, "reason"), None);
+        std::fs::remove_dir_all(&root).unwrap();
+        let seen = sent(data.path(), &second, Some(OVER_THE_CHANGE), gone()).await;
+        assert_eq!(chunks_field(&seen, "recordedAt"), want);
+    }
+
+    #[tokio::test]
+    async fn a_clip_of_one_saved_in_steam_has_its_time_only_while_that_is_there() {
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("gamerecordings");
+        let account = steam(&root);
+        let offset_s = summary(&account, SAVED_CLIP).unwrap().offset_s;
+        let spec = |bytes, name: &str| QueueExport {
+            recording: SAVED_CLIP.into(),
+            offset_s,
+            segments: vec![Segment { start_s: 2.0, end_s: 5.0 }],
+            name: Some(name.into()),
+            ..export(Stub::Writes(bytes), data.path())
+        };
+        let first = exported(data.path(), spec(b"0123clip-1", "one")).await;
+        let second = exported(data.path(), spec(b"0123clip-2", "two")).await;
+        let on_disk: crate::jobs::FindStart = Arc::new(move |id| summary(&account, id).ok()?.recording_start());
+
+        let seen = sent(data.path(), &first, None, on_disk.clone()).await;
+        // 22:53:41, the 2:17:39.841 the saved clip starts at, and 2 s.
+        assert_eq!(chunks_field(&seen, "recordedAt").as_deref(), Some("2026-09-13T01:11:22.841+00:00"));
+        std::fs::remove_dir_all(&root).unwrap();
+        let seen = sent(data.path(), &second, None, on_disk).await;
+        assert_eq!(chunks_field(&seen, "recordedAt"), None);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_not_in_the_ledger_uploads_without_a_time() {
+        let data = tempfile::tempdir().unwrap();
+        let file = data.path().join("from elsewhere.mp4");
+        std::fs::write(&file, b"elsewhere!").unwrap();
+        let seen = sent(data.path(), &file, None, gone()).await;
+        assert_eq!(chunks_field(&seen, "recordedAt"), None);
+        assert_eq!(chunks_field(&seen, "title").as_deref(), Some("Ace"));
     }
 
     #[tokio::test]

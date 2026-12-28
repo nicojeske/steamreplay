@@ -106,7 +106,7 @@ fn a_missing_clip_fails_the_plan_naming_the_member() {
 fn make(dir: &Path, gag: &str) {
     let plan = gag_video::plan(dir, ID, gag).unwrap();
     std::fs::write(&plan.out, b"video").unwrap();
-    highlights::record_gag_video(dir, ID, gag, &plan.out, &plan.members).unwrap();
+    highlights::record_gag_video(dir, ID, gag, &plan.out, &plan.members, plan.start_s).unwrap();
 }
 
 fn stale(dir: &Path) -> Vec<String> {
@@ -210,6 +210,88 @@ fn an_upload_is_titled_like_the_gag_and_tags_everyone_on_its_kept_members_once()
     assert_eq!(details.title, "Nico vs. Claw");
     assert_eq!(details.people, ["Nico", "Anna", "Jonas"]);
     assert_eq!(details.video, highlights::clip_path(dir.path(), ID, &gag));
+    assert_eq!(details.reason, "Kehrt wieder");
+}
+
+/// Where the video of `gag` starts, as an upload of it says.
+fn start(dir: &Path, gag: &str) -> Option<f64> {
+    gag_video::upload_details(dir, ID, gag).unwrap().start_s
+}
+
+/// Approves `id` again, which starts at `start_s` now.
+fn keep_at(dir: &Path, id: &str, start_s: f64) {
+    let segments = vec![Segment { start_s, end_s: start_s + 20.0 }];
+    let saved = TitledSegments { segments, title: "Anders".to_owned() };
+    highlights::approve(dir, ID, 0.0, id, Status::Ignored, &saved, &[], |clip| {
+        std::fs::write(clip.out, b"new").map_err(|e| AppError::io(clip.out.display(), e))
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_video_starts_where_its_first_member_did_when_it_was_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let gag = with_gag(dir.path());
+    for id in ["h1", "h3", "h4"] {
+        keep(dir.path(), id, &[], b"clip");
+    }
+    make(dir.path(), &gag);
+    assert_eq!(start(dir.path(), &gag), Some(100.0));
+
+    // The video stays the one that was made, whatever becomes of its members and the gag.
+    highlights::unapprove(dir.path(), ID, 0.0, "h1").unwrap();
+    assert_eq!(start(dir.path(), &gag), Some(100.0));
+    keep_at(dir.path(), "h1", 110.0);
+    assert_eq!(start(dir.path(), &gag), Some(100.0));
+    highlights::remove_gag_member(dir.path(), ID, &gag, "h1").unwrap();
+    let deleted = highlights::list(dir.path(), ID, 0.0).unwrap().gags.remove(0);
+    highlights::delete_gag(dir.path(), ID, &gag).unwrap();
+    highlights::restore_gag(dir.path(), ID, &deleted).unwrap();
+    assert_eq!(start(dir.path(), &gag), Some(100.0));
+
+    make(dir.path(), &gag);
+    assert_eq!(start(dir.path(), &gag), Some(500.0));
+}
+
+/// Takes what the file says about where videos start out of it: an earlier version didn't store it.
+fn forget_starts(dir: &Path) {
+    let path = highlights::path(dir, ID);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let old = text.replace(",\"videoStartS\":100.0", "");
+    assert_ne!(text, old, "no start was stored");
+    std::fs::write(&path, old).unwrap();
+}
+
+#[test]
+fn a_video_from_an_earlier_version_starts_where_its_first_member_does_unless_that_has_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let gag = with_gag(dir.path());
+    keep(dir.path(), "h1", &[], b"1");
+    keep(dir.path(), "h3", &[], b"3");
+    make(dir.path(), &gag);
+    forget_starts(dir.path());
+    assert_eq!(start(dir.path(), &gag), Some(100.0));
+
+    highlights::unapprove(dir.path(), ID, 0.0, "h1").unwrap();
+    assert_eq!(start(dir.path(), &gag), Some(100.0));
+    keep_at(dir.path(), "h1", 110.0);
+    touch(&highlights::clip_path(dir.path(), ID, &gag), 1_000);
+    assert_eq!(start(dir.path(), &gag), None, "approved again after the video was made");
+    highlights::restore(dir.path(), ID, 0.0, "h1", None).unwrap();
+    assert_eq!(start(dir.path(), &gag), None, "among the suggestions with the range it had there");
+}
+
+#[test]
+fn where_a_video_starts_is_unknown_while_the_file_is_in_video_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let gag = with_gag(dir.path());
+    keep(dir.path(), "h1", &[], b"1");
+    keep(dir.path(), "h3", &[], b"3");
+    let path = highlights::path(dir.path(), ID);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("\"version\": 3", "\"version\": 2")).unwrap();
+    make(dir.path(), &gag);
+    assert_eq!(start(dir.path(), &gag), None);
 }
 
 #[test]
