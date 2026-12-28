@@ -29,8 +29,8 @@ export function Editor({ detail }: { detail: SessionDetail }) {
       hasMedia={hasMedia}
       player={
         hasMedia ? (
-          // Its time 0 is the first chunk: another one, another player.
-          <Player key={`${detail.summary.id} ${detail.chunks.first}`} id={detail.summary.id} onInfo={setPreview} />
+          // Its time 0 is the first chunk, and it knows no chunk after the last: with other ones, another player.
+          <Player key={`${detail.summary.id} ${detail.chunks.first} ${detail.chunks.last}`} id={detail.summary.id} onInfo={setPreview} />
         ) : (
           <EmptyState icon={<VideoOff size={28} />} title="This recording is empty">
             <p className="muted">There are no video chunks for it on disk (any more). Info shows what is left.</p>

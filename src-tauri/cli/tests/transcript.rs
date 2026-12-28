@@ -173,6 +173,51 @@ fn a_real_recording_is_transcribed_cached_and_warmed_up() {
     }
 }
 
+/// Opt-in like the test above: five minutes of the real recording, as they grow by one and lose one. What
+/// is kept and added has the words of a transcript of all of it made in one go.
+#[test]
+#[ignore]
+fn a_recording_that_grows_and_is_trimmed_has_the_words_of_a_whole_transcript() {
+    let Some(dir) = common::real_recording() else { return };
+    let from = std::env::var("STEAMREPLAY_FIRST_CHUNK").map_or(400, |n| n.parse().unwrap());
+    let transcript_of = |stages: &[std::ops::RangeInclusive<u32>]| {
+        let t = TestEnv::new();
+        let root = t.scratch().join("gamerecordings");
+        let copy = root.join("video").join(dir.file_name().unwrap());
+        std::fs::create_dir_all(&copy).unwrap();
+        t.set_setting("recordingsRootOverride", serde_json::Value::String(root.to_string_lossy().into_owned()));
+        let mut last = None;
+        for stage in stages {
+            std::fs::remove_dir_all(&copy).unwrap();
+            std::fs::create_dir_all(&copy).unwrap();
+            for name in ["init-stream0.m4s".to_owned(), "init-stream1.m4s".to_owned()]
+                .into_iter()
+                .chain(stage.clone().flat_map(|n| [0, 1].map(|s| format!("chunk-stream{s}-{:05}.m4s", from + n))))
+            {
+                std::fs::copy(dir.join(&name), copy.join(&name)).unwrap();
+            }
+            let started = std::time::Instant::now();
+            let r = t.run(&["transcript", "--recording", &t.id_of(&copy)]).ok();
+            assert_eq!(r["cached"], false);
+            eprintln!("chunks {stage:?}: {:.1} s", started.elapsed().as_secs_f64());
+            last = Some(r["transcript"].clone());
+        }
+        last.unwrap()
+    };
+    let whole = transcript_of(&[0..=119]);
+    let grown = transcript_of(&[0..=99, 0..=109, 0..=119]);
+    assert!(!words(&whole).is_empty());
+    assert_eq!(words(&grown), words(&whole), "grown in two steps");
+    assert_eq!(grown["speechS"], whole["speechS"]);
+
+    let whole = words(&transcript_of(&[20..=119]));
+    let cut = words(&transcript_of(&[0..=119, 20..=119]));
+    // The recognizer hears other pieces together when it starts later, so a word can differ.
+    let same = cut.iter().filter(|c| whole.iter().any(|w| w.2 == c.2 && (w.0 - c.0).abs() < 0.3)).count();
+    eprintln!("trimmed: {} words, {} in a whole one, {same} the same", cut.len(), whole.len());
+    assert!(same as f64 > 0.9 * cut.len().max(whole.len()) as f64);
+}
+
 /// Opt-in like the test above: ten minutes of the real recording copied into a temp tree, without
 /// the minute in their middle (chunks 100–119 of the 200).
 #[test]

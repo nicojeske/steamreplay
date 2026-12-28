@@ -363,6 +363,41 @@ mod tests {
         assert_eq!(available(&Capabilities::default()), []);
     }
 
+    #[tokio::test]
+    async fn a_chunk_that_was_deleted_since_is_left_out() {
+        use steamreplay_testkit::nightcap;
+        let Ok(paths) = ffmpeg::locate(None) else {
+            eprintln!("ffmpeg not found, skipping");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let r = nightcap::make(&paths.ffmpeg, tmp.path(), nightcap::Spec::default());
+        let (inv, _) = steamreplay_core::steam::recordings::inventory(&r.dir).unwrap();
+        let plan = super::super::segment_plan(&inv, 0).unwrap();
+        assert_eq!(plan.chunks, [1, 2, 3, 4]);
+        let cancel = CancellationToken::new();
+        let source = Source { paths: &paths, dir: &r.dir, v0: 0.0, tmp_dir: tmp.path() };
+        let out = tmp.path().join("out.mp4");
+
+        for stream in 0..2 {
+            std::fs::remove_file(r.chunk(stream, 1)).unwrap();
+        }
+        transcode(&source, Backend::Software, &plan, &out, &cancel).await.unwrap();
+        let mut cmd = ffmpeg::ffprobe_command(&paths);
+        cmd.args(["-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0"]).arg(&out);
+        let pts = String::from_utf8(ffmpeg::run(cmd, None, None, &cancel).await.unwrap()).unwrap();
+        let times: Vec<f64> = pts.lines().filter_map(|l| l.trim().trim_end_matches(',').parse().ok()).collect();
+        // Chunks 2 and 3, and the start of 4; at the times they had.
+        assert!((times[0] - 3.0).abs() < 0.1, "starts at {}", times[0]);
+        assert!(times[times.len() - 1] > 8.9, "ends at {}", times[times.len() - 1]);
+
+        for n in 2..=4 {
+            std::fs::remove_file(r.chunk(0, n)).unwrap();
+        }
+        let e = transcode(&source, Backend::Software, &plan, &out, &cancel).await.unwrap_err();
+        assert!(matches!(e, AppError::NotFound(_)), "{e:?}");
+    }
+
     /// Needs ffmpeg/ffprobe on PATH and a real bg folder with at least 2 chunks, e.g. the saved
     /// clip: `STEAMREPLAY_SESSION_DIR=<…/clips/clip_1478500_…/video/bg_…> cargo test preview_fixture -- --ignored`.
     #[tokio::test]
