@@ -3,7 +3,7 @@
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check.ts [--visible]
 //
-// `--visible` shows it on your display, slowed down, with the pointer and the keys drawn.
+// `--visible` shows it on your display with the pointer and the keys drawn, `--slow` also pauses after each action.
 
 import { existsSync } from "node:fs";
 import { type Page, RECORDING_ID, check, storedRecords, until, withApp, ENTER } from "./ui-driver.ts";

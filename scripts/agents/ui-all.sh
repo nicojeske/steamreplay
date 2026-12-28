@@ -3,7 +3,7 @@
 # Prints the last lines of each; a failed one with its log and run folder. ui-all.sh <name>… runs only those.
 # ui-check-all is left out: it runs all the others once more, one after the other.
 # ui-check-frame runs as one job per part in scripts/ui-frame/, named ui-check-frame:<part>.
-# UI_VISIBLE=1 opens the apps on the user's display, slowed down (still without sound); clipboard steps are left out then.
+# UI_VISIBLE=1 opens the apps on the user's display at full speed (still without sound); clipboard steps are left out then.
 # The slowest of the last run start first, so that none of them runs alone at the end.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); cd "$(git rev-parse --show-toplevel)"
