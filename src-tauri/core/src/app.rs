@@ -3,6 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
 use crate::error::{AppError, AppResult, Message};
 
 /// The Tauri bundle identifier (`tauri.conf.json`). Names the data and cache folders.
@@ -63,6 +66,9 @@ pub const FIRESHARE_URL_KEY: &str = "fireshareUrl";
 /// Settings key: the Fireshare API token, written by the app's Fireshare settings.
 pub const FIRESHARE_TOKEN_KEY: &str = "fireshareToken";
 
+/// Settings key: the Person on Fireshare who records on this PC, a [`You`].
+pub const YOU_ARE_KEY: &str = "youAre";
+
 /// Settings key: the only folder to look for the bundled models (`mn10_as.onnx`) in, instead of
 /// the usual places. For tests and odd installs; the app never writes it.
 pub const MODELS_DIR_KEY: &str = "modelsDir";
@@ -87,6 +93,20 @@ pub struct Settings {
     pub fireshare_url: Option<String>,
     /// `fireshareToken`: its API token. Never printed.
     pub fireshare_token: Option<Secret>,
+    /// `youAre`: who the lines of the Mic Track are from.
+    pub you_are: Option<You>,
+}
+
+/// The Person on Fireshare who records on this PC, as chosen in "You are". Their name labels the lines of
+/// the Mic Track, also while Fireshare isn't connected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct You {
+    pub person_id: u32,
+    /// The Person's name when Fireshare last listed them.
+    pub name: String,
+    /// The Fireshare server the Person is on.
+    pub server: String,
 }
 
 /// A value that must not show up in logs or output: its `Debug` prints `***`.
@@ -121,6 +141,7 @@ impl Settings {
             models_dir: path_of(MODELS_DIR_KEY),
             fireshare_url: text_of(FIRESHARE_URL_KEY).map(str::to_owned),
             fireshare_token: text_of(FIRESHARE_TOKEN_KEY).map(|t| Secret(t.to_owned())),
+            you_are: map.get(YOU_ARE_KEY).and_then(|v| You::deserialize(v).ok()),
         })
     }
 }

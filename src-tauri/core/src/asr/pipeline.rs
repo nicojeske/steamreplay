@@ -19,6 +19,7 @@ use super::vad::{Speech, Vad, WINDOW};
 use crate::error::{AppError, AppResult};
 use crate::media::audio::{self, Block};
 use crate::media::ffmpeg::FfmpegPaths;
+use crate::media::listen::Listen;
 use crate::steam::recordings::ChunkInventory;
 use crate::transcript::{Segment, Word};
 
@@ -361,7 +362,13 @@ fn segment(r: &Recognized, map: &TimeMap) -> Option<Segment> {
         .collect();
     let (first, last) = (words.first()?, words.last()?);
     let text: String = r.tokens.iter().map(|t| t.0.as_str()).collect();
-    Some(Segment { start_s: first.start_s, end_s: last.end_s, text: text.trim().to_owned(), words })
+    Some(Segment {
+        start_s: first.start_s,
+        end_s: last.end_s,
+        text: text.trim().to_owned(),
+        words,
+        ..Default::default()
+    })
 }
 
 /// The segments and the speech time of a stream of `total` placed samples at [`RATE`]. Blocking:
@@ -401,12 +408,14 @@ pub fn transcribe_blocks(
     Ok((segments, round2(speech as f64 / f64::from(RATE))))
 }
 
-/// Decodes the recording's audio at 16 kHz and transcribes it. `cancel` stops it.
+/// Decodes the recording's sound `listen` at 16 kHz and transcribes it. `cancel` stops it.
+#[allow(clippy::too_many_arguments)]
 pub async fn transcribe(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    listen: Listen,
     files: Files,
     threads: usize,
     cancel: &CancellationToken,
@@ -418,7 +427,7 @@ pub async fn transcribe(
         let job = job.clone();
         tokio::task::spawn_blocking(move || transcribe_blocks(rx, total, &files, threads, &job))
     };
-    let decoded = audio::stream_placed(paths, dir, inv, segment_s, RATE, None, &tx, &job).await;
+    let decoded = audio::stream_placed(paths, dir, inv, segment_s, listen, RATE, None, &tx, &job).await;
     if decoded.is_err() {
         // Before `tx` goes: the feeder must not take a failed decode for the end of the audio.
         job.cancel();

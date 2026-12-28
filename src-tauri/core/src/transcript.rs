@@ -4,15 +4,24 @@
 //! id and chunk range like the waveform and laughter caches. Its header carries the pipeline
 //! version and the model id; a file that is missing, broken or from another pipeline or model
 //! counts as "compute again".
+//!
+//! A recording with separate Tracks has two such files, one of its Mic and one of its Voice Track
+//! ([`Listen::for_speech`]). [`merge`] makes the Recording transcript of them each time it is read:
+//! one segment per line of a Track, in time order. Who speaks is no part of a cache either, so
+//! choosing another Person in "You are" needs no new transcription.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use crate::app::TRANSCRIPT_CACHE_DIR;
 use crate::asr;
+use crate::context;
 use crate::error::{AppError, AppResult};
+use crate::media::listen::Listen;
 use crate::media::{self, pyramid};
+use crate::speakers::Speakers;
 use crate::steam::recordings::SessionDetail;
 
 /// Bumped whenever the transcription pipeline changes what it makes from the same audio.
@@ -46,13 +55,29 @@ impl From<Word> for (f64, f64, String) {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The separate Track a line was said on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Track {
+    /// The recorder's own microphone.
+    Mic,
+    /// The voice chat: everyone else.
+    Voice,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Segment {
     pub start_s: f64,
     pub end_s: f64,
     pub text: String,
     pub words: Vec<Word>,
+    /// `None` when the recording has no separate Tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<Track>,
+    /// Who speaks, once [`Transcript::name_speakers`] has filled it in; never in a cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
 }
 
 /// Times are seconds from the recording's start (the clock of the waveform and the highlights),
@@ -78,6 +103,57 @@ impl Transcript {
         let segments = self.segments.iter().filter(|s| s.start_s < to_s && s.end_s > from_s).cloned().collect();
         Self { segments, ..self.clone() }
     }
+
+    /// Whether the lines are told apart by Track.
+    pub fn has_tracks(&self) -> bool {
+        self.segments.iter().any(|s| s.track.is_some())
+    }
+
+    /// Fills in who speaks in each segment of a Track. Without Tracks a segment can hold several people's
+    /// lines, so it stays as it is.
+    pub fn name_speakers(&mut self, speakers: &Speakers) {
+        for s in self.segments.iter_mut().filter(|s| s.track.is_some()) {
+            s.speaker = speakers.name(s.track, s.start_s).map(str::to_owned);
+        }
+    }
+}
+
+/// The transcripts of the Mic and the Voice Track as one: each cut into its Context-page lines, all in time order.
+pub fn merge(mic: &Transcript, voice: &Transcript) -> Transcript {
+    let mut segments = Vec::new();
+    for (track, transcript) in [(Track::Mic, mic), (Track::Voice, voice)] {
+        let words: Vec<&Word> = transcript.segments.iter().flat_map(|s| &s.words).collect();
+        segments.extend(context::line_groups(&words).into_iter().map(|line| Segment {
+            start_s: line[0].start_s,
+            end_s: line.iter().map(|w| w.end_s).fold(f64::MIN, f64::max),
+            text: line.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "),
+            words: line.into_iter().cloned().collect(),
+            track: Some(track),
+            speaker: None,
+        }));
+    }
+    segments.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
+    Transcript { speech_s: media::round_s(mic.speech_s + voice.speech_s), segments, ..mic.clone() }
+}
+
+/// The Recording transcript, from a transcript of each sound of [`Listen::for_speech`], in that order.
+pub fn of_sounds(mut transcripts: Vec<Transcript>) -> Transcript {
+    match transcripts.as_slice() {
+        [mic, voice] => merge(mic, voice),
+        _ => transcripts.remove(0),
+    }
+}
+
+/// The cache of the transcript of one sound of a recording, under `cache_root`.
+pub fn cache_file(cache_root: &Path, detail: &SessionDetail, listen: Listen) -> PathBuf {
+    let id = listen.cache_id(&detail.summary.id);
+    cache_path(&cache_root.join(TRANSCRIPT_CACHE_DIR), &id, detail.chunks.first, detail.chunks.last)
+}
+
+/// The Recording transcript as cached under `cache_root`; `None` unless every sound of it is.
+pub fn load_cached(cache_root: &Path, detail: &SessionDetail) -> Option<Transcript> {
+    let sounds = Listen::for_speech(detail).iter().map(|&l| load(&cache_file(cache_root, detail, l)));
+    Some(of_sounds(sounds.collect::<Option<_>>()?))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,7 +189,7 @@ pub fn save(path: &Path, transcript: &Transcript) -> AppResult<()> {
     pyramid::write_cache(path, &data)
 }
 
-/// Transcribes the recording's speech with Parakeet (see [`asr::pipeline`]), using the ffmpeg
+/// Transcribes the speech in the recording's sound `listen` with Parakeet (see [`asr::pipeline`]), using the ffmpeg
 /// in `ffmpeg_dir` or the usual places. `cancel` stops it.
 ///
 /// Finds the ASR and VAD files first (in `asr_dir` only when given, see
@@ -121,6 +197,7 @@ pub fn save(path: &Path, transcript: &Transcript) -> AppResult<()> {
 /// whatever else is missing.
 pub async fn transcribe(
     detail: &SessionDetail,
+    listen: Listen,
     ffmpeg_dir: Option<&Path>,
     asr_dir: Option<&Path>,
     threads: usize,
@@ -137,6 +214,7 @@ pub async fn transcribe(
             &detail.summary.dir,
             &detail.chunks,
             segment_s,
+            listen,
             files,
             threads.max(1),
             cancel,
@@ -146,7 +224,7 @@ pub async fn transcribe(
     }
     #[cfg(not(feature = "transcription"))]
     {
-        let _ = (detail, ffmpeg_dir, threads, cancel, parakeet_dir, vad);
+        let _ = (detail, listen, ffmpeg_dir, threads, cancel, parakeet_dir, vad);
         Err(AppError::Model("this build has no transcription (core's `transcription` feature is off)".into()))
     }
 }
@@ -165,6 +243,7 @@ mod tests {
                 end_s: 2.0,
                 text: "hi".into(),
                 words: vec![Word::new(1.0, 2.0, "hi")],
+                ..Default::default()
             }],
         }
     }

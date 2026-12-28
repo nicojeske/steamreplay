@@ -8,6 +8,7 @@ use steamreplay_core::media;
 use steamreplay_core::media::Analysis;
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
 use steamreplay_core::media::laughter::{self, SoundCurves, model::Model, sounds};
+use steamreplay_core::media::listen::Listen;
 use steamreplay_core::signals::{Signals, Sources};
 use steamreplay_core::speakers::{self, Guesses, Skip};
 use steamreplay_core::transcript::{Transcript, Word};
@@ -144,10 +145,8 @@ impl Work<'_> {
     /// file are valid; otherwise one pass rewrites both.
     pub(super) fn sounds(&self) -> Result<Cached<SoundCurves>, AppError> {
         let detail = &self.detail;
-        let (first, last) = (detail.chunks.first, detail.chunks.last);
-        let id = &detail.summary.id;
-        let laugh_path = laughter::cache_path(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), id, first, last);
-        let sounds_path = sounds::cache_path(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), id, first, last);
+        let laugh_path = laughter::cache_file(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), detail);
+        let sounds_path = sounds::cache_file(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), detail);
         let load = || {
             let (laugh, s) = (laughter::load(&laugh_path)?, sounds::load(&sounds_path)?);
             Some(SoundCurves { laugh, shout: s.shout, crash: s.crash })
@@ -161,6 +160,7 @@ impl Work<'_> {
                 &detail.summary.dir,
                 &detail.chunks,
                 media::segment_s(detail),
+                Listen::for_sounds(detail),
                 model,
                 self.threads,
                 progress("sounds"),

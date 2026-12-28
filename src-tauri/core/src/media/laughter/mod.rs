@@ -16,9 +16,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::audio::{self, Block};
 use super::ffmpeg::{FfmpegPaths, ProgressFn};
+use super::listen::Listen;
 use super::spikes::Spike;
 use crate::error::{AppError, AppResult};
-use crate::steam::recordings::ChunkInventory;
+use crate::steam::recordings::{ChunkInventory, SessionDetail};
 use mel::{MelFrontend, SAMPLE_RATE, WINDOW};
 use model::{BATCH, Model, Sounds};
 
@@ -283,19 +284,20 @@ pub struct SoundCurves {
     pub crash: Vec<f32>,
 }
 
-/// Decodes the session at 32 kHz and returns its laughter curve. `cancel` stops it.
+/// Decodes the session's sound `listen` at 32 kHz and returns its laughter curve. `cancel` stops it.
 #[allow(clippy::too_many_arguments)]
 pub async fn analyze(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    listen: Listen,
     model: Arc<Model>,
     threads: usize,
     on_progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Vec<f32>> {
-    Ok(analyze_sounds(paths, dir, inv, segment_s, model, threads, on_progress, cancel).await?.laugh)
+    Ok(analyze_sounds(paths, dir, inv, segment_s, listen, model, threads, on_progress, cancel).await?.laugh)
 }
 
 /// Like [`analyze`], with the shout and crash curves of the same model pass.
@@ -305,6 +307,7 @@ pub async fn analyze_sounds(
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    listen: Listen,
     model: Arc<Model>,
     threads: usize,
     on_progress: ProgressFn,
@@ -317,7 +320,8 @@ pub async fn analyze_sounds(
         let job = job.clone();
         tokio::task::spawn_blocking(move || score_windows(rx, total, &model, threads, &on_progress, &job))
     };
-    let decoded = audio::stream_placed(paths, dir, inv, segment_s, SAMPLE_RATE, Some(DECODE_FILTER), &tx, &job).await;
+    let decoded =
+        audio::stream_placed(paths, dir, inv, segment_s, listen, SAMPLE_RATE, Some(DECODE_FILTER), &tx, &job).await;
     if decoded.is_err() {
         // Before `tx` goes: the feeder must not take a failed decode for the end of the audio.
         job.cancel();
@@ -396,6 +400,12 @@ pub(super) fn model_id() -> &'static [u8] {
 
 pub fn cache_path(dir: &Path, session_id: &str, first: u32, last: u32) -> PathBuf {
     super::pyramid::cache_path(dir, session_id, first, last)
+}
+
+/// The laughter cache of a recording in `dir`, for the sound its laughter is found in.
+pub fn cache_file(dir: &Path, detail: &SessionDetail) -> PathBuf {
+    let id = Listen::for_sounds(detail).cache_id(&detail.summary.id);
+    cache_path(dir, &id, detail.chunks.first, detail.chunks.last)
 }
 
 fn encode(curve: &[f32]) -> Vec<u8> {
@@ -713,7 +723,9 @@ mod tests {
         let paths = crate::media::ffmpeg::locate(None).unwrap();
         let model = Arc::new(Model::load(&path).unwrap());
         let t = std::time::Instant::now();
-        let c = analyze(&paths, &dir, &inv, 3.0, model, 2, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        let c = analyze(&paths, &dir, &inv, 3.0, Listen::Mix, model, 2, Arc::new(|_| {}), &CancellationToken::new())
+            .await
+            .unwrap();
         let runtime = t.elapsed().as_secs_f64();
         let duration = audio::total_samples(&inv, 3.0, SAMPLE_RATE) as f64 / f64::from(SAMPLE_RATE);
         let p = crate::media::spikes::SpikeParams::default();

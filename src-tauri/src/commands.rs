@@ -33,6 +33,7 @@ use steamreplay_core::highlights;
 use steamreplay_core::ledger::{self, ExportedClip, RecentEntry, UploadedClip};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use steamreplay_core::media::laughter::{self, LaughState};
+use steamreplay_core::media::listen::Listen;
 use steamreplay_core::media::pyramid::Samples;
 use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
 use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, audio, chunks};
@@ -401,7 +402,7 @@ fn laughter_model(app: &AppHandle, laugh: &LaughState) -> AppResult<Arc<laughter
 
 fn laughs_from_cache(detail: &SessionDetail) -> AppResult<Option<laughter::Laughs>> {
     let (first, last) = (detail.chunks.first, detail.chunks.last);
-    let path = laughter::cache_path(&laughter_cache_dir()?, &detail.summary.id, first, last);
+    let path = laughter::cache_file(&laughter_cache_dir()?, detail);
     Ok(laughter::load(&path).map(|curve| laughter::Laughs {
         curve,
         duration_s: media::duration_s(detail),
@@ -471,6 +472,7 @@ pub async fn analyze_laughter(
         &detail.summary.dir,
         &detail.chunks,
         seg,
+        Listen::for_sounds(&detail),
         model,
         laughter::default_threads(),
         on_progress,
@@ -480,7 +482,7 @@ pub async fn analyze_laughter(
     let curve = curve?;
     let duration_s = media::duration_s(&detail);
     log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
-    let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
+    let path = laughter::cache_file(&laughter_cache_dir()?, &detail);
     let l = Arc::new(laughter::Laughs { curve, duration_s, first, last });
     let saved = l.clone();
     blocking(move || {
@@ -1541,12 +1543,13 @@ pub async fn set_fireshare_last_people(app: AppHandle, people: Vec<String>) -> A
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GuessedPerson {
-    pub tag_id: u32,
+    /// `None` for the "You are" Person: their tag is the one with this name.
+    pub tag_id: Option<u32>,
     pub name: String,
 }
 
 /// The people whose Speaker guesses fall inside `ranges` (the Segments an approve would save) of
-/// recording `id`, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
+/// recording `id`, and the "You are" Person when they speak there on the Mic Track, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
 /// means nobody. The approve picker starts with them ticked.
 #[tauri::command]
 #[specta::specta]
@@ -1560,11 +1563,15 @@ pub async fn get_guessed_people(
         let detail = session(&app, &id)?;
         let ranges = highlights::moved_segments(&ranges, offset_s - detail.offset_s);
         let ranges: Vec<(f64, f64)> = ranges.iter().map(|s| (s.start_s, s.end_s)).collect();
-        let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &id, &detail.chunks, &ranges);
+        let you = fireshare::you::stored(&app);
+        let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &detail, you.as_ref(), &ranges);
         // A tag id Fireshare's `Tag` can't hold can't be offered either.
         Ok(people
             .into_iter()
-            .filter_map(|p| Some(GuessedPerson { tag_id: u32::try_from(p.tag_id).ok()?, name: p.name }))
+            .filter_map(|p| {
+                let tag_id = p.tag_id.map(u32::try_from).transpose().ok()?;
+                Some(GuessedPerson { tag_id, name: p.name })
+            })
             .collect())
     })
     .await
@@ -1630,7 +1637,32 @@ pub async fn fireshare_revert_correction(
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_speakers(app: AppHandle, video_id: String) -> AppResult<SpeakerList> {
-    fireshare_client(&app)?.speakers(&video_id).await
+    let list = fireshare_client(&app)?.speakers(&video_id).await?;
+    fireshare::you::refresh(&app, &list.persons);
+    Ok(list)
+}
+
+/// Every Person on the connected Fireshare. Brings the name in "You are" up to date.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_persons(app: AppHandle) -> AppResult<Vec<fireshare::Person>> {
+    let persons = fireshare::you::persons(&fireshare_client(&app)?).await?;
+    fireshare::you::refresh(&app, &persons);
+    Ok(persons)
+}
+
+/// The "You are" Person, who speaks on the Mic Track; `null` when nobody is chosen.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_you_are(app: AppHandle) -> AppResult<Option<app_dirs::You>> {
+    Ok(fireshare::you::stored(&app))
+}
+
+/// Chooses the "You are" Person among those of the connected Fireshare, or nobody.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_you_are(app: AppHandle, person: Option<fireshare::Person>) -> AppResult<()> {
+    fireshare::you::set(&app, person)
 }
 
 /// Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now, and whose

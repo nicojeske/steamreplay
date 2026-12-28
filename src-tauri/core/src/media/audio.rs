@@ -17,8 +17,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, probe_start, video_chunk};
+use super::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, probe_start, stream_chunk, stream_init, video_chunk};
 use super::ffmpeg::{self, FfmpegPaths, ProgressFn};
+use super::listen::Listen;
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::ChunkInventory;
 
@@ -27,6 +28,9 @@ pub const BIN_MS: u16 = 10;
 /// 80 samples = 10 ms.
 pub const SAMPLES_PER_BIN: usize = (SAMPLE_RATE as usize) * (BIN_MS as usize) / 1000;
 pub const BINS_PER_S: f64 = 1000.0 / BIN_MS as f64;
+
+/// The stream of the Mix, which the waveform shows.
+const MIX: u8 = 1;
 
 /// `[min, max, rms]` of one bin.
 pub type Bin = [f32; 3];
@@ -47,14 +51,20 @@ pub struct Gap {
     pub end_s: f64,
 }
 
-/// Gap-free runs inside `[inv.first, inv.last]`. A missing video or audio chunk ends a run.
+/// Gap-free runs of the Mix inside `[inv.first, inv.last]`. A missing video or audio chunk ends a run.
 pub fn plan_runs(dir: &Path, inv: &ChunkInventory) -> Vec<Run> {
+    plan_runs_of(dir, inv, Listen::Mix)
+}
+
+/// Like [`plan_runs`] for another sound: a chunk missing in any of its streams ends a run.
+fn plan_runs_of(dir: &Path, inv: &ChunkInventory, listen: Listen) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     if inv.count == 0 {
         return runs;
     }
     for n in inv.first..=inv.last {
-        if inv.missing.binary_search(&n).is_ok() || !dir.join(audio_chunk(n)).is_file() {
+        let there = |&stream: &u8| dir.join(stream_chunk(stream, n)).is_file();
+        if inv.missing.binary_search(&n).is_ok() || !listen.streams().iter().all(there) {
             continue;
         }
         match runs.last_mut() {
@@ -213,13 +223,14 @@ async fn read_to_channel(mut stdout: ChildStdout, tx: mpsc::Sender<Block>) -> st
     }
 }
 
-/// Decodes one run to mono at `rate`, through the ffmpeg audio `filter` if any; `read` consumes
+/// Decodes one run of stream `stream` to mono at `rate`, through the ffmpeg audio `filter` if any; `read` consumes
 /// ffmpeg's stdout. `written` counts bytes fed
 /// to ffmpeg for progress.
 #[allow(clippy::too_many_arguments)]
 async fn decode_run<R: Send + 'static>(
     paths: &FfmpegPaths,
     dir: &Path,
+    stream: u8,
     run: &Run,
     rate: u32,
     written: Arc<AtomicU64>,
@@ -241,8 +252,10 @@ async fn decode_run<R: Send + 'static>(
     let mut child = ffmpeg::spawn(&mut cmd)?;
 
     let mut stdin = child.stdin.take().expect("stdin is piped");
-    let files: Vec<PathBuf> =
-        std::iter::once(dir.join(AUDIO_INIT)).chain((run.first..=run.last).map(|n| dir.join(audio_chunk(n)))).collect();
+    let files: Vec<PathBuf> = std::iter::once(stream_init(stream))
+        .chain((run.first..=run.last).map(|n| stream_chunk(stream, n)))
+        .map(|name| dir.join(name))
+        .collect();
     let writer = tokio::spawn(async move {
         let mut last_reported = 0.0;
         for f in files {
@@ -287,7 +300,7 @@ fn input_bytes(dir: &Path, runs: &[Run]) -> AppResult<u64> {
         + init_len * runs.len() as u64)
 }
 
-/// Video-time start of each run.
+/// Video-time start of each run of audio stream `stream`.
 ///
 /// Video time 0 is the start of the first video chunk. The audio track starts a bit later
 /// (0.358 s in the sample session); raw f32 output drops that, so each run is placed by its own
@@ -296,6 +309,7 @@ async fn run_starts(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
+    stream: u8,
     runs: &[Run],
     segment_s: f64,
     cancel: &CancellationToken,
@@ -312,14 +326,16 @@ async fn run_starts(
     for run in runs {
         let nominal = f64::from(run.first - inv.first) * segment_s;
         out.push(match video_start {
-            Some(v0) => match probe_start(paths, dir, AUDIO_INIT, &audio_chunk(run.first), cancel).await {
-                Ok(a) => a - v0,
-                Err(AppError::Cancelled) => return Err(AppError::Cancelled),
-                Err(e) => {
-                    log::warn!("probing audio start of chunk {}: {}", run.first, e.full());
-                    nominal
+            Some(v0) => {
+                match probe_start(paths, dir, &stream_init(stream), &stream_chunk(stream, run.first), cancel).await {
+                    Ok(a) => a - v0,
+                    Err(AppError::Cancelled) => return Err(AppError::Cancelled),
+                    Err(e) => {
+                        log::warn!("probing audio start of chunk {}: {}", run.first, e.full());
+                        nominal
+                    }
                 }
-            },
+            }
             None => nominal,
         });
     }
@@ -344,15 +360,24 @@ async fn decode_placed<S: Sink<Out = Vec<T>>, T: Copy + Default + Send + 'static
         return Err(AppError::NotFound(format!("no audio chunks in {}", dir.display())));
     }
     let total_bytes = input_bytes(dir, &runs)?;
-    let starts = run_starts(paths, dir, inv, &runs, segment_s, cancel).await?;
+    let starts = run_starts(paths, dir, inv, MIX, &runs, segment_s, cancel).await?;
     let written = Arc::new(AtomicU64::new(0));
     let mut out = vec![T::default(); total];
     for (run, start_s) in runs.iter().zip(starts) {
-        let items =
-            decode_run(paths, dir, run, rate, written.clone(), on_progress.clone(), total_bytes, cancel, None, |out| {
-                tokio::spawn(read_into::<S>(out))
-            })
-            .await?;
+        let items = decode_run(
+            paths,
+            dir,
+            MIX,
+            run,
+            rate,
+            written.clone(),
+            on_progress.clone(),
+            total_bytes,
+            cancel,
+            None,
+            |out| tokio::spawn(read_into::<S>(out)),
+        )
+        .await?;
         let offset = (start_s * per_s).round() as i64;
         log::info!("audio run {}–{}: {} items at {offset}", run.first, run.last, items.len());
         for (i, b) in items.into_iter().enumerate() {
@@ -366,36 +391,101 @@ async fn decode_placed<S: Sink<Out = Vec<T>>, T: Copy + Default + Send + 'static
     Ok((out, runs))
 }
 
-/// Like [`decode_placed`], but sends the samples to `tx` instead of collecting them: a
+/// Like [`decode_placed`], but for the sound `listen`, and sends the samples to `tx` instead of collecting them: a
 /// [`Block::Run`] with each run's start index (samples at `rate` from video time 0), then its
 /// samples, through the ffmpeg audio `filter` if any. Memory stays small however long the session is. The receiver must keep reading until
-/// `tx` is dropped, or cancel `cancel` (ffmpeg then gets killed).
+/// `tx` is dropped, or cancel `cancel` (ffmpeg then gets killed). A sound of several streams is
+/// their samples added up; the `filter` runs before that, so it has to be linear.
 #[allow(clippy::too_many_arguments)]
 pub async fn stream_placed(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    listen: Listen,
     rate: u32,
     filter: Option<&str>,
     tx: &mpsc::Sender<Block>,
     cancel: &CancellationToken,
 ) -> AppResult<()> {
-    let runs = plan_runs(dir, inv);
+    let runs = plan_runs_of(dir, inv, listen);
     if runs.is_empty() {
         return Err(AppError::NotFound(format!("no audio chunks in {}", dir.display())));
     }
-    let starts = run_starts(paths, dir, inv, &runs, segment_s, cancel).await?;
-    for (run, start_s) in runs.iter().zip(starts) {
-        let at = (start_s * f64::from(rate)).round() as i64;
-        tx.send(Block::Run(at)).await.map_err(|_| AppError::Cancelled)?;
-        let tx = tx.clone();
-        decode_run(paths, dir, run, rate, Arc::new(AtomicU64::new(0)), Arc::new(|_| {}), 1, cancel, filter, |out| {
+    let mut starts = Vec::new();
+    for &stream in listen.streams() {
+        starts.push(run_starts(paths, dir, inv, stream, &runs, segment_s, cancel).await?);
+    }
+    let decode = async |stream: u8, run: &Run, tx: mpsc::Sender<Block>, cancel: &CancellationToken| {
+        let written = Arc::new(AtomicU64::new(0));
+        decode_run(paths, dir, stream, run, rate, written, Arc::new(|_| {}), 1, cancel, filter, |out| {
             tokio::spawn(read_to_channel(out, tx))
         })
-        .await?;
+        .await
+    };
+    for (i, run) in runs.iter().enumerate() {
+        let at = |stream: usize| (starts[stream][i] * f64::from(rate)).round() as i64;
+        match *listen.streams() {
+            [stream] => {
+                tx.send(Block::Run(at(0))).await.map_err(|_| AppError::Cancelled)?;
+                decode(stream, run, tx.clone(), cancel).await?;
+            }
+            [a, b] => {
+                let ((tx_a, rx_a), (tx_b, rx_b)) = (mpsc::channel(16), mpsc::channel(16));
+                // One that fails stops the other.
+                let both = cancel.child_token();
+                let one = async |stream, tx| decode(stream, run, tx, &both).await.inspect_err(|_| both.cancel());
+                let (a, b, added) = tokio::join!(one(a, tx_a), one(b, tx_b), add_up((at(0), rx_a), (at(1), rx_b), tx));
+                match (a, b) {
+                    (Err(AppError::Cancelled), Err(e)) | (Err(e), _) | (_, Err(e)) => return Err(e),
+                    _ => added?,
+                }
+            }
+            _ => unreachable!("a sound has one or two streams"),
+        }
     }
     Ok(())
+}
+
+/// Sends the sum of two streams of samples as one run. Each starts at its own index; where only one of them
+/// has sound, that one is all there is.
+async fn add_up(
+    a: (i64, mpsc::Receiver<Block>),
+    b: (i64, mpsc::Receiver<Block>),
+    tx: &mpsc::Sender<Block>,
+) -> AppResult<()> {
+    let start = a.0.min(b.0);
+    tx.send(Block::Run(start)).await.map_err(|_| AppError::Cancelled)?;
+    let ((lead_a, mut rx_a), (lead_b, mut rx_b)) = (((a.0 - start) as usize, a.1), ((b.0 - start) as usize, b.1));
+    let (mut a, mut b) = (vec![0f32; lead_a], vec![0f32; lead_b]);
+    let (mut more_a, mut more_b) = (true, true);
+    while more_a || more_b || !a.is_empty() || !b.is_empty() {
+        if more_a && a.is_empty() {
+            more_a = receive(&mut rx_a, &mut a).await;
+        } else if more_b && b.is_empty() {
+            more_b = receive(&mut rx_b, &mut b).await;
+        } else {
+            // One that is still empty here has ended.
+            let n = if a.is_empty() || b.is_empty() { a.len().max(b.len()) } else { a.len().min(b.len()) };
+            let mut sum: Vec<f32> = a.drain(..n.min(a.len())).collect();
+            sum.resize(n, 0.0);
+            for (s, v) in sum.iter_mut().zip(b.drain(..n.min(b.len()))) {
+                *s += v;
+            }
+            tx.send(Block::Samples(sum)).await.map_err(|_| AppError::Cancelled)?;
+        }
+    }
+    Ok(())
+}
+
+/// Appends the next samples to `buf`; `false` once there are none.
+async fn receive(rx: &mut mpsc::Receiver<Block>, buf: &mut Vec<f32>) -> bool {
+    match rx.recv().await {
+        Some(Block::Samples(v)) => buf.extend(v),
+        Some(Block::Run(_)) => {}
+        None => return false,
+    }
+    true
 }
 
 /// Number of samples at `rate` for the chunk range of the inventory (the length [`stream_placed`]

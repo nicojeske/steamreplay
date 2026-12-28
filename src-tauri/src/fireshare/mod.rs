@@ -9,6 +9,7 @@ mod review;
 mod review_video;
 #[cfg(test)]
 pub(crate) mod test_server;
+pub mod you;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;

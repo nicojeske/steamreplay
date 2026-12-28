@@ -45,7 +45,7 @@ For each pick, in table order:
    ```
 
    The last line it prints is the latest reply. If `speakers` is still skipped with `serverError` or `unreachable`, ask the dev whether to keep waiting (run the loop again) or go on without names. The other reasons (`notConnected`, `rejected`, `noRoute`, `unavailable`) do not go away by waiting: go on at once. When going on without names, note the reason for the report.
-3. Once the warm-up is done, start a `highlight-reader` subagent in the background with only: the recording id and "first run" or "again". Then go straight on to the next pick's warm-up. Do not start the reader before step 2 is settled: it reads the Speaker names from the pages.
+3. Once the warm-up is done, start a `highlight-reader` subagent in the background with only: the recording id and "first run" or "again". Then go straight on to the next pick's warm-up. Do not start the reader before step 2 is settled: it reads the Speaker names from the pages. In Nightcap recordings the lines of the recorder's own microphone carry the "You are" Person from the app's settings, or `Recorder`, with or without Fireshare.
 
 The step is done when every pick is skipped or its reader has returned, with the JSON summary defined in the reader's "Summary" section or without one (killed or crashed).
 
@@ -55,7 +55,7 @@ For each recording, run `steamreplay-cli highlights list --recording <id> --sinc
 
 Write, per recording in table order:
 
-1. One line: game, start, length, suggestions by kind (from `added`), overlaps dropped, running gags (from `gags`), the error if any, and, when the warm-up's `speakers` step was skipped, `no speaker names: <reason>` (the pages then have no names). Name a recording **not gathered** when it was skipped at warm-up, its reader returned `closed: false`, or its reader returned no JSON summary, with the reason. For a reader without a summary, still list the suggestions created in this run from `highlights list`, marked as partial; the line's counts and drops are unknown.
+1. One line: game, start, length, suggestions by kind (from `added`), overlaps dropped, running gags (from `gags`), the error if any, and, when the warm-up's `speakers` step was skipped, `no speaker names: <reason>` (the pages then have no names, except on the recorder's own microphone lines in Nightcap recordings). Name a recording **not gathered** when it was skipped at warm-up, its reader returned `closed: false`, or its reader returned no JSON summary, with the reason. For a reader without a summary, still list the suggestions created in this run from `highlights list`, marked as partial; the line's counts and drops are unknown.
 2. Then every suggestion of this run, followed by the recording's running gags: paste the lines from `highlights list --lines` as they are, with no script and no reformatting.
 3. Then the reader's lines on its strongest picks, in the chat's language.
 
