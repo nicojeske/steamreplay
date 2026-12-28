@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { spanOf, timeToPx, type LaneView } from "../../lib/laneGeometry";
-import type { WaveformTiles } from "../../lib/waveform";
+import { drawnLevel, type WaveformTiles } from "../../lib/waveform";
 import { onThemeChange } from "../../state/ui";
 
 /** A stretch of the waveform in the colour of moments: how strong its outer and its inner part are, 0 to 1. */
@@ -13,6 +13,9 @@ type Props = {
   height: number;
   /** Where two overlap, the later one shows. Keep the array while nothing changes: a new one draws again. */
   tints?: readonly WaveTint[];
+  /** Factors for the height, as in `drawnLevel`: for a lane of its own scale and volume. */
+  boost?: number;
+  gain?: number;
   /** The whole recording at its coarsest, without the inner part: for a strip. */
   coarse?: boolean;
 };
@@ -20,7 +23,7 @@ type Props = {
 const NO_TINTS: readonly WaveTint[] = [];
 
 /** The waveform of `view`: min/max bars per pixel column, with the RMS as an inner part. */
-export function Wave({ tiles, view: { start, end }, width, height, tints = NO_TINTS, coarse = false }: Props) {
+export function Wave({ tiles, view: { start, end }, width, height, tints = NO_TINTS, boost = 1, gain = 1, coarse = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   /** Goes up when the same stretch has to be drawn again: more of the waveform is loaded, or the theme changed. */
   const [redraws, setRedraws] = useState(0);
@@ -51,18 +54,18 @@ export function Wave({ tiles, view: { start, end }, width, height, tints = NO_TI
       const s = tiles.summarize(level, start + x * sPerPx, start + (x + 1) * sPerPx);
       if (!s) continue;
       const tint = tintAt[x];
-      const top = half - Math.min(1, s.max) * half;
-      const bottom = half - Math.max(-1, s.min) * half;
+      const top = half - drawnLevel(s.max, boost, gain) * half;
+      const bottom = half - drawnLevel(s.min, boost, gain) * half;
       ctx.globalAlpha = tint?.outer ?? 1;
       ctx.fillStyle = tint ? tinted : outer;
       ctx.fillRect(x, top, 1, Math.max(1, bottom - top));
       if (coarse) continue;
-      const rms = Math.min(1, s.rms) * half;
+      const rms = drawnLevel(s.rms, boost, gain) * half;
       ctx.globalAlpha = tint?.inner ?? 1;
       ctx.fillStyle = tint ? tinted : inner;
       ctx.fillRect(x, half - rms, 1, Math.max(1, 2 * rms));
     }
-  }, [tiles, start, end, width, height, tints, coarse, redraws]);
+  }, [tiles, start, end, width, height, tints, boost, gain, coarse, redraws]);
 
   return <canvas ref={canvasRef} style={{ width, height }} />;
 }

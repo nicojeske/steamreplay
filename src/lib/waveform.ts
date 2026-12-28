@@ -16,6 +16,12 @@ const SILENT_PEAK = 1e-4;
 /** Whether there is no sound in all of the Recording. */
 export const isSilent = ({ peak }: WaveformMeta) => peak < SILENT_PEAK;
 
+/**
+ * Where a sample is drawn, from -1 to 1 of half the height: enlarged by `boost` and cut off at the edge,
+ * then multiplied by `gain`, so that half a volume halves what was cut off too.
+ */
+export const drawnLevel = (sample: number, boost = 1, gain = 1) => Math.max(-1, Math.min(1, sample * boost)) * gain;
+
 /** The waveform of a Recording's Mix, or of one of its Tracks, analysed with `analyzeAudio`. */
 export function recordingTiles(sessionId: string, meta: WaveformMeta, track: TrackKey | null = null): WaveformTiles {
   return new WaveformTiles(track ? `${sessionId}|${track}` : sessionId, meta, (level, start, count) =>
