@@ -115,7 +115,9 @@ fn markers_come_from_the_recordings_own_timeline_file() {
     let d = m.detail(&format!("nightcap/bg/{}", first.folder));
     let found: Vec<_> = d.markers.iter().map(|m| (m.kind.as_str(), m.video_time_s, m.title.as_str())).collect();
     assert_eq!(found, [("usermarker", 1.5, ""), ("achievement", 2.0, "First Win")]);
-    assert_eq!(d.timeline_file, Some(first.timeline()));
+    // Compared as the app writes it: Windows' temp folder can have a short name (`RUNNER~1`).
+    let timeline = dunce::canonicalize(first.timeline()).unwrap();
+    assert_eq!(d.timeline_file, Some(timeline));
 
     // No file means no Markers, not those of the Recording before it.
     let d = m.detail(&format!("nightcap/bg/{}", second.folder));

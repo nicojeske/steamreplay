@@ -1133,7 +1133,8 @@ pub(crate) mod tests {
         }
 
         /// Four loud Tracks go over full scale together. Mixed here, all but at full volume, they sound as
-        /// the Mix does: neither side turns anything down.
+        /// the Mix does. The AAC encoder of ffmpeg 7.1 (the Windows build's) turns such sound down by 1.5 dB,
+        /// both of them alike, and only a moment after the start; so the peaks are those of the middle.
         #[tokio::test]
         async fn mixed_here_the_tracks_are_as_loud_as_the_mix_also_over_full_scale() {
             let Some(paths) = ffmpeg_or_skip() else { return };
@@ -1153,11 +1154,12 @@ pub(crate) mod tests {
                 let clip = ClipRequest { out: &out, segments: &[Segment { start_s: 1.0, end_s: 8.0 }], title: "Ace" };
                 export(&deps, &detail, &highlight_request(&clip, tracks), &job(root.path())).await.unwrap();
                 let samples = nightcap::samples(&paths.ffmpeg, &out);
-                got.push((levels(&samples), samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()))));
+                let middle = &samples[samples.len() / 4..samples.len() / 4 * 3];
+                got.push((levels(&samples), middle.iter().fold(0.0f32, |peak, s| peak.max(s.abs()))));
             }
             let [(mix, mix_peak), (ours, our_peak)] = got[..] else { unreachable!() };
             assert!(mix.iter().zip(ours).all(|(a, b)| (a - b).abs() < 0.5), "{mix:?} {ours:?}");
-            assert!(mix_peak > 1.5 && (mix_peak - our_peak).abs() < 0.1, "peaks {mix_peak} {our_peak}");
+            assert!(mix_peak > 1.2 && (mix_peak - our_peak).abs() < 0.1, "peaks {mix_peak} {our_peak}");
         }
 
         #[tokio::test]

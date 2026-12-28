@@ -328,10 +328,11 @@ impl TestEnv {
 
 impl TestEnv {
     /// Writes a transcript cache for recording `id` through core's save function: four 4 s
-    /// segments at 0, 10, 20 and 30 s with two words each. Returns its path.
+    /// segments at 0, 10, 20 and 30 s with two words each. With separate Tracks they are the Mic's, and
+    /// Voice has none. Returns its path.
     pub fn place_transcript(&self, id: &str) -> PathBuf {
         use steamreplay_core::transcript::{self, Segment, Transcript, Word};
-        use steamreplay_core::{app, asr, media};
+        use steamreplay_core::{asr, media};
         let detail = self.detail(id);
         let segment = |start: f64, text: &str, (a, b): (&str, &str)| Segment {
             start_s: start,
@@ -351,8 +352,11 @@ impl TestEnv {
                 segment(30.0, "fourth", ("fou", "rth")),
             ],
         };
-        let dir = self.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
-        let path = transcript::cache_path(&dir, id, detail.chunks.first, detail.chunks.last);
+        let (spoken, others) = Listen::for_speech(&detail).split_first().unwrap();
+        for &silent in others {
+            self.place_words_of(id, silent, &[]);
+        }
+        let path = transcript::cache_file(&self.env.cache_root, &detail, *spoken);
         transcript::save(&path, &t).unwrap();
         path
     }
