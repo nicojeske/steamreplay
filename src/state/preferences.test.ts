@@ -109,3 +109,17 @@ test("storage that can't be read gives the defaults", async () => {
   stored.set("ui", "{broken");
   expect((await start()).getState()).toMatchObject({ theme: "system", leftWidth: 264 });
 });
+
+test("collapsed games kept under a shortcut's 64-bit id are kept under its appid", async () => {
+  stored.set("ui.v2", JSON.stringify({ collapsedGames: ["17456775015620935680", "730", "4064472163"] }));
+  expect((await start()).getState().collapsedGames).toEqual(["4064472163", "730"]);
+  expect((await start()).getState().collapsedGames).toEqual(["4064472163", "730"]);
+});
+
+test("a shortcut's game collapses under its appid, whichever id its recordings have", async () => {
+  const ui = await start();
+  ui.getState().toggleGame("17456775015620935680");
+  expect(ui.getState().collapsedGames).toEqual(["4064472163"]);
+  ui.getState().toggleGame("4064472163");
+  expect(ui.getState().collapsedGames).toEqual([]);
+});

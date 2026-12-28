@@ -846,7 +846,7 @@ export function confirmApprove(
   }
   if (fireshare?.game !== undefined) {
     const { gameName, game } = fireshare;
-    unwrap(commands.setFireshareGame(gameName, game ?? NO_GAME)).catch(
+    unwrap(commands.setFireshareGame(gameName, recording, game ?? NO_GAME)).catch(
       (e: unknown) => console.warn("could not remember the Fireshare game", e),
     );
   }

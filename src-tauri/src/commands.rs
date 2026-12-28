@@ -37,6 +37,7 @@ use steamreplay_core::media::pyramid::Samples;
 use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
 use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, audio, chunks};
 use steamreplay_core::steam::diagnostics;
+use steamreplay_core::steam::appid;
 use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
 
@@ -86,16 +87,31 @@ pub async fn list_accounts(app: AppHandle) -> AppResult<Vec<SteamAccount>> {
     blocking(move || Ok(discover(&app)?.accounts)).await
 }
 
-/// All sessions of all accounts, newest first. Also refreshes the game name cache.
+/// All sessions of all accounts, newest first. Also refreshes the game name cache, and keys settings
+/// of earlier versions by the appid these sessions tell.
 #[tauri::command]
 #[specta::specta]
 pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        Ok(recordings::list_sessions(&info.accounts, &names))
+        let sessions = recordings::list_sessions(&info.accounts, &names);
+        if let Err(e) = migrate_game_settings(&app, &sessions) {
+            log::warn!("could not key the per-game settings by appid: {}", e.full());
+        }
+        Ok(sessions)
     })
     .await
+}
+
+/// Safe to run again and again: each step leaves what it already did.
+fn migrate_game_settings(app: &AppHandle, sessions: &[SessionSummary]) -> AppResult<()> {
+    fireshare::config::migrate_games(app, sessions)?;
+    let mut presets = read_setting::<SpikePresets>(app, SPIKE_PRESETS_KEY).unwrap_or_default();
+    if rekey_presets(&mut presets) {
+        write_setting(app, SPIKE_PRESETS_KEY, Some(presets))?;
+    }
+    Ok(())
 }
 
 /// The status counts of those recordings `ids` that have records, for the library's cards. One
@@ -524,12 +540,29 @@ fn spike_defaults(app: &AppHandle) -> Option<SpikeParams> {
     read_setting(app, SPIKE_DEFAULTS_KEY).and_then(spikes::params_from_json)
 }
 
+/// The key of the game's preset: its 32-bit appid.
+fn preset_key(app_id: &str) -> String {
+    appid::of_app_id(app_id).map_or_else(|| app_id.to_owned(), |a| a.to_string())
+}
+
+/// Moves the presets that versions up to 0.15 kept under a shortcut's 64-bit id to its 32-bit appid;
+/// one that is there already wins. True when something moved.
+fn rekey_presets(presets: &mut SpikePresets) -> bool {
+    let old: Vec<_> = presets.keys().filter(|k| preset_key(k) != **k).cloned().collect();
+    for k in &old {
+        if let Some(preset) = presets.remove(k) {
+            presets.entry(preset_key(k)).or_insert(preset);
+        }
+    }
+    !old.is_empty()
+}
+
 /// The game's preset, else the user's defaults, else the built-in values.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_spike_params(app: AppHandle, app_id: String) -> AppResult<SpikeParams> {
     let preset = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY)
-        .and_then(|mut m| m.remove(&app_id))
+        .and_then(|mut m| m.remove(&preset_key(&app_id)))
         .and_then(spikes::params_from_json);
     Ok(spikes::resolve_spike_params(preset, spike_defaults(&app)))
 }
@@ -541,8 +574,8 @@ pub async fn set_spike_params(app: AppHandle, app_id: String, params: Option<Spi
     let mut presets = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY).unwrap_or_default();
     match params {
         Some(p) => presets
-            .insert(app_id.clone(), serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?),
-        None => presets.remove(&app_id),
+            .insert(preset_key(&app_id), serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?),
+        None => presets.remove(&preset_key(&app_id)),
     };
     write_setting(&app, SPIKE_PRESETS_KEY, (!presets.is_empty()).then_some(presets))
 }
@@ -731,7 +764,7 @@ pub async fn publish_highlight(
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
         let game =
-            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game) });
+            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)) });
         let approve = match approve {
             Some(ApproveRequest { expected, saved, people }) => {
                 let detail = {
@@ -779,7 +812,7 @@ pub async fn publish_gag_video(
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
         let game =
-            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game) });
+            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)) });
         let make = if make {
             let detail = {
                 let (app, id) = (app.clone(), recording.clone());
@@ -1484,17 +1517,24 @@ pub async fn fireshare_disconnect(app: AppHandle) -> AppResult<FireshareConfig> 
     fireshare::config::disconnect(&app).await
 }
 
-/// The Fireshare game last chosen for this Steam game.
+/// The Fireshare game last chosen for the game of `recording`, which is called `steam_game`.
+/// `recording`: `None` when what is uploaded isn't known to be of one.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_fireshare_game(app: AppHandle, steam_game: String) -> AppResult<Option<u32>> {
-    Ok(fireshare::config::game(&app, &steam_game))
+pub async fn get_fireshare_game(app: AppHandle, steam_game: String, recording: Option<String>) -> AppResult<Option<u32>> {
+    Ok(fireshare::config::game(&app, &steam_game, recording.as_deref()))
 }
 
+/// `None` forgets the game.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_fireshare_game(app: AppHandle, steam_game: String, game_id: Option<u32>) -> AppResult<()> {
-    fireshare::config::set_game(&app, steam_game, game_id)
+pub async fn set_fireshare_game(
+    app: AppHandle,
+    steam_game: String,
+    recording: Option<String>,
+    game_id: Option<u32>,
+) -> AppResult<()> {
+    fireshare::config::set_game(&app, steam_game, recording.as_deref(), game_id)
 }
 
 /// The Fireshare tag names of the last approval with Fireshare connected; they start ticked in the
@@ -1937,4 +1977,36 @@ pub async fn clear_caches(
     laugh.clear_loaded();
     log::info!("caches cleared, {skipped} entries in use");
     Ok(ClearResult { skipped })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn presets_move_from_a_shortcuts_64_bit_id_to_its_appid_once() {
+        let mut presets = SpikePresets::from([
+            ("17456775015620935680".into(), json!({ "padS": 3.0 })),
+            ("730".into(), json!({ "padS": 1.0 })),
+        ]);
+        assert!(rekey_presets(&mut presets));
+        let want = SpikePresets::from([
+            ("4064472163".into(), json!({ "padS": 3.0 })),
+            ("730".into(), json!({ "padS": 1.0 })),
+        ]);
+        assert_eq!(presets, want);
+        assert!(!rekey_presets(&mut presets));
+        assert_eq!(presets, want);
+    }
+
+    #[test]
+    fn a_preset_of_the_appid_wins_over_the_64_bit_one() {
+        let mut presets = SpikePresets::from([
+            ("17456775015620935680".into(), json!(1)),
+            ("4064472163".into(), json!(2)),
+        ]);
+        rekey_presets(&mut presets);
+        assert_eq!(presets, SpikePresets::from([("4064472163".into(), json!(2))]));
+    }
 }
