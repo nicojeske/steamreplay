@@ -1010,3 +1010,54 @@ export const trackOffsets = (page: Page) =>
 
 /** The outline of the panel with the Track sliders, `none` when it has no ring. */
 export const trackPanelOutline = (page: Page) => page.js<string>(`return getComputedStyle(document.querySelector(".track-volumes")).outlineStyle`);
+
+/** The Speakers' headers from top to bottom: the number key with its colour, and what the Person picker shows. */
+export const speakerHeaders = (page: Page) =>
+  page.js<{ name: string; key: string; color: string; shown: string; choices: string[] }[]>(`return [...document.querySelectorAll('section[aria-label="Speaker tracks"] .speaker-track')].map((t) => {
+    const key = t.querySelector(".speaker-key"), picker = t.querySelector("select");
+    return { name: t.getAttribute("aria-label"), key: key.textContent.trim(), color: getComputedStyle(key).backgroundColor,
+      shown: picker.selectedOptions[0].textContent, choices: [...picker.options].map((o) => o.textContent) };
+  })`);
+
+/** What the transcript offers to move its `n`th turn (from 1) to. */
+export const turnSpeakerChoices = (page: Page, n: number) =>
+  page.js<string[]>(`const s = document.querySelectorAll('[aria-label="Transcript"] select.turn-speaker')[arguments[0]]; return s ? [...s.options].map((o) => o.textContent) : []`, n - 1);
+
+/** The entries of the open menu, as they read. */
+export const menuEntryTexts = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((e) => e.textContent.trim())`);
+
+/** The buttons of the new line's "Speaker:" row. */
+export const newLineSpeakers = (page: Page) => page.js<string[]>(`return [...document.querySelectorAll('[aria-label="Speaker of the new line"] button')].map((b) => b.textContent.trim())`);
+
+/** Which of the video's audio streams play, in the file's order. */
+export const clipAudioTracks = (page: Page) =>
+  page.js<boolean[] | null>(`const a = document.querySelector('section[aria-label="Clip editor"] video, video')?.audioTracks; return a ? [...a].map((t) => t.enabled) : null`);
+
+/**
+ * The loudest frequency in Hz of what the clip's video sounds while it plays. It is measured on the way to a gain of
+ * nothing, so nothing is heard. The element's sound stays on that way until it is gone, so ask once per video.
+ */
+export const clipSoundHz = (page: Page) =>
+  page.js<number>(`const video = document.querySelector("video");
+    return (async () => {
+      const context = new AudioContext(), analyser = context.createAnalyser(), silent = context.createGain();
+      analyser.fftSize = 16384;
+      silent.gain.value = 0;
+      context.createMediaElementSource(video).connect(analyser).connect(silent).connect(context.destination);
+      await context.resume();
+      await video.play();
+      await new Promise((done) => setTimeout(done, 1500));
+      const levels = new Float32Array(analyser.frequencyBinCount);
+      analyser.getFloatFrequencyData(levels);
+      video.pause();
+      video.currentTime = 0;
+      const loudest = levels.indexOf(levels.reduce((a, b) => Math.max(a, b)));
+      context.close();
+      return Math.round(loudest * context.sampleRate / analyser.fftSize);
+    })()`);
+
+/** Picks the Person in the header of the Speaker called `name`, as choosing it in the list does. */
+export const pickSpeakerPerson = (page: Page, name: string, personId: number) =>
+  page.js(`const s = document.querySelector('section[aria-label="Speaker tracks"] select[aria-label="Person of ' + arguments[0] + '"]');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, arguments[1]);
+    s.dispatchEvent(new Event("change", { bubbles: true }))`, name, String(personId));

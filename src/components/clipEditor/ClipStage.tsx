@@ -5,6 +5,7 @@ import { formatTimecode } from "../../lib/format";
 import { IconButton } from "../ui/Button";
 import { Tip } from "../ui/Tooltip";
 import { Volume } from "../ui/Volume";
+import { playFirstAudio } from "./firstAudio";
 import { bindClipVideo, cycleRate, startClip, toggleClip, useClipPlayback, videoAt, videoSeeked } from "./playback";
 import { videoAreaRef } from "../../state/videoArea";
 
@@ -86,6 +87,7 @@ export function ClipStage({ src, startAt = 0, autoPlay = false, onUnplayable, on
       if (!el.paused) mark();
     };
     const onMeta = () => {
+      playFirstAudio(el);
       useClipPlayback.setState({ duration: Number.isFinite(el.duration) ? el.duration : 0 });
       if (startAt > 0) el.currentTime = startAt;
       if (autoPlay) startClip();

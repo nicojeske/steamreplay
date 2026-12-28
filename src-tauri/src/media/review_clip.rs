@@ -441,4 +441,29 @@ mod tests {
         assert_eq!((r.status(), &r.body()[..]), (StatusCode::OK, &b"0123456789"[..]));
         assert_eq!(read(&path, Some("bytes=20-")).await.unwrap().status(), StatusCode::RANGE_NOT_SATISFIABLE);
     }
+
+    /// A Clip with Tracks has the Mix first and the Tracks behind it; the copy has the Mix alone.
+    #[tokio::test]
+    async fn the_proxy_has_the_first_audio_stream() {
+        use steamreplay_testkit::clip_file::{HZ, decoded_hz, five_streams};
+        let Ok(paths) = ffmpeg::locate(None) else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("tracks.mp4");
+        five_streams(&paths.ffmpeg, &clip, 2.0);
+        for sound in [Sound::Aac, Sound::Any] {
+            let out = dir.path().join("proxy.mp4");
+            make_proxy(&paths, &[Backend::Software], &clip, sound, &out, &CancellationToken::new()).await.unwrap();
+            // Without a `-map`, so a second stream would be picked if the copy had one.
+            let hz = decoded_hz(&paths.ffmpeg, &out, &[]);
+            assert!((hz - f64::from(HZ[0])).abs() < 5.0, "{hz} Hz");
+            let mut cmd = ffmpeg::ffprobe_command(&paths);
+            cmd.args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"])
+                .arg(&out);
+            let streams = ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.unwrap();
+            assert_eq!(String::from_utf8_lossy(&streams).lines().count(), 1);
+        }
+    }
 }
