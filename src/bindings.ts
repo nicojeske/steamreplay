@@ -6,7 +6,10 @@ import { invoke as __TAURI_INVOKE, Channel } from "@tauri-apps/api/core";
 export const commands = {
 	getDiscoveryInfo: () => typedError<DiscoveryInfo, AppError>(__TAURI_INVOKE("get_discovery_info")),
 	listAccounts: () => typedError<SteamAccount[], AppError>(__TAURI_INVOKE("list_accounts")),
-	/**  All sessions of all accounts, newest first. Also refreshes the game name cache. */
+	/**
+	 *  All sessions of all accounts, newest first. Also refreshes the game name cache, and keys settings
+	 *  of earlier versions by the appid these sessions tell.
+	 */
 	listSessions: () => typedError<SessionSummary[], AppError>(__TAURI_INVOKE("list_sessions")),
 	/**
 	 *  The status counts of those recordings `ids` that have records, for the library's cards. One
@@ -351,9 +354,13 @@ export const commands = {
 	/**  Deletes the token on the server (best effort) and forgets it. The URL stays. */
 	fireshareDisconnect: () => typedError<FireshareConfig, AppError>(__TAURI_INVOKE("fireshare_disconnect")),
 	fireshareOptions: () => typedError<FireshareOptions, AppError>(__TAURI_INVOKE("fireshare_options")),
-	/**  The Fireshare game last chosen for this Steam game. */
-	getFireshareGame: (steamGame: string) => typedError<number | null, AppError>(__TAURI_INVOKE("get_fireshare_game", { steamGame })),
-	setFireshareGame: (steamGame: string, gameId: number | null) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_game", { steamGame, gameId })),
+	/**
+	 *  The Fireshare game last chosen for the game of `recording`, which is called `steam_game`.
+	 *  `recording`: `None` when what is uploaded isn't known to be of one.
+	 */
+	getFireshareGame: (steamGame: string, recording: string | null) => typedError<number | null, AppError>(__TAURI_INVOKE("get_fireshare_game", { steamGame, recording })),
+	/**  `None` forgets the game. */
+	setFireshareGame: (steamGame: string, recording: string | null, gameId: number | null) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_game", { steamGame, recording, gameId })),
 	/**
 	 *  The Fireshare tag names of the last approval with Fireshare connected; they start ticked in the
 	 *  next approve picker.
@@ -1283,10 +1290,11 @@ export type SessionDetail = {
 	timelineEndS: number | null,
 	/**
 	 *  Whether the Game, Mic, Voice and Other Tracks (streams 2 to 5) can be used. Without them the
-	 *  recording has its one sound, stream 1: Steam's, and Nightcap's with another format version
-	 *  than ours in `nightcap.json` or without that file.
+	 *  recording has its one sound, stream 1: Steam's, and Nightcap's with a [`Self::tracks_note`].
 	 */
 	separateTracks: boolean,
+	/**  Why a Recording of Nightcap's has no separate Tracks; `None` with them, and for Steam's. */
+	tracksNote: TracksNote | null,
 };
 
 export type SessionKind = "background" | "clip";
@@ -1430,6 +1438,15 @@ export type TrackVolumes = {
 	voice: number,
 	other: number,
 };
+
+/**  Why a Recording of Nightcap's plays with the Mix alone, like one of Steam's. */
+export type TracksNote = 
+/**  `nightcap.json` has a format version we don't know: a newer SteamReplay may. */
+"otherFormat" | 
+/**  `nightcap.json` is missing, can't be read or names no format. */
+"noInfo" | 
+/**  The format is ours, but not all of streams 2 to 5 are there. */
+"incomplete";
 
 export type TranscriptSpeaker = {
 	/**  `speaker_0`, `speaker_1`, … */
