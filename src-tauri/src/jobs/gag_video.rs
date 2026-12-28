@@ -97,7 +97,7 @@ async fn send(
     })
     .await?;
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
-    let options = ctx.cancellable(client.options()).await?;
+    let options = ctx.upload_options(client).await?;
     let meta = upload_meta_of(&options, &details.title, &details.people, game);
     let started = std::time::Instant::now();
     let upload = client.upload(&details.video, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;

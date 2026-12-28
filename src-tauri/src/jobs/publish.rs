@@ -237,7 +237,7 @@ async fn send(
     };
     let current = current.expect("a kept record");
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
-    let options = ctx.cancellable(client.options()).await?;
+    let options = ctx.upload_options(client).await?;
     let meta = upload_meta(&options, &current, game);
     let started = std::time::Instant::now();
     let upload = client.upload(&clip, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
@@ -327,6 +327,8 @@ mod tests {
     use super::super::stub::{self, Stub};
     use super::*;
     use crate::fireshare::test_server::{HOLD, mock, test_client};
+    use crate::fireshare::you::Choice;
+    use steamreplay_core::app::You;
     use steamreplay_core::highlights::{Kind, Segment, Suggestion};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
@@ -450,6 +452,18 @@ mod tests {
                 && phases[first_upload..].iter().all(|p| *p == JobPhase::Upload),
             "{phases:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn the_options_of_an_upload_bring_the_name_of_you_are_up_to_date() {
+        let data = with_suggestion();
+        let renamed: &str = r#"{"default_folder":null,"persons":[{"id":3,"name":"Anna"}]}"#;
+        let (base, _) = mock(vec![(200, renamed), (200, r#"{"exists":true,"url":"/w/abc"}"#)]).await;
+        let (mut ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        let chosen = stub::chosen(You { person_id: 3, name: "Ana".into(), server: base.clone() });
+        ctx.you = chosen.clone();
+        Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), Some(GameChoice::default()))).await;
+        assert_eq!(chosen.stored(), Some(You { person_id: 3, name: "Anna".into(), server: base }));
     }
 
     #[tokio::test]
@@ -583,6 +597,7 @@ mod tests {
                 games: vec![game(2, "Deadlock"), game(3, "Dota 2")],
                 tags: vec![tag(1, "anna"), tag(2, "ben")],
                 folder_rules: vec![FolderRule { folder: "Deadlock".into(), game_id: 2 }],
+                persons: Vec::new(),
             }
         }
 

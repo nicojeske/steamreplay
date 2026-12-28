@@ -13,7 +13,7 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
-use super::{FireshareOptions, FolderRule, Game, Tag, TokenCheck, UploadMeta, UploadResult, hash};
+use super::{FireshareOptions, FolderRule, Game, Person, Tag, TokenCheck, UploadMeta, UploadResult, hash};
 use steamreplay_core::error::{AppError, AppResult, FILE_GONE, Message, error_chain};
 use steamreplay_core::fireshare_answer::{TOO_LARGE, is_web_page, status_details};
 use steamreplay_core::media::ffmpeg::ProgressFn;
@@ -178,6 +178,8 @@ struct RawOptions {
     tags: Vec<Tag>,
     #[serde(default)]
     folder_rules: RawFolderRules,
+    #[serde(default)]
+    persons: Vec<Person>,
 }
 
 #[derive(Deserialize, Default)]
@@ -303,7 +305,7 @@ impl Client {
         Err(Answer::read(resp).await?.error())
     }
 
-    /// Games, tags and folder rules an upload may use.
+    /// Games, tags and folder rules an upload may use, and the Persons of the server.
     pub async fn options(&self) -> AppResult<FireshareOptions> {
         let resp = self.send(self.get("/api/upload/token/options"), &CancellationToken::new()).await?;
         let raw: RawOptions = self.json(resp).await?;
@@ -317,6 +319,7 @@ impl Client {
                 .into_iter()
                 .map(|r| FolderRule { folder: r.folder, game_id: r.game_id })
                 .collect(),
+            persons: raw.persons,
         })
     }
 
@@ -865,7 +868,8 @@ mod tests {
             r##"{"default_folder":"uploads","folders":{"video":["Deadlock"],"image":[]},
                 "folder_rules":{"video":[{"folder":"Deadlock","game_id":2,"game":"Deadlock"}],"image":[]},
                 "games":[{"id":2,"name":"Deadlock","steamgriddb_id":5}],
-                "tags":[{"id":1,"name":"ace","color":"#f00"},{"id":2,"name":"fail","color":null}]}"##,
+                "tags":[{"id":1,"name":"ace","color":"#f00"},{"id":2,"name":"fail","color":null}],
+                "persons":[{"id":3,"name":"Ana"}]}"##,
         )])
         .await;
         let o = test_client(&base).options().await.unwrap();
@@ -873,6 +877,13 @@ mod tests {
         assert_eq!(o.games, vec![Game { id: 2, name: "Deadlock".into() }]);
         assert_eq!(o.tags[1], Tag { id: 2, name: "fail".into(), color: None });
         assert_eq!(o.folder_rules, vec![FolderRule { folder: "Deadlock".into(), game_id: 2 }]);
+        assert_eq!(o.persons, vec![Person { id: 3, name: "Ana".into() }]);
+    }
+
+    #[tokio::test]
+    async fn options_without_persons_list_nobody() {
+        let (base, _) = mock(vec![(200, r#"{"default_folder":null}"#)]).await;
+        assert!(test_client(&base).options().await.unwrap().persons.is_empty());
     }
 
     #[tokio::test]
