@@ -19,6 +19,7 @@ use steamreplay_core::error::{AppError, AppResult, Message};
 use steamreplay_core::highlights::{ClipRequest, Segment};
 use steamreplay_core::media::ffmpeg::{FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::SessionDetail;
+use steamreplay_core::tracks::has_tracks;
 
 /// What this machine offers: the ffmpeg to run, and how an encode picks its encoder (what the
 /// ffmpeg can encode, and the GPU family of the preview backend).
@@ -284,23 +285,44 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
     Ok(Clip { result, name, has_tracks: enc.sound == ClipSound::Tracks })
 }
 
-/// Writes `inputs` (each a range of a file) into `out` as one clip: each input cut exactly, joined
+/// Writes `inputs` (each a range of a file, with the streams of `sound`) into `out` as one clip: each input cut exactly, joined
 /// to the next in order with a crossfade of [`export::CROSSFADE_S`] in picture and sound (a cut
 /// where an input is shorter than that), re-encoded with the Original preset, the hardware encoder
 /// falling back to software. Progress through `job` covers the joined length; a failed or
 /// cancelled join leaves no output file.
-async fn join(deps: &Deps, inputs: &[JoinInput], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
-    let enc = encoding(deps, export::ORIGINAL_OPTS, None, ClipSound::Mix)?;
+async fn join(
+    deps: &Deps,
+    inputs: &[JoinInput],
+    sound: ClipSound,
+    title: &str,
+    out: &Path,
+    job: &Job,
+) -> AppResult<Exported> {
+    let enc = encoding(deps, export::ORIGINAL_OPTS, None, sound)?;
     export::join(&deps.paths, inputs, &enc, title, out, job.progress.clone(), &job.cancel).await
 }
 
-/// The gag video (ADR 0005): the whole of each of `clips`, in the order given, joined as [`join`] says, at the first clip's frame rate.
+/// The sound of a gag video of `clips`: Tracks only if the file of every one has them, so that none is missing
+/// in the middle.
+async fn joined_sound(deps: &Deps, clips: &[PathBuf], job: &Job) -> AppResult<ClipSound> {
+    for clip in clips {
+        if !has_tracks(&deps.paths, clip, &job.cancel).await? {
+            return Ok(ClipSound::Mix);
+        }
+    }
+    Ok(ClipSound::Tracks)
+}
+
+/// The gag video (ADR 0005): the whole of each of `clips`, in the order given, joined as [`join`] says, at the first
+/// clip's frame rate. It has Tracks if all of them do, else the Mix alone.
 pub async fn join_clips(deps: &Deps, clips: &[PathBuf], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
+    let sound = joined_sound(deps, clips, job).await?;
     let mut inputs = Vec::with_capacity(clips.len());
     for clip in clips {
-        inputs.push(JoinInput::of_file(clip, 0.0, export::file_duration(&deps.paths, clip, &job.cancel).await?));
+        let duration_s = export::file_duration(&deps.paths, clip, &job.cancel).await?;
+        inputs.push(JoinInput::of_file(clip, sound, 0.0, duration_s));
     }
-    join(deps, &inputs, title, out, job).await
+    join(deps, &inputs, sound, title, out, job).await
 }
 
 /// The export of a Highlight's clip (ADR 0002): the segments [`steamreplay_core::highlights::approve`]
@@ -848,7 +870,6 @@ pub(crate) mod tests {
     pub(crate) mod with_ffmpeg {
         use super::*;
         use steamreplay_core::media::ffmpeg;
-        use steamreplay_core::tracks::has_tracks;
         use steamreplay_testkit::nightcap;
 
         /// Frames per second of [`footage`].
@@ -1269,21 +1290,26 @@ pub(crate) mod tests {
             }
         }
 
+        /// This machine's ffmpeg, except that its hardware encoder always fails.
+        fn deps_without_gpu(paths: &FfmpegPaths, root: &Path) -> Deps {
+            let script = format!(
+                "case \" $* \" in *\" hevc_nvenc \"*) echo 'no device' >&2; exit 1;; esac\nexec '{}' \"$@\"",
+                paths.ffmpeg.display()
+            );
+            let no_gpu = with_stub_ffmpeg::stub(root, &script);
+            Deps {
+                paths: FfmpegPaths { ffmpeg: no_gpu.clone(), ..paths.clone() },
+                ..deps(no_gpu, "hevc_nvenc libx265")
+            }
+        }
+
         #[cfg_attr(not(unix), ignore = "the ffmpeg that has no GPU is a shell script")]
         #[tokio::test]
         async fn the_software_encoder_gives_a_clip_with_tracks_too_when_the_hardware_one_fails() {
             let Some(paths) = ffmpeg_or_skip() else { return };
             let root = tempfile::tempdir().unwrap();
             let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
-            let script = format!(
-                "case \" $* \" in *\" hevc_nvenc \"*) echo 'no device' >&2; exit 1;; esac\nexec '{}' \"$@\"",
-                paths.ffmpeg.display()
-            );
-            let no_gpu = with_stub_ffmpeg::stub(root.path(), &script);
-            let deps = Deps {
-                paths: FfmpegPaths { ffmpeg: no_gpu.clone(), ..paths.clone() },
-                ..deps(no_gpu, "hevc_nvenc libx265")
-            };
+            let deps = deps_without_gpu(&paths, root.path());
             for segments in [&ONE[..], &TWO_SHORT] {
                 let out = root.path().join("clip.mp4");
                 let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
@@ -1355,9 +1381,10 @@ pub(crate) mod tests {
             clip_file(&paths, &clips[0]).await;
             std::fs::copy(&clips[0], &clips[1]).unwrap();
             // 1–4 s of the first clip, then 17–21 s of the second.
-            let inputs = [JoinInput::of_file(&clips[0], 1.0, 3.0), JoinInput::of_file(&clips[1], 17.0, 4.0)];
+            let range = |clip, start_s, duration_s| JoinInput::of_file(clip, ClipSound::Mix, start_s, duration_s);
+            let inputs = [range(&clips[0], 1.0, 3.0), range(&clips[1], 17.0, 4.0)];
             let out = root.path().join("gag/video.mp4");
-            let done = join(&deps, &inputs, "Gag", &out, &job(root.path())).await.unwrap();
+            let done = join(&deps, &inputs, ClipSound::Mix, "Gag", &out, &job(root.path())).await.unwrap();
             assert_eq!((done.encoder.as_str(), done.fell_back), ("libx265", false));
             let got = duration(&paths, &out).await;
             assert!((got - 6.7).abs() <= 1.0 / FPS, "{got} s long, want 6.7 s");
@@ -1397,6 +1424,109 @@ pub(crate) mod tests {
             // Two crossfades of 0.3 s: 12 s less 0.6 s.
             let got = duration(&paths, &out).await;
             assert!((got - 11.4).abs() <= 2.0 / FPS, "{got} s long, want 11.4 s");
+        }
+
+        /// The clips of `members`, each a Recording and the range of it, as Highlights have them.
+        async fn member_clips(deps: &Deps, root: &Path, members: &[(&SessionDetail, Segment)]) -> Vec<PathBuf> {
+            let mut clips = Vec::new();
+            for (n, (detail, segment)) in members.iter().enumerate() {
+                let out = root.join(format!("h{n}.mp4"));
+                let req = highlight_request(&ClipRequest {
+                    out: &out,
+                    segments: std::slice::from_ref(segment),
+                    title: "Ace",
+                });
+                export(deps, detail, &req, &job(root)).await.unwrap();
+                clips.push(out);
+            }
+            clips
+        }
+
+        const MEMBERS: [Segment; 3] = [
+            Segment { start_s: 0.5, end_s: 4.0 },
+            Segment { start_s: 4.5, end_s: 7.5 },
+            Segment { start_s: 8.0, end_s: 11.5 },
+        ];
+
+        #[tokio::test]
+        async fn a_gag_video_has_every_track_when_all_its_clips_have_them() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+            let deps = real_deps(paths.clone()).await;
+            let clips = member_clips(&deps, root.path(), &MEMBERS.map(|s| (&detail, s))).await;
+            let out = root.path().join("gag.mp4");
+            join_clips(&deps, &clips, "Gag", &out, &job(root.path())).await.unwrap();
+            check_tracks(&paths, &out, None).await;
+        }
+
+        #[tokio::test]
+        async fn a_gag_video_has_the_mix_alone_when_a_clip_has_no_tracks() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let tracks = nightcap(&paths, root.path(), nightcap::Spec::default());
+            let mix = SessionDetail { separate_tracks: false, ..tracks.clone() };
+            let deps = real_deps(paths.clone()).await;
+            // The one without comes first, in the middle and last, and then none has Tracks.
+            for with in [[false, true, true], [true, false, true], [true, true, false], [false; 3]] {
+                let members = [0, 1, 2].map(|n| (if with[n] { &tracks } else { &mix }, MEMBERS[n]));
+                let clips = member_clips(&deps, root.path(), &members).await;
+                let out = root.path().join("gag.mp4");
+                join_clips(&deps, &clips, "Gag", &out, &job(root.path())).await.unwrap();
+                assert_eq!(audio_streams(&paths, &out, "codec_name").await, ["aac"], "{with:?}");
+                let got = levels_at_both_ends(&paths, &out, 0);
+                assert!(got.iter().flatten().all(|db| (db + 18.0).abs() < 1.0), "{with:?}: {got:?}");
+            }
+        }
+
+        #[tokio::test]
+        async fn every_sound_of_a_gag_video_is_as_long_as_it_and_in_time_also_after_a_clip_too_short_to_fade() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let one_sound = footage(&root.path().join("steam"), &paths).await;
+            let tracks = footage_with_tracks(&root.path().join("nightcap"), &paths).await;
+            let deps = real_deps(paths.clone()).await;
+            // The second is cut in without a crossfade on either side, the last fades in over 0.3 s.
+            let ranges = [(1.5, 4.5), (8.4, 8.6), (10.5, 13.5), (20.5, 22.5)];
+            let ranges = ranges.map(|(start_s, end_s)| Segment { start_s, end_s });
+            for last in [&tracks, &one_sound] {
+                let details = [&tracks, &tracks, &tracks, last];
+                let members: Vec<_> = details.into_iter().zip(ranges).collect();
+                let clips = member_clips(&deps, root.path(), &members).await;
+                let out = root.path().join("gag.mp4");
+                join_clips(&deps, &clips, "Gag", &out, &job(root.path())).await.unwrap();
+                let got = duration(&paths, &out).await;
+                assert!((got - 7.9).abs() <= 2.0 / FPS, "{got} s long, want 7.9 s");
+                let heard = beeps_of_all(&paths, &out, last.separate_tracks, got).await;
+                // Where each clip starts in the video.
+                let mut want = Vec::new();
+                for ((clip, range), at) in clips.iter().zip(ranges).zip([0.0, 3.0, 3.2, 5.9]) {
+                    // Without the short one's, which has no beep and no frame at that time.
+                    if range.end_s - range.start_s > 1.0 {
+                        want.extend(beeps(&paths, clip, 0).await.into_iter().map(|t| at + t));
+                        let filmed = filmed_at(&paths, &out, at + 0.4).await;
+                        let right = range.start_s + 0.4;
+                        assert!((filmed - right).abs() <= 1.0 / FPS + 1e-6, "filmed at {filmed} s, want {right} s");
+                    }
+                }
+                assert_eq!(want.len(), 8, "{want:?}");
+                let right = heard.len() == want.len() && heard.iter().zip(&want).all(|(t, at)| (t - at).abs() < 0.005);
+                assert!(right, "beeps at {heard:?} s, want {want:?} s");
+            }
+        }
+
+        #[cfg_attr(not(unix), ignore = "the ffmpeg that has no GPU is a shell script")]
+        #[tokio::test]
+        async fn the_software_encoder_gives_a_gag_video_with_tracks_too_when_the_hardware_one_fails() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+            let deps = deps_without_gpu(&paths, root.path());
+            let clips = member_clips(&deps, root.path(), &MEMBERS.map(|s| (&detail, s))).await;
+            let out = root.path().join("gag.mp4");
+            let done = join_clips(&deps, &clips, "Gag", &out, &job(root.path())).await.unwrap();
+            assert!(done.fell_back);
+            check_tracks(&paths, &out, None).await;
         }
     }
 
