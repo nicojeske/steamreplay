@@ -82,7 +82,7 @@ pub const LEGEND: &[&str] = &[
     "- [m:ss] or [h:mm:ss]: seconds from the recording's start, on every line.",
     "- [time] text: what was said (machine transcript); a line starts after a pause over 2 s and spans at most 10 s.",
     "- [time] ~...: not speech; something that happens at that time.",
-    "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again. A record of several segments reads [start–end + start–end].",
+    "- [start–end] ~record <id> <status> <kind> \"title\": an existing record (suggested, kept or ignored); don't suggest it again. A record of several segments reads [start–end + start–end]. A range that reads trimmed lies in footage that is gone.",
     "- [first start–last end] ~gag <id> \"title\" members <record ids>: a running gag of this recording, a recurring joke its member records belong to, on the page where its first member starts. Members of earlier runs are on record lines.",
     "- [time] ~laugh|~shout|~crash p99.7 (0.290) 20s: that sound is in this recording's top 1 % of 10-s stretches, or is its highest one in a short recording (the percentile is relative to this recording only); in brackets the audio model's raw probability at the peak (0 to 1, small on game audio); then how long the top stretch lasts. The time is its peak.",
     "- [time] ~loud p99.4 +14 dB 10s: loudness by the same rule as ~laugh: in this recording's top 1 % of 10-s stretches (or its highest one in a short recording) and at least 10 dB louder than the half minute around it; then the peak's excess in dB and how long the top stretch lasts. The time is its peak.",
@@ -98,7 +98,7 @@ pub const GUESS_LEGEND: &str = "- [time] Name: text: Names before a line's text 
 pub const OVERVIEW_LEGEND: &[&str] = &[
     "Legend:",
     "- Times are seconds from the recording's start: m:ss, or h:mm:ss from an hour on.",
-    "- Records: every existing record of this recording (suggested, kept or ignored); don't suggest them again.",
+    "- Records: every existing record of this recording (suggested, kept or ignored); don't suggest them again. A range that reads trimmed lies in footage that is gone.",
     "- ~gag lines: the recording's running gags, with their member record ids.",
     "- One row per minute. Per signal one digit per 10-s stretch: its percentile band within this recording, 0 (lowest) to 9 (top 10 %); - is missing footage. A last minute may be shorter.",
     "- Signals: laugh, shout, crash (audio model), loud (louder than the minute around it), talk (words said).",
@@ -158,6 +158,11 @@ pub fn format_time(seconds: f64) -> String {
     let s = seconds.max(0.0) as u64;
     let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
     if h == 0 { format!("{m}:{s:02}") } else { format!("{h}:{m:02}:{s:02}") }
+}
+
+/// A range as `start–end`; one whose footage is all gone reads `trimmed`.
+pub fn format_range(start_s: f64, end_s: f64) -> String {
+    if end_s <= 0.0 { "trimmed".to_owned() } else { format!("{}–{}", format_time(start_s), format_time(end_s)) }
 }
 
 /// The inverse of [`format_time`]: seconds (`754`, `754.5`), `m:ss` (minutes may pass 59) or
@@ -264,7 +269,7 @@ pub fn overview(rec: &Recording, signals: &Signals) -> String {
             f[flag] = true;
         }
     }
-    for r in rec.records {
+    for r in rec.records.iter().filter(|r| r.end_s() > 0.0) {
         if let Some(f) = flags.get_mut(minute_of(r.start_s())) {
             f[2] = true;
         }
@@ -323,7 +328,8 @@ fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) 
 /// All of the recording's timed lines, in page order.
 fn lines(rec: &Recording) -> Vec<Line> {
     let mut lines = transcript_lines(&rec.words, rec.guesses);
-    lines.extend(rec.records.iter().map(record_line));
+    // A record wholly in trimmed footage is on no page, only in the overview.
+    lines.extend(rec.records.iter().filter(|r| r.end_s() > 0.0).map(record_line));
     lines.extend(gag_lines(rec));
     lines.extend(rec.events.iter().map(event_line));
     lines.sort_by(|a, b| (a.at_s.floor(), !a.marked).partial_cmp(&(b.at_s.floor(), !b.marked)).expect("finite times"));
@@ -367,8 +373,7 @@ fn transcript_lines(words: &[&Word], guesses: Option<&Guesses>) -> Vec<Line> {
 }
 
 fn record_line(r: &HighlightRecord) -> Line {
-    let times: Vec<String> =
-        r.segments.iter().map(|s| format!("{}–{}", format_time(s.start_s), format_time(s.end_s))).collect();
+    let times: Vec<String> = r.segments.iter().map(|s| format_range(s.start_s, s.end_s)).collect();
     let text = format!(
         "[{}] {MARK}record {} {} {} \"{}\"",
         times.join(" + "),
@@ -392,9 +397,8 @@ fn gag_lines<'a>(rec: &'a Recording) -> impl Iterator<Item = Line> + 'a {
         ordered.sort_by(|a, b| a.start_s().total_cmp(&b.start_s()));
         let ids: Vec<&str> = ordered.iter().map(|r| r.id.as_str()).collect();
         let text = format!(
-            "[{}–{}] {MARK}gag {} \"{}\" members {}",
-            format_time(start_s),
-            format_time(end_s),
+            "[{}] {MARK}gag {} \"{}\" members {}",
+            format_range(start_s, end_s),
             g.id,
             one_line(&g.title),
             ids.join(" ")

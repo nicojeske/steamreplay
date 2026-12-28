@@ -15,6 +15,9 @@ use crate::{CliError, CliResult, Env};
 pub struct Written {
     recording: String,
     duration_s: f64,
+    /// Where the pages' time 0 is in the recording, whose oldest footage may be trimmed while they are
+    /// read: `--offset` of `suggest`, `frames` and `scores`.
+    offset_s: f64,
     overview: PathBuf,
     pages: Vec<WrittenPage>,
 }
@@ -43,7 +46,8 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
     {
         return Err(CliError::Usage(format!("--page {n} is not a page of this recording (1 to {count})")));
     }
-    let highlights::HighlightsFile { records, gags, .. } = highlights::load(&env.data_dir, &detail.summary.id)?;
+    let highlights::HighlightsFile { records, gags, .. } =
+        highlights::load(&env.data_dir, &detail.summary.id, detail.summary.offset_s)?;
     let work = Work::new(env, &settings, detail, threads)?;
     let (signals, transcript) = work.signals()?;
     let events = signals.events();
@@ -73,5 +77,5 @@ pub fn context(env: &Env, recording: &str, page: Option<usize>, threads: Option<
         let path = context::write_page(&dir, &p)?;
         pages.push(WrittenPage { page: p.number, from_s: p.from_s, to_s: p.to_s, path, lines: p.lines });
     }
-    Ok(Written { recording: summary.id.clone(), duration_s, overview, pages })
+    Ok(Written { recording: summary.id.clone(), duration_s, offset_s: summary.offset_s, overview, pages })
 }

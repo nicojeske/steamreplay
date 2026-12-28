@@ -5,6 +5,7 @@ use steamreplay_core::app::Settings;
 use steamreplay_core::highlights::{self, StatusCounts};
 use steamreplay_core::steam::locate;
 use steamreplay_core::steam::recordings::{self, SessionKind};
+use steamreplay_core::stored_ranges;
 
 use super::discover;
 use crate::{CliError, CliResult, Env};
@@ -83,6 +84,8 @@ pub fn recordings(env: &Env, args: &RecordingsArgs) -> CliResult<Vec<RecordingEn
 
     let mut out = Vec::new();
     for s in recordings::list_sessions(&found.accounts, &names) {
+        // Also of those the filters leave out: the sooner, the less was trimmed since the ranges were stored.
+        stored_ranges::migrate(&env.data_dir, &s);
         let night = s.gaming_night();
         let keep = args.kind.is_none_or(|k| k.kind() == s.kind)
             && args.min_length.is_none_or(|m| s.duration_s >= m)
@@ -91,7 +94,7 @@ pub fn recordings(env: &Env, args: &RecordingsArgs) -> CliResult<Vec<RecordingEn
             && args.until.is_none_or(|d| night <= d)
             && game.as_ref().is_none_or(|g| s.game_name.to_lowercase().contains(g));
         if keep {
-            let file = highlights::load(&env.data_dir, &s.id)?;
+            let file = highlights::load(&env.data_dir, &s.id, s.offset_s)?;
             out.push(RecordingEntry {
                 id: s.id,
                 kind: s.kind,

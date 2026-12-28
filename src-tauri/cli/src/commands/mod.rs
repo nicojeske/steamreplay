@@ -19,6 +19,7 @@ use steamreplay_core::error::AppError;
 use steamreplay_core::media::laughter;
 use steamreplay_core::steam::locate::{self, Discovery};
 use steamreplay_core::steam::recordings::{self as core_recordings, SessionDetail, SessionSummary};
+use steamreplay_core::stored_ranges;
 
 use crate::{CliError, CliResult, Env};
 
@@ -40,7 +41,24 @@ pub(crate) fn find_recording(env: &Env, settings: &Settings, id: &str) -> Result
 pub(crate) fn find_detail(env: &Env, settings: &Settings, id: &str) -> Result<SessionDetail, AppError> {
     let found = discover(env, settings);
     let names = locate::read_game_names(&found.steam_roots);
-    core_recordings::get_session(&found.accounts, &names, id)
+    let detail = core_recordings::get_session(&found.accounts, &names, id)?;
+    stored_ranges::migrate(&env.data_dir, &detail.summary);
+    Ok(detail)
+}
+
+/// What to add to the caller's times to get `recording`'s times now. `offset_s` is the `offsetS` of the
+/// `context` call whose pages the times come from: the recording may have been trimmed since. Without
+/// one they are times of now.
+pub(crate) fn since_pages(recording: &SessionSummary, offset_s: Option<f64>) -> f64 {
+    offset_s.map_or(0.0, |then| then - recording.offset_s)
+}
+
+/// `usage` unless `t` seconds, a time of now that the caller gave as `flag`, is not before the footage.
+pub(crate) fn ensure_not_trimmed(t: f64, by_s: f64, flag: &str) -> CliResult<()> {
+    if by_s != 0.0 && t < 0.0 {
+        return Err(CliError::Usage(format!("{flag} is in footage that was trimmed since the pages were written")));
+    }
+    Ok(())
 }
 
 /// The Steam installs and recording accounts the app would see. With `recordingsRootOverride`

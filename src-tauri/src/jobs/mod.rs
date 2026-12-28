@@ -22,7 +22,7 @@ use crate::fireshare::{Client, UploadResult};
 use crate::media::clip_export::{self, Clip, Request};
 use crate::media::export::{ExportResult, Exported};
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::highlights::HighlightRecord;
+use steamreplay_core::highlights::{HighlightRecord, moved_segments};
 use steamreplay_core::media::ffmpeg::ProgressFn;
 use steamreplay_core::steam::recordings::SessionDetail;
 
@@ -144,12 +144,29 @@ pub trait Exporter: Send + Sync {
 /// The clip export module on one Recording with this machine's ffmpeg.
 pub struct ClipExporter {
     pub deps: clip_export::Deps,
+    /// The Recording as it is on disk now.
     pub detail: SessionDetail,
+    /// The offset of the video time that segments are asked for and reported in. The Recording can have
+    /// been trimmed since the app read it, so it may be less than `detail`'s.
+    pub offset_s: f64,
 }
+
+/// Why a clip isn't exported whose footage, or a segment of it, was trimmed away.
+const TRIMMED: &str = "Its footage is no longer in the recording: the oldest part was deleted to make room";
 
 impl Exporter for ClipExporter {
     fn export<'a>(&'a self, req: &'a Request<'a>, job: &'a clip_export::Job) -> BoxFuture<'a, AppResult<Clip>> {
-        Box::pin(clip_export::export(&self.deps, &self.detail, req, job))
+        Box::pin(async move {
+            let trimmed_s = self.detail.offset_s - self.offset_s;
+            let segments = moved_segments(req.segments, -trimmed_s);
+            if segments.iter().any(|s| s.end_s <= 0.0) {
+                return Err(AppError::NotFound(TRIMMED.into()));
+            }
+            let req = Request { segments: &segments, opts: req.opts, target: req.target };
+            let mut clip = clip_export::export(&self.deps, &self.detail, &req, job).await?;
+            clip.result = clip.result.moved(trimmed_s);
+            Ok(clip)
+        })
     }
 }
 

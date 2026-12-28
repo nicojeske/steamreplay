@@ -14,4 +14,5 @@ pub mod media;
 pub mod signals;
 pub mod speakers;
 pub mod steam;
+pub mod stored_ranges;
 pub mod transcript;

@@ -153,14 +153,14 @@ mod tests {
                 rank: 3,
             })
             .collect();
-        highlights::add_suggestions(data.path(), RECORDING, "test", at, &batch, false).unwrap();
+        highlights::add_suggestions(data.path(), RECORDING, 0.0, "test", at, &batch, false).unwrap();
         let gag = GagDraft {
             title: "Nico vs. Claw".into(),
             reason: "again".into(),
             // Not in time order.
             members: ["h2", "h3", "h1"].map(str::to_owned).to_vec(),
         };
-        highlights::add_suggestions_and_gags(data.path(), RECORDING, "test", at, &[], &[gag], true).unwrap();
+        highlights::add_suggestions_and_gags(data.path(), RECORDING, 0.0, "test", at, &[], &[gag], true).unwrap();
         for (id, people) in [("h1", &["anna"][..]), ("h2", &["anna", "ben"]), ("h3", &["anna"])] {
             let n: f64 = id[1..].parse().unwrap();
             let saved = TitledSegments {
@@ -168,7 +168,7 @@ mod tests {
                 title: format!("Ace {id}"),
             };
             let people: Vec<String> = people.iter().map(|p| (*p).to_owned()).collect();
-            highlights::approve(data.path(), RECORDING, id, Status::Suggested, &saved, &people, |clip| {
+            highlights::approve(data.path(), RECORDING, 0.0, id, Status::Suggested, &saved, &people, |clip| {
                 std::fs::write(clip.out, id).map_err(|e| AppError::io(clip.out.display(), e))
             })
             .unwrap();
@@ -222,7 +222,7 @@ mod tests {
     }
 
     fn the_gag(data: &Path) -> highlights::Gag {
-        highlights::list(data, RECORDING).unwrap().gags.remove(0)
+        highlights::list(data, RECORDING, 0.0).unwrap().gags.remove(0)
     }
 
     fn clip(data: &Path, id: &str) -> PathBuf {
@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(gag.video.as_deref(), Some(out.file_name().unwrap().to_str().unwrap()));
         assert_eq!(gag.video_members, ["h1", "h2", "h3"]);
         assert_eq!(std::fs::read(out).unwrap(), b"video");
-        assert!(highlights::list(data.path(), RECORDING).unwrap().stale_gag_videos.is_empty());
+        assert!(highlights::list(data.path(), RECORDING, 0.0).unwrap().stale_gag_videos.is_empty());
         let events = events.lock().unwrap();
         assert!(matches!(events.first(), Some(JobEvent::Running { phase: JobPhase::Export, .. })), "{events:?}");
         assert!(!events.iter().any(|e| matches!(e, JobEvent::Running { phase: JobPhase::Upload, .. })), "{events:?}");
@@ -270,8 +270,8 @@ mod tests {
     #[tokio::test]
     async fn a_gag_with_one_kept_member_fails_the_job() {
         let data = with_kept_gag();
-        highlights::unapprove(data.path(), RECORDING, "h1").unwrap();
-        highlights::unapprove(data.path(), RECORDING, "h3").unwrap();
+        highlights::unapprove(data.path(), RECORDING, 0.0, "h1").unwrap();
+        highlights::unapprove(data.path(), RECORDING, 0.0, "h3").unwrap();
         let (ctx, _) = stub::ctx(data.path(), None);
         let joins = joiner(Join::Writes);
         let end = run(&ctx, make(&joins, None)).await;

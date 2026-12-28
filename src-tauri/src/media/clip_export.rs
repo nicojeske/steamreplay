@@ -39,6 +39,7 @@ pub struct Job {
 }
 
 /// Where the clip goes.
+#[derive(Clone, Copy)]
 pub enum Target<'a> {
     /// `<dir>/<name>.mp4`, or the default file name without a `name` (blank counts as none); made
     /// unique. The mp4 title is the name, else the recording's game and start time.
@@ -348,6 +349,8 @@ pub(crate) mod tests {
                 started: chrono::NaiveDateTime::parse_from_str(&started_at, "%Y-%m-%dT%H:%M:%S").unwrap(),
                 started_at,
                 duration_s: 9.0,
+                offset_s: 0.0,
+                offset_known: true,
                 marker_count: 0,
                 size_bytes: 3000,
                 dir,
@@ -597,7 +600,8 @@ pub(crate) mod tests {
                 quote: None,
                 rank: 3,
             }];
-            highlights::add_suggestions(&data, RECORDING, "test", "2026-10-15T22:00:00+00:00", &batch, true).unwrap();
+            highlights::add_suggestions(&data, RECORDING, 0.0, "test", "2026-10-15T22:00:00+00:00", &batch, true)
+                .unwrap();
             data
         }
 
@@ -608,7 +612,7 @@ pub(crate) mod tests {
             job: &Job,
         ) -> AppResult<highlights::HighlightRecord> {
             let saved = TitledSegments { segments: vec![Segment { start_s: 2.0, end_s: 7.0 }], title: "Ace!".into() };
-            highlights::approve(data, RECORDING, "h1", Status::Suggested, &saved, &[], |clip| {
+            highlights::approve(data, RECORDING, 0.0, "h1", Status::Suggested, &saved, &[], |clip| {
                 tauri::async_runtime::block_on(export(deps, detail, &highlight_request(clip), job)).map(|_| ())
             })
         }
@@ -820,7 +824,7 @@ pub(crate) mod tests {
             assert!(matches!(err, AppError::Ffmpeg(_)), "{err:?}");
             assert_eq!(std::fs::read(highlights::path(&data, RECORDING)).unwrap(), before);
             assert!(!highlights::clip_path(&data, RECORDING, "h1").exists());
-            assert_eq!(highlights::list(&data, RECORDING).unwrap().records[0].status, Status::Suggested);
+            assert_eq!(highlights::list(&data, RECORDING, 0.0).unwrap().records[0].status, Status::Suggested);
         }
     }
 
