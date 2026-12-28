@@ -1,4 +1,4 @@
-//! The Fireshare settings: server URL, API token, the Fireshare game last chosen for each Steam game
+//! The Fireshare settings: server URL, API token, the Fireshare game last chosen for each game
 //! and the people last approved with. Commands go through here and never name a settings key. Also
 //! builds the [`Client`] from them, and holds the connection the user is approving in the browser.
 
@@ -10,10 +10,16 @@ use tokio_util::sync::CancellationToken;
 use super::{Client, ConnectInfo, FireshareConfig, client, connect};
 use crate::settings::{read, write};
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::steam::appid;
+use steamreplay_core::steam::recordings::SessionSummary;
 
 const URL_KEY: &str = "fireshareUrl";
 const TOKEN_KEY: &str = "fireshareToken";
-const GAMES_KEY: &str = "fireshareGameMap";
+/// The remembered games by the game's name, as versions up to 0.15 kept them. Read when the appid has
+/// none, so that an entry whose Recording was never seen still applies once it is.
+const GAMES_BY_NAME_KEY: &str = "fireshareGameMap";
+/// The remembered games by 32-bit appid ([`appid::settings_appid`]); `null`: forgotten.
+const GAMES_BY_APP_KEY: &str = "fireshareGameByApp";
 const LAST_PEOPLE_KEY: &str = "fireshareLastPeople";
 
 fn url(app: &AppHandle) -> Option<String> {
@@ -108,19 +114,84 @@ pub async fn disconnect(app: &AppHandle) -> AppResult<FireshareConfig> {
     Ok(get(app))
 }
 
-/// The Fireshare game last chosen for this Steam game.
-pub fn game(app: &AppHandle, steam_game: &str) -> Option<u32> {
-    read::<HashMap<String, u32>>(app, GAMES_KEY).unwrap_or_default().get(steam_game).copied()
+#[derive(Debug, Default, PartialEq)]
+struct Games {
+    by_app: HashMap<u32, Option<u32>>,
+    by_name: HashMap<String, u32>,
 }
 
-/// Remembers `game_id` for the Steam game; `None` forgets it.
-pub fn set_game(app: &AppHandle, steam_game: String, game_id: Option<u32>) -> AppResult<()> {
-    let mut map = read::<HashMap<String, u32>>(app, GAMES_KEY).unwrap_or_default();
-    match game_id {
-        Some(g) => map.insert(steam_game, g),
-        None => map.remove(&steam_game),
-    };
-    write(app, GAMES_KEY, Some(map))
+impl Games {
+    fn load(app: &AppHandle) -> Self {
+        Self {
+            by_app: read(app, GAMES_BY_APP_KEY).unwrap_or_default(),
+            by_name: read(app, GAMES_BY_NAME_KEY).unwrap_or_default(),
+        }
+    }
+
+    fn remembered(&self, name: &str, appid: Option<u32>) -> Option<u32> {
+        match appid.and_then(|a| self.by_app.get(&a)) {
+            Some(game) => *game,
+            None => self.by_name.get(name).copied(),
+        }
+    }
+
+    /// Without an appid the name is all there is to keep it by.
+    fn set(&mut self, name: String, appid: Option<u32>, game: Option<u32>) {
+        match (appid, game) {
+            (Some(a), _) => {
+                self.by_app.insert(a, game);
+            }
+            (None, Some(g)) => {
+                self.by_name.insert(name, g);
+            }
+            (None, None) => {
+                self.by_name.remove(&name);
+            }
+        }
+    }
+
+    /// Gives every appid that a by-name entry stands for that entry, unless it has its own: the id
+    /// in an "App <id>" name, and the appids of the `seen` recordings (name, appid) called so.
+    /// Where two entries stand for one appid, an "App <id>" one wins over a name, and of two such
+    /// the one with the 32-bit id. The by-name entries stay. True when something was added.
+    fn migrate(&mut self, seen: &[(&str, u32)]) -> bool {
+        let before = self.by_app.len();
+        let id_in = |name: &str| name.strip_prefix("App ").and_then(|id| id.parse::<u64>().ok());
+        let mut entries: Vec<_> = self.by_name.iter().collect();
+        entries.sort_by_key(|(name, _)| (id_in(name).map_or(2, |id| u8::from(u32::try_from(id).is_err())), *name));
+        for (name, game) in entries {
+            let in_name = id_in(name).map(appid::settings_appid);
+            let of_recordings = seen.iter().filter(|(n, _)| n == name).map(|(_, a)| *a);
+            for a in in_name.into_iter().chain(of_recordings) {
+                self.by_app.entry(a).or_insert(Some(*game));
+            }
+        }
+        self.by_app.len() != before
+    }
+}
+
+/// The Fireshare game last chosen for the game of `recording`, called `name`.
+pub fn game(app: &AppHandle, name: &str, recording: Option<&str>) -> Option<u32> {
+    Games::load(app).remembered(name, recording.and_then(appid::of_session_id))
+}
+
+/// Remembers `game_id` for the game of `recording`, called `name`; `None` forgets it.
+pub fn set_game(app: &AppHandle, name: String, recording: Option<&str>, game_id: Option<u32>) -> AppResult<()> {
+    let mut games = Games::load(app);
+    games.set(name, recording.and_then(appid::of_session_id), game_id);
+    write(app, GAMES_BY_APP_KEY, Some(games.by_app))?;
+    write(app, GAMES_BY_NAME_KEY, Some(games.by_name))
+}
+
+/// Keys the games remembered by name by appid as well, as far as `sessions` tell them.
+pub fn migrate_games(app: &AppHandle, sessions: &[SessionSummary]) -> AppResult<()> {
+    let mut games = Games::load(app);
+    let seen: Vec<_> =
+        sessions.iter().filter_map(|s| Some((s.game_name.as_str(), appid::of_app_id(&s.app_id)?))).collect();
+    if games.migrate(&seen) {
+        write(app, GAMES_BY_APP_KEY, Some(games.by_app))?;
+    }
+    Ok(())
 }
 
 /// The Fireshare tag names of the last approval with Fireshare connected; they start ticked in the
@@ -131,4 +202,87 @@ pub fn last_people(app: &AppHandle) -> Vec<String> {
 
 pub fn set_last_people(app: &AppHandle, people: Vec<String>) -> AppResult<()> {
     write(app, LAST_PEOPLE_KEY, Some(people))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shortcut's appid, and the "App <id>" name Steam's Recordings of it have.
+    const SHORTCUT: u32 = 4_064_472_163;
+    const STEAM_NAME: &str = "App 17456775015620935680";
+
+    fn by_name(entries: &[(&str, u32)]) -> Games {
+        Games { by_name: entries.iter().map(|(n, g)| ((*n).to_owned(), *g)).collect(), ..Games::default() }
+    }
+
+    #[test]
+    fn a_game_chosen_for_one_name_of_an_appid_applies_to_the_other() {
+        let mut games = Games::default();
+        games.set(STEAM_NAME.into(), Some(SHORTCUT), Some(14));
+        assert_eq!(games.remembered("Goblin Tunnels", Some(SHORTCUT)), Some(14));
+        games.set("Goblin Tunnels".into(), Some(SHORTCUT), Some(3));
+        assert_eq!(games.remembered(STEAM_NAME, Some(SHORTCUT)), Some(3));
+    }
+
+    #[test]
+    fn migrating_takes_the_appid_from_an_app_name_and_from_the_recordings() {
+        let mut games = by_name(&[(STEAM_NAME, 14), ("Palworld", 9), ("Bodycam", 13)]);
+        // Two appids are called Palworld; no recording is called Bodycam.
+        assert!(games.migrate(&[("Palworld", 1_623_730), ("Palworld", 77)]));
+        assert_eq!(games.by_app, HashMap::from([(SHORTCUT, Some(14)), (1_623_730, Some(9)), (77, Some(9))]));
+        assert_eq!(games.by_name.len(), 3, "nothing is dropped");
+        assert_eq!(games.remembered("Goblin Tunnels", Some(SHORTCUT)), Some(14));
+    }
+
+    #[test]
+    fn of_two_old_entries_for_one_appid_the_one_with_the_id_wins_the_32_bit_one_first() {
+        let appid_name = format!("App {SHORTCUT}");
+        let seen = [("Goblin Tunnels", SHORTCUT)];
+        // Again and again: the order of a map is another one each time.
+        for _ in 0..50 {
+            let mut games = by_name(&[("Goblin Tunnels", 6), (STEAM_NAME, 14)]);
+            games.migrate(&seen);
+            assert_eq!(games.by_app[&SHORTCUT], Some(14));
+            let mut games = by_name(&[("Goblin Tunnels", 6), (STEAM_NAME, 14), (&appid_name, 3)]);
+            games.migrate(&seen);
+            assert_eq!(games.by_app[&SHORTCUT], Some(3));
+        }
+    }
+
+    #[test]
+    fn migrating_again_changes_nothing() {
+        let mut games = by_name(&[("Palworld", 9)]);
+        let seen = [("Palworld", 1_623_730)];
+        games.migrate(&seen);
+        games.set("Palworld".into(), Some(1_623_730), Some(2));
+        assert!(!games.migrate(&seen));
+        assert_eq!(games.remembered("Palworld", Some(1_623_730)), Some(2));
+    }
+
+    #[test]
+    fn a_name_no_recording_has_yet_applies_once_one_is_seen() {
+        let mut games = by_name(&[("Bodycam", 13)]);
+        assert!(!games.migrate(&[]));
+        assert_eq!(games.remembered("Bodycam", Some(2_406_770)), Some(13));
+        assert!(games.migrate(&[("Bodycam", 2_406_770)]));
+        assert_eq!(games.remembered("Anything", Some(2_406_770)), Some(13));
+    }
+
+    #[test]
+    fn a_forgotten_game_stays_forgotten() {
+        let mut games = by_name(&[(STEAM_NAME, 14)]);
+        games.set("Goblin Tunnels".into(), Some(SHORTCUT), None);
+        assert!(!games.migrate(&[(STEAM_NAME, SHORTCUT)]));
+        assert_eq!(games.remembered(STEAM_NAME, Some(SHORTCUT)), None);
+    }
+
+    #[test]
+    fn without_a_recording_the_name_keeps_it() {
+        let mut games = Games::default();
+        games.set("Palworld".into(), None, Some(9));
+        assert_eq!(games.remembered("Palworld", None), Some(9));
+        games.set("Palworld".into(), None, None);
+        assert_eq!(games, Games::default());
+    }
 }

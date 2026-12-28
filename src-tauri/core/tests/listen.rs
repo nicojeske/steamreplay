@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use steamreplay_core::media::audio::{Block, stream_placed};
 use steamreplay_core::media::ffmpeg::FfmpegPaths;
-use steamreplay_core::media::laughter::{self, model::Model};
+use steamreplay_core::media::laughter::{self, Files, model::Model};
 use steamreplay_core::media::listen::Listen;
 use steamreplay_core::media::spikes::DEFAULT_LAUGH_THRESHOLD;
 use steamreplay_core::steam::locate::SteamAccount;
@@ -28,7 +28,9 @@ async fn heard(ff: &FfmpegPaths, d: &SessionDetail, listen: Listen) -> Vec<f32> 
     let mut out = Vec::new();
     let cancel = CancellationToken::new();
     let decode = async {
-        stream_placed(ff, &d.summary.dir, &d.chunks, 3.0, listen, SAMPLE_RATE, None, &tx, &cancel).await.unwrap();
+        stream_placed(ff, &d.summary.dir, &d.chunks, 3.0, listen, d.chunks.first, SAMPLE_RATE, None, &tx, &cancel)
+            .await
+            .unwrap();
         drop(tx);
     };
     let collect = async {
@@ -130,11 +132,52 @@ async fn laughter_is_found_on_mic_and_voice_but_not_on_other() {
         let d = detail(dir.path(), &r);
         let peak = async |listen: Listen| {
             let (dir, progress, cancel) = (&d.summary.dir, Arc::new(|_| {}), CancellationToken::new());
-            let curve = laughter::analyze(&ff, dir, &d.chunks, 3.0, listen, model.clone(), 2, progress, &cancel).await;
-            curve.unwrap().into_iter().fold(0.0, f32::max)
+            let cache = tempfile::tempdir().unwrap();
+            let files = Files { laugh: cache.path().join("laugh/x"), sounds: cache.path().join("sounds/x") };
+            let model = model.clone();
+            let made =
+                laughter::analyze_sounds(&ff, dir, &d.chunks, 3.0, listen, &files, model, 2, progress, &cancel).await;
+            made.unwrap().laugh.into_iter().fold(0.0, f32::max)
         };
         let (mix, own) = (peak(Listen::Mix).await, peak(Listen::for_sounds(&d)).await);
         assert!(mix > DEFAULT_LAUGH_THRESHOLD, "the Mix has the laugh on {on}: {mix}");
         assert_eq!(own > DEFAULT_LAUGH_THRESHOLD, on != "Other", "{on}: {own}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_laughter_of_mic_and_voice_only_listens_to_what_is_new() {
+    let Some(ff) = common::ffmpeg_or_skip() else { return };
+    let Ok(model) = steamreplay_core::app::find_model(laughter::MODEL_FILE, None) else {
+        return eprintln!("the laughter model is missing (run `pnpm fetch-model`), skipping");
+    };
+    let model = Arc::new(Model::load(&model).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    // The laugh is over after 9 s.
+    let sounds = Sounds { mic: laugh(), voice: Sound::Tone(300.0), ..Default::default() };
+    let r = nightcap::make(&ff.ffmpeg, dir.path(), Spec { chunks: 6, sounds, ..Default::default() });
+    let curve = async |cache: &str| {
+        let d = detail(dir.path(), &r);
+        let files = Files::of(&dir.path().join(cache), &d);
+        let (inv, progress, cancel) = (&d.chunks, Arc::new(|_| {}), CancellationToken::new());
+        let listen = Listen::for_sounds(&d);
+        laughter::analyze_sounds(&ff, &d.summary.dir, inv, 3.0, listen, &files, model.clone(), 2, progress, &cancel)
+            .await
+            .unwrap()
+            .laugh
+    };
+    curve("kept").await;
+    r.append(2);
+    let full = curve("full").await;
+    for track in [Track::Mic, Track::Voice] {
+        for n in 2..=3 {
+            std::fs::write(r.chunk(track.stream(), n), b"not a chunk").unwrap();
+        }
+    }
+    let grown = curve("kept").await;
+    assert_eq!(grown.len(), full.len());
+    for (i, (got, want)) in grown.iter().zip(&full).enumerate() {
+        assert!((got - want).abs() <= 0.01, "second {i}: {got} instead of {want}");
+    }
+    assert!(grown.iter().any(|v| *v > DEFAULT_LAUGH_THRESHOLD));
 }

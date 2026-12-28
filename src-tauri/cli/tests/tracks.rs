@@ -10,7 +10,7 @@ use steamreplay_core::app::TRANSCRIPT_CACHE_DIR;
 use steamreplay_core::media::ffmpeg;
 use steamreplay_core::media::listen::Listen;
 use steamreplay_core::transcript;
-use steamreplay_testkit::nightcap::{self, SAMPLE_RATE, Sound, Sounds, Spec, Track, level_db};
+use steamreplay_testkit::nightcap::{self, Recording, SAMPLE_RATE, Sound, Sounds, Spec, Track, level_db};
 
 /// The words of a line at `start_s`: one each second, half a second long.
 fn line(start_s: f64, words: &[&'static str]) -> Vec<(f64, &'static str)> {
@@ -19,7 +19,7 @@ fn line(start_s: f64, words: &[&'static str]) -> Vec<(f64, &'static str)> {
 
 /// A Recording of 60 s with a tone on each Track and warm caches: the Mic says "wo bist du denn" at 10 s,
 /// Voice "ich bin am Tor" at 12 s, while the Mic still speaks, and "komm mal her" at 30 s. `None` without ffmpeg.
-fn recording() -> Option<(TestEnv, String)> {
+fn recording() -> Option<(TestEnv, String, Recording)> {
     let ffmpeg = match ffmpeg::locate(None) {
         Ok(paths) => paths.ffmpeg,
         Err(e) => {
@@ -38,7 +38,7 @@ fn recording() -> Option<(TestEnv, String)> {
     t.place_words_of(&id, Listen::Mic, &line(10.0, &["wo", "bist", "du", "denn"]));
     let voice = [line(12.0, &["ich", "bin", "am", "Tor"]), line(30.0, &["komm", "mal", "her"])].concat();
     t.place_words_of(&id, Listen::Voice, &voice);
-    Some((t, id))
+    Some((t, id, r))
 }
 
 fn connect(t: &TestEnv, fake: &FakeFireshare) {
@@ -67,7 +67,7 @@ fn page(t: &TestEnv, id: &str) -> (Option<String>, Vec<String>) {
 
 #[test]
 fn the_lines_of_both_tracks_are_in_time_order_and_the_mics_are_the_recorders() {
-    let Some((t, id)) = recording() else { return };
+    let Some((t, id, _)) = recording() else { return };
     assert_eq!(
         segments(&t, &id),
         [
@@ -83,7 +83,7 @@ fn the_lines_of_both_tracks_are_in_time_order_and_the_mics_are_the_recorders() {
 
 #[test]
 fn you_are_names_the_mic_lines_without_a_new_transcription() {
-    let Some((t, id)) = recording() else { return };
+    let Some((t, id, _)) = recording() else { return };
     t.hide_asr_models(); // A transcription would fail.
     for name in ["Nico", "Nicolas"] {
         you_are(&t, 7, name);
@@ -96,7 +96,7 @@ fn you_are_names_the_mic_lines_without_a_new_transcription() {
 
 #[test]
 fn only_the_voice_tracks_lines_and_sound_go_to_fireshare() {
-    let Some((t, id)) = recording() else { return };
+    let Some((t, id, _)) = recording() else { return };
     let fake = FakeFireshare::start(vec![Reply::Answer]);
     connect(&t, &fake);
     you_are(&t, 3, "Ana");
@@ -122,7 +122,7 @@ fn only_the_voice_tracks_lines_and_sound_go_to_fireshare() {
 
 #[test]
 fn another_you_are_keeps_the_guesses_and_drops_those_of_oneself_on_voice() {
-    let Some((t, id)) = recording() else { return };
+    let Some((t, id, _)) = recording() else { return };
     let fake = FakeFireshare::start(vec![Reply::Answer]);
     connect(&t, &fake);
     t.run(&["analyze", "--recording", &id]).ok();
@@ -136,7 +136,7 @@ fn another_you_are_keeps_the_guesses_and_drops_those_of_oneself_on_voice() {
 
 #[test]
 fn a_transcript_of_the_mix_or_of_one_track_is_not_taken_for_the_whole() {
-    let Some((t, id)) = recording() else { return };
+    let Some((t, id, _)) = recording() else { return };
     std::fs::remove_dir_all(t.env.cache_root.join(TRANSCRIPT_CACHE_DIR)).unwrap();
     let cached = || transcript::load_cached(&t.env.cache_root, &t.detail(&id)).map(|found| found.segments.len());
     t.place_words(&id, &line(10.0, &["von", "der", "Mischung"]));
@@ -146,6 +146,29 @@ fn a_transcript_of_the_mix_or_of_one_track_is_not_taken_for_the_whole() {
     t.place_words_of(&id, Listen::Voice, &[]);
     assert_eq!(cached(), Some(1));
     assert_eq!(segments(&t, &id), [json!([10.0, "mic", "Recorder", "wo"])]);
+}
+
+/// The Recording loses its oldest 9 s, so that all it says comes 9 s earlier.
+#[test]
+fn a_trimmed_recording_keeps_the_speaker_of_every_line_and_sends_only_voice() {
+    let Some((t, id, r)) = recording() else { return };
+    let fake = FakeFireshare::start(vec![Reply::Answer, Reply::Answer]);
+    connect(&t, &fake);
+    you_are(&t, 3, "Ana");
+    t.run(&["analyze", "--recording", &id]).ok();
+    t.hide_asr_models();
+    r.trim(3);
+    t.place_quiet(&id);
+    let steps = t.run(&["analyze", "--recording", &id]).ok()["steps"].clone();
+    assert_eq!((&steps["speakers"]["lines"], &steps["speakers"]["named"]), (&json!(2), &json!(2)), "{steps}");
+
+    let sent = &fake.requests()[1];
+    assert_eq!(sent.excerpts.len(), 2, "no line of the Mic");
+    let level =
+        |track: Track| level_db(&sent.wav.samples, track.tone_hz() * f64::from(SAMPLE_RATE) / f64::from(sent.wav.rate));
+    assert!(level(Track::Voice) > -25.0 && level(Track::Mic) < -50.0, "{} {}", level(Track::Voice), level(Track::Mic));
+    let (_, said) = page(&t, &id);
+    assert_eq!(said, ["[0:01] Ana: wo bist du denn", "[0:03] Nico: ich bin am Tor", "[0:21] Nico: komm mal her"]);
 }
 
 #[test]
@@ -161,17 +184,42 @@ fn real_speech_on_two_tracks_gives_lines_from_both() {
         game: Sound::Silence,
         other: Sound::Silence,
     };
-    let r = nightcap::make(&ffmpeg, &root, Spec { chunks: 30, sounds, ..Default::default() });
+    let r = nightcap::make(&ffmpeg, &root, Spec { chunks: 24, sounds, ..Default::default() });
     let pointer = t.scratch().join("pointer");
     std::fs::write(&pointer, root.to_str().unwrap()).unwrap();
     t.env.nightcap_pointer = Some(pointer);
     let id = format!("nightcap/bg/{}", r.folder);
     let said = segments(&t, &id);
-    for s in &said {
-        eprintln!("{s}");
-    }
+    let check = |said: &[Value]| {
+        said.iter().for_each(|s| eprintln!("{s}"));
+        for track in ["mic", "voice"] {
+            assert!(said.iter().any(|s| s[1] == track), "nothing on {track}");
+        }
+        assert!(said.windows(2).all(|w| w[0][0].as_f64() <= w[1][0].as_f64()), "in time order");
+    };
+    check(&said);
+    let words = |lines: &[Value], track: &str, from_s: f64, to_s: f64| -> Vec<String> {
+        let of_track = lines.iter().filter(|s| s[1] == track && (from_s..to_s).contains(&s[0].as_f64().unwrap()));
+        of_track.flat_map(|s| s[3].as_str().unwrap().split(' ')).map(str::to_owned).collect()
+    };
+
+    // It grows from 72 s to 90 s. The last up to 30 s before that are heard again.
+    r.append(6);
+    eprintln!("-- grown");
+    let grown = segments(&t, &id);
+    check(&grown);
     for track in ["mic", "voice"] {
-        assert!(said.iter().any(|s| s[1] == track), "nothing on {track}");
+        assert_eq!(words(&said, track, 0.0, 35.0), words(&grown, track, 0.0, 35.0), "{track}");
     }
-    assert!(said.windows(2).all(|w| w[0][0].as_f64() <= w[1][0].as_f64()), "in time order");
+    let said = grown;
+
+    // Its oldest 15 s go: what is left moves, each line on its Track.
+    r.trim(5);
+    eprintln!("-- trimmed");
+    let trimmed = segments(&t, &id);
+    check(&trimmed);
+    for track in ["mic", "voice"] {
+        let left = words(&trimmed, track, 0.0, 90.0);
+        assert!(words(&said, track, 0.0, 90.0).ends_with(&left), "{track}");
+    }
 }

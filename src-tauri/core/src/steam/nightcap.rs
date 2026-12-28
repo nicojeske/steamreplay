@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
 use serde_json::Value;
+use specta::Type;
 
 /// The account id of Nightcap's root. Steam's are numbers, and `custom` is the folder override's.
 pub const ACCOUNT_ID: &str = "nightcap";
@@ -37,16 +39,29 @@ pub fn read_pointer(file: &Path) -> Option<PathBuf> {
     Some(root)
 }
 
+/// Why a Recording of Nightcap's plays with the Mix alone, like one of Steam's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TracksNote {
+    /// `nightcap.json` has a format version we don't know: a newer SteamReplay may.
+    OtherFormat,
+    /// `nightcap.json` is missing, can't be read or names no format.
+    NoInfo,
+    /// The format is ours, but not all of streams 2 to 5 are there.
+    Incomplete,
+}
+
 /// What SteamReplay uses of a Recording's `nightcap.json`.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Info {
     /// The Game's name, also a shortcut's.
     pub game: Option<String>,
-    /// Whether the file has the format version we know.
-    pub known_format: bool,
+    /// `None`: the Game, Mic, Voice and Other Tracks can be used.
+    pub note: Option<TracksNote>,
 }
 
-/// Reads `nightcap.json` in the Recording folder `dir`. One that is missing or can't be read says nothing.
+/// Reads `nightcap.json` in the Recording folder `dir`. One that is missing or can't be read gives no name.
+/// Of another format version, only the name is taken, if it is still a text.
 pub fn read_info(dir: &Path) -> Info {
     let path = dir.join("nightcap.json");
     let json: Value = match std::fs::read(&path)
@@ -56,11 +71,20 @@ pub fn read_info(dir: &Path) -> Info {
         Ok(json) => json,
         Err(e) => {
             log::warn!("cannot read {}: {e}", path.display());
-            return Info::default();
+            return Info { game: None, note: Some(TracksNote::NoInfo) };
         }
     };
     let game = json["game"].as_str().filter(|name| !name.trim().is_empty()).map(str::to_owned);
-    Info { game, known_format: json["format"].as_u64() == Some(FORMAT) }
+    let format = &json["format"];
+    let note = if format.is_null() {
+        Some(TracksNote::NoInfo)
+    } else if format.as_u64() != Some(FORMAT) {
+        Some(TracksNote::OtherFormat)
+    } else {
+        let has_tracks = (2..=5).all(|stream| dir.join(format!("init-stream{stream}.m4s")).is_file());
+        (!has_tracks).then_some(TracksNote::Incomplete)
+    };
+    Info { game, note }
 }
 
 #[cfg(test)]
@@ -86,17 +110,35 @@ mod tests {
 
     #[test]
     fn info() {
+        use TracksNote::{Incomplete, NoInfo, OtherFormat};
+
         let dir = tempfile::tempdir().unwrap();
+        let tracks = |there: bool| {
+            for stream in 2..=5 {
+                let init = dir.path().join(format!("init-stream{stream}.m4s"));
+                if there { fs::write(init, b"i").unwrap() } else { fs::remove_file(init).unwrap() }
+            }
+        };
         let read = |text: &str| {
             fs::write(dir.path().join("nightcap.json"), text).unwrap();
             read_info(dir.path())
         };
-        let of = |game: Option<&str>, known_format| Info { game: game.map(Into::into), known_format };
-        assert_eq!(read_info(dir.path()), Info::default());
-        assert_eq!(read(r#"{"format": 1, "game": "Shortcut", "new": []}"#), of(Some("Shortcut"), true));
-        assert_eq!(read(r#"{"format": 2, "game": "Shortcut"}"#), of(Some("Shortcut"), false));
-        assert_eq!(read(r#"{"format": 1, "game": " "}"#), of(None, true));
-        assert_eq!(read("{ half"), Info::default());
-        assert_eq!(read("[]"), Info::default());
+        let of = |game: Option<&str>, note| Info { game: game.map(Into::into), note };
+        tracks(true);
+        assert_eq!(read_info(dir.path()), of(None, Some(NoInfo)), "no file");
+        assert_eq!(read(r#"{"format": 1, "game": "Shortcut", "new": []}"#), of(Some("Shortcut"), None));
+        assert_eq!(read(r#"{"format": 1, "game": " "}"#), of(None, None));
+        for format in ["2", "0", "\"2\"", "1.5", "[1]", "{}"] {
+            let text = format!(r#"{{"format": {format}, "game": "Shortcut", "streams": []}}"#);
+            assert_eq!(read(&text), of(Some("Shortcut"), Some(OtherFormat)), "{format}");
+        }
+        assert_eq!(read(r#"{"format": 2, "game": {"name": "Shortcut"}}"#), of(None, Some(OtherFormat)));
+        for text in ["", "{ half", r#"{"format": 1, "game": "Sho"#, "[]", "1"] {
+            assert_eq!(read(text), of(None, Some(NoInfo)), "{text:?}");
+        }
+        assert_eq!(read(r#"{"game": "Shortcut"}"#), of(Some("Shortcut"), Some(NoInfo)));
+        tracks(false);
+        assert_eq!(read(r#"{"format": 1}"#), of(None, Some(Incomplete)));
+        assert_eq!(read(r#"{"format": 2}"#), of(None, Some(OtherFormat)));
     }
 }

@@ -65,7 +65,7 @@ beforeEach(() => {
   const waiting: (() => void)[] = [];
   vi.stubGlobal("MediaSource", FakeMediaSource);
   vi.stubGlobal("URL", { createObjectURL: () => "blob:x", revokeObjectURL: () => {} });
-  vi.stubGlobal("fetch", () => new Promise((resolve) => waiting.push(() => resolve({ status: 200, ok: true, arrayBuffer: async () => new ArrayBuffer(0) }))));
+  vi.stubGlobal("fetch", () => new Promise((resolve) => waiting.push(() => resolve({ status: 200, ok: true, arrayBuffer: async () => new ArrayBuffer(8) }))));
   vi.spyOn(performance, "now").mockImplementation(() => now);
   now = 1000;
   video = new FakeVideo();
@@ -181,5 +181,70 @@ describe("the seek a new video starts with", () => {
     player.seek(120);
     await land();
     expect(sets).toEqual([120]);
+  });
+});
+
+describe("footage that was deleted since the recording was opened", () => {
+  /** Segments 1 to 4 are gone: 12 s, more than a stall in front of one missing chunk. */
+  beforeEach(() => {
+    const ranges = [
+      [0, 3],
+      [15, 18],
+    ];
+    video.buffered = { length: 2, start: (i: number) => ranges[i][0], end: (i: number) => ranges[i][1] } as unknown as typeof video.buffered;
+  });
+
+  it("is jumped over while the video plays", async () => {
+    player.seek(0);
+    await land();
+    player.play();
+    video.currentTime = 3.2;
+    video.dispatchEvent(new Event("waiting"));
+    expect(video.currentTime).toBeCloseTo(15.01);
+  });
+
+  it("is jumped over by a seek into it, also when paused", async () => {
+    player.seek(0);
+    await land();
+    video.seeking = true; // As long as there is nothing at that time.
+    player.seek(7);
+    await land();
+    expect(video.currentTime).toBeCloseTo(15.01);
+    expect(video.paused).toBe(true);
+  });
+});
+
+describe("a new MediaSource", () => {
+  /** What the video was told, in order. */
+  const recorded = () => {
+    const told: string[] = [];
+    let at = 0;
+    Object.defineProperty(video, "currentTime", {
+      get: () => at,
+      set: (t: number) => {
+        at = t;
+        told.push(`to ${t}`);
+      },
+    });
+    vi.spyOn(FakeSourceBuffer.prototype, "appendBuffer").mockImplementation(function (this: FakeSourceBuffer) {
+      told.push("append");
+      queueMicrotask(() => this.dispatchEvent(new Event("updateend")));
+    });
+    return told;
+  };
+
+  it("is told where to go before it gets footage, and not again after: WebKitGTK can lock up", async () => {
+    const told = recorded();
+    player.seek(121);
+    await land();
+    expect(told.slice(0, 2)).toEqual(["to 121", "append"]);
+    expect(told.filter((t) => t !== "append")).toEqual(["to 121"]);
+  });
+
+  it("is not told to go to the start, where it stands", async () => {
+    const told = recorded();
+    player.seek(0);
+    await land();
+    expect(told.filter((t) => t !== "append")).toEqual([]);
   });
 });

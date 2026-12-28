@@ -7,7 +7,7 @@ use steamreplay_core::error::AppError;
 use steamreplay_core::media;
 use steamreplay_core::media::Analysis;
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
-use steamreplay_core::media::laughter::{self, SoundCurves, model::Model, sounds};
+use steamreplay_core::media::laughter::{self, SoundCurves, model::Model};
 use steamreplay_core::media::listen::Listen;
 use steamreplay_core::signals::{Signals, Sources};
 use steamreplay_core::speakers::{self, Guesses, Skip};
@@ -145,31 +145,25 @@ impl Work<'_> {
     /// file are valid; otherwise one pass rewrites both.
     pub(super) fn sounds(&self) -> Result<Cached<SoundCurves>, AppError> {
         let detail = &self.detail;
-        let laugh_path = laughter::cache_file(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), detail);
-        let sounds_path = sounds::cache_file(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), detail);
-        let load = || {
-            let (laugh, s) = (laughter::load(&laugh_path)?, sounds::load(&sounds_path)?);
-            Some(SoundCurves { laugh, shout: s.shout, crash: s.crash })
-        };
-        self.load_or_make(load, || {
+        let files = laughter::Files::of(&self.env.cache_root, detail);
+        let make = || {
             let model_path = app::find_model_in(laughter::MODEL_FILE, self.models_dir.as_deref())?;
             let model = Arc::new(Model::load(&model_path)?);
             let paths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
-            let curves = self.runtime.block_on(laughter::analyze_sounds(
+            self.runtime.block_on(laughter::analyze_sounds(
                 &paths,
                 &detail.summary.dir,
                 &detail.chunks,
                 media::segment_s(detail),
                 Listen::for_sounds(detail),
+                &files,
                 model,
                 self.threads,
                 progress("sounds"),
                 &CancellationToken::new(),
-            ))?;
-            laughter::save(&laugh_path, &curves.laugh)?;
-            sounds::save(&sounds_path, &(&curves).into())?;
-            Ok(curves)
-        })
+            ))
+        };
+        self.load_or_make(|| files.load(), make)
     }
 
     /// The Speaker guesses for `transcript`, from the cache or fetched from Fireshare now (also

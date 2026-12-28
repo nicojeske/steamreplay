@@ -89,7 +89,7 @@ impl TestEnv {
         assert_eq!(id, MAIN_ID, "only the main recording's MPD is rewritten");
         let mpd = self.recordings_root().join("video/bg_1445790_20261015_210120/session.mpd");
         let text = fs::read_to_string(&mpd).unwrap();
-        fs::write(&mpd, text.replace("duration=\"3000000\"", &format!("duration=\"{micros}\""))).unwrap();
+        write_manifest(&mpd, &text.replace("duration=\"3000000\"", &format!("duration=\"{micros}\"")));
     }
 
     /// Makes the ASR and VAD files unfindable for this env, even on a machine that has them:
@@ -420,6 +420,14 @@ fn fixture(name: &str) -> String {
     fs::read_to_string(dir.join(name)).unwrap()
 }
 
+/// Writes a manifest of a recording that was finished an hour ago: one just written means that it is
+/// still being written.
+fn write_manifest(path: &Path, text: &str) {
+    fs::write(path, text).unwrap();
+    let manifest = fs::File::options().write(true).open(path).unwrap();
+    manifest.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+}
+
 fn touch_chunks(dir: &Path, numbers: impl IntoIterator<Item = u32>) {
     fs::create_dir_all(dir).unwrap();
     for n in numbers {
@@ -434,10 +442,10 @@ fn touch_chunks(dir: &Path, numbers: impl IntoIterator<Item = u32>) {
 pub fn build_recordings_tree(root: &Path) {
     let bg = root.join("video/bg_1445790_20261015_210120");
     touch_chunks(&bg, 1..=1240);
-    fs::write(bg.join("session.mpd"), fixture("session_1445790.mpd")).unwrap();
+    write_manifest(&bg.join("session.mpd"), &fixture("session_1445790.mpd"));
     let pruned = root.join("video/bg_1623730_20261010_164846");
     touch_chunks(&pruned, 3418..=3420);
-    fs::write(pruned.join("session.mpd"), fixture("session_1623730_pruned.mpd")).unwrap();
+    write_manifest(&pruned.join("session.mpd"), &fixture("session_1623730_pruned.mpd"));
     fs::create_dir_all(root.join("video/bg_1623730_20261016_100000")).unwrap();
     fs::create_dir_all(root.join("video/not_a_session")).unwrap();
     fs::create_dir_all(root.join("timelines")).unwrap();

@@ -127,6 +127,9 @@ function clampView(start: number, end: number, duration: number): [number, numbe
   return [v.start, v.end];
 }
 
+/** Whether all of the recording is in view, but for what following the playhead rounds. */
+const showsAll = (st: { viewStartS: number; viewEndS: number; durationS: number }) => st.viewStartS <= 1e-6 && st.viewEndS >= st.durationS - 1e-6;
+
 /** The current view, for the lane-geometry functions. */
 function current(): LaneView {
   const { viewStartS, viewEndS } = useView.getState();
@@ -190,7 +193,7 @@ export const useView = create<ViewState>((set, get) => ({
     })),
   setDuration: (durationS) =>
     set((st) => {
-      const whole = st.viewStartS <= 0 && st.viewEndS >= st.durationS - 1e-6;
+      const whole = showsAll(st);
       const [viewStartS, viewEndS] = whole ? [0, durationS] : clampView(st.viewStartS, st.viewEndS, durationS);
       const sel = st.inS !== null && st.outS !== null ? selection(st.inS, st.outS, durationS) : {};
       return { durationS, viewStartS, viewEndS, playheadS: clampTime(st.playheadS, durationS), ...sel };
@@ -198,7 +201,7 @@ export const useView = create<ViewState>((set, get) => ({
   moveTimes: (byS, durationS) =>
     set((st) => {
       const at = (t: number) => clampTime(moved(t, byS), durationS);
-      const whole = st.viewStartS <= 0 && st.viewEndS >= st.durationS - 1e-6;
+      const whole = showsAll(st);
       const [viewStartS, viewEndS] = whole ? [0, durationS] : clampView(st.viewStartS + byS, st.viewEndS + byS, durationS);
       const sel = st.inS !== null && st.outS !== null ? movedSelection({ inS: st.inS, outS: st.outS, cuts: st.cuts }, byS, durationS) : null;
       const steps = (all: readonly CutSelection[]) => all.flatMap((s) => movedSelection(s, byS, durationS) ?? []);

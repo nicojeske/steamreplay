@@ -352,6 +352,7 @@ pub async fn fetch(
                 &detail.chunks,
                 media::segment_s(detail),
                 listen,
+                detail.chunks.first,
                 RATE,
                 None,
                 &tx,

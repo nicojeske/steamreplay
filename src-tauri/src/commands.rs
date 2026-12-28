@@ -37,10 +37,11 @@ use steamreplay_core::media::listen::Listen;
 use steamreplay_core::media::pyramid::Samples;
 use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
 use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, audio, chunks};
+use steamreplay_core::steam::appid;
 use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, Discovery, RootCheck, SteamAccount};
 use steamreplay_core::steam::nightcap;
-use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
+use steamreplay_core::steam::recordings::{self, ChunkInventory, SessionDetail, SessionSummary};
 use steamreplay_core::steam::zone;
 use steamreplay_core::stored_ranges;
 
@@ -92,7 +93,8 @@ pub async fn list_accounts(app: AppHandle) -> AppResult<Vec<SteamAccount>> {
     blocking(move || Ok(discover(&app)?.accounts)).await
 }
 
-/// All sessions of all accounts, newest first. Also refreshes the game name cache.
+/// All sessions of all accounts, newest first. Also refreshes the game name cache, and keys settings
+/// of earlier versions by the appid these sessions tell.
 #[tauri::command]
 #[specta::specta]
 pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
@@ -100,11 +102,24 @@ pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
         let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
+        if let Err(e) = migrate_game_settings(&app, &sessions) {
+            log::warn!("could not key the per-game settings by appid: {}", e.full());
+        }
         let dir = app_dirs::data_dir()?;
         sessions.iter().for_each(|s| stored_ranges::migrate(&dir, s));
         Ok(sessions)
     })
     .await
+}
+
+/// Safe to run again and again: each step leaves what it already did.
+fn migrate_game_settings(app: &AppHandle, sessions: &[SessionSummary]) -> AppResult<()> {
+    fireshare::config::migrate_games(app, sessions)?;
+    let mut presets = read_setting::<SpikePresets>(app, SPIKE_PRESETS_KEY).unwrap_or_default();
+    if rekey_presets(&mut presets) {
+        write_setting(app, SPIKE_PRESETS_KEY, Some(presets))?;
+    }
+    Ok(())
 }
 
 /// The status counts of those recordings `ids` that have records, for the library's cards. One
@@ -220,6 +235,8 @@ pub async fn analyze_audio(
     job_id: String,
     progress: Channel<Progress>,
 ) -> AppResult<WaveformMeta> {
+    // First of all, so that a cancel during the steps before the decode counts too.
+    let job = state.start_job(&job_id);
     let detail = {
         let (app, id) = (app.clone(), id.clone());
         blocking(move || session(&app, &id)).await?
@@ -237,7 +254,6 @@ pub async fn analyze_audio(
         Some(a) => a,
         None => {
             let paths = ffmpeg_paths(&app, &state).await?;
-            let job = state.start_job(&job_id);
             let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
                 let _ = progress.send(Progress { fraction });
             });
@@ -279,7 +295,7 @@ async fn clip_analysis(
     app: &AppHandle,
     state: &MediaState,
     path: &Path,
-    decode: Option<(&str, ffmpeg::ProgressFn)>,
+    decode: Option<(&CancellationToken, ffmpeg::ProgressFn)>,
 ) -> AppResult<Arc<Analysis>> {
     check_clip_file(app, path).await?;
     let cache_dir = waveform_cache_dir()?;
@@ -298,10 +314,9 @@ async fn clip_analysis(
     let analysis = match (cached, decode) {
         (Some(a), _) => a,
         (None, None) => return Err(AppError::NotFound(format!("{} has not been analysed yet", path.display()))),
-        (None, Some((job_id, on_progress))) => {
+        (None, Some((cancel, on_progress))) => {
             let paths = ffmpeg_paths(app, state).await?;
-            let job = state.start_job(job_id);
-            media::analyze_clip(&paths, &cache_dir, path, on_progress, &job.token).await?
+            media::analyze_clip(&paths, &cache_dir, path, on_progress, cancel).await?
         }
     };
     let analysis = Arc::new(analysis);
@@ -323,7 +338,8 @@ pub async fn analyze_clip_audio(
     let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
         let _ = progress.send(Progress { fraction });
     });
-    Ok(clip_analysis(&app, &state, &path, Some((&job_id, on_progress))).await?.meta())
+    let job = state.start_job(&job_id);
+    Ok(clip_analysis(&app, &state, &path, Some((&job.token, on_progress))).await?.meta())
 }
 
 /// Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin` of a Clip's waveform.
@@ -440,6 +456,8 @@ pub async fn analyze_laughter(
     job_id: String,
     progress: Channel<Progress>,
 ) -> AppResult<()> {
+    // First of all, as in `analyze_audio`.
+    let job = state.start_job(&job_id);
     let detail = {
         let (app, id) = (app.clone(), id.clone());
         blocking(move || session(&app, &id)).await?
@@ -461,38 +479,29 @@ pub async fn analyze_laughter(
         blocking(move || laughter_model(&app, &laugh)).await?
     };
     let paths = ffmpeg_paths(&app, &state).await?;
-    let job = state.start_job(&job_id);
     let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
         let _ = progress.send(Progress { fraction });
     });
     let t = std::time::Instant::now();
     let seg = media::segment_s(&detail);
-    let curve = laughter::analyze(
+    let files = laughter::Files::of(&app_dirs::cache_root()?, &detail);
+    let curve = laughter::analyze_sounds(
         &paths,
         &detail.summary.dir,
         &detail.chunks,
         seg,
         Listen::for_sounds(&detail),
+        &files,
         model,
         laughter::default_threads(),
         on_progress,
         &job.token,
     )
-    .await;
-    let curve = curve?;
+    .await?
+    .laugh;
     let duration_s = media::duration_s(&detail);
     log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
-    let path = laughter::cache_file(&laughter_cache_dir()?, &detail);
-    let l = Arc::new(laughter::Laughs { curve, duration_s, first, last });
-    let saved = l.clone();
-    blocking(move || {
-        if let Err(e) = laughter::save(&path, &saved.curve) {
-            log::warn!("could not write laughter cache: {}", e.full());
-        }
-        Ok(())
-    })
-    .await?;
-    laugh.put(&id, l);
+    laugh.put(&id, Arc::new(laughter::Laughs { curve, duration_s, first, last }));
     Ok(())
 }
 
@@ -530,12 +539,29 @@ fn spike_defaults(app: &AppHandle) -> Option<SpikeParams> {
     read_setting(app, SPIKE_DEFAULTS_KEY).and_then(spikes::params_from_json)
 }
 
+/// The key of the game's preset: its 32-bit appid.
+fn preset_key(app_id: &str) -> String {
+    appid::of_app_id(app_id).map_or_else(|| app_id.to_owned(), |a| a.to_string())
+}
+
+/// Moves the presets that versions up to 0.15 kept under a shortcut's 64-bit id to its 32-bit appid;
+/// one that is there already wins. True when something moved.
+fn rekey_presets(presets: &mut SpikePresets) -> bool {
+    let old: Vec<_> = presets.keys().filter(|k| preset_key(k) != **k).cloned().collect();
+    for k in &old {
+        if let Some(preset) = presets.remove(k) {
+            presets.entry(preset_key(k)).or_insert(preset);
+        }
+    }
+    !old.is_empty()
+}
+
 /// The game's preset, else the user's defaults, else the built-in values.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_spike_params(app: AppHandle, app_id: String) -> AppResult<SpikeParams> {
     let preset = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY)
-        .and_then(|mut m| m.remove(&app_id))
+        .and_then(|mut m| m.remove(&preset_key(&app_id)))
         .and_then(spikes::params_from_json);
     Ok(spikes::resolve_spike_params(preset, spike_defaults(&app)))
 }
@@ -546,9 +572,11 @@ pub async fn get_spike_params(app: AppHandle, app_id: String) -> AppResult<Spike
 pub async fn set_spike_params(app: AppHandle, app_id: String, params: Option<SpikeParams>) -> AppResult<()> {
     let mut presets = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY).unwrap_or_default();
     match params {
-        Some(p) => presets
-            .insert(app_id.clone(), serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?),
-        None => presets.remove(&app_id),
+        Some(p) => presets.insert(
+            preset_key(&app_id),
+            serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?,
+        ),
+        None => presets.remove(&preset_key(&app_id)),
     };
     write_setting(&app, SPIKE_PRESETS_KEY, (!presets.is_empty()).then_some(presets))
 }
@@ -748,8 +776,10 @@ pub async fn publish_highlight(
     let phase = if approve.is_some() { JobPhase::Export } else { JobPhase::Upload };
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
-        let game =
-            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game) });
+        let game = upload.map(|u| GameChoice {
+            picked: u.game,
+            remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)),
+        });
         let approve = match approve {
             Some(ApproveRequest { expected, saved, people }) => {
                 let detail = {
@@ -797,8 +827,10 @@ pub async fn publish_gag_video(
     let phase = if make { JobPhase::Export } else { JobPhase::Upload };
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
-        let game =
-            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game) });
+        let game = upload.map(|u| GameChoice {
+            picked: u.game,
+            remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)),
+        });
         let make = if make {
             let detail = {
                 let (app, id) = (app.clone(), recording.clone());
@@ -855,7 +887,7 @@ async fn clip_deps(
 ) -> AppResult<clip_export::Deps> {
     let paths = ffmpeg_paths(app, state).await?;
     let caps = capabilities(state, &paths).await;
-    let backend = preview_backend(app, preview, state, &paths, &detail.summary.dir, detail.chunks.first).await;
+    let backend = preview_backend(app, preview, state, &paths, &detail.summary.dir, &detail.chunks).await;
     Ok(clip_export::Deps { paths, caps, backend })
 }
 
@@ -984,7 +1016,7 @@ async fn preview_backend(
     media: &MediaState,
     paths: &FfmpegPaths,
     dir: &Path,
-    first_chunk: u32,
+    inv: &ChunkInventory,
 ) -> Backend {
     if let Some(b) = read_setting::<Backend>(app, PREVIEW_BACKEND_KEY) {
         return b;
@@ -998,7 +1030,9 @@ async fn preview_backend(
     }
     let cancel = CancellationToken::new();
     let caps = capabilities(media, paths).await;
-    let b = preview::transcode::detect(paths, &caps, dir, first_chunk, &preview.cache.tmp_dir(), &cancel).await;
+    // Not the first one: that is deleted next, and a failed try would settle for software.
+    let chunk = thumbs::middle_chunk(inv).unwrap_or(inv.first);
+    let b = preview::transcode::detect(paths, &caps, dir, chunk, &preview.cache.tmp_dir(), &cancel).await;
     *preview.detected.lock().expect("detected lock") = Some(b);
     if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
         log::warn!("could not store the preview backend: {}", e.full());
@@ -1033,14 +1067,9 @@ pub async fn get_preview_info(
     }
     let paths = ffmpeg_paths(&app, &media).await?;
     let dir = detail.summary.dir.clone();
-    let v0 = chunks::probe_start(
-        &paths,
-        &dir,
-        chunks::VIDEO_INIT,
-        &chunks::video_chunk(detail.chunks.first),
-        &CancellationToken::new(),
-    )
-    .await?;
+    let v0 =
+        chunks::probe_video_start(&paths, &dir, &detail.chunks, media::segment_s(&detail), &CancellationToken::new())
+            .await?;
     {
         let (cache, id, first) = (preview.cache.clone(), id.clone(), detail.chunks.first);
         blocking(move || {
@@ -1058,7 +1087,7 @@ pub async fn get_preview_info(
     };
     let backend = match direct {
         Some(_) => None,
-        None => Some(preview_backend(&app, &preview, &media, &paths, &dir, detail.chunks.first).await),
+        None => Some(preview_backend(&app, &preview, &media, &paths, &dir, &detail.chunks).await),
     };
     let session = preview.open(SessionSetup { id, dir, inv: detail.chunks, chunk_s, v0, paths, backend, mode, direct });
     session.set_playhead(0.0);
@@ -1079,7 +1108,7 @@ pub async fn preview_fallback(
     let session = preview.get(&id).ok_or_else(|| AppError::NotFound(format!("preview of {id} is not open")))?;
     if !session.is_transcoding() {
         let paths = ffmpeg_paths(&app, &media).await?;
-        let b = preview_backend(&app, &preview, &media, &paths, session.dir(), session.inv.first).await;
+        let b = preview_backend(&app, &preview, &media, &paths, session.dir(), &session.inv).await;
         log::info!("preview of {id}: original video not playable, transcoding with {b:?}");
         session.enable_transcoding(b);
     }
@@ -1338,7 +1367,7 @@ pub async fn get_export_capabilities(
     };
     let paths = ffmpeg_paths(&app, &state).await?;
     let caps = capabilities(&state, &paths).await;
-    let backend = preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, detail.chunks.first).await;
+    let backend = preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, &detail.chunks).await;
     Ok(VideoCodec::ALL.into_iter().filter(|&c| encoders::choose(backend, c, &caps).is_some()).collect())
 }
 
@@ -1511,17 +1540,28 @@ pub async fn fireshare_disconnect(app: AppHandle) -> AppResult<FireshareConfig> 
     fireshare::config::disconnect(&app).await
 }
 
-/// The Fireshare game last chosen for this Steam game.
+/// The Fireshare game last chosen for the game of `recording`, which is called `steam_game`.
+/// `recording`: `None` when what is uploaded isn't known to be of one.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_fireshare_game(app: AppHandle, steam_game: String) -> AppResult<Option<u32>> {
-    Ok(fireshare::config::game(&app, &steam_game))
+pub async fn get_fireshare_game(
+    app: AppHandle,
+    steam_game: String,
+    recording: Option<String>,
+) -> AppResult<Option<u32>> {
+    Ok(fireshare::config::game(&app, &steam_game, recording.as_deref()))
 }
 
+/// `None` forgets the game.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_fireshare_game(app: AppHandle, steam_game: String, game_id: Option<u32>) -> AppResult<()> {
-    fireshare::config::set_game(&app, steam_game, game_id)
+pub async fn set_fireshare_game(
+    app: AppHandle,
+    steam_game: String,
+    recording: Option<String>,
+    game_id: Option<u32>,
+) -> AppResult<()> {
+    fireshare::config::set_game(&app, steam_game, recording.as_deref(), game_id)
 }
 
 /// The Fireshare tag names of the last approval with Fireshare connected; they start ticked in the
@@ -1996,4 +2036,32 @@ pub async fn clear_caches(
     laugh.clear_loaded();
     log::info!("caches cleared, {skipped} entries in use");
     Ok(ClearResult { skipped })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn presets_move_from_a_shortcuts_64_bit_id_to_its_appid_once() {
+        let mut presets = SpikePresets::from([
+            ("17456775015620935680".into(), json!({ "padS": 3.0 })),
+            ("730".into(), json!({ "padS": 1.0 })),
+        ]);
+        assert!(rekey_presets(&mut presets));
+        let want =
+            SpikePresets::from([("4064472163".into(), json!({ "padS": 3.0 })), ("730".into(), json!({ "padS": 1.0 }))]);
+        assert_eq!(presets, want);
+        assert!(!rekey_presets(&mut presets));
+        assert_eq!(presets, want);
+    }
+
+    #[test]
+    fn a_preset_of_the_appid_wins_over_the_64_bit_one() {
+        let mut presets =
+            SpikePresets::from([("17456775015620935680".into(), json!(1)), ("4064472163".into(), json!(2))]);
+        rekey_presets(&mut presets);
+        assert_eq!(presets, SpikePresets::from([("4064472163".into(), json!(2))]));
+    }
 }
