@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use super::SegmentPlan;
 use crate::media::encoders::Capabilities;
 use steamreplay_core::error::{AppError, AppResult};
-use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, video_chunk};
+use steamreplay_core::media::chunks::{AUDIO_INIT, VIDEO_INIT, audio_chunk, is_gone, read_files, video_chunk};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 
 /// How a segment is decoded, scaled and encoded.
@@ -183,7 +183,8 @@ pub struct Source<'a> {
     pub tmp_dir: &'a Path,
 }
 
-/// Transcodes `plan` into `out`. Writes `<out>.part` first and renames it when ffmpeg succeeded.
+/// Transcodes `plan` into `out`. Writes `<out>.part` first and renames it when ffmpeg succeeded. A chunk that
+/// was deleted since is left out; `NotFound` when all were.
 pub async fn transcode(
     src: &Source<'_>,
     backend: Backend,
@@ -209,9 +210,14 @@ pub async fn transcode(
     let audio = if audio_chunks.is_empty() {
         None
     } else {
-        let mut names = vec![AUDIO_INIT.to_owned()];
-        names.extend(audio_chunks);
-        let data = steamreplay_core::media::chunks::read_files(dir, &names).await?;
+        let mut data = read_files(dir, &[AUDIO_INIT.to_owned()]).await?;
+        for name in audio_chunks {
+            match read_files(dir, std::slice::from_ref(&name)).await {
+                Ok(chunk) => data.extend(chunk),
+                Err(_) if is_gone(&dir.join(&name)) => {} // told with its video
+                Err(e) => return Err(e),
+            }
+        }
         tokio::fs::write(&audio_path, data).await.map_err(|e| AppError::io(audio_path.display(), e))?;
         Some(audio_path.as_path())
     };
@@ -222,23 +228,35 @@ pub async fn transcode(
 
     // Video: init + chunks streamed into stdin (about 8 MB per chunk).
     let mut stdin = child.stdin.take().expect("stdin is piped");
-    let files: Vec<PathBuf> =
-        std::iter::once(dir.join(VIDEO_INIT)).chain(plan.chunks.iter().map(|&n| dir.join(video_chunk(n)))).collect();
+    let init = dir.join(VIDEO_INIT);
+    let files: Vec<PathBuf> = plan.chunks.iter().map(|&n| dir.join(video_chunk(n))).collect();
     let writer = tokio::spawn(async move {
-        for f in files {
-            let data = tokio::fs::read(&f).await.map_err(|e| AppError::io(f.display(), e))?;
+        let mut any = false;
+        for f in std::iter::once(init.clone()).chain(files) {
+            let data = match tokio::fs::read(&f).await {
+                Ok(data) => data,
+                Err(_) if is_gone(&f) => {
+                    log::warn!("{} was deleted while it was to be read; skipped", f.display());
+                    continue;
+                }
+                Err(e) => return Err(AppError::io(f.display(), e)),
+            };
+            any |= f != init;
             if stdin.write_all(&data).await.is_err() {
                 break; // ffmpeg exited; its stderr tells why
             }
         }
-        Ok::<_, AppError>(())
+        Ok::<_, AppError>(any)
     });
     let stderr = ffmpeg::collect_stderr(child.stderr.take().expect("stderr is piped"), None);
 
     let status = ffmpeg::wait_or_kill(&mut child, cancel).await;
     let write_result = writer.await.map_err(|e| AppError::Io(format!("writer task: {e}").into()))?;
-    ffmpeg::check_exit(status?, stderr, "preview transcode").await?;
-    write_result?;
+    let status = status?;
+    if !write_result? {
+        return Err(AppError::NotFound(format!("the footage of segment {} is gone", plan.index)));
+    }
+    ffmpeg::check_exit(status, stderr, "preview transcode").await?;
     tokio::fs::rename(&part, out).await.map_err(|e| AppError::io(out.display(), e))?;
     Ok(())
 }
@@ -261,11 +279,11 @@ pub async fn detect(
     paths: &FfmpegPaths,
     caps: &Capabilities,
     dir: &Path,
-    first_chunk: u32,
+    chunk: u32,
     tmp_dir: &Path,
     cancel: &CancellationToken,
 ) -> Backend {
-    let plan = SegmentPlan { index: 0, chunks: vec![first_chunk], partial_last: Some(first_chunk) };
+    let plan = SegmentPlan { index: 0, chunks: vec![chunk], partial_last: Some(chunk) };
     for backend in available(caps) {
         let out = tmp_dir.join(temp_name("probe.mp4"));
         let started = std::time::Instant::now();

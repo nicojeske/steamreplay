@@ -6,11 +6,6 @@ import { piecesOf } from "./segmentPieces";
 const AHEAD_S = 8;
 /** Buffered data further behind the playhead is removed. */
 const KEEP_BEHIND_S = 60;
-/**
- * Stalls in front of a buffered range closer than this plus one segment are jumped over (gaps in
- * the recording: a missing chunk or segment, or the ragged end of a recording).
- */
-const MAX_GAP_JUMP_S = 3;
 /** How long after a pause a `play` that nothing here asked for is undone (ms). */
 const PAUSE_HOLD_MS = 1500;
 /** A video that has not moved yet counts as standing at any time before this (s). */
@@ -241,10 +236,12 @@ export class MsePlayer {
     return t;
   }
 
-  private bufferedEnd(t: number) {
+  /** How many seconds are buffered from `t` on, also behind a gap. */
+  private bufferedAhead(t: number) {
     const b = this.video.buffered;
-    for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.05 && b.end(i) >= t) return b.end(i);
-    return t;
+    let seconds = 0;
+    for (let i = 0; i < b.length; i++) seconds += Math.max(0, b.end(i) - Math.max(b.start(i), t));
+    return seconds;
   }
 
   /** True while the video plays, or is going to once the pending seek has landed. */
@@ -435,8 +432,9 @@ export class MsePlayer {
         void this.video.play().catch(() => {});
       }
     }
-    // A gap that was not buffered yet when the video stalled ("waiting" fired before this append).
-    if (!this.video.paused) this.jumpGap();
+    // A gap that was not buffered yet when the video stalled ("waiting" fired before this append), or
+    // that a seek went into: that one would never end.
+    if (!this.video.paused || this.video.seeking) this.jumpGap();
     this.topUp();
   }
 
@@ -469,7 +467,7 @@ export class MsePlayer {
   private topUp() {
     if (this.destroyed || this.next === null || this.loadingNext || this.target !== null) return;
     const t = this.video.currentTime;
-    if (this.next < this.count && this.next !== this.failedSegment && this.bufferedEnd(t) - t < AHEAD_S) {
+    if (this.next < this.count && this.next !== this.failedSegment && this.bufferedAhead(t) < AHEAD_S) {
       this.enqueueAppend(this.generation, this.next);
     }
     const sbs = this.sbs;
@@ -491,13 +489,16 @@ export class MsePlayer {
     this.topUp();
   };
 
-  /** When the video is stuck in front of a gap, moves it to the buffered range after the gap. */
+  /**
+   * When the video is stuck in front of a gap (missing chunks, however many), moves it to the buffered
+   * range after it. Segments are appended in one run, so a later range is always behind a gap.
+   */
   private jumpGap() {
     const t = this.video.currentTime;
     if (this.target !== null || this.isBuffered(t)) return true;
     const b = this.video.buffered;
     for (let i = 0; i < b.length; i++) {
-      if (b.start(i) > t && b.start(i) - t < MAX_GAP_JUMP_S + this.segS) {
+      if (b.start(i) > t) {
         this.video.currentTime = b.start(i) + 0.01;
         return true;
       }

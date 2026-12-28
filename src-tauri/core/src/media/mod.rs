@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use audio::{BIN_MS, Bin, Gap};
 use ffmpeg::{FfmpegPaths, ProgressFn};
-use pyramid::{FACTOR, Pyramid};
+use pyramid::{Earlier, FACTOR, Pyramid};
 use spikes::Curves;
 
 use crate::error::{AppError, AppResult};
@@ -241,8 +241,12 @@ pub fn load_cached(cache_dir: &Path, detail: &SessionDetail) -> Option<Analysis>
     Some(finish(detail, level0, gaps))
 }
 
-/// Decodes the session's audio, builds the pyramid and writes the cache.
-/// The cache file is only written after a complete decode.
+/// How much before the end of footage that was analysed earlier is analysed again: the last sound of a
+/// chunk can be in the next one.
+const SEAM_S: f64 = 0.5;
+
+/// The waveform of the session: what the cache has of an earlier chunk range, and the rest decoded.
+/// Writes the cache once it is complete.
 pub async fn analyze(
     paths: &FfmpegPaths,
     cache_dir: &Path,
@@ -250,9 +254,32 @@ pub async fn analyze(
     on_progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<Analysis> {
-    let (level0, gaps) =
-        audio::extract(paths, &detail.summary.dir, &detail.chunks, segment_s(detail), on_progress, cancel).await?;
-    save_and_build(cache_file(cache_dir, detail), level0, gaps, (detail.chunks.first, detail.chunks.last)).await
+    let (dir, inv, seg) = (&detail.summary.dir, &detail.chunks, segment_s(detail));
+    let path = cache_file(cache_dir, detail);
+    let total = audio::total_bins(inv, seg);
+    let known = Earlier::beside(&path).and_then(|e| {
+        let trimmed = (f64::from(inv.first - e.first) * seg * audio::BINS_PER_S).round() as usize;
+        let mut bins = pyramid::load(&e.path)?.get(trimmed..)?.to_vec();
+        if e.last < inv.last {
+            bins.truncate(bins.len().saturating_sub((SEAM_S * audio::BINS_PER_S) as usize));
+        }
+        bins.truncate(total);
+        Some((bins, e.last))
+    });
+    let level0 = match known {
+        Some((bins, _)) if bins.len() == total => bins,
+        known => {
+            let (mut bins, from) = known.unwrap_or((Vec::new(), inv.first));
+            if from > inv.first {
+                log::info!("waveform of {}: only chunks {from}–{} are new", detail.summary.id, inv.last);
+            }
+            let new = audio::extract(paths, dir, inv, seg, from, on_progress, cancel).await?;
+            bins.extend_from_slice(&new[bins.len()..]);
+            bins
+        }
+    };
+    let gaps = audio::gaps(&audio::plan_runs(dir, inv), inv, seg);
+    save_and_build(path, level0, gaps, (inv.first, inv.last)).await
 }
 
 /// Writes level 0 to the cache at `path` and builds the analysis, off the async runtime.
@@ -378,8 +405,8 @@ mod tests {
         let samples = audio::extract_samples(&paths, &dir, &inv, DEFAULT_SEGMENT_S, RATE, &cancel).await.unwrap();
         let t_samples = t.elapsed();
         write_wav(&out.join("audio.wav"), &samples, RATE);
-        let (level0, _) =
-            audio::extract(&paths, &dir, &inv, DEFAULT_SEGMENT_S, Arc::new(|_| {}), &cancel).await.unwrap();
+        let level0 =
+            audio::extract(&paths, &dir, &inv, DEFAULT_SEGMENT_S, inv.first, Arc::new(|_| {}), &cancel).await.unwrap();
 
         // Alignment check: the first audible sample and bin must agree to within a bin.
         let first_sample = samples.iter().position(|s| s.abs() > 1e-3).unwrap_or(0) as f64 / f64::from(RATE);
@@ -414,8 +441,10 @@ mod tests {
         let (inv, _) = inventory(&dir).unwrap();
         let paths = ffmpeg::locate(None).unwrap();
         let t = Instant::now();
-        let (level0, gaps) =
-            audio::extract(&paths, &dir, &inv, 3.0, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        let level0 = audio::extract(&paths, &dir, &inv, 3.0, inv.first, Arc::new(|_| {}), &CancellationToken::new())
+            .await
+            .unwrap();
+        let gaps = audio::gaps(&audio::plan_runs(&dir, &inv), &inv, 3.0);
         let t_extract = t.elapsed();
         let t = Instant::now();
         let p = Pyramid::build(level0);

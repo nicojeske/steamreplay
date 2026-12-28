@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::audio::{self, Block};
 use super::ffmpeg::{FfmpegPaths, ProgressFn};
+use super::pyramid::Earlier;
 use super::spikes::Spike;
 use crate::error::{AppError, AppResult};
 use crate::steam::recordings::ChunkInventory;
@@ -67,8 +68,9 @@ struct WindowFeeder {
 }
 
 impl WindowFeeder {
-    fn new(total: usize) -> Self {
-        Self { total, count: window_count(total), buf: Vec::new(), base: 0, pos: 0, next: 0 }
+    /// Hands out the windows from `first` on.
+    fn new(total: usize, first: usize) -> Self {
+        Self { total, count: window_count(total), buf: Vec::new(), base: first * HOP, pos: 0, next: first }
     }
 
     fn seek(&mut self, at: i64) {
@@ -135,7 +137,9 @@ type Job = (usize, Vec<f32>);
 struct Shared<'a> {
     model: &'a Model,
     jobs: Mutex<std_mpsc::Receiver<Job>>,
+    /// Of the windows from `first` on.
     scores: Mutex<Vec<Sounds>>,
+    first: usize,
     done: AtomicUsize,
     on_progress: &'a ProgressFn,
     cancel: &'a CancellationToken,
@@ -154,7 +158,7 @@ impl Shared<'_> {
         let mut scores = self.scores.lock().expect("scores lock");
         let n = scores.len();
         for (&k, s) in ks.iter().zip(found) {
-            scores[k] = s;
+            scores[k - self.first] = s;
         }
         drop(scores);
         let before = self.done.fetch_add(ks.len(), Ordering::Relaxed);
@@ -199,10 +203,11 @@ impl Shared<'_> {
 fn feed(
     rx: &mut mpsc::Receiver<Block>,
     total: usize,
+    first: usize,
     jobs: &std_mpsc::SyncSender<Job>,
     cancel: &CancellationToken,
 ) -> AppResult<()> {
-    let mut feeder = WindowFeeder::new(total);
+    let mut feeder = WindowFeeder::new(total, first);
     let send = |feeder: &mut WindowFeeder, finished: bool| -> AppResult<()> {
         while let Some(w) = feeder.next_window(finished) {
             if cancel.is_cancelled() {
@@ -226,11 +231,12 @@ fn feed(
     send(&mut feeder, true)
 }
 
-/// The group scores of every window of a stream of `total` placed samples. Blocking: runs the
-/// feeder on this thread and the workers on `threads` more.
+/// The group scores of the windows from `first` on of a stream of `total` placed samples. Blocking:
+/// runs the feeder on this thread and the workers on `threads` more.
 fn score_windows(
     mut rx: mpsc::Receiver<Block>,
     total: usize,
+    first: usize,
     model: &Model,
     threads: usize,
     on_progress: &ProgressFn,
@@ -240,14 +246,15 @@ fn score_windows(
     let shared = Shared {
         model,
         jobs: Mutex::new(jobs),
-        scores: Mutex::new(vec![Sounds::default(); window_count(total)]),
+        scores: Mutex::new(vec![Sounds::default(); window_count(total) - first]),
+        first,
         done: AtomicUsize::new(0),
         on_progress,
         cancel,
     };
     let error = std::thread::scope(|s| {
         let workers: Vec<_> = (0..threads).map(|_| s.spawn(|| shared.work())).collect();
-        let fed = feed(&mut rx, total, &tx, cancel);
+        let fed = feed(&mut rx, total, first, &tx, cancel);
         drop(tx);
         if fed.is_err() {
             cancel.cancel();
@@ -283,41 +290,152 @@ pub struct SoundCurves {
     pub crash: Vec<f32>,
 }
 
-/// Decodes the session at 32 kHz and returns its laughter curve. `cancel` stops it.
-#[allow(clippy::too_many_arguments)]
-pub async fn analyze(
-    paths: &FfmpegPaths,
-    dir: &Path,
-    inv: &ChunkInventory,
-    segment_s: f64,
-    model: Arc<Model>,
-    threads: usize,
-    on_progress: ProgressFn,
-    cancel: &CancellationToken,
-) -> AppResult<Vec<f32>> {
-    Ok(analyze_sounds(paths, dir, inv, segment_s, model, threads, on_progress, cancel).await?.laugh)
+impl SoundCurves {
+    fn map(&self, f: impl Fn(&[f32]) -> Vec<f32>) -> Self {
+        Self { laugh: f(&self.laugh), shout: f(&self.shout), crash: f(&self.crash) }
+    }
 }
 
-/// Like [`analyze`], with the shout and crash curves of the same model pass.
+/// The two cache files of one pass, of the same recording and chunk range.
+pub struct Files {
+    /// [`cache_path`]
+    pub laugh: PathBuf,
+    /// [`sounds::cache_path`]
+    pub sounds: PathBuf,
+}
+
+impl Files {
+    pub fn load(&self) -> Option<SoundCurves> {
+        let (laugh, s) = (load(&self.laugh)?, sounds::load(&self.sounds)?);
+        (laugh.len() == s.shout.len()).then_some(SoundCurves { laugh, shout: s.shout, crash: s.crash })
+    }
+
+    pub fn save(&self, curves: &SoundCurves) -> AppResult<()> {
+        save(&self.laugh, &curves.laugh)?;
+        sounds::save(&self.sounds, &curves.into())
+    }
+
+    /// What was made of an earlier chunk range of the recording, and that range.
+    fn earlier(&self) -> Option<(SoundCurves, Earlier)> {
+        let at = Earlier::beside(&self.laugh)?;
+        let sounds = self.sounds.with_file_name(at.path.file_name()?);
+        let curves = Self { laugh: at.path.clone(), sounds }.load()?;
+        Some((curves, at))
+    }
+}
+
+/// The start of a curve, taken from one of an earlier chunk range.
+struct Known {
+    curves: SoundCurves,
+    /// How many of its values the new curve has.
+    len: usize,
+}
+
+impl Known {
+    /// Of `curves`, made of the chunks `at`: what the curve of `inv` has from its start on. `None` when that is
+    /// not even one window.
+    ///
+    /// A curve has its window scores [`SHIFT`] later, with the first one in front as often. So all values
+    /// but the first ones only move when the oldest footage goes, by whole seconds.
+    fn of(curves: &SoundCurves, at: &Earlier, inv: &ChunkInventory, segment_s: f64) -> Option<Self> {
+        let whole = |s: f64| (s.fract() == 0.0).then_some(s as usize);
+        let trimmed = whole(f64::from(inv.first - at.first) * segment_s)?;
+        let known_s = whole(f64::from(at.last - at.first + 1) * segment_s)?;
+        // A recording shorter than a window has one that is filled up with silence.
+        if known_s * HOP < WINDOW {
+            return None;
+        }
+        let count = window_count(audio::total_samples(inv, segment_s, SAMPLE_RATE));
+        let mut known = curves.laugh.len().min(window_count(known_s * HOP));
+        if at.last < inv.last {
+            known = known.checked_sub(1)?; // Its last sound can be in the next chunk.
+        }
+        let len = known.checked_sub(trimmed)?.min(count);
+        if len <= SHIFT {
+            return None;
+        }
+        let curves = curves.map(|c| {
+            let c = &c[trimmed..];
+            std::iter::repeat_n(c[SHIFT], SHIFT).chain(c[SHIFT..len].iter().copied()).collect()
+        });
+        Some(Self { curves, len })
+    }
+
+    /// The first window whose score is not known.
+    fn next_window(&self) -> usize {
+        self.len - SHIFT
+    }
+}
+
+/// The laughter, shout and crash curves of the session: what `files` had for an earlier chunk range of
+/// it, and the rest from the model. Writes `files` once they are complete. `cancel` stops it.
 #[allow(clippy::too_many_arguments)]
 pub async fn analyze_sounds(
     paths: &FfmpegPaths,
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    files: &Files,
     model: Arc<Model>,
     threads: usize,
     on_progress: ProgressFn,
     cancel: &CancellationToken,
 ) -> AppResult<SoundCurves> {
+    let known = files.earlier().and_then(|(curves, at)| Known::of(&curves, &at, inv, segment_s));
+    let first = known.as_ref().map_or(0, Known::next_window);
     let total = audio::total_samples(inv, segment_s, SAMPLE_RATE);
+    let curves = match known {
+        Some(k) if k.len == window_count(total) => k.curves,
+        known => {
+            if first > 0 {
+                log::info!("sounds of {}: known up to {first} s", dir.display());
+            }
+            let scores = scores_from(first, paths, dir, inv, segment_s, model, threads, on_progress, cancel).await?;
+            let known = known.map(|k| k.curves);
+            let part = |known: fn(&SoundCurves) -> &Vec<f32>, score: fn(&Sounds) -> f32, k: &Option<SoundCurves>| {
+                let new = scores.iter().map(score);
+                match k {
+                    Some(k) => known(k).iter().copied().chain(new).take(window_count(total)).collect(),
+                    None => curve(&new.collect::<Vec<_>>()),
+                }
+            };
+            SoundCurves {
+                laugh: part(|c| &c.laugh, |s| s.laugh, &known),
+                shout: part(|c| &c.shout, |s| s.shout, &known),
+                crash: part(|c| &c.crash, |s| s.crash, &known),
+            }
+        }
+    };
+    if let Err(e) = files.save(&curves) {
+        log::warn!("could not write the laughter and sounds caches: {}", e.full());
+    }
+    Ok(curves)
+}
+
+/// Decodes the session at 32 kHz and returns the scores of its windows from `first` on.
+#[allow(clippy::too_many_arguments)]
+async fn scores_from(
+    first: usize,
+    paths: &FfmpegPaths,
+    dir: &Path,
+    inv: &ChunkInventory,
+    segment_s: f64,
+    model: Arc<Model>,
+    threads: usize,
+    on_progress: ProgressFn,
+    cancel: &CancellationToken,
+) -> AppResult<Vec<Sounds>> {
+    let total = audio::total_samples(inv, segment_s, SAMPLE_RATE);
+    // A second more: the sound of a chunk starts a bit after its picture, and a decoder needs some to get going.
+    let from = inv.first + (first.saturating_sub(1) as f64 / segment_s) as u32;
     let job = cancel.child_token();
     let (tx, rx) = mpsc::channel::<Block>(16);
     let compute = {
         let job = job.clone();
-        tokio::task::spawn_blocking(move || score_windows(rx, total, &model, threads, &on_progress, &job))
+        tokio::task::spawn_blocking(move || score_windows(rx, total, first, &model, threads, &on_progress, &job))
     };
-    let decoded = audio::stream_placed(paths, dir, inv, segment_s, SAMPLE_RATE, Some(DECODE_FILTER), &tx, &job).await;
+    let decoded =
+        audio::stream_placed(paths, dir, inv, segment_s, from, SAMPLE_RATE, Some(DECODE_FILTER), &tx, &job).await;
     if decoded.is_err() {
         // Before `tx` goes: the feeder must not take a failed decode for the end of the audio.
         job.cancel();
@@ -329,10 +447,7 @@ pub async fn analyze_sounds(
     }
     match (decoded, scored) {
         (Err(e), _) | (Ok(()), Err(e)) => Err(e),
-        (Ok(()), Ok(scores)) => {
-            let part = |f: fn(&Sounds) -> f32| curve(&scores.iter().map(f).collect::<Vec<_>>());
-            Ok(SoundCurves { laugh: part(|s| s.laugh), shout: part(|s| s.shout), crash: part(|s| s.crash) })
-        }
+        (Ok(()), Ok(scores)) => Ok(scores),
     }
 }
 
@@ -518,7 +633,12 @@ mod tests {
 
     /// Feeds `blocks` and returns all windows.
     fn windows(total: usize, blocks: &[(i64, Vec<f32>)]) -> Vec<(usize, Vec<f32>)> {
-        let mut f = WindowFeeder::new(total);
+        windows_from(0, total, blocks)
+    }
+
+    /// The same from window `first` on.
+    fn windows_from(first: usize, total: usize, blocks: &[(i64, Vec<f32>)]) -> Vec<(usize, Vec<f32>)> {
+        let mut f = WindowFeeder::new(total, first);
         let mut out = Vec::new();
         for (at, v) in blocks {
             f.seek(*at);
@@ -563,6 +683,11 @@ mod tests {
             let mut want: Vec<f32> = placed[s.min(total)..(s + WINDOW).min(total)].to_vec();
             want.resize(WINDOW, 0.0);
             assert_eq!(w, &want, "window {k}");
+        }
+        // From a later window on: the same ones, also when the audio starts before or after it.
+        for first in [7, 11, got.len()] {
+            assert_eq!(windows_from(first, total, &blocks), got[first..], "from window {first}");
+            assert_eq!(windows_from(first, total, &blocks[1..])[..], got[first..], "from window {first}");
         }
         // Overlapping runs (rounding of the probed starts): later samples win where still buffered.
         let over = windows(total, &[(0, vec![1.0; 10 * HOP]), (10 * HOP as i64 - 5, vec![2.0; 5 * HOP])]);
@@ -677,7 +802,7 @@ mod tests {
             let t = std::time::Instant::now();
             let progress: ProgressFn = Arc::new(|_| {});
             let scores =
-                score_windows(rx, total, &model, default_threads(), &progress, &CancellationToken::new()).unwrap();
+                score_windows(rx, total, 0, &model, default_threads(), &progress, &CancellationToken::new()).unwrap();
             let runtime = t.elapsed().as_secs_f64();
             reader.join().unwrap();
             let c = curve(&scores.iter().map(|s| s.laugh).collect::<Vec<_>>());
@@ -713,7 +838,14 @@ mod tests {
         let paths = crate::media::ffmpeg::locate(None).unwrap();
         let model = Arc::new(Model::load(&path).unwrap());
         let t = std::time::Instant::now();
-        let c = analyze(&paths, &dir, &inv, 3.0, model, 2, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let files =
+            Files { laugh: cache.path().join("laugh/x-1-1.bin"), sounds: cache.path().join("sounds/x-1-1.bin") };
+        let progress: ProgressFn = Arc::new(|_| {});
+        let c = analyze_sounds(&paths, &dir, &inv, 3.0, &files, model, 2, progress, &CancellationToken::new())
+            .await
+            .unwrap()
+            .laugh;
         let runtime = t.elapsed().as_secs_f64();
         let duration = audio::total_samples(&inv, 3.0, SAMPLE_RATE) as f64 / f64::from(SAMPLE_RATE);
         let p = crate::media::spikes::SpikeParams::default();

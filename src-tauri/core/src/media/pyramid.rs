@@ -74,6 +74,39 @@ pub fn cache_path(dir: &Path, session_id: &str, first: u32, last: u32) -> PathBu
     dir.join(format!("{}-{first}-{last}.bin", cache_stem(session_id)))
 }
 
+/// A cache file of the same recording as another one, for the chunks `first..=last`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Earlier {
+    pub path: PathBuf,
+    pub first: u32,
+    pub last: u32,
+}
+
+impl Earlier {
+    /// The file beside `wanted` (a [`cache_path`]) that was made of the same recording before it grew or
+    /// its oldest footage went. The one with the most of the wanted chunks, `None` when none has any.
+    pub fn beside(wanted: &Path) -> Option<Self> {
+        let (stem, first, last) = parse(wanted)?;
+        std::fs::read_dir(wanted.parent()?)
+            .ok()?
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                let (s, f, l) = parse(&path)?;
+                let same = s == stem && path.extension() == wanted.extension() && (f, l) != (first, last);
+                (same && f <= first && l >= first).then_some(Self { path, first: f, last: l })
+            })
+            .max_by_key(|e| e.last)
+    }
+}
+
+/// `<stem>-<first>-<last>.<ext>` → its parts.
+fn parse(path: &Path) -> Option<(String, u32, u32)> {
+    let mut parts = path.file_stem()?.to_str()?.split('-');
+    let (stem, first, last) = (parts.next()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    parts.next().is_none().then(|| (stem.to_owned(), first, last))
+}
+
 fn encode(level0: &[Bin]) -> Vec<u8> {
     let mut out = Vec::with_capacity(HEADER_LEN + level0.len() * 12);
     out.extend_from_slice(MAGIC);

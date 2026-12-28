@@ -165,7 +165,9 @@ async fn chunk(
     let path = session.dir().join(file.file_name());
     match tokio::fs::read(&path).await {
         Ok(data) => file_response(request, file.mime(), data),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(_) if chunks::is_gone(&path) => {
+            // The player goes on behind it.
+            log::warn!("{} was deleted while it was to be played; skipped", path.display());
             error(StatusCode::NOT_FOUND, format!("{} not found", path.display()))
         }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", path.display())),

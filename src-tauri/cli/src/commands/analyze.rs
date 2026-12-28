@@ -146,30 +146,27 @@ impl Work<'_> {
         let detail = &self.detail;
         let (first, last) = (detail.chunks.first, detail.chunks.last);
         let id = &detail.summary.id;
-        let laugh_path = laughter::cache_path(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), id, first, last);
-        let sounds_path = sounds::cache_path(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), id, first, last);
-        let load = || {
-            let (laugh, s) = (laughter::load(&laugh_path)?, sounds::load(&sounds_path)?);
-            Some(SoundCurves { laugh, shout: s.shout, crash: s.crash })
+        let files = laughter::Files {
+            laugh: laughter::cache_path(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), id, first, last),
+            sounds: sounds::cache_path(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), id, first, last),
         };
-        self.load_or_make(load, || {
+        let make = || {
             let model_path = app::find_model_in(laughter::MODEL_FILE, self.models_dir.as_deref())?;
             let model = Arc::new(Model::load(&model_path)?);
             let paths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
-            let curves = self.runtime.block_on(laughter::analyze_sounds(
+            self.runtime.block_on(laughter::analyze_sounds(
                 &paths,
                 &detail.summary.dir,
                 &detail.chunks,
                 media::segment_s(detail),
+                &files,
                 model,
                 self.threads,
                 progress("sounds"),
                 &CancellationToken::new(),
-            ))?;
-            laughter::save(&laugh_path, &curves.laugh)?;
-            sounds::save(&sounds_path, &(&curves).into())?;
-            Ok(curves)
-        })
+            ))
+        };
+        self.load_or_make(|| files.load(), make)
     }
 
     /// The Speaker guesses for `transcript`, from the cache or fetched from Fireshare now (also
