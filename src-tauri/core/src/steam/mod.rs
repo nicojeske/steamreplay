@@ -7,3 +7,4 @@ pub mod mpd;
 pub mod nightcap;
 pub mod recordings;
 pub mod timeline;
+pub mod zone;

@@ -16,7 +16,7 @@ use steamreplay_testkit::nightcap::{
 
 fn detail(root: &Path, r: &Recording) -> SessionDetail {
     let account = SteamAccount { account_id: "x".into(), recordings_root: root.to_owned(), export_dir: None };
-    get_session(&[account], &HashMap::new(), &format!("x/bg/{}", r.folder)).unwrap()
+    get_session(&[account], &HashMap::new(), &format!("x/bg/{}", r.folder), |utc| utc).unwrap()
 }
 
 /// Seconds of `samples` that are not silent.

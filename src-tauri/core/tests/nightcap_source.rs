@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, Discovery};
 use steamreplay_core::steam::recordings::{SessionDetail, get_session, list_sessions};
+use steamreplay_core::steam::zone::Zone;
 use steamreplay_testkit::nightcap::{self, MarkerSpec, Spec};
 
+/// Times as they are in the names.
+const UTC: Zone = |utc| utc;
 const STEAM_ID: &str = "111/bg/bg_70_20261220_200000";
 
 /// A Steam folder with one recording, Nightcap's root and its pointer file.
@@ -52,12 +55,12 @@ impl Machine {
     }
 
     fn detail(&self, id: &str) -> SessionDetail {
-        get_session(&self.discover(None).accounts, &HashMap::new(), id).unwrap()
+        get_session(&self.discover(None).accounts, &HashMap::new(), id, UTC).unwrap()
     }
 }
 
 fn ids(found: &Discovery) -> Vec<String> {
-    list_sessions(&found.accounts, &HashMap::new()).into_iter().map(|s| s.id).collect()
+    list_sessions(&found.accounts, &HashMap::new(), UTC).into_iter().map(|s| s.id).collect()
 }
 
 #[test]
@@ -87,7 +90,7 @@ fn the_tracks_need_a_format_we_know() {
     let names = HashMap::from([(5, "Steam's Name".to_owned()), (6, "Steam's Name".to_owned())]);
     let detail = |spec: Spec| {
         let r = m.make(spec);
-        get_session(&m.discover(None).accounts, &names, &format!("nightcap/bg/{}", r.folder)).unwrap()
+        get_session(&m.discover(None).accounts, &names, &format!("nightcap/bg/{}", r.folder), UTC).unwrap()
     };
     let newer = detail(Spec { appid: 5, format: Some(2), ..Default::default() });
     assert_eq!((newer.separate_tracks, newer.summary.game_name.as_str()), (false, "Nightcap Fake Game"));
@@ -126,7 +129,7 @@ fn the_folder_override_replaces_it_too() {
     let found = m.discover(Some(&m.root()));
     let id = format!("custom/bg/{}", r.folder);
     assert_eq!(ids(&found), [id.as_str()]);
-    let d = get_session(&found.accounts, &HashMap::new(), &id).unwrap();
+    let d = get_session(&found.accounts, &HashMap::new(), &id, UTC).unwrap();
     assert_eq!((d.separate_tracks, d.summary.game_name.as_str()), (false, "App 4000001"));
 }
 
@@ -134,7 +137,8 @@ fn the_folder_override_replaces_it_too() {
 fn the_diagnostics_say_where_nightcaps_footage_is() {
     let Some(m) = Machine::new() else { return };
     let r = m.make(Spec::default());
-    let report = |found: &Discovery| diagnostics::report(found, None, &list_sessions(&found.accounts, &HashMap::new()));
+    let report =
+        |found: &Discovery| diagnostics::report(found, None, &list_sessions(&found.accounts, &HashMap::new(), UTC));
     let text = report(&m.discover(None));
     let root = m.root().display().to_string();
     assert!(text.contains(&format!("Nightcap's root:\n  [x] {root}")), "{text}");

@@ -68,6 +68,7 @@ impl TestEnv {
             steam_candidates: Vec::new(),
             nightcap_pointer: None,
             now: DateTime::parse_from_rfc3339(NOW).unwrap(),
+            zone: |utc| utc,
             fireshare_timeout: std::time::Duration::from_secs(20),
         };
         Self { dir, env }
@@ -127,7 +128,7 @@ impl TestEnv {
             self.env.nightcap_pointer.as_deref(),
             settings.recordings_root_override.as_deref(),
         );
-        recordings::get_session(&found.accounts, &Default::default(), id).unwrap()
+        recordings::get_session(&found.accounts, &Default::default(), id, self.env.zone).unwrap()
     }
 
     /// Writes the highlights file of `MAIN_ID` through core's types, so tests can have kept and

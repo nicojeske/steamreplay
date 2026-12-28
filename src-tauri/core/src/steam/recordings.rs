@@ -13,6 +13,7 @@ use super::locate::{SteamAccount, game_name};
 use super::mpd::{MpdInfo, read_mpd};
 use super::nightcap;
 use super::timeline::{Marker, NAME_TS_FORMAT, Timeline, parse_timeline_filename, read_timeline};
+use super::zone::Zone;
 use crate::error::{AppError, AppResult};
 
 /// Used when `session.mpd` is missing or unreadable. Steam always writes 3 s segments.
@@ -61,6 +62,15 @@ pub struct SessionSummary {
     #[serde(skip)]
     #[specta(skip)]
     pub started: NaiveDateTime,
+    /// The same moment in UTC, as the folder names count: the order of recordings, also in the hour a
+    /// clock change repeats.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub started_utc: NaiveDateTime,
+    /// The time zone `started` was read in.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub zone: Zone,
     /// From the chunk inventory, not `mediaPresentationDuration`.
     #[specta(type = specta_typescript::Number)]
     pub duration_s: f64,
@@ -72,6 +82,11 @@ pub struct SessionSummary {
 }
 
 impl SessionSummary {
+    /// The wall-clock time at `video_s`, right also when the clock changed since the start.
+    pub fn local_time(&self, video_s: f64) -> NaiveDateTime {
+        (self.zone)(self.started_utc + seconds(video_s))
+    }
+
     /// The evening this recording belongs to: one that starts before 06:00 counts to the day before.
     pub fn gaming_night(&self) -> NaiveDate {
         let day = self.started.date();
@@ -119,13 +134,17 @@ pub struct SessionDetail {
     pub separate_tracks: bool,
 }
 
+fn seconds(s: f64) -> TimeDelta {
+    TimeDelta::milliseconds((s * 1000.0).round() as i64)
+}
+
 /// `115461900/bg/bg_1445790_…` → `115461900__bg__bg_1445790_…`: a recording id as a file name.
 /// The experiment scripts use the same rule.
 pub fn file_stem(id: &str) -> String {
     id.replace(['/', '\\'], "__")
 }
 
-/// `<prefix><appid>_<YYYYMMDD_HHMMSS>` → `(appid, local time)`. Used for `bg_` and `clip_` folders.
+/// `<prefix><appid>_<YYYYMMDD_HHMMSS>` → `(appid, UTC time)`. Used for `bg_` and `clip_` folders.
 pub fn parse_folder_name(name: &str, prefix: &str) -> Option<(u64, NaiveDateTime)> {
     let rest = name.get(..prefix.len()).filter(|p| p.eq_ignore_ascii_case(prefix)).map(|_| &name[prefix.len()..])?;
     let (appid, ts) = rest.split_once('_')?;
@@ -295,7 +314,7 @@ fn candidates(account: &SteamAccount) -> Vec<Candidate> {
     out
 }
 
-fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> SessionDetail {
+fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>, zone: Zone) -> SessionDetail {
     let (chunks, size_bytes) = inventory(&c.dir).unwrap_or_else(|e| {
         log::warn!("{}", e.full());
         (ChunkInventory::default(), 0)
@@ -315,7 +334,8 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
     let segment_s = mpd.as_ref().map_or(DEFAULT_SEGMENT_S, |m| m.segment_duration_s);
     let duration_s = duration(segment_s, &chunks);
     let offset_s = video_offset(mpd.as_ref(), &chunks);
-    let started_at = c.bg_ts + TimeDelta::milliseconds((offset_s * 1000.0).round() as i64);
+    let started_utc = c.bg_ts + seconds(offset_s);
+    let started_at = zone(started_utc);
 
     let (markers, markers_outside, timeline_lead_s, timeline_end_s) = match &c.timeline {
         Some((tl_ts, path)) => match read_timeline(path) {
@@ -341,6 +361,8 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
         game_name: nightcap.game.unwrap_or_else(|| game_name(names, c.appid)),
         started_at: started_at.format("%Y-%m-%dT%H:%M:%S").to_string(),
         started: started_at,
+        started_utc,
+        zone,
         duration_s,
         marker_count: markers.len() as u32,
         size_bytes,
@@ -362,14 +384,19 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
 }
 
 /// All sessions of all accounts, newest first.
-pub fn list_sessions(accounts: &[SteamAccount], names: &HashMap<u64, String>) -> Vec<SessionSummary> {
+pub fn list_sessions(accounts: &[SteamAccount], names: &HashMap<u64, String>, zone: Zone) -> Vec<SessionSummary> {
     let mut out: Vec<_> =
-        accounts.iter().flat_map(|a| candidates(a).into_iter().map(move |c| scan(a, c, names).summary)).collect();
-    out.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| a.id.cmp(&b.id)));
+        accounts.iter().flat_map(|a| candidates(a).into_iter().map(move |c| scan(a, c, names, zone).summary)).collect();
+    out.sort_by(|a, b| b.started_utc.cmp(&a.started_utc).then_with(|| a.id.cmp(&b.id)));
     out
 }
 
-pub fn get_session(accounts: &[SteamAccount], names: &HashMap<u64, String>, id: &str) -> AppResult<SessionDetail> {
+pub fn get_session(
+    accounts: &[SteamAccount],
+    names: &HashMap<u64, String>,
+    id: &str,
+    zone: Zone,
+) -> AppResult<SessionDetail> {
     let (account_id, rest) = id.split_once('/').ok_or_else(|| AppError::NotFound(format!("bad session id '{id}'")))?;
     let account = accounts
         .iter()
@@ -381,7 +408,7 @@ pub fn get_session(accounts: &[SteamAccount], names: &HashMap<u64, String>, id: 
         .into_iter()
         .filter(|c| c.id_name == name)
         .find(|c| Some(c.kind) == kind)
-        .map(|c| scan(account, c, names))
+        .map(|c| scan(account, c, names, zone))
         .ok_or_else(|| AppError::NotFound(format!("session {id} not found")))
 }
 
@@ -406,12 +433,73 @@ mod tests {
         NaiveDate::from_ymd_opt(y, mo, d).unwrap().and_hms_opt(h, mi, s).unwrap()
     }
 
+    /// The tests that don't look at time zones read the folder names as wall-clock times.
+    fn utc(t: NaiveDateTime) -> NaiveDateTime {
+        t
+    }
+
     fn touch_chunks(dir: &Path, numbers: impl IntoIterator<Item = u32>) {
         fs::create_dir_all(dir).unwrap();
         for n in numbers {
             fs::write(dir.join(format!("chunk-stream0-{n:05}.m4s")), b"v").unwrap();
             fs::write(dir.join(format!("chunk-stream1-{n:05}.m4s")), b"a").unwrap();
         }
+    }
+
+    fn berlin(utc: NaiveDateTime) -> NaiveDateTime {
+        use chrono::TimeZone as _;
+        chrono_tz::Europe::Berlin.from_utc_datetime(&utc).naive_local()
+    }
+
+    /// An account whose recordings have `chunks` 3 s chunks each and no manifest.
+    fn account_with(dir: &Path, names: &[&str], chunks: u32) -> SteamAccount {
+        let root = dir.join("gamerecordings");
+        for name in names {
+            touch_chunks(&root.join("video").join(name), 1..=chunks);
+        }
+        SteamAccount { account_id: "1".into(), recordings_root: root, export_dir: None }
+    }
+
+    #[test]
+    fn folder_times_are_utc_shown_on_the_zones_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = account_with(dir.path(), &["bg_730_20261226_063745", "bg_730_20260726_063745"], 1);
+        let list = list_sessions(&[account], &HashMap::new(), berlin);
+        let starts: Vec<_> = list.iter().map(|s| s.started_at.as_str()).collect();
+        assert_eq!(starts, ["2026-12-26T07:37:45", "2026-07-26T08:37:45"]);
+        assert_eq!(list[0].gaming_night().to_string(), "2026-12-26"); // 07:37 is past 06:00
+    }
+
+    #[test]
+    fn times_across_the_change_to_winter_time() {
+        let dir = tempfile::tempdir().unwrap();
+        // 03:00 CEST becomes 02:00 CET at 01:00 UTC on 2026-10-25.
+        let account =
+            account_with(dir.path(), &["bg_1_20261025_003000", "bg_1_20261025_005950", "bg_1_20261025_011000"], 10);
+        let list = list_sessions(std::slice::from_ref(&account), &HashMap::new(), berlin);
+        // Newest first by the moment, not by the clock, which shows 02:10 for the newest.
+        let starts: Vec<_> = list.iter().map(|s| s.started_at.as_str()).collect();
+        assert_eq!(starts, ["2026-10-25T02:10:00", "2026-10-25T02:59:50", "2026-10-25T02:30:00"]);
+        assert_eq!(list[1].local_time(5.0).to_string(), "2026-10-25 02:59:55");
+        assert_eq!(list[1].local_time(30.0).to_string(), "2026-10-25 02:00:20");
+    }
+
+    #[test]
+    fn markers_keep_their_place_whatever_the_zone_does() {
+        let dir = tempfile::tempdir().unwrap();
+        // The timeline starts before the change to summer time (01:00 UTC), the recording after it.
+        let account = account_with(dir.path(), &["bg_1_20260329_010010"], 10);
+        let timelines = account.recordings_root.join("timelines");
+        fs::create_dir_all(&timelines).unwrap();
+        fs::write(
+            timelines.join("timeline_120260329_005950.json"),
+            r#"{"entries":[{"time":"27000","type":"usermarker"}]}"#,
+        )
+        .unwrap();
+        let d = get_session(&[account], &HashMap::new(), "1/bg/bg_1_20260329_010010", berlin).unwrap();
+        assert_eq!(d.summary.started_at, "2026-03-29T03:00:10");
+        assert_eq!(d.timeline_lead_s, Some(20.0));
+        assert_eq!(d.markers[0].video_time_s, 7.0);
     }
 
     #[test]
@@ -515,7 +603,7 @@ mod tests {
         let account = SteamAccount { account_id: "1".into(), recordings_root: root.clone(), export_dir: None };
         let mut names = HashMap::new();
         names.insert(1445790, "Make Way".to_owned());
-        let list = list_sessions(std::slice::from_ref(&account), &names);
+        let list = list_sessions(std::slice::from_ref(&account), &names, utc);
         assert_eq!(list.len(), 4);
         // newest first
         let starts: Vec<_> = list.iter().map(|s| s.started_at.as_str()).collect();
@@ -541,21 +629,21 @@ mod tests {
         assert_eq!(c.started_at, "2026-09-13T01:11:20"); // 22:53:41 + 2:17:39.841, matches the clip folder name
         assert_eq!(c.duration_s, 6.0);
 
-        let d = get_session(std::slice::from_ref(&account), &names, &main.id).unwrap();
+        let d = get_session(std::slice::from_ref(&account), &names, &main.id, utc).unwrap();
         assert_eq!(d.markers.len(), 2);
         assert_eq!(d.markers_outside, 4);
         assert_eq!(d.timeline_lead_s, Some(7.0));
         assert!(d.timeline_file.unwrap().ends_with("timeline_144579020261015_210113.json"));
         assert_eq!(d.mpd.unwrap().video.width, Some(5120));
 
-        let d = get_session(std::slice::from_ref(&account), &names, &c.id).unwrap();
+        let d = get_session(std::slice::from_ref(&account), &names, &c.id, utc).unwrap();
         assert_eq!(d.markers.len(), 0);
         assert_eq!(d.markers_outside, 1);
 
-        let d = get_session(std::slice::from_ref(&account), &names, &empty.id).unwrap();
+        let d = get_session(std::slice::from_ref(&account), &names, &empty.id, utc).unwrap();
         assert!(d.mpd.is_none());
         assert!(d.mpd_error.is_some());
 
-        assert!(matches!(get_session(&[account], &names, "1/bg/nope"), Err(AppError::NotFound(_))));
+        assert!(matches!(get_session(&[account], &names, "1/bg/nope", utc), Err(AppError::NotFound(_))));
     }
 }

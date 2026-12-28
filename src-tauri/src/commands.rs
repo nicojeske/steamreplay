@@ -40,6 +40,7 @@ use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, Discovery, RootCheck, SteamAccount};
 use steamreplay_core::steam::nightcap;
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
+use steamreplay_core::steam::zone;
 
 use crate::settings::{read as read_setting, write as write_setting};
 
@@ -96,7 +97,7 @@ pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        Ok(recordings::list_sessions(&info.accounts, &names))
+        Ok(recordings::list_sessions(&info.accounts, &names, zone::this_pc))
     })
     .await
 }
@@ -116,7 +117,7 @@ pub async fn get_session(app: AppHandle, id: String) -> AppResult<SessionDetail>
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, false);
-        recordings::get_session(&info.accounts, &names, &id)
+        recordings::get_session(&info.accounts, &names, &id, zone::this_pc)
     })
     .await
 }
@@ -146,7 +147,7 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        let sessions = recordings::list_sessions(&info.accounts, &names);
+        let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
         let DiscoveryInfo { checked_roots, steam_roots, nightcap, accounts, recordings_root_override } = info;
         let found = Discovery { checked_roots, steam_roots, nightcap, accounts };
         let report = diagnostics::report(&found, recordings_root_override.as_deref(), &sessions);
@@ -158,7 +159,7 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
 fn session(app: &AppHandle, id: &str) -> AppResult<recordings::SessionDetail> {
     let info = discover(app)?;
     let names = locate::game_names(&info.steam_roots, false);
-    recordings::get_session(&info.accounts, &names, id)
+    recordings::get_session(&info.accounts, &names, id, zone::this_pc)
 }
 
 fn waveform_cache_dir() -> AppResult<PathBuf> {

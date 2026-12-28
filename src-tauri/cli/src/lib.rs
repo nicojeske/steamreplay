@@ -25,6 +25,7 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 use steamreplay_core::app;
 use steamreplay_core::error::{AppError, AppResult};
+use steamreplay_core::steam::zone::{self, Zone};
 use steamreplay_core::steam::{locate, nightcap};
 
 /// Everything the CLI takes from the machine besides its arguments and stdin.
@@ -41,6 +42,8 @@ pub struct Env {
     pub nightcap_pointer: Option<PathBuf>,
     /// The current local time.
     pub now: DateTime<FixedOffset>,
+    /// The time zone recording times are shown in.
+    pub zone: Zone,
     /// How long one Speaker-guess request to Fireshare may take.
     pub fireshare_timeout: std::time::Duration,
 }
@@ -54,6 +57,7 @@ impl Env {
             steam_candidates: locate::candidate_roots(),
             nightcap_pointer: nightcap::pointer_file(),
             now: millis(chrono::Local::now().fixed_offset()),
+            zone: zone::this_pc,
             fireshare_timeout: steamreplay_core::speakers::DEFAULT_TIMEOUT,
         })
     }
