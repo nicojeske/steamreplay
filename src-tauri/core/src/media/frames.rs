@@ -7,7 +7,7 @@
 //!
 //! A sheet shows [`Tile`]s evenly spaced around a time, [`COLUMNS`] per row, row-major, without
 //! text on it (no `drawtext`, so no font setup on Windows). A tile inside missing footage is
-//! black. Sheets are cached as JPEG files in one folder, named by everything that decides their
+//! black, also footage that was deleted while the sheet was made. Sheets are cached as JPEG files in one folder, named by everything that decides their
 //! content, and written through a temp file and a rename.
 
 use std::path::{Path, PathBuf};
@@ -120,8 +120,9 @@ pub async fn contact_sheet(
     if let Some((width, height)) = std::fs::read(&path).ok().as_deref().and_then(jpeg_size) {
         return Ok(Sheet { path, cached: true, width, height, tiles: plan });
     }
+    let mut plan = plan;
     let paths = Arc::new(ffmpeg::locate(ffmpeg_dir)?);
-    let (jpeg, width, height) = render(&paths, detail, &plan, cancel).await?;
+    let (jpeg, width, height) = render(&paths, detail, &mut plan, cancel).await?;
     write_atomic(&path, &jpeg)?;
     Ok(Sheet { path, cached: false, width, height, tiles: plan })
 }
@@ -130,7 +131,7 @@ pub async fn contact_sheet(
 async fn render(
     paths: &Arc<FfmpegPaths>,
     detail: &SessionDetail,
-    plan: &[Tile],
+    plan: &mut [Tile],
     cancel: &CancellationToken,
 ) -> AppResult<(Vec<u8>, u32, u32)> {
     let frames = decode_all(paths, detail, plan, cancel).await?;
@@ -154,11 +155,12 @@ async fn render(
     Ok((jpeg, width * COLUMNS, height * rows))
 }
 
-/// The tiles' frames as PNG, `None` for a tile in missing footage. A few are decoded at once.
+/// The tiles' frames as PNG, `None` for a tile in missing footage, which is marked in `plan`. A few are
+/// decoded at once.
 async fn decode_all(
     paths: &Arc<FfmpegPaths>,
     detail: &SessionDetail,
-    plan: &[Tile],
+    plan: &mut [Tile],
     cancel: &CancellationToken,
 ) -> AppResult<Vec<Option<Vec<u8>>>> {
     let permits = Arc::new(Semaphore::new(DECODERS));
@@ -169,13 +171,23 @@ async fn decode_all(
         let dir = detail.summary.dir.clone();
         jobs.spawn(async move {
             let _permit = permits.acquire().await.map_err(|e| AppError::Io(e.to_string().into()))?;
-            frame_at(&paths, &dir, n, offset, &cancel).await.map(|png| (i, png))
+            match frame_at(&paths, &dir, n, offset, &cancel).await {
+                Ok(png) => Ok((i, Some(png))),
+                Err(AppError::Cancelled) => Err(AppError::Cancelled),
+                // Deleted since the recording was read. Not so without the init segment: then it is all gone.
+                Err(e) if chunks::is_gone(&dir.join(chunks::video_chunk(n))) && dir.join(VIDEO_INIT).is_file() => {
+                    log::warn!("frames: chunk {n} is no longer there, its tile is black ({e})");
+                    Ok((i, None))
+                }
+                Err(e) => Err(e),
+            }
         });
     }
     let mut frames = vec![None; plan.len()];
     while let Some(done) = jobs.join_next().await {
         let (i, png) = done.map_err(|e| AppError::Io(format!("background task failed: {e}").into()))??;
-        frames[i] = Some(png);
+        plan[i].missing |= png.is_none();
+        frames[i] = png;
     }
     Ok(frames)
 }
