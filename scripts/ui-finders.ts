@@ -407,6 +407,9 @@ export type HighlightRow = {
   changed: boolean;
 };
 
+/** The Moments list shows only the laughs once this is pressed. */
+export const laughsFilter = `//section[@aria-label="Highlights and Moments"]//button[normalize-space(.)="Laughs"]`;
+
 /** What the Highlights tab says, all of it. */
 export const highlightsText = (page: Page) =>
   page.js<string>(`return document.querySelector('section[aria-label="Highlights and Moments"] [role="tabpanel"][data-state="active"]').innerText`);
