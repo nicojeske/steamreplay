@@ -33,6 +33,12 @@ type Load = { kind: "opening" } | { kind: "ready"; info: PreviewInfo } | { kind:
 /** Sessions whose original video failed to play; they use the transcoded preview until restart. */
 const fellBack = new Set<string>();
 
+/**
+ * The recording whose player went while it played. Its next one goes on playing: `Editor` makes another player when
+ * footage was added to the recording or deleted from it.
+ */
+let playingOn: string | null = null;
+
 /** The preview video, synced with the playhead, with the transport bar below it. */
 export function Player({ id, onInfo }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -56,6 +62,7 @@ export function Player({ id, onInfo }: Props) {
     let active = true;
     // Play asked for while there is no player (a suggestion clicked as the preview opens) is for the next one.
     let playedSeq = useView.getState().playSeq;
+    if (playingOn !== id) playingOn = null;
     const start = (info: PreviewInfo, original: boolean) => {
       const video = videoRef.current;
       if (!active || !video) return;
@@ -75,7 +82,8 @@ export function Player({ id, onInfo }: Props) {
       });
       playerRef.current = player;
       player.seek(useView.getState().playheadS);
-      if (useView.getState().playSeq !== playedSeq) player.play();
+      if (useView.getState().playSeq !== playedSeq || playingOn === id) player.play();
+      playingOn = null;
       setLoad({ kind: "ready", info });
       onInfoRef.current(info);
     };
@@ -104,6 +112,7 @@ export function Player({ id, onInfo }: Props) {
       .catch((e: unknown) => active && setLoad({ kind: "failed", message: errorMessage(e) }));
     return () => {
       active = false;
+      if (playerRef.current?.playing) playingOn = id;
       playerRef.current?.destroy();
       playerRef.current = null;
       useView.getState().setPlaying(false);
@@ -227,7 +236,8 @@ export function Player({ id, onInfo }: Props) {
     schedule();
     return () => {
       cancelAnimationFrame(handle);
-      if (!playerRef.current?.seeking) useView.getState().setPlayhead(video.currentTime);
+      // Not from a player that is gone: its video is empty at 0 s then, and the playhead is where the next one starts.
+      if (playerRef.current && !playerRef.current.seeking) useView.getState().setPlayhead(video.currentTime);
     };
   }, [playing, id, load]);
 
