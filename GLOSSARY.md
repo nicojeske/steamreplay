@@ -45,7 +45,7 @@ A point in a recording's timeline that Steam or Nightcap itself stores, such as 
 _Avoid_: Bookmark, event
 
 **Track**:
-One of the four separate sounds that Nightcap records beside the **Mix**: Game, Mic (the person who recorded), Voice (the others in the voice chat) and Other. Each has its own volume, for the preview and for what is exported. A Steam recording has none, nor has a Nightcap recording in a format SteamReplay doesn't know.
+One of the four separate sounds that Nightcap records beside the **Mix**: Game, Mic (the person who recorded), Voice (the others in the voice chat) and Other. Each has its own volume, which is for the preview only: a Clip from such a Recording keeps all four as they were recorded. A Steam recording has none, nor has a Nightcap recording in a format SteamReplay doesn't know.
 _Avoid_: Channel, stream (in user-facing text)
 
 **Mix**:

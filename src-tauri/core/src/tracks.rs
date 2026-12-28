@@ -1,4 +1,4 @@
-//! The volume of each Track of a Nightcap Recording, for what plays and exports it.
+//! The Tracks of a Nightcap Recording, and the volume of each in the preview.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -23,7 +23,8 @@ pub enum Track {
     Other,
 }
 
-/// The volumes of the four Tracks in percent, 100 being the Track as it was recorded.
+/// The volumes of the four Tracks in the preview, in percent, 100 being the Track as it was recorded.
+/// Clips take no notice of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackVolumes {
@@ -36,40 +37,5 @@ pub struct TrackVolumes {
 impl Default for TrackVolumes {
     fn default() -> Self {
         Self { game: 100, mic: 100, voice: 100, other: 100 }
-    }
-}
-
-impl TrackVolumes {
-    /// Whether these give the Mix, which Nightcap makes by adding up the four Tracks as they are.
-    pub fn is_mix(self) -> bool {
-        self == Self::default()
-    }
-
-    /// The stream of each Track, with the factor its samples are multiplied by.
-    pub fn gains(self) -> [(u8, f64); 4] {
-        let [game, mic, voice, other] = TRACK_STREAMS;
-        [(game, gain(self.game)), (mic, gain(self.mic)), (voice, gain(self.voice)), (other, gain(self.other))]
-    }
-}
-
-/// Squared, as the preview's own volume is. The preview's sliders use the same (`trackGain` in `src/lib/tracks.ts`).
-fn gain(percent: u8) -> f64 {
-    (f64::from(percent.min(100)) / 100.0).powi(2)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn all_tracks_as_recorded_are_the_mix() {
-        assert!(TrackVolumes::default().is_mix());
-        assert!(!TrackVolumes { other: 99, ..Default::default() }.is_mix());
-    }
-
-    #[test]
-    fn each_track_has_its_stream_and_gain() {
-        let volumes = TrackVolumes { game: 0, mic: 100, voice: 50, other: 200 };
-        assert_eq!(volumes.gains(), [(2, 0.0), (3, 1.0), (4, 0.25), (5, 1.0)]);
     }
 }

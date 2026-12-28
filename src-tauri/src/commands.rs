@@ -736,8 +736,6 @@ pub struct ApproveRequest {
     pub expected: highlights::Status,
     pub saved: highlights::TitledSegments,
     pub people: Vec<String>,
-    /// The volumes of the recording's Tracks in the clip; null: the Mix.
-    pub tracks: Option<TrackVolumes>,
 }
 
 /// The upload step of [`publish_highlight`].
@@ -807,14 +805,14 @@ pub async fn publish_highlight(
             remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)),
         });
         let approve = match approve {
-            Some(ApproveRequest { expected, saved, people, tracks }) => {
+            Some(ApproveRequest { expected, saved, people }) => {
                 let detail = {
                     let (app, id) = (app.clone(), recording.clone());
                     blocking(move || session(&app, &id)).await?
                 };
                 let deps = clip_deps(&app, &state, &preview, &detail).await?;
                 let exporter = Arc::new(ClipExporter { deps, detail, offset_s });
-                Some(Approval { exporter, expected, saved, people, tracks })
+                Some(Approval { exporter, expected, saved, people })
             }
             None => None,
         };
@@ -1364,7 +1362,6 @@ pub async fn run_export_job(
                     dir,
                     opts: spec.opts,
                     preset: spec.preset,
-                    tracks: spec.tracks.filter(|t| detail.separate_tracks && !t.is_mix()),
                     exporter: Arc::new(ClipExporter { deps, detail, offset_s: spec.offset_s }),
                 })
             }
