@@ -136,7 +136,7 @@ mod tests {
     use super::*;
     use crate::fireshare::test_server::{chunks_field, field, mock, test_client};
     use crate::media::clip_export::Job;
-    use crate::media::export::Exported;
+    use crate::media::export::{ClipSound, Exported};
     use steamreplay_core::highlights::{GagDraft, Segment, Status, Suggestion, TitledSegments};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
@@ -215,7 +215,7 @@ mod tests {
                     }
                 }
                 (job.progress)(1.0);
-                Ok(Exported { size_bytes: 5, encoder: "stub".into(), fell_back: false })
+                Ok(Exported { size_bytes: 5, encoder: "stub".into(), fell_back: false, sound: ClipSound::Mix })
             })
         }
     }
