@@ -36,8 +36,8 @@ use steamreplay_core::media::laughter::{self, LaughState};
 use steamreplay_core::media::pyramid::Samples;
 use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
 use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, audio, chunks};
-use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::appid;
+use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
 
@@ -573,8 +573,10 @@ pub async fn get_spike_params(app: AppHandle, app_id: String) -> AppResult<Spike
 pub async fn set_spike_params(app: AppHandle, app_id: String, params: Option<SpikeParams>) -> AppResult<()> {
     let mut presets = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY).unwrap_or_default();
     match params {
-        Some(p) => presets
-            .insert(preset_key(&app_id), serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?),
+        Some(p) => presets.insert(
+            preset_key(&app_id),
+            serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?,
+        ),
         None => presets.remove(&preset_key(&app_id)),
     };
     write_setting(&app, SPIKE_PRESETS_KEY, (!presets.is_empty()).then_some(presets))
@@ -763,8 +765,10 @@ pub async fn publish_highlight(
     let phase = if approve.is_some() { JobPhase::Export } else { JobPhase::Upload };
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
-        let game =
-            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)) });
+        let game = upload.map(|u| GameChoice {
+            picked: u.game,
+            remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)),
+        });
         let approve = match approve {
             Some(ApproveRequest { expected, saved, people }) => {
                 let detail = {
@@ -811,8 +815,10 @@ pub async fn publish_gag_video(
     let phase = if make { JobPhase::Export } else { JobPhase::Upload };
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
-        let game =
-            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)) });
+        let game = upload.map(|u| GameChoice {
+            picked: u.game,
+            remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)),
+        });
         let make = if make {
             let detail = {
                 let (app, id) = (app.clone(), recording.clone());
@@ -1521,7 +1527,11 @@ pub async fn fireshare_disconnect(app: AppHandle) -> AppResult<FireshareConfig> 
 /// `recording`: `None` when what is uploaded isn't known to be of one.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_fireshare_game(app: AppHandle, steam_game: String, recording: Option<String>) -> AppResult<Option<u32>> {
+pub async fn get_fireshare_game(
+    app: AppHandle,
+    steam_game: String,
+    recording: Option<String>,
+) -> AppResult<Option<u32>> {
     Ok(fireshare::config::game(&app, &steam_game, recording.as_deref()))
 }
 
@@ -1991,10 +2001,8 @@ mod tests {
             ("730".into(), json!({ "padS": 1.0 })),
         ]);
         assert!(rekey_presets(&mut presets));
-        let want = SpikePresets::from([
-            ("4064472163".into(), json!({ "padS": 3.0 })),
-            ("730".into(), json!({ "padS": 1.0 })),
-        ]);
+        let want =
+            SpikePresets::from([("4064472163".into(), json!({ "padS": 3.0 })), ("730".into(), json!({ "padS": 1.0 }))]);
         assert_eq!(presets, want);
         assert!(!rekey_presets(&mut presets));
         assert_eq!(presets, want);
@@ -2002,10 +2010,8 @@ mod tests {
 
     #[test]
     fn a_preset_of_the_appid_wins_over_the_64_bit_one() {
-        let mut presets = SpikePresets::from([
-            ("17456775015620935680".into(), json!(1)),
-            ("4064472163".into(), json!(2)),
-        ]);
+        let mut presets =
+            SpikePresets::from([("17456775015620935680".into(), json!(1)), ("4064472163".into(), json!(2))]);
         rekey_presets(&mut presets);
         assert_eq!(presets, SpikePresets::from([("4064472163".into(), json!(2))]));
     }
