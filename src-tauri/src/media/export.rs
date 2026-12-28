@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use chrono::{NaiveDateTime, TimeDelta};
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio::io::AsyncWriteExt;
@@ -392,13 +392,10 @@ pub fn sanitize_name(name: &str) -> String {
     if s.is_empty() { "Clip".to_owned() } else { s }
 }
 
-/// `<Game>_<YYYY-MM-DD_HH-MM-SS>.mp4`, the wall-clock time of `in_s`. `started_at` is the
-/// session's local time of video time 0 (`SessionSummary::started_at`).
-pub fn default_file_name(game: &str, started_at: &str, in_s: f64) -> String {
-    let stamp = NaiveDateTime::parse_from_str(started_at, "%Y-%m-%dT%H:%M:%S")
-        .map(|t| (t + TimeDelta::milliseconds((in_s * 1000.0).round() as i64)).format("%Y-%m-%d_%H-%M-%S").to_string())
-        .unwrap_or_else(|_| format!("{in_s:.0}s"));
-    format!("{}_{stamp}.mp4", sanitize_name(game).replace(' ', "_"))
+/// `<Game>_<YYYY-MM-DD_HH-MM-SS>.mp4`, `at` being the wall-clock time of the in point
+/// (`SessionSummary::local_time`).
+pub fn default_file_name(game: &str, at: NaiveDateTime) -> String {
+    format!("{}_{}.mp4", sanitize_name(game).replace(' ', "_"), at.format("%Y-%m-%d_%H-%M-%S"))
 }
 
 /// Longest clip name in characters, well below Windows' MAX_PATH with the folder in front.
@@ -761,7 +758,8 @@ mod tests {
         assert_eq!(sanitize_name(r#"Half-Life: Alyx <VR>?"#), "Half-Life Alyx VR");
         assert_eq!(sanitize_name("Game..."), "Game");
         assert_eq!(sanitize_name("///"), "Clip");
-        assert_eq!(default_file_name("Foo: Bar", "2026-10-15T21:01:20", 61.6), "Foo_Bar_2026-10-15_21-02-21.mp4");
+        let at = "2026-10-15T21:02:21".parse().unwrap();
+        assert_eq!(default_file_name("Foo: Bar", at), "Foo_Bar_2026-10-15_21-02-21.mp4");
         assert_eq!(part_path(Path::new("x/a.mp4")), Path::new("x/a.part.mp4"));
     }
 

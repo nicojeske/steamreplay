@@ -39,6 +39,7 @@ use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, audio, chu
 use steamreplay_core::steam::diagnostics;
 use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
 use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
+use steamreplay_core::steam::zone;
 use steamreplay_core::stored_ranges;
 
 use crate::settings::{read as read_setting, write as write_setting};
@@ -94,7 +95,7 @@ pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        let sessions = recordings::list_sessions(&info.accounts, &names);
+        let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
         let dir = app_dirs::data_dir()?;
         sessions.iter().for_each(|s| stored_ranges::migrate(&dir, s));
         Ok(sessions)
@@ -147,7 +148,7 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        let sessions = recordings::list_sessions(&info.accounts, &names);
+        let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
         let report = diagnostics::report(
             &info.checked_roots,
             &info.steam_roots,
@@ -163,7 +164,7 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
 fn session(app: &AppHandle, id: &str) -> AppResult<recordings::SessionDetail> {
     let info = discover(app)?;
     let names = locate::game_names(&info.steam_roots, false);
-    recordings::get_session(&info.accounts, &names, id)
+    recordings::get_session(&info.accounts, &names, id, zone::this_pc)
 }
 
 fn waveform_cache_dir() -> AppResult<PathBuf> {

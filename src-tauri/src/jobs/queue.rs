@@ -257,7 +257,7 @@ mod tests {
             nightcap::make(&paths.ffmpeg, &root, Spec { first_chunk: 101, chunks: 6, sounds, ..Default::default() });
         let detail = || {
             let account = SteamAccount { account_id: "1".into(), recordings_root: root.clone(), export_dir: None };
-            get_session(&[account], &Default::default(), &format!("1/bg/{}", r.folder)).unwrap()
+            get_session(&[account], &Default::default(), &format!("1/bg/{}", r.folder), |utc| utc).unwrap()
         };
         let shown = detail().offset_s;
         let deps = with_ffmpeg::real_deps(paths.clone()).await;

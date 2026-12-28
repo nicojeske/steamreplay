@@ -149,7 +149,7 @@ fn name_time(detail: &SessionDetail, in_s: f64) -> AppResult<f64> {
 /// `<dir>/<Game>_<date>.mp4` for the in point, made unique.
 pub fn default_path(detail: &SessionDetail, dir: &Path, in_s: f64) -> AppResult<PathBuf> {
     let t = name_time(detail, in_s)?;
-    let name = export::default_file_name(&detail.summary.game_name, &detail.summary.started_at, t);
+    let name = export::default_file_name(&detail.summary.game_name, detail.summary.local_time(t));
     Ok(export::dedupe(&dir.join(name)))
 }
 
@@ -182,7 +182,7 @@ fn output(detail: &SessionDetail, req: &Request) -> AppResult<(PathBuf, String, 
                 Some(n) => export::clip_file_name(n),
                 None => {
                     let t = name_time(detail, req.segments.first().map_or(0.0, |s| s.start_s))?;
-                    export::default_file_name(&detail.summary.game_name, &detail.summary.started_at, t)
+                    export::default_file_name(&detail.summary.game_name, detail.summary.local_time(t))
                 }
             };
             let title =
@@ -348,6 +348,8 @@ pub(crate) mod tests {
                 game_name: "Foo: Bar".into(),
                 started: chrono::NaiveDateTime::parse_from_str(&started_at, "%Y-%m-%dT%H:%M:%S").unwrap(),
                 started_at,
+                started_utc: chrono::NaiveDateTime::parse_from_str("2026-10-15T21:01:20", "%Y-%m-%dT%H:%M:%S").unwrap(),
+                zone: |utc| utc,
                 duration_s: 9.0,
                 offset_s: 0.0,
                 offset_known: true,
@@ -443,6 +445,18 @@ pub(crate) mod tests {
                 .unwrap_or_default();
             names.sort();
             names
+        }
+
+        #[test]
+        fn the_default_file_name_is_the_clock_time_also_across_a_clock_change() {
+            use chrono::TimeZone as _;
+            let root = tempfile::tempdir().unwrap();
+            let mut detail = recording(root.path());
+            // A second before 03:00 CEST becomes 02:00 CET.
+            detail.summary.started_utc = "2026-10-25T00:59:59".parse().unwrap();
+            detail.summary.zone = |utc| chrono_tz::Europe::Berlin.from_utc_datetime(&utc).naive_local();
+            let path = default_path(&detail, root.path(), 3.0).unwrap();
+            assert_eq!(path.file_name().unwrap(), "Foo_Bar_2026-10-25_02-00-02.mp4");
         }
 
         #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]

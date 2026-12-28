@@ -26,6 +26,7 @@ use serde::Serialize;
 use steamreplay_core::app;
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::steam::locate;
+use steamreplay_core::steam::zone::{self, Zone};
 
 /// Everything the CLI takes from the machine besides its arguments and stdin.
 /// Tests build their own; `main` uses [`Env::from_system`].
@@ -39,6 +40,8 @@ pub struct Env {
     pub steam_candidates: Vec<PathBuf>,
     /// The current local time.
     pub now: DateTime<FixedOffset>,
+    /// The time zone recording times are shown in.
+    pub zone: Zone,
     /// How long one Speaker-guess request to Fireshare may take.
     pub fireshare_timeout: std::time::Duration,
 }
@@ -51,6 +54,7 @@ impl Env {
             cache_root: app::cache_root()?,
             steam_candidates: locate::candidate_roots(),
             now: millis(chrono::Local::now().fixed_offset()),
+            zone: zone::this_pc,
             fireshare_timeout: steamreplay_core::speakers::DEFAULT_TIMEOUT,
         })
     }

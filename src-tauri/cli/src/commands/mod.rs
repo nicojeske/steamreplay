@@ -41,7 +41,7 @@ pub(crate) fn find_recording(env: &Env, settings: &Settings, id: &str) -> Result
 pub(crate) fn find_detail(env: &Env, settings: &Settings, id: &str) -> Result<SessionDetail, AppError> {
     let found = discover(env, settings);
     let names = locate::read_game_names(&found.steam_roots);
-    let detail = core_recordings::get_session(&found.accounts, &names, id)?;
+    let detail = core_recordings::get_session(&found.accounts, &names, id, env.zone)?;
     stored_ranges::migrate(&env.data_dir, &detail.summary);
     Ok(detail)
 }

@@ -73,7 +73,7 @@ impl Fixture {
 
     fn detail(&self) -> SessionDetail {
         let account = SteamAccount { account_id: "1".into(), recordings_root: self.root(), export_dir: None };
-        get_session(&[account], &HashMap::new(), ID).unwrap()
+        get_session(&[account], &HashMap::new(), ID, |utc| utc).unwrap()
     }
 
     /// What the app and the CLI do when they find the Recording on disk; its offset now.

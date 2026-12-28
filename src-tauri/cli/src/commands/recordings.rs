@@ -80,16 +80,16 @@ pub fn recordings(env: &Env, args: &RecordingsArgs) -> CliResult<Vec<RecordingEn
     let found = discover(env, &settings);
     let names = locate::read_game_names(&found.steam_roots);
     let game = args.game.as_ref().map(|g| g.to_lowercase());
-    let cutoff = args.days.map(|d| env.now.naive_local() - TimeDelta::days(i64::from(d)));
+    let cutoff = args.days.map(|d| env.now.naive_utc() - TimeDelta::days(i64::from(d)));
 
     let mut out = Vec::new();
-    for s in recordings::list_sessions(&found.accounts, &names) {
+    for s in recordings::list_sessions(&found.accounts, &names, env.zone) {
         // Also of those the filters leave out: the sooner, the less was trimmed since the ranges were stored.
         stored_ranges::migrate(&env.data_dir, &s);
         let night = s.gaming_night();
         let keep = args.kind.is_none_or(|k| k.kind() == s.kind)
             && args.min_length.is_none_or(|m| s.duration_s >= m)
-            && cutoff.is_none_or(|c| s.started >= c)
+            && cutoff.is_none_or(|c| s.started_utc >= c)
             && args.since.is_none_or(|d| night >= d)
             && args.until.is_none_or(|d| night <= d)
             && game.as_ref().is_none_or(|g| s.game_name.to_lowercase().contains(g));
