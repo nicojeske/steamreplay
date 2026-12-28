@@ -123,3 +123,12 @@ test("a shortcut's game collapses under its appid, whichever id its recordings h
   ui.getState().toggleGame("4064472163");
   expect(ui.getState().collapsedGames).toEqual([]);
 });
+
+test("preferences of a version without Track lanes open with them on, and switching them off is kept", async () => {
+  // What v0.16 keeps: nothing about the lanes.
+  stored.set("ui.v2", JSON.stringify({ leftWidth: 300, loudnessLane: true, hiddenTracks: ["mic"] }));
+  const ui = await start();
+  expect(ui.getState()).toMatchObject({ trackLanes: true, hiddenTracks: ["mic"], leftWidth: 300 });
+  ui.getState().set({ trackLanes: false });
+  expect((await start()).getState()).toMatchObject({ trackLanes: false, hiddenTracks: ["mic"] });
+});
