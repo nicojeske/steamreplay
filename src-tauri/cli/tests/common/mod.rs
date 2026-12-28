@@ -16,6 +16,7 @@ use chrono::DateTime;
 use serde_json::{Map, Value};
 use steamreplay_cli::{Env, run};
 use steamreplay_core::media::laughter::sounds;
+use steamreplay_core::media::listen::Listen;
 use tempfile::TempDir;
 
 /// "Now" in every test: a Tuesday noon, a few days after the fake recordings.
@@ -66,7 +67,9 @@ impl TestEnv {
             data_dir: dir.path().join("data"),
             cache_root: dir.path().join("cache"),
             steam_candidates: Vec::new(),
+            nightcap_pointer: None,
             now: DateTime::parse_from_rfc3339(NOW).unwrap(),
+            zone: |utc| utc,
             fireshare_timeout: std::time::Duration::from_secs(20),
         };
         Self { dir, env }
@@ -86,7 +89,7 @@ impl TestEnv {
         assert_eq!(id, MAIN_ID, "only the main recording's MPD is rewritten");
         let mpd = self.recordings_root().join("video/bg_1445790_20261015_210120/session.mpd");
         let text = fs::read_to_string(&mpd).unwrap();
-        fs::write(&mpd, text.replace("duration=\"3000000\"", &format!("duration=\"{micros}\""))).unwrap();
+        write_manifest(&mpd, &text.replace("duration=\"3000000\"", &format!("duration=\"{micros}\"")));
     }
 
     /// Makes the ASR and VAD files unfindable for this env, even on a machine that has them:
@@ -121,8 +124,12 @@ impl TestEnv {
         use steamreplay_core::app;
         use steamreplay_core::steam::{locate, recordings};
         let settings = app::Settings::read(&self.env.data_dir).unwrap();
-        let found = locate::discover(&self.env.steam_candidates, settings.recordings_root_override.as_deref());
-        recordings::get_session(&found.accounts, &Default::default(), id).unwrap()
+        let found = locate::discover(
+            &self.env.steam_candidates,
+            self.env.nightcap_pointer.as_deref(),
+            settings.recordings_root_override.as_deref(),
+        );
+        recordings::get_session(&found.accounts, &Default::default(), id, self.env.zone).unwrap()
     }
 
     /// Writes the highlights file of `MAIN_ID` through core's types, so tests can have kept and
@@ -292,6 +299,22 @@ impl TestEnv {
         level0.resize(audio::total_bins(&detail.chunks, media::segment_s(&detail)), bin(QUIET_DB));
         let root = &self.env.cache_root;
         pyramid::save(&pyramid::cache_path(&root.join(app::WAVEFORM_CACHE_DIR), id, first, last), &level0).unwrap();
+        laugh::save(&laugh::cache_file(&root.join(app::LAUGHTER_CACHE_DIR), &detail), &c.laugh).unwrap();
+        let s = sounds::Sounds { shout: c.shout.clone(), crash: c.crash.clone() };
+        sounds::save(&sounds::cache_file(&root.join(app::SOUNDS_CACHE_DIR), &detail), &s).unwrap();
+        // With separate Tracks the crash curve is the Mix's, from a pass of its own.
+        if detail.separate_tracks {
+            self.place_mix_curves(id, c);
+        }
+    }
+
+    /// Writes the laughter and sounds caches made from the Mix of recording `id` from `c`.
+    pub fn place_mix_curves(&self, id: &str, c: &Curves) {
+        use steamreplay_core::app;
+        use steamreplay_core::media::laughter::{self as laugh};
+        let detail = self.detail(id);
+        let (first, last) = (detail.chunks.first, detail.chunks.last);
+        let root = &self.env.cache_root;
         laugh::save(&laugh::cache_path(&root.join(app::LAUGHTER_CACHE_DIR), id, first, last), &c.laugh).unwrap();
         let s = sounds::Sounds { shout: c.shout.clone(), crash: c.crash.clone() };
         sounds::save(&sounds::cache_path(&root.join(app::SOUNDS_CACHE_DIR), id, first, last), &s).unwrap();
@@ -315,6 +338,7 @@ impl TestEnv {
             end_s: start + 4.0,
             text: text.to_owned(),
             words: vec![Word::new(start, start + 2.0, a), Word::new(start + 2.0, start + 4.0, b)],
+            ..Default::default()
         };
         let t = Transcript {
             model: asr::model_id(),
@@ -336,8 +360,13 @@ impl TestEnv {
     /// Writes a transcript cache for recording `id` through core's save function with these words
     /// (start time, text; each 0.5 s long), all in one segment as given.
     pub fn place_words(&self, id: &str, words: &[(f64, &str)]) {
+        self.place_words_of(id, Listen::Mix, words);
+    }
+
+    /// Like [`Self::place_words`], for the transcript of one of the recording's sounds.
+    pub fn place_words_of(&self, id: &str, listen: Listen, words: &[(f64, &str)]) {
         use steamreplay_core::transcript::{self, Segment, Transcript, Word};
-        use steamreplay_core::{app, asr, media};
+        use steamreplay_core::{asr, media};
         let detail = self.detail(id);
         let words: Vec<Word> = words.iter().map(|&(start, text)| Word::new(start, start + 0.5, text)).collect();
         let segments = match (words.first(), words.last()) {
@@ -346,12 +375,12 @@ impl TestEnv {
                 end_s: last.end_s,
                 text: words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "),
                 words: words.clone(),
+                ..Default::default()
             }],
             _ => Vec::new(),
         };
         let t = Transcript { model: asr::model_id(), duration_s: media::duration_s(&detail), speech_s: 0.0, segments };
-        let dir = self.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
-        transcript::save(&transcript::cache_path(&dir, id, detail.chunks.first, detail.chunks.last), &t).unwrap();
+        transcript::save(&transcript::cache_file(&self.env.cache_root, &detail, listen), &t).unwrap();
     }
 }
 
@@ -407,6 +436,14 @@ fn fixture(name: &str) -> String {
     fs::read_to_string(dir.join(name)).unwrap()
 }
 
+/// Writes a manifest of a recording that was finished an hour ago: one just written means that it is
+/// still being written.
+fn write_manifest(path: &Path, text: &str) {
+    fs::write(path, text).unwrap();
+    let manifest = fs::File::options().write(true).open(path).unwrap();
+    manifest.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+}
+
 fn touch_chunks(dir: &Path, numbers: impl IntoIterator<Item = u32>) {
     fs::create_dir_all(dir).unwrap();
     for n in numbers {
@@ -421,10 +458,10 @@ fn touch_chunks(dir: &Path, numbers: impl IntoIterator<Item = u32>) {
 pub fn build_recordings_tree(root: &Path) {
     let bg = root.join("video/bg_1445790_20261015_210120");
     touch_chunks(&bg, 1..=1240);
-    fs::write(bg.join("session.mpd"), fixture("session_1445790.mpd")).unwrap();
+    write_manifest(&bg.join("session.mpd"), &fixture("session_1445790.mpd"));
     let pruned = root.join("video/bg_1623730_20261010_164846");
     touch_chunks(&pruned, 3418..=3420);
-    fs::write(pruned.join("session.mpd"), fixture("session_1623730_pruned.mpd")).unwrap();
+    write_manifest(&pruned.join("session.mpd"), &fixture("session_1623730_pruned.mpd"));
     fs::create_dir_all(root.join("video/bg_1623730_20261016_100000")).unwrap();
     fs::create_dir_all(root.join("video/not_a_session")).unwrap();
     fs::create_dir_all(root.join("timelines")).unwrap();

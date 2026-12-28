@@ -142,6 +142,32 @@ pub fn direct_info(
     })
 }
 
+/// What the player needs to append the chunks of Nightcap's Tracks (`replay://…/chunk/<id>/<2-5>/…`), which
+/// play beside the video in any mode. The fields are as in [`DirectInfo`].
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackChunks {
+    pub mime: String,
+    pub first: u32,
+    pub count: u32,
+    pub missing: Vec<u32>,
+    #[specta(type = specta_typescript::Number)]
+    pub chunk_s: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub v0: f64,
+}
+
+pub fn track_chunks(inv: &ChunkInventory, chunk_s: f64, v0: f64, codecs: &str) -> Option<TrackChunks> {
+    (inv.count > 0 && !codecs.is_empty()).then(|| TrackChunks {
+        mime: format!(r#"audio/mp4; codecs="{codecs}""#),
+        first: inv.first,
+        count: inv.last - inv.first + 1,
+        missing: inv.missing.clone(),
+        chunk_s,
+        v0,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewInfo {
@@ -157,6 +183,8 @@ pub struct PreviewInfo {
     pub mode: PreviewMode,
     /// Set when the original chunks may be played (mode `auto` or `original`).
     pub direct: Option<DirectInfo>,
+    /// Set when the recording has separate Tracks.
+    pub tracks: Option<TrackChunks>,
 }
 
 type Waiter = oneshot::Sender<AppResult<PathBuf>>;
@@ -186,6 +214,7 @@ pub struct PreviewSession {
     transcoding: AtomicBool,
     pub mode: PreviewMode,
     direct: Option<DirectInfo>,
+    tracks: Option<TrackChunks>,
     hw_failures: AtomicU32,
     cancel: CancellationToken,
     queue: Mutex<Queue>,
@@ -203,6 +232,8 @@ pub struct SessionSetup {
     pub backend: Option<Backend>,
     pub mode: PreviewMode,
     pub direct: Option<DirectInfo>,
+    /// Set when the recording has separate Tracks.
+    pub tracks: Option<TrackChunks>,
 }
 
 impl PreviewSession {
@@ -221,6 +252,7 @@ impl PreviewSession {
             backend: Mutex::new(setup.backend.unwrap_or(Backend::Software)),
             mode: setup.mode,
             direct: setup.direct,
+            tracks: setup.tracks,
             hw_failures: AtomicU32::new(0),
             cancel: parent.child_token(),
             queue: Mutex::new(Queue::default()),
@@ -275,6 +307,7 @@ impl PreviewSession {
             backend: self.is_transcoding().then(|| self.backend()),
             mode: self.mode,
             direct: self.direct.clone(),
+            tracks: self.tracks.clone(),
         }
     }
 

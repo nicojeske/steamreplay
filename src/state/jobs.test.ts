@@ -116,7 +116,7 @@ describe("Cancel and Retry of a row", () => {
     useHighlights.setState({ failedJobs: [failure] });
     retryJob(entry("The hat"));
     await flush();
-    expect(mocks.getHighlights).toHaveBeenCalledWith("rec");
+    expect(mocks.getHighlights).toHaveBeenCalledWith("rec", 0);
   });
 });
 

@@ -289,6 +289,9 @@ export const libraryText = (page: Page) => page.js<string>(`return document.quer
 /** A recording in the Library; part of its id is enough. */
 export const recording = (id: string) => `//*[@role="option"][contains(@data-id,"${id}")]`;
 
+/** That recording in the Library while it is the open one. */
+export const recordingIsOpen = (id: string) => `${recording(id)}[@aria-selected="true"]`;
+
 /** Gives the Library's first recording the keyboard, without a click, which would open it. False without one. */
 export const focusFirstRecording = (page: Page) =>
   page.js<boolean>(`const card = document.querySelector('[role="option"][data-row]'); card?.focus(); return !!card && document.activeElement === card`);
@@ -332,6 +335,20 @@ export const gagChoices = (page: Page) =>
 export const chooseGag = (page: Page, name: string) =>
   page.js(
     `const s = document.querySelector("li.highlight.selected:not(.gag-header) .gag-picker");
+     s.focus(); s.value = [...s.options].find((o) => o.text === arguments[0]).value; s.dispatchEvent(new Event("change", { bubbles: true }))`,
+    name,
+  );
+
+/** The "You are" choice in the Fireshare settings: who is chosen and who is offered. */
+export const youAre = (page: Page) =>
+  page.js<{ chosen: string; offered: string[]; off: boolean } | null>(
+    `const s = document.querySelector('[role="dialog"] select[aria-label="You are"]');
+     return s && { chosen: s.selectedOptions[0]?.text, offered: [...s.options].map((o) => o.text), off: s.disabled }`,
+  );
+
+export const chooseYouAre = (page: Page, name: string) =>
+  page.js(
+    `const s = document.querySelector('[role="dialog"] select[aria-label="You are"]');
      s.focus(); s.value = [...s.options].find((o) => o.text === arguments[0]).value; s.dispatchEvent(new Event("change", { bubbles: true }))`,
     name,
   );
@@ -393,6 +410,9 @@ export type HighlightRow = {
   changed: boolean;
 };
 
+/** The Moments list shows only the laughs once this is pressed. */
+export const laughsFilter = `//section[@aria-label="Highlights and Moments"]//button[normalize-space(.)="Laughs"]`;
+
 /** What the Highlights tab says, all of it. */
 export const highlightsText = (page: Page) =>
   page.js<string>(`return document.querySelector('section[aria-label="Highlights and Moments"] [role="tabpanel"][data-state="active"]').innerText`);
@@ -419,6 +439,16 @@ export const focusedText = (page: Page) => page.js<string>(`const a = document.a
 
 // --- Player and selection ---
 
+/** What the player says of a recording whose Tracks can't be used; `null` with nothing to say. */
+export const tracksNote = (page: Page) =>
+  page.js<string | null>(`return document.querySelector('[aria-label="Player"] .tracks-note')?.innerText ?? null`);
+
+/** Whether that note is within the player's panel, and the height the video keeps beside it. */
+export const tracksNoteRoom = (page: Page) =>
+  page.js<{ inside: boolean; video: number }>(`const p = document.querySelector('[aria-label="Player"]').getBoundingClientRect();
+    const n = document.querySelector('.tracks-note').getBoundingClientRect();
+    return { inside: n.bottom <= p.bottom && n.left >= p.left && n.right <= p.right, video: document.querySelector('.video-frame').getBoundingClientRect().height }`);
+
 export const playSelectionButton = button("Play the selection");
 /** The scissors before the first mark of a cut. */
 export const cutStartButton = `//button[contains(@aria-label,"Cut a part out")]`;
@@ -428,6 +458,9 @@ export const cutEndButton = `//button[contains(@aria-label,"Cut out from the mar
 /** The time under the video, in seconds. */
 export const playheadSeconds = async (page: Page) =>
   seconds(await page.js<string>(`return document.querySelector(".timecode .num").textContent`));
+
+/** The open recording's length beside it, "/ 1:00" for example. */
+export const lengthText = (page: Page) => page.js<string>(`return document.querySelector(".timecode .faint").textContent`);
 
 /** True once the video stands still: paused, with no seek under way. */
 export const videoStandsStill = (page: Page) =>
@@ -503,6 +536,10 @@ export const trackBlocks = (page: Page, name: string) =>
     name,
   );
 
+/** The markers in sight on the timeline: "First Win, 0:15". */
+export const markerLabels = (page: Page) =>
+  page.js<string[]>(`return [...document.querySelectorAll('[aria-label="Timeline"] [aria-label="Markers"] .marker-pin')].map((m) => m.getAttribute("aria-label"))`);
+
 /** Puts the keyboard on the block of a track with this title. */
 export const focusBlock = (page: Page, name: string, title: string) =>
   page.js(
@@ -552,6 +589,7 @@ export const exportNotice = (saying: string) => `//*[contains(@class,"export-not
 
 export const exportNameField = `//input[@aria-label="Clip name"]`;
 export const exportFolderField = `//input[@aria-label="Export folder"]`;
+export const exportFolder = (page: Page) => page.js<string>(`return document.querySelector('input[aria-label="Export folder"]').value`);
 
 /** The Title field of the upload dialog. */
 export const uploadTitleField = `//*[@role="dialog"]//label[contains(.,"Title")]//input`;
@@ -853,3 +891,41 @@ export const watchClipPlayhead = (page: Page, ms: number) =>
 /** The clip editor's button that loops the selected words, and whether it is pressed. */
 export const loopButton = button("Loop the selected words");
 export const loopIsOn = (page: Page) => page.js<boolean>(`return document.querySelector('button[aria-label="Loop the selected words"]')?.getAttribute("aria-pressed") === "true"`);
+
+/** The volume slider of a Nightcap Recording's Track. */
+export const trackSlider = (name: string) => `//*[@role="slider"][@aria-label="${name} volume"]`;
+
+/** What the four Track sliders stand at (%), in their order. */
+export const trackSliderValues = (page: Page) =>
+  page.js<number[]>(`return [...document.querySelectorAll('.track-volumes [role="slider"]')].map((e) => Number(e.getAttribute("aria-valuenow")))`);
+
+/** Puts the focus on a Track's slider, for its keys. */
+export const focusTrackSlider = (page: Page, name: string) => page.js(`document.querySelector('[role="slider"][aria-label="${name} volume"]').focus()`);
+
+/** Takes the focus off whatever has it. */
+export const leaveFocus = (page: Page) => page.js(`document.activeElement.blur()`);
+
+/** What opens the Track sliders, whatever they stand at. */
+export const trackVolumesButton = `//button[starts-with(@aria-label,"Track volumes")]`;
+
+/** Keeps hold of the elements that play the Tracks from now on, which are in no document, for `trackOffsets`. */
+export const catchTracks = (page: Page) =>
+  page.js(`const Real = window.Audio; window.caughtTracks = [];
+    window.Audio = function (...args) { const el = new Real(...args); window.caughtTracks.push(el); return el; }; return null`);
+
+/** What the page says about the video and each Track's element, for a failure to show. */
+export const trackStates = (page: Page) =>
+  page.js<string>(`const of = (m) => m && { t: Math.round(m.currentTime * 100) / 100, paused: m.paused, ended: m.ended, seeking: m.seeking,
+      ready: m.readyState, volume: m.volume, muted: m.muted, rate: m.playbackRate,
+      buffered: Array.from({ length: m.buffered.length }, (_, i) => m.buffered.start(i).toFixed(1) + "-" + m.buffered.end(i).toFixed(1)).join(",") };
+    return JSON.stringify({ video: of(document.querySelector(".player video")), tracks: window.caughtTracks.slice(-4).map(of) })`);
+
+/** Each Track's element reports silence, as WebKitGTK does when an old volume of it arrives late. */
+export const dropTrackVolumes = (page: Page) => page.js(`for (const t of window.caughtTracks.slice(-4)) t.volume = 0`);
+
+/** How far the sound of each Track is ahead of the picture (ms). */
+export const trackOffsets = (page: Page) =>
+  page.js<number[]>(`const v = document.querySelector(".player video"); return window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);
+
+/** The outline of the panel with the Track sliders, `none` when it has no ring. */
+export const trackPanelOutline = (page: Page) => page.js<string>(`return getComputedStyle(document.querySelector(".track-volumes")).outlineStyle`);

@@ -3,24 +3,35 @@
 // go through here.
 
 import { useEffect, useMemo } from "react";
-import { commands } from "../bindings";
+import { commands, type RecentEntry_Serialize as RecentEntry } from "../bindings";
 import { errorMessage, unwrap } from "../lib/ipc";
 import { isActive, joinJobs, type JobEntry, type JobList } from "../lib/jobList";
 import { useExports } from "./exports";
 import { cancelHighlightJob, clearFailed, retryFailed, useHighlights } from "./highlights";
 import { useRecentExports } from "./recentExports";
 import { toast, useToasts } from "./toasts";
+import { movedClip, onVideoMoved, sinceThen, videoStarts } from "./videoStart";
 
 /** Files on their way out of the recent exports, so that a read meanwhile doesn't bring them back. */
 const leaving = new Set<string>();
 /** Counts reads; an answer that arrives after a newer read started is dropped. */
 let readSeq = 0;
 
+/** `r` with its times moved by `byS`. */
+const movedEntry = (r: RecentEntry, byS: number): RecentEntry => ({ ...r, entry: movedClip(r.entry, byS) });
+
+onVideoMoved((recording, byS) =>
+  useRecentExports.setState((s) => ({ recent: s.recent.map((r) => (r.recording === recording ? movedEntry(r, byS) : r)) })),
+);
+
 export async function loadRecentExports() {
   const seq = ++readSeq;
   try {
-    const recent = await unwrap(commands.getRecentExports());
-    if (seq === readSeq) useRecentExports.setState({ recent: recent.filter((r) => !leaving.has(r.entry.path)), error: null });
+    const starts = videoStarts();
+    const recent = await unwrap(commands.getRecentExports(starts));
+    if (seq !== readSeq) return;
+    const shown = recent.filter((r) => !leaving.has(r.entry.path)).map((r) => movedEntry(r, sinceThen(r.recording, starts[r.recording] ?? 0)));
+    useRecentExports.setState({ recent: shown, error: null });
   } catch (e) {
     if (seq === readSeq) useRecentExports.setState({ error: errorMessage(e) });
   }

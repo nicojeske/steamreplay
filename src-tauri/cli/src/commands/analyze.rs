@@ -7,7 +7,8 @@ use steamreplay_core::error::AppError;
 use steamreplay_core::media;
 use steamreplay_core::media::Analysis;
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths, ProgressFn};
-use steamreplay_core::media::laughter::{self, SoundCurves, model::Model, sounds};
+use steamreplay_core::media::laughter::{self, SoundCurves, model::Model};
+use steamreplay_core::media::listen::Listen;
 use steamreplay_core::signals::{Signals, Sources};
 use steamreplay_core::speakers::{self, Guesses, Skip};
 use steamreplay_core::transcript::{Transcript, Word};
@@ -140,36 +141,41 @@ impl Work<'_> {
         )
     }
 
-    /// The laugh, shout and crash curves. Cached only when both the laughter file and the sounds
-    /// file are valid; otherwise one pass rewrites both.
+    /// The laugh, shout and crash curves. Where the crashes are looked for elsewhere than the laughs
+    /// ([`Listen::for_crashes`]), that takes a second pass.
     pub(super) fn sounds(&self) -> Result<Cached<SoundCurves>, AppError> {
+        let mut sounds = self.sound_pass(Listen::for_sounds(&self.detail))?;
+        if let Some(listen) = Listen::for_crashes(&self.detail) {
+            let crashes = self.sound_pass(listen)?;
+            sounds.value.crash = crashes.value.crash;
+            sounds.cached &= crashes.cached;
+        }
+        Ok(sounds)
+    }
+
+    /// The curves of one pass over `listen`. Cached only when both the laughter file and the sounds file
+    /// are valid; otherwise one pass rewrites both.
+    fn sound_pass(&self, listen: Listen) -> Result<Cached<SoundCurves>, AppError> {
         let detail = &self.detail;
-        let (first, last) = (detail.chunks.first, detail.chunks.last);
-        let id = &detail.summary.id;
-        let laugh_path = laughter::cache_path(&self.env.cache_root.join(app::LAUGHTER_CACHE_DIR), id, first, last);
-        let sounds_path = sounds::cache_path(&self.env.cache_root.join(app::SOUNDS_CACHE_DIR), id, first, last);
-        let load = || {
-            let (laugh, s) = (laughter::load(&laugh_path)?, sounds::load(&sounds_path)?);
-            Some(SoundCurves { laugh, shout: s.shout, crash: s.crash })
-        };
-        self.load_or_make(load, || {
+        let files = laughter::Files::heard_in(&self.env.cache_root, detail, listen);
+        let make = || {
             let model_path = app::find_model_in(laughter::MODEL_FILE, self.models_dir.as_deref())?;
             let model = Arc::new(Model::load(&model_path)?);
             let paths = ffmpeg::locate(self.ffmpeg_dir.as_deref())?;
-            let curves = self.runtime.block_on(laughter::analyze_sounds(
+            self.runtime.block_on(laughter::analyze_sounds(
                 &paths,
                 &detail.summary.dir,
                 &detail.chunks,
                 media::segment_s(detail),
+                listen,
+                &files,
                 model,
                 self.threads,
                 progress("sounds"),
                 &CancellationToken::new(),
-            ))?;
-            laughter::save(&laugh_path, &curves.laugh)?;
-            sounds::save(&sounds_path, &(&curves).into())?;
-            Ok(curves)
-        })
+            ))
+        };
+        self.load_or_make(|| files.load(), make)
     }
 
     /// The Speaker guesses for `transcript`, from the cache or fetched from Fireshare now (also

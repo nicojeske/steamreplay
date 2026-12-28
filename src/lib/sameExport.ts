@@ -1,4 +1,4 @@
-import type { EncodeOpts, ExportedClip_Serialize as ExportedClip, RecentEntry_Serialize as RecentEntry, Segment } from "../bindings";
+import type { EncodeOpts, ExportedClip_Serialize as ExportedClip, RecentEntry_Serialize as RecentEntry, Segment, TrackVolumes } from "../bindings";
 
 /** What an export was asked to write. */
 export type AskedExport = {
@@ -7,6 +7,8 @@ export type AskedExport = {
   /** The name asked for, before it is made unique; `null`: the default name. */
   name: string | null;
   opts: EncodeOpts;
+  /** The volumes of its Tracks; `null`: the Mix. */
+  tracks: TrackVolumes | null;
   /** The folder, the default one as its path. */
   dir: string;
 };
@@ -28,6 +30,7 @@ export function sameExport(logged: readonly RecentEntry[], asked: AskedExport): 
           segments: entry.segments,
           name: entry.name ?? null,
           opts: entry.opts,
+          tracks: entry.tracks ?? null,
           dir: entry.path.slice(0, Math.max(entry.path.lastIndexOf("/"), entry.path.lastIndexOf("\\")) + 1),
         },
         asked,
@@ -39,7 +42,11 @@ export function sameExport(logged: readonly RecentEntry[], asked: AskedExport): 
 /** True when both would write the same clip of one recording. */
 export function sameRequest(a: AskedExport, b: AskedExport): boolean {
   return (
-    a.name === b.name && sameSegments(a.segments, b.segments) && sameValue(a.opts, b.opts) && folderKey(a.dir) === folderKey(b.dir)
+    a.name === b.name &&
+    sameSegments(a.segments, b.segments) &&
+    sameValue(a.opts, b.opts) &&
+    sameValue(a.tracks, b.tracks) &&
+    folderKey(a.dir) === folderKey(b.dir)
   );
 }
 

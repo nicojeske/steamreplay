@@ -39,11 +39,11 @@ export function stillCutting(job: Job, id: string): ExportSpec | null {
 export type LaneMark = FinishedMark | PendingMark;
 
 /**
- * The marks of the Exports track: one finished mark per logged clip (overlapping ones included), then one
+ * The marks of the Exports track: one finished mark per logged clip whose footage is there (overlapping ones included), then one
  * pending mark per queued or running export job of recording `id`. A done job is not pending: its logged clip takes over.
  */
 export function laneMarks(id: string, clips: readonly ExportedClip[], jobs: readonly Job[] = []): LaneMark[] {
-  const finished: LaneMark[] = clips.map((clip) => ({
+  const finished: LaneMark[] = clips.filter((c) => c.outS > 0).map((clip) => ({
     kind: "finished",
     name: clipName({ job: jobOfFile(jobs, clip.path), logged: clip }),
     startS: clip.inS,

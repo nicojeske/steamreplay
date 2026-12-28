@@ -1,4 +1,5 @@
 import { CloudUpload, Copy, ExternalLink, FolderOpen, Link, X } from "lucide-react";
+import { clipRange } from "../../lib/approvePeople";
 import { joinedLength } from "../../lib/cuts";
 import { markProgress, type LaneMark } from "../../lib/exportMarks";
 import { presetLabel } from "../../lib/exportPresets";
@@ -64,10 +65,12 @@ export function MarkDetails({ mark, sessionId, gameName }: { mark: LaneMark; ses
                   size="sm"
                   icon={<CloudUpload size={14} />}
                   onClick={() =>
-                    requestUpload(clip.path, gameName, clip.name ?? defaultTitle(gameName, new Date(clip.finishedAt)), {
-                      recording: sessionId,
-                      segments: clip.segments,
-                    })
+                    requestUpload(
+                      clip.path,
+                      gameName,
+                      clip.name ?? defaultTitle(gameName, new Date(clip.finishedAt)),
+                      clipRange(sessionId, clip.segments),
+                    )
                   }
                 >
                   Upload to Fireshare

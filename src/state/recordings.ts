@@ -9,6 +9,7 @@ import { loadHighlightCounts } from "./highlightCounts";
 import { readRecording } from "./openRecording";
 import { toast } from "./toasts";
 import { useUi } from "./ui";
+import { setVideoStart } from "./videoStart";
 
 /** How far the selected recording is. */
 export type OpenRecording = { kind: "opening" } | { kind: "failed"; message: string; details: string | undefined } | { kind: "ready"; detail: SessionDetail };
@@ -70,6 +71,10 @@ export async function loadRecordings(): Promise<void> {
 }
 
 function showList(sessions: readonly SessionSummary[]) {
+  const { recording } = useRecordings.getState();
+  const open = recording?.kind === "ready" ? recording.detail.summary.id : null;
+  // The open one's times go with the footage on screen until it is read again too.
+  for (const s of sessions) if (s.id !== open) setVideoStart(s.id, s.offsetS);
   if (sessions.length === 0) {
     openSeq++;
     useRecordings.setState({ sessions, selectedId: null, recording: null });

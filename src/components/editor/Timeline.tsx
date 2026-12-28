@@ -216,7 +216,7 @@ export function Timeline({
           eye={eye("markers")}
           name="Markers"
           count={markers.length}
-          hint="Markers that Steam keeps with the recording. Click one to go to it."
+          hint="Markers kept with the recording. Click one to go to it."
           steps={{ item: "marker", go: stepMarker }}
           height={ROW_H}
           empty={markers.length === 0}

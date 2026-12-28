@@ -1,12 +1,16 @@
 // A believable made-up library for a trial run of the app (`ui-trial.ts`): several games and accounts,
-// long and odd names, damaged and emptied recordings, clips, markers, ten suggestions and a running gag.
-// It is a whole fake Steam folder under a fake HOME, so the machine's own Steam library is never read.
+// long and odd names, damaged and emptied recordings, clips, markers, ten suggestions and a running gag, and
+// two recordings from Nightcap. It is a whole fake Steam folder under a fake HOME, and a Nightcap folder of
+// its own, so the machine's own recordings are never read.
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Seed, bin, dataDir, profile, runDir, withFakeOpeners } from "./ui-driver.ts";
+import { makeNightcap, pointAt } from "./ui-nightcap.ts";
+import { type Seed, bin, dataDir, finished, profile, runDir, withFakeOpeners } from "./ui-driver.ts";
 
+/** Nightcap's root, beside Steam's folder. */
+export const nightcapRoot = join(runDir, "nightcap");
 const home = join(runDir, "home");
 const steam = join(home, ".local/share/Steam");
 const footage = join(runDir, "footage.mp4");
@@ -82,6 +86,7 @@ function writeSession(dir: string, { from, seconds, silent }: Pick<Session, "fro
     ...["-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s"],
     join(dir, "session.mpd"),
   );
+  finished(dir);
 }
 
 /** A Steam clip: a cut of a session, which records where in that session it sits. */
@@ -123,6 +128,14 @@ const SUGGESTIONS = [
   { ...span(640, 676), kind: "hype", title: "Final push", reason: "Loud, fast, everyone talking at once.", rank: 3 },
 ];
 
+/** Nightcap's side: a shortcut Steam knows no name for, with markers, and a game that Steam recorded too. */
+function makeNightcaps() {
+  const markers = [{ timeMs: 30_000 }, { timeMs: 75_000, achievement: "Hit Me One More Time" }];
+  makeNightcap(nightcapRoot, { appid: 3_111_222_333, game: "Dungeon Demo (Itch)", start: "2026-12-23T19:15:00.250Z", chunks: 60, markers });
+  makeNightcap(nightcapRoot, { appid: Number(KART), game: GAMES[KART], start: "2026-12-23T21:40:10.700Z", firstChunk: 11, chunks: 30 });
+  pointAt(nightcapRoot);
+}
+
 /** Through the CLI, the real write path. */
 function suggest(env: NodeJS.ProcessEnv) {
   const cli = (args: string[], input?: unknown) =>
@@ -159,7 +172,10 @@ export const seedTrialLibrary: Seed = (fireshare) => {
     for (const stream of [0, 1]) rmSync(join(sessionDir(kart), `chunk-stream${stream}-${`${n}`.padStart(5, "0")}.m4s`));
   }
   writeFileSync(join(sessionDir(siege), "session.mpd"), "<MPD><Period");
+  finished(sessionDir(siege));
   mkdirSync(sessionDir({ account: ANA, app: KART, start: "20261215_220000" })); // Steam emptied this one.
+
+  makeNightcaps();
 
   mkdirSync(dataDir, { recursive: true });
   const settings = { exportDirOverride: join(runDir, "exports"), ...(fireshare && { fireshareUrl: fireshare.url, fireshareToken: fireshare.token }) };

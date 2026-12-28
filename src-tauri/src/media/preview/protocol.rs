@@ -1,7 +1,7 @@
 //! The `replay://` URI scheme (Windows: `http://replay.localhost/…`):
 //! - `replay://localhost/preview/<urlencoded id>/<s>.mp4`: segment `s` of an open preview session,
-//! - `replay://localhost/chunk/<urlencoded id>/<v|a>/<init|n>.m4s`: a raw Steam DASH file of an
-//!   open preview session (direct playback, M11),
+//! - `replay://localhost/chunk/<urlencoded id>/<v|a|2-5>/<init|n>.m4s`: a raw DASH file of an open
+//!   preview session (direct playback, M11): the video, the sound, or one of Nightcap's Tracks,
 //! - `replay://localhost/thumb/<urlencoded id>.jpg`: the library thumbnail of a session (M9),
 //! - `replay://localhost/frame/<urlencoded id>/<k>.jpg`: the hover frame of chunk index `k` of an
 //!   open preview session (M13),
@@ -20,43 +20,45 @@ use super::{MIME, PreviewState};
 use steamreplay_core::error::AppError;
 use steamreplay_core::media::chunks;
 
-/// A raw DASH file: video or audio, init segment or chunk number.
+/// A raw DASH file: one of the recording's streams, init segment or chunk number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChunkFile {
-    pub video: bool,
+    pub stream: u8,
     /// `None` for the init segment.
     pub chunk: Option<u32>,
 }
 
 impl ChunkFile {
     pub fn file_name(self) -> String {
-        match (self.video, self.chunk) {
-            (true, None) => chunks::VIDEO_INIT.to_owned(),
-            (false, None) => chunks::AUDIO_INIT.to_owned(),
-            (true, Some(n)) => chunks::video_chunk(n),
-            (false, Some(n)) => chunks::audio_chunk(n),
+        match self.chunk {
+            None => chunks::stream_init(self.stream),
+            Some(n) => chunks::stream_chunk(self.stream, n),
         }
     }
 
     fn mime(self) -> &'static str {
-        if self.video { "video/mp4" } else { "audio/mp4" }
+        if self.stream == 0 { "video/mp4" } else { "audio/mp4" }
     }
 }
 
-/// `/chunk/<id>/<v|a>/<init|n>.m4s` → `(id, file)`.
+/// `/chunk/<id>/<v|a|2-5>/<init|n>.m4s` → `(id, file)`; a number is the stream of a Track.
 pub fn parse_chunk_path(path: &str) -> Option<(String, ChunkFile)> {
     let rest = path.strip_prefix("/chunk/")?;
     let (rest, file) = rest.rsplit_once('/')?;
     let (id, kind) = rest.rsplit_once('/')?;
-    let video = match kind {
-        "v" => true,
-        "a" => false,
+    let stream = match kind {
+        "v" => 0,
+        "a" => 1,
+        "2" => 2,
+        "3" => 3,
+        "4" => 4,
+        "5" => 5,
         _ => return None,
     };
     let stem = file.strip_suffix(".m4s")?;
     let chunk = if stem == "init" { None } else { Some(stem.parse().ok()?) };
     let id = percent_decode_str(id).decode_utf8().ok()?.into_owned();
-    (!id.is_empty()).then_some((id, ChunkFile { video, chunk }))
+    (!id.is_empty()).then_some((id, ChunkFile { stream, chunk }))
 }
 
 /// `/preview/<id>/<s>.mp4` → `(id, s)`.
@@ -165,7 +167,9 @@ async fn chunk(
     let path = session.dir().join(file.file_name());
     match tokio::fs::read(&path).await {
         Ok(data) => file_response(request, file.mime(), data),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(_) if chunks::is_gone(&path) => {
+            // The player goes on behind it.
+            log::warn!("{} was deleted while it was to be played; skipped", path.display());
             error(StatusCode::NOT_FOUND, format!("{} not found", path.display()))
         }
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", path.display())),
@@ -241,11 +245,15 @@ mod tests {
     fn chunk_paths() {
         let (id, f) = parse_chunk_path("/chunk/10000001%2Fbg%2Fbg_1/v/init.m4s").unwrap();
         assert_eq!(id, "10000001/bg/bg_1");
-        assert_eq!(f, ChunkFile { video: true, chunk: None });
+        assert_eq!(f, ChunkFile { stream: 0, chunk: None });
         assert_eq!(f.file_name(), "init-stream0.m4s");
         let (_, f) = parse_chunk_path("/chunk/x/a/3418.m4s").unwrap();
         assert_eq!(f.file_name(), "chunk-stream1-03418.m4s");
         assert_eq!(parse_chunk_path("/chunk/x/v/12.m4s").unwrap().1.file_name(), "chunk-stream0-00012.m4s");
+        let (_, f) = parse_chunk_path("/chunk/x/4/7.m4s").unwrap();
+        assert_eq!((f.file_name().as_str(), f.mime()), ("chunk-stream4-00007.m4s", "audio/mp4"));
+        assert_eq!(parse_chunk_path("/chunk/x/5/init.m4s").unwrap().1.file_name(), "init-stream5.m4s");
+        assert_eq!(parse_chunk_path("/chunk/x/6/1.m4s"), None);
         assert_eq!(parse_chunk_path("/chunk/x/s/1.m4s"), None);
         assert_eq!(parse_chunk_path("/chunk/x/v/1.mp4"), None);
         assert_eq!(parse_chunk_path("/chunk/x/v/-1.m4s"), None);

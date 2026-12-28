@@ -58,7 +58,18 @@
 .rate-pill:disabled { opacity: 0.42; cursor: default; }
 .volume { display: flex; align-items: center; gap: 2px; margin-left: var(--space-2); }
 .volume-slider { display: flex; align-items: center; width: 80px; padding-right: 4px; }
+.track-volumes { width: 268px; padding: var(--space-3); }
+/* It has the focus so that Tab goes on from it; a ring around the whole panel says nothing. */
+.track-volumes:focus-visible { outline: none; }
+.track-volume { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.track-volume-name { width: 40px; flex-shrink: 0; font-size: var(--text-sm); }
+.track-volume-value { min-width: 40px; text-align: right; font-size: var(--text-sm); }
+.track-volumes-note { margin: 6px 0 var(--space-2); font-size: var(--text-sm); }
 /* One line at every width. */
 @container (max-width: 460px) {
   .transport .volume-slider { display: none; }
 }
+
+/* Why a Recording of Nightcap's has its Mix alone. */
+.tracks-note { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 4px var(--space-3) 6px; color: var(--muted); font-size: var(--text-sm); line-height: 1.4; }
+.tracks-note svg { flex-shrink: 0; margin-top: 2px; }

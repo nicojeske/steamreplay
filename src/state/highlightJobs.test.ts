@@ -23,6 +23,7 @@ vi.mock("./reviewStates", () => reviewStates);
 import { cancelHighlightJob, confirmApprove, editSegments, retryFailed, selectHighlight, selectSegment, uploadKept, useHighlights } from "./highlights";
 import { useFireshare } from "./fireshare";
 import { useToasts } from "./toasts";
+import { useTrackVolumes } from "./trackVolumes";
 import { useView } from "./view";
 
 const ok = <T>(data: T) => Promise.resolve({ status: "ok" as const, data });
@@ -96,9 +97,9 @@ describe("approving a suggestion runs one publish job", () => {
   it("asks for the approve and the upload with the picked game", () => {
     approveWithUpload(2);
     expect(mocks.publishHighlight).toHaveBeenCalledWith(
-      "rec",
+      "rec", 0,
       "h1",
-      { expected: "suggested", saved: { segments: [{ startS: 12, endS: 18 }], title: "Ace!" }, people: ["anna"] },
+      { expected: "suggested", saved: { segments: [{ startS: 12, endS: 18 }], title: "Ace!" }, people: ["anna"], tracks: null },
       { steamGame: "Deadlock", game: 2 },
       expect.any(String),
       expect.anything(),
@@ -108,7 +109,7 @@ describe("approving a suggestion runs one publish job", () => {
   it("sends 0 for a picked “no game” and null when the picker didn't ask", () => {
     approveWithUpload(null);
     approveWithUpload();
-    expect(mocks.publishHighlight.mock.calls.map((c) => c[3])).toEqual([
+    expect(mocks.publishHighlight.mock.calls.map((c) => c[4])).toEqual([
       { steamGame: "Deadlock", game: 0 },
       { steamGame: "Deadlock", game: null },
     ]);
@@ -116,21 +117,21 @@ describe("approving a suggestion runs one publish job", () => {
 
   it("asks for no upload without Fireshare", () => {
     confirmApprove(suggestion, "Ace!", null);
-    expect(mocks.publishHighlight.mock.calls[0][3]).toBeNull();
+    expect(mocks.publishHighlight.mock.calls[0][4]).toBeNull();
   });
 
   it("keeps a running gag's member without uploading it, and its row can still upload it", async () => {
     const gags = [{ id: "g1", title: "Claw", members: ["h0", "h1"] }];
     useHighlights.setState({ state: { kind: "ready", listing: { records: [suggestion], gags } as never } });
     approveWithUpload(2);
-    expect(mocks.publishHighlight.mock.calls[0][2]).toMatchObject({ people: ["anna"] });
-    expect(mocks.publishHighlight.mock.calls[0][3]).toBeNull();
+    expect(mocks.publishHighlight.mock.calls[0][3]).toMatchObject({ people: ["anna"] });
+    expect(mocks.publishHighlight.mock.calls[0][4]).toBeNull();
     // Remembered for the upload of the gag video.
-    expect(mocks.setFireshareGame).toHaveBeenCalledWith("Deadlock", 2);
+    expect(mocks.setFireshareGame).toHaveBeenCalledWith("Deadlock", "rec", 2);
     jobs[0].end({ kind: "done", record: kept, export: null, upload: null });
     await flush();
     uploadKept(kept, "Deadlock");
-    expect(mocks.publishHighlight.mock.calls[1][3]).toEqual({ steamGame: "Deadlock", game: null });
+    expect(mocks.publishHighlight.mock.calls[1][4]).toEqual({ steamGame: "Deadlock", game: null });
   });
 
   it("shows saving, then uploading, then the row is done and the review states refresh", async () => {
@@ -181,7 +182,7 @@ describe("approving a suggestion runs one publish job", () => {
     action("Could not save", "Retry");
     await flush();
     expect(mocks.publishHighlight).toHaveBeenCalledTimes(2);
-    expect(mocks.publishHighlight.mock.calls[1].slice(0, 4)).toEqual(mocks.publishHighlight.mock.calls[0].slice(0, 4));
+    expect(mocks.publishHighlight.mock.calls[1].slice(0, 5)).toEqual(mocks.publishHighlight.mock.calls[0].slice(0, 5));
     expect(failed()).toEqual([]);
     expect(inFlight()).toMatchObject([{ id: "h1", title: "Ace!", phase: "saving" }]);
   });
@@ -195,7 +196,7 @@ describe("approving a suggestion runs one publish job", () => {
     mocks.getHighlights.mockImplementation(() => ok({ records: [{ ...kept, title: "Ace, again" }], gags: [] }));
     action("Could not upload", "Retry");
     await flush();
-    expect(mocks.publishHighlight.mock.calls[1].slice(0, 4)).toEqual(["rec", "h1", null, { steamGame: "Deadlock", game: null }]);
+    expect(mocks.publishHighlight.mock.calls[1].slice(0, 5)).toEqual(["rec", 0, "h1", null, { steamGame: "Deadlock", game: null }]);
     expect(inFlight()).toMatchObject([{ id: "h1", phase: "uploading", title: "Ace, again" }]);
     expect(failed()).toEqual([]);
   });
@@ -224,9 +225,20 @@ describe("Retry of a failed job", () => {
     await failSaving();
     useHighlights.setState({ id: "other", state: { kind: "ready", listing: { records: [], gags: [] } as never } });
     await retry();
-    expect(mocks.getHighlights).toHaveBeenLastCalledWith("rec");
-    expect(mocks.publishHighlight.mock.calls[1].slice(0, 2)).toEqual(["rec", "h1"]);
+    expect(mocks.getHighlights).toHaveBeenLastCalledWith("rec", 0);
+    expect(mocks.publishHighlight.mock.calls[1].slice(0, 3)).toEqual(["rec", 0, "h1"]);
     expect(useHighlights.getState().id).toBe("other");
+  });
+
+  it("keeps the Track volumes it was approved with, whatever the sliders say by then", async () => {
+    const quiet = { game: 20, mic: 100, voice: 100, other: 100 };
+    useTrackVolumes.setState({ recording: "rec", volumes: quiet });
+    approveWithUpload(2);
+    useTrackVolumes.setState({ recording: "other", volumes: { ...quiet, mic: 0 } });
+    await failSaving();
+    await retry();
+    expect(mocks.publishHighlight.mock.calls.map((c) => c[3].tracks)).toEqual([quiet, quiet]);
+    useTrackVolumes.setState({ recording: null });
   });
 
   it("saves a trim made since the failure, whichever recording is open by then", async () => {
@@ -235,7 +247,7 @@ describe("Retry of a failed job", () => {
     editSegments(suggestion, [{ startS: 13, endS: 17 }]);
     useHighlights.setState({ id: "other", state: { kind: "ready", listing: { records: [], gags: [] } as never } });
     await retry();
-    expect(mocks.publishHighlight.mock.calls[1][2]).toMatchObject({ saved: { segments: [{ startS: 13, endS: 17 }], title: "Ace!" } });
+    expect(mocks.publishHighlight.mock.calls[1][3]).toMatchObject({ saved: { segments: [{ startS: 13, endS: 17 }], title: "Ace!" } });
   });
 
   it("saves a selection moved since the failure", async () => {
@@ -245,7 +257,7 @@ describe("Retry of a failed job", () => {
     selectHighlight(suggestion);
     useView.getState().setIn(11);
     await retry();
-    expect(mocks.publishHighlight.mock.calls[1][2]).toMatchObject({ saved: { segments: [{ startS: 11, endS: 20 }] } });
+    expect(mocks.publishHighlight.mock.calls[1][3]).toMatchObject({ saved: { segments: [{ startS: 11, endS: 20 }] } });
   });
 
   it("saves the title the file has since given the record", async () => {
@@ -253,7 +265,7 @@ describe("Retry of a failed job", () => {
     await failSaving();
     mocks.getHighlights.mockImplementation(() => ok({ records: [{ ...suggestion, title: "Renamed" }], gags: [] }));
     await retry();
-    expect(mocks.publishHighlight.mock.calls[1][2]).toMatchObject({ saved: { title: "Renamed" } });
+    expect(mocks.publishHighlight.mock.calls[1][3]).toMatchObject({ saved: { title: "Renamed" } });
   });
 
   it("says so and ends when the record is not the suggestion it was", async () => {
@@ -328,7 +340,7 @@ describe("Cancel", () => {
   it("while saving leaves the record pending and takes “Saving…” back", async () => {
     approveWithUpload(2);
     cancelHighlightJob(inFlight()[0].jobId);
-    expect(mocks.cancelJob).toHaveBeenCalledWith(mocks.publishHighlight.mock.calls[0][4]);
+    expect(mocks.cancelJob).toHaveBeenCalledWith(mocks.publishHighlight.mock.calls[0][5]);
     jobs[0].end({ kind: "cancelled" });
     await flush();
     expect(inFlight()).toEqual([]);
@@ -363,7 +375,7 @@ describe("Undo of an approve", () => {
     approveWithUpload(2);
     const [job] = jobs;
     action("Saving", "Undo");
-    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { segments: [{ startS: 10, endS: 20 }], title: "Titel" });
+    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", 0, "h1", { segments: [{ startS: 10, endS: 20 }], title: "Titel" });
     // The job got as far as the upload before Undo cancelled it.
     job.send({ kind: "running", phase: "upload", fraction: 0 });
     job.end({ kind: "cancelled" });
@@ -394,7 +406,7 @@ describe("Upload from a kept row", () => {
 
   it("runs the publish job from the upload step with the remembered game", () => {
     uploadKept(kept, "Deadlock");
-    expect(mocks.publishHighlight.mock.calls[0].slice(0, 4)).toEqual(["rec", "h1", null, { steamGame: "Deadlock", game: null }]);
+    expect(mocks.publishHighlight.mock.calls[0].slice(0, 5)).toEqual(["rec", 0, "h1", null, { steamGame: "Deadlock", game: null }]);
     expect(inFlight()).toMatchObject([{ id: "h1", phase: "uploading", fraction: 0 }]);
   });
 
@@ -432,7 +444,7 @@ describe("approving a suggestion with segments", () => {
     selectSegment(gag, 1);
     useView.getState().dragSelection(152, 165);
     confirmApprove(gag, "Feed", null);
-    expect(mocks.publishHighlight.mock.calls[0][2]).toEqual({
+    expect(mocks.publishHighlight.mock.calls[0][3]).toEqual({
       expected: "suggested",
       saved: {
         segments: [
@@ -442,6 +454,7 @@ describe("approving a suggestion with segments", () => {
         title: "Feed",
       },
       people: [],
+      tracks: null,
     });
   });
 
@@ -451,7 +464,7 @@ describe("approving a suggestion with segments", () => {
     useView.getState().dragSelection(152, 165);
     confirmApprove(gag, "Feed", null);
     action("Saving", "Undo");
-    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", "h1", { segments: gag.segments, title: "Titel" });
+    expect(mocks.undoHighlightApprove).toHaveBeenCalledWith("rec", 0, "h1", { segments: gag.segments, title: "Titel" });
     await flush();
     expect(useHighlights.getState()).toMatchObject({ selectedId: "h1", draft: { segments: gag.segments, active: null } });
     expect(useView.getState()).toMatchObject({ inS: 100, outS: 170, skips: [{ fromS: 130, toS: 150 }] });

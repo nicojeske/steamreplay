@@ -10,6 +10,7 @@ import {
   type Segment,
   type Status,
   type TitledSegments,
+  type TrackVolumes,
   type Unapproved,
 } from "../bindings";
 import { gapsBetween, NO_STEPS, stepBy, type Steps, stepTaken } from "../lib/cuts";
@@ -24,7 +25,19 @@ import { loadHighlightCounts } from "./highlightCounts";
 import { openPanel } from "./panels";
 import { refreshReviewStates } from "./reviewStates";
 import { toast, type ToastAction } from "./toasts";
+import { tracksFor } from "./trackVolumes";
 import { useUi } from "./ui";
+import {
+  isTrimmed,
+  movedRange,
+  movedRecords,
+  movedSegments,
+  onFootage,
+  onVideoMoved,
+  sinceThen,
+  TRIMMED,
+  videoStart,
+} from "./videoStart";
 import { leaveMoment, reveal, useView } from "./view";
 
 /** What the Highlights tab shows of the open recording. `loading` is only the first read of a recording. */
@@ -117,11 +130,12 @@ export type FailedJob = {
       id: string;
       /** The record's status when it was approved. */
       from: Status;
-      /** The record's title when it was approved; `saved` has the one the dev gave it. */
+      /** The record's title when it was approved; `title` is the one the dev gave it. */
       recordTitle: string;
-      saved: TitledSegments;
       people: string[];
       upload: HighlightUpload | null;
+      /** The volumes of the Recording's Tracks when it was approved. */
+      tracks: TrackVolumes | null;
     }
   /** The record is kept, its upload failed. */
   | { kind: "upload"; id: string; gameName: string }
@@ -188,7 +202,7 @@ export const useHighlights = create<Store>((set, get) => ({
     try {
       state = {
         kind: "ready",
-        listing: await unwrap(commands.getHighlights(id)),
+        listing: await readListing(id),
       };
     } catch (e) {
       state = { kind: "error", message: errorMessage(e), details: errorDetails(e) };
@@ -203,7 +217,51 @@ export const useHighlights = create<Store>((set, get) => ({
   },
 }));
 
+/** The records of `recording` as on disk, with the times their footage has now. */
+async function readListing(recording: string): Promise<Listing> {
+  const offsetS = videoStart(recording);
+  const listing = await unwrap(commands.getHighlights(recording, offsetS));
+  // The video start can have moved while reading.
+  return { ...listing, records: movedRecords(listing.records, sinceThen(recording, offsetS)) };
+}
+
 const editsKey = (recording: string, id: string) => `${recording}/${id}`;
+
+onVideoMoved((recording, byS) => {
+  const move = (segments: readonly Segment[]) => movedSegments(segments, byS);
+  const steps = ({ past, future }: SegmentEdits["steps"]) => ({ past: past.map(move), future: future.map(move) });
+  useHighlights.setState((s) => ({
+    ...(s.id === recording && {
+      state: s.state.kind === "ready" ? { ...s.state, listing: { ...s.state.listing, records: movedRecords(s.state.listing.records, byS) } } : s.state,
+      draft: s.draft && movedDraft(s.draft, move, steps),
+    }),
+    edits: Object.fromEntries(
+      Object.entries(s.edits).map(([key, e]) =>
+        key.startsWith(editsKey(recording, "")) ? [key, { ...e, segments: move(e.segments), steps: steps(e.steps) }] : [key, e],
+      ),
+    ),
+    inFlight: s.inFlight.map((x) => (x.recording === recording && x.saved ? { ...x, saved: movedRange(x.saved, byS) } : x)),
+  }));
+});
+
+/** `draft` with the segments whose footage is still there; null without any. The view takes the selection along (`moveTimes`). */
+function movedDraft(
+  draft: SegmentDraft,
+  move: (segments: readonly Segment[]) => Segment[],
+  steps: (steps: SegmentEdits["steps"]) => SegmentEdits["steps"],
+): SegmentDraft | null {
+  const segments = onFootage(move(draft.segments));
+  if (segments.length === 0) return null;
+  // The oldest ones go first.
+  const gone = draft.segments.length - segments.length;
+  const { trim, active } = draft;
+  return {
+    ...draft,
+    segments,
+    active: active === null ? null : Math.max(0, active - gone),
+    trim: trim && { ...trim, before: { segments: onFootage(move(trim.before.segments)), steps: steps(trim.before.steps) } },
+  };
+}
 
 /** What the dev made of `r`, a record of the open recording; undefined when it is as on disk. */
 function editsOf(r: HighlightRecord): SegmentEdits | undefined {
@@ -400,7 +458,8 @@ export function suggestionToStep(): HighlightRecord | undefined {
 export function savedSegments(r: HighlightRecord): Segment[] | null {
   const draft = selectedDraft(r);
   if (draft && !owns(draft)) return null;
-  const { segments, active } = draft ?? { segments: editsOf(r)?.segments ?? r.segments, active: null };
+  const { segments, active } = draft ?? { segments: onFootage(editsOf(r)?.segments ?? r.segments), active: null };
+  if (segments.length === 0) return null;
   const { inS, outS } = useView.getState();
   return trimSegments(segments, active, inS, outS);
 }
@@ -423,11 +482,17 @@ export function isChanged(r: HighlightRecord): boolean {
   return edits?.status === r.status && !sameSegments(edits.segments, r.segments);
 }
 
-/** The segments of `r` as the dev left them, and the steps to there. Unlike `shownSegments`, not clamped to the recording. */
+/**
+ * The segments of `r` as the dev left them, as far as their footage is there, and the steps to there.
+ * All of them when it is all gone. Unlike `shownSegments`, not clamped to the recording's end.
+ */
 function madeOf(r: HighlightRecord): Trim["before"] {
   const { segments, steps } = editsOf(r) ?? { segments: r.segments, steps: NO_STEPS };
-  return { segments, steps };
+  return { segments: isTrimmed(segments) ? segments : onFootage(segments), steps };
 }
+
+/** Whether the footage of `r`, as the dev left it, is all gone: there is nothing to play or to save. */
+const isGone = (r: HighlightRecord) => isTrimmed(madeOf(r).segments);
 
 /** The trim of `r` that the view is in; a new one starts from what the dev made of `r` until now. */
 function currentTrim(r: HighlightRecord, draft: SegmentDraft): Trim {
@@ -452,7 +517,8 @@ function keepTrim(r: HighlightRecord, draft: SegmentDraft) {
 useView.subscribe((s, prev) => {
   const r = selectedRecord();
   const draft = r && selectedDraft(r);
-  if (!draft || r.status === "kept") return;
+  // Footage that was trimmed takes its times along, which is no trim of the suggestion.
+  if (!draft || r.status === "kept" || s.movedSeq !== prev.movedSeq) return;
   if (s.selectionSeq !== prev.selectionSeq) {
     // Not cleared or replaced by another one, but an in or out point set past the other end.
     const left = s.trimSeq !== prev.trimSeq && (owns(draft, prev) || draft.leftSeq === prev.selectionSeq);
@@ -500,8 +566,18 @@ function enter(r: HighlightRecord) {
   });
 }
 
+/** Selects `r`, whose footage is all gone: nothing to play and no in/out selection, and says so. */
+function selectGone(r: HighlightRecord) {
+  enter(r);
+  useView.getState().clearSelection();
+  leaveMoment();
+  useHighlights.setState({ selectedId: r.id, selectedGagId: null, draft: null, approvingId: null });
+  toast.infoOnce(TRIMMED);
+}
+
 /** Makes the suggestion, as the dev left it, the in/out selection, seeks to its start and plays. */
 export function selectHighlight(r: HighlightRecord) {
+  if (isGone(r)) return selectGone(r);
   const view = useView.getState();
   const { segments } = madeOf(r);
   enter(r);
@@ -517,11 +593,15 @@ export function selectHighlight(r: HighlightRecord) {
  * so changing in/out changes that segment; seeks to its start and plays. Selects `r` if it isn't.
  */
 export function selectSegment(r: HighlightRecord, i: number) {
-  const segments = shownSegments(r);
-  const segment = segments[i];
-  if (!segment) return;
+  const shown = shownSegments(r);
+  const segments = onFootage(shown);
+  if (!shown[i]) return;
+  // Those whose footage is gone are the first ones.
+  const active = i - (shown.length - segments.length);
+  const segment = segments[active];
+  if (!segment) return void toast.infoOnce(TRIMMED);
   enter(r);
-  review(r, segments, i);
+  review(r, segments, active);
   const view = useView.getState();
   view.seek(segment.startS);
   reveal(segment.startS);
@@ -575,8 +655,8 @@ function forgetEdits(recording: string, id: string) {
   const owned = savedSegments(r) !== null;
   const draft = selectedDraft(r);
   // A selection that isn't taken over stays whose it was.
-  useHighlights.setState({ draft: owned || !draft ? null : { ...draft, segments: r.segments, active: null } });
-  if (owned) review(r, r.segments);
+  useHighlights.setState({ draft: owned || !draft ? null : { ...draft, segments: onFootage(r.segments), active: null } });
+  if (owned && !isTrimmed(r.segments)) review(r, onFootage(r.segments));
 }
 
 /** Drops segment `i` of `r` (as shown), keeping the others as trimmed so far; the last one left stays. */
@@ -599,8 +679,10 @@ export function mergeSegments(r: HighlightRecord) {
 /** Brings the stored segments of `r` back, as one more step for Undo. */
 export function restoreSegments(r: HighlightRecord) {
   const { segments } = madeOf(r);
-  editSegments(r, r.segments);
-  playOn(segments, r.segments);
+  const stored = onFootage(r.segments);
+  if (stored.length === 0) return void toast.infoOnce(TRIMMED);
+  editSegments(r, stored);
+  playOn(segments, stored);
 }
 
 /** The open recording's records in the order the Highlights tab lists them; empty while it is not read. */
@@ -674,40 +756,33 @@ export function ignoreSelected(): boolean {
   if (decisionInFlight || isInFlight(recording, r.id)) return true;
   decisionInFlight = true;
   const before = idsAsListed();
+  const offsetS = videoStart(recording);
   void (async () => {
     const ignored = await decide(
       recording,
-      commands.ignoreHighlight(recording, r.id),
+      commands.ignoreHighlight(recording, offsetS, r.id),
       saysNot(`ignore “${r.title}”`),
     );
     decisionInFlight = false;
     if (!ignored) return;
     forgetEdits(recording, r.id);
     toast.success(`Ignored “${r.title}”`, [
-      { label: "Undo", run: () => void restore(recording, r, null) },
+      { label: "Undo", run: () => void restore(recording, r, offsetS) },
     ]);
     moveOn(recording, r.id, before);
   })();
   return true;
 }
 
-/**
- * Undo of an ignore or an approve: `r` is pending again with `putBack` as its range and title
- * (`null`: the ones it has), and selected if its recording is still open.
- */
-async function restore(
-  recording: string,
-  r: HighlightRecord,
-  putBack: TitledSegments | null,
-): Promise<HighlightRecord | null> {
+/** Undo of an ignore: `r`, with the times of video start `offsetS`, is pending again, and selected if its recording is still open. */
+async function restore(recording: string, r: HighlightRecord, offsetS: number): Promise<HighlightRecord | null> {
   const restored = await decide(
     recording,
-    commands.restoreHighlight(recording, r.id, putBack),
+    commands.restoreHighlight(recording, videoStart(recording), r.id, null),
     saysNot(`bring “${r.title}” back`),
   );
   if (restored) forgetEdits(recording, r.id);
-  if (restored && useHighlights.getState().id === recording)
-    selectHighlight({ ...r, ...(putBack ?? {}) });
+  if (restored && useHighlights.getState().id === recording) selectHighlight(movedRange(r, sinceThen(recording, offsetS)));
   return restored;
 }
 
@@ -715,14 +790,15 @@ async function restore(
  * Undo of an approve: Rust cancels its job if it still runs (an export, or an upload), waits for it
  * to end, and puts `r` back among the suggestions with `before` if the approve kept it; an upload the
  * server already finished keeps its link. Selects `r` again and says so when the video is on
- * Fireshare anyway.
+ * Fireshare anyway. `offsetS`: the video start when `r` was approved.
  */
 async function undoApprove(
   recording: string,
   r: HighlightRecord,
-  before: TitledSegments,
+  offsetS: number,
   title: string,
 ) {
+  const before: TitledSegments = { segments: r.segments, title: r.title };
   useHighlights.setState((s) => ({
     inFlight: s.inFlight.map((x) =>
       sameApproval(recording, r.id)(x) ? { ...x, undone: true } : x,
@@ -730,14 +806,14 @@ async function undoApprove(
   }));
   const restored = await decide(
     recording,
-    commands.undoHighlightApprove(recording, r.id, before),
+    commands.undoHighlightApprove(recording, offsetS, r.id, before),
     saysNot(`undo approving “${title}”`),
   );
   forgetEdits(recording, r.id);
   // Its upload may have failed; with the approve undone there is nothing to retry.
   forgetFailed(failedOf(recording, r.id));
   if (useHighlights.getState().id === recording)
-    selectHighlight(restored ? { ...r, ...before } : r);
+    selectHighlight(movedRange(r, sinceThen(recording, offsetS)));
   if (restored?.fireshareUrl)
     toast.info(`Undone; “${title}” is still on Fireshare`);
 }
@@ -756,6 +832,10 @@ export const OUTSIDE_SUGGESTION = "Selection is outside this suggestion";
 export function openApproveFor(r: HighlightRecord | undefined): boolean {
   const { id: recording, selectedId } = useHighlights.getState();
   if (!recording || !r || r.status === "kept" || isInFlight(recording, r.id)) return false;
+  if (isGone(r)) {
+    toast.infoOnce(TRIMMED);
+    return true;
+  }
   const { inS, outS } = useView.getState();
   if (inS === null || outS === null) {
     // The row still shows as selected (a moment or a marker was gone to since): take its range again.
@@ -838,6 +918,7 @@ export function confirmApprove(
           game: fireshare.game === undefined ? null : (fireshare.game ?? NO_GAME),
         }
       : null,
+    tracksFor(recording),
   );
   if (people) {
     unwrap(commands.setFireshareLastPeople(people)).catch((e: unknown) =>
@@ -846,7 +927,7 @@ export function confirmApprove(
   }
   if (fireshare?.game !== undefined) {
     const { gameName, game } = fireshare;
-    unwrap(commands.setFireshareGame(gameName, game ?? NO_GAME)).catch(
+    unwrap(commands.setFireshareGame(gameName, recording, game ?? NO_GAME)).catch(
       (e: unknown) => console.warn("could not remember the Fireshare game", e),
     );
   }
@@ -855,7 +936,7 @@ export function confirmApprove(
 }
 
 /**
- * Approves `r` with `saved` and `people` as one publish job: exports the clip and keeps the record,
+ * Approves `r` with `saved`, `people` and the Track volumes `tracks` as one publish job: exports the clip and keeps the record,
  * then uploads it when `upload` is given and Fireshare is connected. Undo cancels the job, or restores
  * the record with the range and title it had. A failed export leaves it as it was, a failed upload
  * leaves it kept without a link; both stay as a failed job, with Retry.
@@ -866,13 +947,14 @@ function approve(
   saved: TitledSegments,
   people: string[],
   upload: HighlightUpload | null,
+  tracks: TrackVolumes | null,
 ) {
   const jobId = crypto.randomUUID();
-  const before: TitledSegments = { segments: r.segments, title: r.title };
+  const offsetS = videoStart(recording);
   const undo: ToastAction[] = [
     {
       label: "Undo",
-      run: () => void undoApprove(recording, r, before, saved.title),
+      run: () => void undoApprove(recording, r, offsetS, saved.title),
     },
   ];
   // Kept as the suggestion's own, so that a Retry finds the trim also with another record selected.
@@ -888,8 +970,9 @@ function approve(
     (events) =>
       commands.publishHighlight(
         recording,
+        offsetS,
         r.id,
-        { expected: r.status, saved, people },
+        { expected: r.status, saved, people, tracks },
         upload,
         jobId,
         events,
@@ -923,7 +1006,7 @@ function approve(
     } else if (end.phase === "export") {
       toast.dismiss(toastId);
       jobFailed(
-        { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, recordTitle: r.title, saved, people, upload },
+        { kind: "approve", jobId, recording, id: r.id, title: saved.title, from: r.status, recordTitle: r.title, people, upload, tracks },
         end,
       );
     } else if (upload) uploadFailed(jobId, recording, r.id, saved.title, upload.steamGame, end);
@@ -933,7 +1016,7 @@ function approve(
 /** Whether record `id` of `recording` is kept in the file; false when that can't be read. */
 async function isKept(recording: string, id: string): Promise<boolean> {
   try {
-    const { records } = await unwrap(commands.getHighlights(recording));
+    const { records } = await readListing(recording);
     return records.some((r) => r.id === id && r.status === "kept");
   } catch {
     return false;
@@ -962,7 +1045,7 @@ export async function retryFailed(jobId: string) {
   if (!job) return;
   let listing: Listing;
   try {
-    listing = await unwrap(commands.getHighlights(job.recording));
+    listing = await readListing(job.recording);
   } catch (e) {
     toast.error(failedTo(`retry “${job.title}”`, e));
     return;
@@ -982,8 +1065,10 @@ export async function retryFailed(jobId: string) {
   const r = listing.records.find((x) => x.id === job.id);
   if (!r) nothing(`“${job.title}” is gone`);
   else if (job.kind === "approve") {
-    const title = r.title === job.recordTitle ? job.saved.title : r.title;
-    if (r.status === job.from) approve(job.recording, r, { segments: segmentsNow(job.recording, r), title }, job.people, job.upload);
+    const title = r.title === job.recordTitle ? job.title : r.title;
+    const segments = [...onFootage(segmentsNow(job.recording, r))];
+    if (r.status === job.from && segments.length === 0) nothing(`the footage of “${job.title}” is no longer in the recording`);
+    else if (r.status === job.from) approve(job.recording, r, { segments, title }, job.people, job.upload, job.tracks);
     else nothing(`“${job.title}” is ${r.status === "kept" ? "already kept" : r.status === "ignored" ? "ignored now" : "pending again"}`);
   } else if (r.status === "kept") upload(job.recording, r.id, r.title, job.gameName);
   else nothing(`“${job.title}” is no longer kept`);
@@ -1022,6 +1107,7 @@ function upload(recording: string, id: string, title: string, gameName: string) 
     (events) =>
       commands.publishHighlight(
         recording,
+        videoStart(recording),
         id,
         null,
         { steamGame: gameName, game: null },
@@ -1064,24 +1150,25 @@ export function uploadKept(
 export async function unapprove(r: HighlightRecord) {
   const { id: recording } = useHighlights.getState();
   if (!recording) return;
+  const offsetS = videoStart(recording);
   const unapproved = await decide(
     recording,
-    commands.unapproveHighlight(recording, r.id),
+    commands.unapproveHighlight(recording, offsetS, r.id),
     saysNot(`un-approve “${r.title}”`),
   );
   if (!unapproved) return;
   const { record, setAside } = unapproved;
   const text = `Un-approved “${record.title}”; its clip ${setAside ? "is deleted" : "was gone already"}${record.fireshareUrl ? ", but the video is still on Fireshare" : ""}`;
-  if (setAside) offerUndoUnapprove(recording, unapproved, setAside.file, (undo) => toast.success(text, undo));
+  if (setAside) offerUndoUnapprove(recording, offsetS, unapproved, setAside.file, (undo) => toast.success(text, undo));
   else toast.info(text);
 }
 
 /** Shows a toast (`show`) with Undo of an un-approve, and deletes the clip set aside as `file` when that toast goes without it. */
-function offerUndoUnapprove(recording: string, unapproved: Unapproved, file: string, show: (undo: ToastAction[]) => number) {
+function offerUndoUnapprove(recording: string, offsetS: number, unapproved: Unapproved, file: string, show: (undo: ToastAction[]) => number) {
   let pressed = false;
   const run = () => {
     pressed = true;
-    void undoUnapprove(recording, unapproved, file);
+    void undoUnapprove(recording, offsetS, unapproved, file);
   };
   toast.whenGone(show([{ label: "Undo", run }]), () => {
     if (!pressed) discardSetAside(file);
@@ -1089,13 +1176,13 @@ function offerUndoUnapprove(recording: string, unapproved: Unapproved, file: str
 }
 
 /** Undo of an un-approve: the record is kept again with its clip, unless it changed since. After another failure Undo is offered again. */
-async function undoUnapprove(recording: string, unapproved: Unapproved, file: string) {
-  const kept = await decide(recording, commands.undoUnapproveHighlight(recording, unapproved), (e) => {
+async function undoUnapprove(recording: string, offsetS: number, unapproved: Unapproved, file: string) {
+  const kept = await decide(recording, commands.undoUnapproveHighlight(recording, offsetS, unapproved), (e) => {
     const failure = failedTo(`undo un-approving “${unapproved.record.title}”`, e);
     if (e instanceof IpcError && (e.kind === "conflict" || e.kind === "notFound")) {
       toast.error(failure);
       discardSetAside(file);
-    } else offerUndoUnapprove(recording, unapproved, file, (undo) => toast.error(failure, undo));
+    } else offerUndoUnapprove(recording, offsetS, unapproved, file, (undo) => toast.error(failure, undo));
   });
   if (kept) forgetEdits(recording, kept.id);
 }
@@ -1262,7 +1349,7 @@ export async function ignoreRestOfGag(clicked: Gag) {
   await savingName;
   const gag = gagNow(recording, clicked);
   const before = idsAsListed();
-  const ignored = await decide(recording, commands.ignoreRestOfGag(recording, gag.id), saysNot(`ignore the rest of “${gag.title}”`));
+  const ignored = await decide(recording, commands.ignoreRestOfGag(recording, videoStart(recording), gag.id), saysNot(`ignore the rest of “${gag.title}”`));
   if (!ignored) return;
   if (ignored.length === 0) {
     toast.info(`Nothing pending left in “${gag.title}”`);
@@ -1273,7 +1360,7 @@ export async function ignoreRestOfGag(clicked: Gag) {
       label: "Undo",
       run: () =>
         void (async () => {
-          for (const r of ignored) await decide(recording, commands.restoreHighlight(recording, r.id, null), saysNot(`bring “${r.title}” back`));
+          for (const r of ignored) await decide(recording, commands.restoreHighlight(recording, videoStart(recording), r.id, null), saysNot(`bring “${r.title}” back`));
         })(),
     },
   ]);

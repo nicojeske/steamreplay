@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { VideoOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Info, VideoOff } from "lucide-react";
 import type { PreviewInfo, SessionDetail } from "../../bindings";
+import { TRACKS_NOTE } from "../../lib/nightcap";
 import { useReportAnalysis } from "../../state/analysis";
 import { useLoadExportedClips } from "../../state/exportedClips";
 import { useLoadHighlights } from "../../state/highlights";
@@ -23,16 +24,30 @@ export function Editor({ detail }: { detail: SessionDetail }) {
   useLoadHighlights(detail.summary.id);
   useLoadExportedClips(detail.summary.id);
   const [preview, setPreview] = useState<PreviewInfo | null>(null);
+  const playingOn = useRef(false);
+  // With all footage deleted there is no next player, and footage that comes back later doesn't start by itself.
+  useEffect(() => {
+    if (!hasMedia) playingOn.current = false;
+  }, [hasMedia]);
 
   return (
     <RecordingFrame
       hasMedia={hasMedia}
       player={
         hasMedia ? (
-          <Player id={detail.summary.id} onInfo={setPreview} />
+          // Its time 0 is the first chunk, and it knows no chunk after the last: with other ones, another player.
+          <>
+            <Player key={`${detail.summary.id} ${detail.chunks.first} ${detail.chunks.last}`} id={detail.summary.id} onInfo={setPreview} playingOn={playingOn} />
+            {detail.tracksNote && (
+              <p className="tracks-note">
+                <Info size={14} aria-hidden />
+                {TRACKS_NOTE[detail.tracksNote]}
+              </p>
+            )}
+          </>
         ) : (
           <EmptyState icon={<VideoOff size={28} />} title="This recording is empty">
-            <p className="muted">Steam has no video chunks for it on disk (any more). Info shows what is left.</p>
+            <p className="muted">There are no video chunks for it on disk (any more). Info shows what is left.</p>
           </EmptyState>
         )
       }

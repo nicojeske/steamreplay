@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use regex::Regex;
@@ -11,8 +12,14 @@ use specta::Type;
 
 use super::locate::{SteamAccount, game_name};
 use super::mpd::{MpdInfo, read_mpd};
+use super::nightcap;
 use super::timeline::{Marker, NAME_TS_FORMAT, Timeline, parse_timeline_filename, read_timeline};
+use super::zone::Zone;
 use crate::error::{AppError, AppResult};
+
+/// A manifest that was written less than this long ago belongs to a recording that is being written or
+/// trimmed: its newest chunk may not be there in every stream, or not whole.
+const LIVE_MPD_AGE: Duration = Duration::from_secs(5);
 
 /// Used when `session.mpd` is missing or unreadable. Steam always writes 3 s segments.
 const DEFAULT_SEGMENT_S: f64 = 3.0;
@@ -60,9 +67,27 @@ pub struct SessionSummary {
     #[serde(skip)]
     #[specta(skip)]
     pub started: NaiveDateTime,
+    /// The same moment in UTC, as the folder names count: the order of recordings, also in the hour a
+    /// clock change repeats.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub started_utc: NaiveDateTime,
+    /// The time zone `started` was read in.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub zone: Zone,
     /// From the chunk inventory, not `mediaPresentationDuration`.
     #[specta(type = specta_typescript::Number)]
     pub duration_s: f64,
+    /// Seconds from the Recording's start to video time 0 ([`video_offset`]): what lies between video
+    /// time and the times stored of it (see [`crate::stored_ranges`]).
+    #[specta(type = specta_typescript::Number)]
+    pub offset_s: f64,
+    /// Whether `offset_s` can be told now. Not without footage, nor for a saved clip whose manifest can't
+    /// be read: only that says where in its session it was cut from.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub offset_known: bool,
     pub marker_count: u32,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
@@ -71,6 +96,11 @@ pub struct SessionSummary {
 }
 
 impl SessionSummary {
+    /// The wall-clock time at `video_s`, right also when the clock changed since the start.
+    pub fn local_time(&self, video_s: f64) -> NaiveDateTime {
+        (self.zone)(self.started_utc + seconds(video_s))
+    }
+
     /// The evening this recording belongs to: one that starts before 06:00 counts to the day before.
     pub fn gaming_night(&self) -> NaiveDate {
         let day = self.started.date();
@@ -82,7 +112,8 @@ impl SessionSummary {
     }
 }
 
-/// Based on the video stream files that exist on disk.
+/// Based on the video stream files that exist on disk. Of a recording that is being written or trimmed
+/// the newest chunk is left out, here and so in everything that is shown or made of the recording.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChunkInventory {
@@ -112,6 +143,15 @@ pub struct SessionDetail {
     /// Timeline `endtime` in seconds since the timeline start.
     #[specta(type = Option<specta_typescript::Number>)]
     pub timeline_end_s: Option<f64>,
+    /// Whether the Game, Mic, Voice and Other Tracks (streams 2 to 5) can be used. Without them the
+    /// recording has its one sound, stream 1: Steam's, and Nightcap's with a [`Self::tracks_note`].
+    pub separate_tracks: bool,
+    /// Why a Recording of Nightcap's has no separate Tracks; `None` with them, and for Steam's.
+    pub tracks_note: Option<nightcap::TracksNote>,
+}
+
+fn seconds(s: f64) -> TimeDelta {
+    TimeDelta::milliseconds((s * 1000.0).round() as i64)
 }
 
 /// `115461900/bg/bg_1445790_…` → `115461900__bg__bg_1445790_…`: a recording id as a file name.
@@ -120,7 +160,7 @@ pub fn file_stem(id: &str) -> String {
     id.replace(['/', '\\'], "__")
 }
 
-/// `<prefix><appid>_<YYYYMMDD_HHMMSS>` → `(appid, local time)`. Used for `bg_` and `clip_` folders.
+/// `<prefix><appid>_<YYYYMMDD_HHMMSS>` → `(appid, UTC time)`. Used for `bg_` and `clip_` folders.
 pub fn parse_folder_name(name: &str, prefix: &str) -> Option<(u64, NaiveDateTime)> {
     let rest = name.get(..prefix.len()).filter(|p| p.eq_ignore_ascii_case(prefix)).map(|_| &name[prefix.len()..])?;
     let (appid, ts) = rest.split_once('_')?;
@@ -157,6 +197,26 @@ pub fn chunk_inventory(numbers: &BTreeSet<u32>) -> ChunkInventory {
         count: numbers.len() as u32,
         missing: (first..=last).filter(|n| !numbers.contains(n)).collect(),
     }
+}
+
+impl ChunkInventory {
+    /// All but the newest chunk; one chunk always stays.
+    fn without_newest(mut self) -> Self {
+        while self.last > self.first {
+            self.last -= 1;
+            if self.missing.pop_if(|n| *n == self.last).is_none() {
+                self.count -= 1;
+                break;
+            }
+        }
+        self
+    }
+}
+
+/// Whether the manifest at `mpd` was just written. One from the future counts too: its clock is another one.
+fn is_live(mpd: &Path) -> bool {
+    let modified = std::fs::metadata(mpd).and_then(|m| m.modified());
+    modified.is_ok_and(|t| t.elapsed().map_or(true, |age| age < LIVE_MPD_AGE))
 }
 
 /// Seconds from the bg folder timestamp to the start of the first chunk on disk.
@@ -246,7 +306,8 @@ fn subdirs(dir: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-fn candidates(root: &Path) -> Vec<Candidate> {
+fn candidates(account: &SteamAccount) -> Vec<Candidate> {
+    let root = &account.recordings_root;
     let mut out = Vec::new();
     let timelines = timelines_in(&root.join("timelines"));
 
@@ -255,7 +316,10 @@ fn candidates(root: &Path) -> Vec<Candidate> {
             log::warn!("skipping unexpected folder {}", dir.display());
             continue;
         };
-        let timeline = match_timeline(&timelines, appid, bg_ts);
+        // Nightcap's belongs to the Recording with the same time. One without a Marker has none, and
+        // must not get that of the Recording before it.
+        let timeline =
+            match_timeline(&timelines, appid, bg_ts).filter(|(ts, _)| !account.is_nightcap() || *ts == bg_ts);
         out.push(Candidate { kind: SessionKind::Background, id_name: name, appid, bg_ts, dir, timeline });
     }
 
@@ -286,13 +350,16 @@ fn candidates(root: &Path) -> Vec<Candidate> {
     out
 }
 
-fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> SessionDetail {
+fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>, zone: Zone) -> SessionDetail {
     let (chunks, size_bytes) = inventory(&c.dir).unwrap_or_else(|e| {
         log::warn!("{}", e.full());
         (ChunkInventory::default(), 0)
     });
     let mpd_path = c.dir.join("session.mpd");
-    let (mpd, mpd_error) = if mpd_path.is_file() {
+    let has_mpd = mpd_path.is_file();
+    // A saved clip is a copy, and nothing is added to it.
+    let chunks = if c.kind == SessionKind::Background && is_live(&mpd_path) { chunks.without_newest() } else { chunks };
+    let (mpd, mpd_error) = if has_mpd {
         match read_mpd(&mpd_path) {
             Ok(m) => (Some(m), None),
             Err(e) => {
@@ -306,7 +373,8 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
     let segment_s = mpd.as_ref().map_or(DEFAULT_SEGMENT_S, |m| m.segment_duration_s);
     let duration_s = duration(segment_s, &chunks);
     let offset_s = video_offset(mpd.as_ref(), &chunks);
-    let started_at = c.bg_ts + TimeDelta::milliseconds((offset_s * 1000.0).round() as i64);
+    let started_utc = c.bg_ts + seconds(offset_s);
+    let started_at = zone(started_utc);
 
     let (markers, markers_outside, timeline_lead_s, timeline_end_s) = match &c.timeline {
         Some((tl_ts, path)) => match read_timeline(path) {
@@ -322,15 +390,23 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
         None => (Vec::new(), 0, None, None),
     };
 
+    let info = account.is_nightcap().then(|| nightcap::read_info(&c.dir));
+    let separate_tracks = info.as_ref().is_some_and(|i| i.note.is_none());
+    let (name, tracks_note) = info.map_or((None, None), |i| (i.game, i.note));
+
     let summary = SessionSummary {
         id: format!("{}/{}/{}", account.account_id, c.kind.tag(), c.id_name),
         kind: c.kind,
         account_id: account.account_id.clone(),
         app_id: c.appid.to_string(),
-        game_name: game_name(names, c.appid),
+        game_name: name.unwrap_or_else(|| game_name(names, c.appid)),
         started_at: started_at.format("%Y-%m-%dT%H:%M:%S").to_string(),
         started: started_at,
+        started_utc,
+        zone,
         duration_s,
+        offset_s,
+        offset_known: chunks.count > 0 && (mpd.is_some() || (!has_mpd && c.kind == SessionKind::Background)),
         marker_count: markers.len() as u32,
         size_bytes,
         dir: c.dir,
@@ -346,20 +422,25 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
         timeline_file: c.timeline.map(|(_, p)| p),
         timeline_lead_s,
         timeline_end_s,
+        separate_tracks,
+        tracks_note,
     }
 }
 
 /// All sessions of all accounts, newest first.
-pub fn list_sessions(accounts: &[SteamAccount], names: &HashMap<u64, String>) -> Vec<SessionSummary> {
-    let mut out: Vec<_> = accounts
-        .iter()
-        .flat_map(|a| candidates(&a.recordings_root).into_iter().map(move |c| scan(a, c, names).summary))
-        .collect();
-    out.sort_by(|a, b| b.started_at.cmp(&a.started_at).then_with(|| a.id.cmp(&b.id)));
+pub fn list_sessions(accounts: &[SteamAccount], names: &HashMap<u64, String>, zone: Zone) -> Vec<SessionSummary> {
+    let mut out: Vec<_> =
+        accounts.iter().flat_map(|a| candidates(a).into_iter().map(move |c| scan(a, c, names, zone).summary)).collect();
+    out.sort_by(|a, b| b.started_utc.cmp(&a.started_utc).then_with(|| a.id.cmp(&b.id)));
     out
 }
 
-pub fn get_session(accounts: &[SteamAccount], names: &HashMap<u64, String>, id: &str) -> AppResult<SessionDetail> {
+pub fn get_session(
+    accounts: &[SteamAccount],
+    names: &HashMap<u64, String>,
+    id: &str,
+    zone: Zone,
+) -> AppResult<SessionDetail> {
     let (account_id, rest) = id.split_once('/').ok_or_else(|| AppError::NotFound(format!("bad session id '{id}'")))?;
     let account = accounts
         .iter()
@@ -367,11 +448,11 @@ pub fn get_session(accounts: &[SteamAccount], names: &HashMap<u64, String>, id: 
         .ok_or_else(|| AppError::NotFound(format!("account {account_id} not found")))?;
     let (kind_tag, name) = rest.split_once('/').ok_or_else(|| AppError::NotFound(format!("bad session id '{id}'")))?;
     let kind = SessionKind::from_tag(kind_tag);
-    candidates(&account.recordings_root)
+    candidates(account)
         .into_iter()
         .filter(|c| c.id_name == name)
         .find(|c| Some(c.kind) == kind)
-        .map(|c| scan(account, c, names))
+        .map(|c| scan(account, c, names, zone))
         .ok_or_else(|| AppError::NotFound(format!("session {id} not found")))
 }
 
@@ -396,12 +477,81 @@ mod tests {
         NaiveDate::from_ymd_opt(y, mo, d).unwrap().and_hms_opt(h, mi, s).unwrap()
     }
 
+    /// The tests that don't look at time zones read the folder names as wall-clock times.
+    fn utc(t: NaiveDateTime) -> NaiveDateTime {
+        t
+    }
+
+    /// Writes a manifest of a recording that was finished an hour ago: one just written means that it is
+    /// still being written.
+    fn write_manifest(path: &Path, text: &str) {
+        fs::write(path, text).unwrap();
+        let manifest = fs::File::options().write(true).open(path).unwrap();
+        manifest.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+    }
+
     fn touch_chunks(dir: &Path, numbers: impl IntoIterator<Item = u32>) {
         fs::create_dir_all(dir).unwrap();
         for n in numbers {
             fs::write(dir.join(format!("chunk-stream0-{n:05}.m4s")), b"v").unwrap();
             fs::write(dir.join(format!("chunk-stream1-{n:05}.m4s")), b"a").unwrap();
         }
+    }
+
+    fn berlin(utc: NaiveDateTime) -> NaiveDateTime {
+        use chrono::TimeZone as _;
+        chrono_tz::Europe::Berlin.from_utc_datetime(&utc).naive_local()
+    }
+
+    /// An account whose recordings have `chunks` 3 s chunks each and no manifest.
+    fn account_with(dir: &Path, names: &[&str], chunks: u32) -> SteamAccount {
+        let root = dir.join("gamerecordings");
+        for name in names {
+            touch_chunks(&root.join("video").join(name), 1..=chunks);
+        }
+        SteamAccount { account_id: "1".into(), recordings_root: root, export_dir: None }
+    }
+
+    #[test]
+    fn folder_times_are_utc_shown_on_the_zones_clock() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = account_with(dir.path(), &["bg_730_20261226_063745", "bg_730_20260726_063745"], 1);
+        let list = list_sessions(&[account], &HashMap::new(), berlin);
+        let starts: Vec<_> = list.iter().map(|s| s.started_at.as_str()).collect();
+        assert_eq!(starts, ["2026-12-26T07:37:45", "2026-07-26T08:37:45"]);
+        assert_eq!(list[0].gaming_night().to_string(), "2026-12-26"); // 07:37 is past 06:00
+    }
+
+    #[test]
+    fn times_across_the_change_to_winter_time() {
+        let dir = tempfile::tempdir().unwrap();
+        // 03:00 CEST becomes 02:00 CET at 01:00 UTC on 2026-10-25.
+        let account =
+            account_with(dir.path(), &["bg_1_20261025_003000", "bg_1_20261025_005950", "bg_1_20261025_011000"], 10);
+        let list = list_sessions(std::slice::from_ref(&account), &HashMap::new(), berlin);
+        // Newest first by the moment, not by the clock, which shows 02:10 for the newest.
+        let starts: Vec<_> = list.iter().map(|s| s.started_at.as_str()).collect();
+        assert_eq!(starts, ["2026-10-25T02:10:00", "2026-10-25T02:59:50", "2026-10-25T02:30:00"]);
+        assert_eq!(list[1].local_time(5.0).to_string(), "2026-10-25 02:59:55");
+        assert_eq!(list[1].local_time(30.0).to_string(), "2026-10-25 02:00:20");
+    }
+
+    #[test]
+    fn markers_keep_their_place_whatever_the_zone_does() {
+        let dir = tempfile::tempdir().unwrap();
+        // The timeline starts before the change to summer time (01:00 UTC), the recording after it.
+        let account = account_with(dir.path(), &["bg_1_20260329_010010"], 10);
+        let timelines = account.recordings_root.join("timelines");
+        fs::create_dir_all(&timelines).unwrap();
+        fs::write(
+            timelines.join("timeline_120260329_005950.json"),
+            r#"{"entries":[{"time":"27000","type":"usermarker"}]}"#,
+        )
+        .unwrap();
+        let d = get_session(&[account], &HashMap::new(), "1/bg/bg_1_20260329_010010", berlin).unwrap();
+        assert_eq!(d.summary.started_at, "2026-03-29T03:00:10");
+        assert_eq!(d.timeline_lead_s, Some(20.0));
+        assert_eq!(d.markers[0].video_time_s, 7.0);
     }
 
     #[test]
@@ -436,6 +586,15 @@ mod tests {
         let (inv, _) = inventory(empty.path()).unwrap();
         assert_eq!(inv.count, 0);
         assert_eq!(duration(3.0, &inv), 0.0);
+    }
+
+    #[test]
+    fn the_newest_chunk_that_is_there_is_left_out_but_never_the_only_one() {
+        let inv = |numbers: &[u32]| chunk_inventory(&numbers.iter().copied().collect());
+        assert_eq!(inv(&[3, 4, 5]).without_newest(), inv(&[3, 4]));
+        assert_eq!(inv(&[3, 4, 6, 9]).without_newest(), inv(&[3, 4, 6]));
+        assert_eq!(inv(&[3]).without_newest(), inv(&[3]));
+        assert_eq!(inv(&[]).without_newest(), inv(&[]));
     }
 
     #[test]
@@ -478,10 +637,10 @@ mod tests {
         let root = dir.path().join("gamerecordings");
         let bg = root.join("video/bg_1445790_20261015_210120");
         touch_chunks(&bg, 1..=1240);
-        fs::write(bg.join("session.mpd"), fixture("session_1445790.mpd")).unwrap();
+        write_manifest(&bg.join("session.mpd"), &fixture("session_1445790.mpd"));
         let pruned = root.join("video/bg_1623730_20261010_164846");
         touch_chunks(&pruned, 3418..=3420);
-        fs::write(pruned.join("session.mpd"), fixture("session_1623730_pruned.mpd")).unwrap();
+        write_manifest(&pruned.join("session.mpd"), &fixture("session_1623730_pruned.mpd"));
         fs::create_dir_all(root.join("video/bg_1623730_20261016_100000")).unwrap(); // just created
         fs::create_dir_all(root.join("video/not_a_session")).unwrap();
         fs::create_dir_all(root.join("timelines")).unwrap();
@@ -505,7 +664,7 @@ mod tests {
         let account = SteamAccount { account_id: "1".into(), recordings_root: root.clone(), export_dir: None };
         let mut names = HashMap::new();
         names.insert(1445790, "Make Way".to_owned());
-        let list = list_sessions(std::slice::from_ref(&account), &names);
+        let list = list_sessions(std::slice::from_ref(&account), &names, utc);
         assert_eq!(list.len(), 4);
         // newest first
         let starts: Vec<_> = list.iter().map(|s| s.started_at.as_str()).collect();
@@ -531,21 +690,21 @@ mod tests {
         assert_eq!(c.started_at, "2026-09-13T01:11:20"); // 22:53:41 + 2:17:39.841, matches the clip folder name
         assert_eq!(c.duration_s, 6.0);
 
-        let d = get_session(std::slice::from_ref(&account), &names, &main.id).unwrap();
+        let d = get_session(std::slice::from_ref(&account), &names, &main.id, utc).unwrap();
         assert_eq!(d.markers.len(), 2);
         assert_eq!(d.markers_outside, 4);
         assert_eq!(d.timeline_lead_s, Some(7.0));
         assert!(d.timeline_file.unwrap().ends_with("timeline_144579020261015_210113.json"));
         assert_eq!(d.mpd.unwrap().video.width, Some(5120));
 
-        let d = get_session(std::slice::from_ref(&account), &names, &c.id).unwrap();
+        let d = get_session(std::slice::from_ref(&account), &names, &c.id, utc).unwrap();
         assert_eq!(d.markers.len(), 0);
         assert_eq!(d.markers_outside, 1);
 
-        let d = get_session(std::slice::from_ref(&account), &names, &empty.id).unwrap();
+        let d = get_session(std::slice::from_ref(&account), &names, &empty.id, utc).unwrap();
         assert!(d.mpd.is_none());
         assert!(d.mpd_error.is_some());
 
-        assert!(matches!(get_session(&[account], &names, "1/bg/nope"), Err(AppError::NotFound(_))));
+        assert!(matches!(get_session(&[account], &names, "1/bg/nope", utc), Err(AppError::NotFound(_))));
     }
 }

@@ -36,7 +36,7 @@ let runs: Run[] = [];
 let logged: RecentEntry[] = [];
 
 const opts: EncodeOpts = { codec: "hevc", maxHeight: null, fps: null, crop16x9: false, target: { kind: "crf", q: 22 } };
-const spec: ExportSpec = { sessionId: "rec", segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" };
+const spec: ExportSpec = { sessionId: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original", tracks: null };
 const meta: UploadMeta = { title: "Ace", gameId: 2, tagIds: [1], folder: null };
 const result: ExportResult = { path: "/videos/ace.mp4", actualInS: 0, actualOutS: 9, segments: [{ startS: 0, endS: 9 }], sizeBytes: 10, encoder: "copy", fellBack: false };
 const URL = "https://clips.example.com/w/abc";
@@ -160,7 +160,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
     enqueue({ upload: meta });
     const [run] = runs;
     expect(run.args.slice(0, 2)).toEqual([
-      { export: { id: "rec", segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" }, path: null, recording: null, upload: meta },
+      { export: { id: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original", tracks: null }, path: null, recording: null, upload: meta },
       useExports.getState().jobs[0].jobId,
     ]);
   });
@@ -212,7 +212,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
   });
 
   it("uploads a file alone, with the recording it came from", async () => {
-    enqueue({ export: null, path: "/videos/old.mp4", clip: { recording: "rec", segments: spec.segments }, upload: meta, label: "Upload" });
+    enqueue({ export: null, path: "/videos/old.mp4", clip: { recording: "rec", offsetS: 0, segments: spec.segments }, upload: meta, label: "Upload" });
     expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/old.mp4", recording: "rec", upload: meta });
     expect(status()).toEqual({ kind: "running", phase: "upload", fraction: 0 });
     runs[0].end({ kind: "done", record: null, export: null, upload: { videoId: "abc", url: URL, duplicate: true } });
@@ -253,7 +253,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
 });
 
 describe("the upload dialog is told what the file plays", () => {
-  const clip = { recording: "rec", segments: [{ startS: 1, endS: 8 }] };
+  const clip = { recording: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }] };
   const request = () => useFireshare.getState().request;
 
   beforeEach(() => useFireshare.setState({ request: null }));
@@ -340,7 +340,7 @@ describe("a failed export", () => {
     await fail(0, { phase: "upload", error: { kind: "fireshare", message: "refused" }, path: result.path });
     useToasts.getState().toasts[0].actions!.find((a) => a.label === "Retry")!.run();
     expect(runs).toHaveLength(1);
-    expect(useFireshare.getState().request).toMatchObject({ submitLabel: "Upload", defaultTitle: "Ace", clip: { recording: "rec", segments: spec.segments } });
+    expect(useFireshare.getState().request).toMatchObject({ submitLabel: "Upload", defaultTitle: "Ace", clip: { recording: "rec", offsetS: 0, segments: spec.segments } });
     useFireshare.getState().request!.onSubmit(meta);
     expect(runs[1].args[0]).toEqual({ export: null, path: result.path, recording: "rec", upload: meta });
     expect(useExports.getState().jobs).toHaveLength(1);
@@ -411,6 +411,7 @@ describe("exporting the same clip again", () => {
     ["name", { name: "ace 2" }],
     ["no name", { name: null }],
     ["folder", { dir: "/videos/other" }],
+    ["the volume of a Track", { tracks: { game: 0, mic: 100, voice: 100, other: 100 } }],
   ];
   it.each(differs)("exports when only %s differs", async (_, over) => {
     logged = [onDisk()];
@@ -473,7 +474,7 @@ describe("Export & upload", () => {
   it("exports and then uploads a clip not exported before, once the dialog is sent", async () => {
     const queued = vi.fn();
     await exportAndUpload(queued);
-    expect(request()).toMatchObject({ submitLabel: "Export & upload", defaultTitle: "Deadlock", showRange: true, clip: { recording: "rec", segments: spec.segments } });
+    expect(request()).toMatchObject({ submitLabel: "Export & upload", defaultTitle: "Deadlock", showRange: true, clip: { recording: "rec", offsetS: 0, segments: spec.segments } });
     expect(runs).toHaveLength(0);
     request()!.onSubmit(meta);
     expect(queued).toHaveBeenCalledTimes(1);
@@ -486,7 +487,7 @@ describe("Export & upload", () => {
     logged = [onDisk({ segments })];
     const queued = vi.fn();
     await exportAndUpload(queued);
-    expect(request()).toMatchObject({ submitLabel: "Upload", defaultTitle: "Deadlock", showRange: true, clip: { recording: "rec", segments } });
+    expect(request()).toMatchObject({ submitLabel: "Upload", defaultTitle: "Deadlock", showRange: true, clip: { recording: "rec", offsetS: 0, segments } });
     request()!.onSubmit(meta);
     expect(queued).toHaveBeenCalledTimes(1);
     expect(runs[0].args[0]).toEqual({ export: null, path: "/videos/ace.mp4", recording: "rec", upload: meta });
@@ -881,7 +882,7 @@ describe("one row per file", () => {
     upload();
     const jobs = useExports.getState().jobs;
     expect(jobs).toHaveLength(2);
-    expect(jobs[0]).toMatchObject({ export: null, path: result.path, label: "Original quality", clip: { recording: "rec", segments: spec.segments } });
+    expect(jobs[0]).toMatchObject({ export: null, path: result.path, label: "Original quality", clip: { recording: "rec", offsetS: 0, segments: spec.segments } });
     expect(jobs[0].status.kind).toBe("queued");
     runs[1].end({ kind: "cancelled" });
     await flush();

@@ -11,11 +11,14 @@ use crate::media::export::{EncodeOpts, ExportModeKind, ExportPreset, ExportResul
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::Segment;
 use steamreplay_core::ledger::{self, ExportedClip};
+use steamreplay_core::tracks::TrackVolumes;
 
 /// The export step: the selection of a Recording, written into `dir`.
 pub struct QueueExport {
     pub exporter: Arc<dyn Exporter>,
     pub recording: String,
+    /// The offset of the video time that `segments` and the job's result are in.
+    pub offset_s: f64,
     /// The Recording's Steam game, for the Clip ledger.
     pub game_name: String,
     /// What to export, at least one; two or more are joined into the clip.
@@ -26,6 +29,8 @@ pub struct QueueExport {
     pub opts: EncodeOpts,
     /// The preset `opts` come from, for the Clip ledger.
     pub preset: ExportPreset,
+    /// The volumes of the Recording's Tracks; `None`: the Mix.
+    pub tracks: Option<TrackVolumes>,
 }
 
 /// One job of the export queue.
@@ -96,9 +101,9 @@ async fn upload_clip(ctx: &Ctx, path: &Path, recording: Option<String>, meta: &U
 /// the file is written).
 async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
-    let QueueExport { exporter, recording, game_name, segments, name, dir, opts, preset } = spec;
+    let QueueExport { exporter, recording, offset_s, game_name, segments, name, dir, opts, preset, tracks } = spec;
     let target = Target::Folder { dir: &dir, name: name.as_deref() };
-    let req = Request { segments: &segments, opts, target };
+    let req = Request { segments: &segments, opts, tracks, target };
     let clip = exporter.export(&req, &ctx.export_job()).await.map_err(|e| clip_export::plain_error(e, &dir))?;
     let ExportResult { path, actual_in_s, actual_out_s, segments, size_bytes, .. } = &clip.result;
     let logged = ExportedClip {
@@ -111,6 +116,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         mode: ExportModeKind::Precise,
         preset: Some(preset),
         opts: Some(opts),
+        tracks,
         size_bytes: *size_bytes,
         finished_at: chrono::Local::now().to_rfc3339(),
         fireshare_url: None,
@@ -118,7 +124,10 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         removed_from_recent: false,
     };
     let data_dir = ctx.data_dir.clone();
-    update_ledger("could not record the exported clip", move || ledger::record(&data_dir, &recording, &logged)).await;
+    update_ledger("could not record the exported clip", move || {
+        ledger::record(&data_dir, &recording, offset_s, &logged)
+    })
+    .await;
     Ok(clip.result)
 }
 
@@ -156,12 +165,14 @@ mod tests {
         QueueExport {
             exporter: stub::exporter(stub),
             recording: RECORDING.into(),
+            offset_s: 0.0,
             game_name: "Deadlock".into(),
             segments: vec![Segment { start_s: 1.0, end_s: 8.0 }],
             name: Some("ace".into()),
             dir: dir.join("out"),
             opts: crate::media::export::ORIGINAL_OPTS,
             preset: ExportPreset::Original,
+            tracks: None,
         }
     }
 
@@ -176,7 +187,7 @@ mod tests {
         let end = run(&ctx, job(Some(export(Stub::Writes(b"clip"), data.path())), None)).await;
         let JobEvent::Done { record: None, export: Some(result), upload: None } = end else { panic!("{end:?}") };
         assert_eq!(result.path, data.path().join("out").join("ace.mp4"));
-        let logged = ledger::clips_of(data.path(), RECORDING).unwrap();
+        let logged = ledger::clips_of(data.path(), RECORDING, 0.0).unwrap();
         assert_eq!(logged.len(), 1);
         assert_eq!(
             (&logged[0].path, logged[0].name.as_deref(), logged[0].game_name.as_str()),
@@ -192,6 +203,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_ledger_says_which_track_volumes_a_clip_has() {
+        let data = tempfile::tempdir().unwrap();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let tracks = Some(TrackVolumes { game: 30, ..Default::default() });
+        let spec = QueueExport { tracks, ..export(Stub::Writes(b"clip"), data.path()) };
+        run(&ctx, job(Some(spec), None)).await;
+        assert_eq!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0].tracks, tracks);
+    }
+
+    #[tokio::test]
     async fn an_export_with_cuts_joins_its_segments_and_logs_them() {
         let data = tempfile::tempdir().unwrap();
         let (ctx, _) = stub::ctx(data.path(), None);
@@ -200,7 +221,7 @@ mod tests {
         let end = run(&ctx, job(Some(spec), None)).await;
         let JobEvent::Done { export: Some(result), .. } = end else { panic!("{end:?}") };
         assert_eq!(result.segments, segments);
-        let logged = &ledger::clips_of(data.path(), RECORDING).unwrap()[0];
+        let logged = &ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0];
         assert_eq!((logged.in_s, logged.out_s, &logged.segments), (1.0, 8.0, &segments));
     }
 
@@ -216,7 +237,7 @@ mod tests {
             Segment { start_s: 20.0, end_s: 24.5 },
         ];
         let spec = QueueExport {
-            exporter: Arc::new(ClipExporter { deps, detail }),
+            exporter: Arc::new(ClipExporter { deps, detail, offset_s: 0.0 }),
             segments: segments.clone(),
             ..export(Stub::Fails, data.path())
         };
@@ -226,8 +247,62 @@ mod tests {
         // 3 + 2.25 + 4.5 s less two crossfades of 0.3 s, within a frame.
         let got = with_ffmpeg::duration(&paths, &result.path).await;
         assert!((got - 9.15).abs() <= 0.05, "{got} s long, want 9.15 s");
-        let logged = &ledger::clips_of(data.path(), RECORDING).unwrap()[0];
+        let logged = &ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0];
         assert_eq!((logged.in_s, logged.out_s, &logged.segments), (1.0, 24.5, &segments));
+    }
+
+    /// A Recording was trimmed while the app showed it: what is asked for in the times on screen is cut
+    /// from, and logged on, the footage that was seen, by its tone.
+    #[tokio::test]
+    async fn a_clip_asked_for_before_a_trim_is_of_the_footage_that_was_on_screen() {
+        use steamreplay_core::steam::{locate::SteamAccount, recordings::get_session};
+        use steamreplay_testkit::nightcap::{self, Sound, Sounds, Spec};
+
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("nightcap");
+        // Another tone in every chunk: 400 Hz, 600 Hz, 800 Hz and so on.
+        let sounds = Sounds {
+            game: Sound::Silence,
+            mic: Sound::Lavfi("aevalsrc=exprs='0.125*sin(2*PI*(400+200*floor(t/3))*t)':s=48000".into()),
+            voice: Sound::Silence,
+            other: Sound::Silence,
+        };
+        let r =
+            nightcap::make(&paths.ffmpeg, &root, Spec { first_chunk: 101, chunks: 6, sounds, ..Default::default() });
+        let detail = || {
+            let account = SteamAccount { account_id: "1".into(), recordings_root: root.clone(), export_dir: None };
+            get_session(&[account], &Default::default(), &format!("1/bg/{}", r.folder), |utc| utc).unwrap()
+        };
+        let shown = detail().offset_s;
+        let deps = with_ffmpeg::real_deps(paths.clone()).await;
+        let ask = |start_s: f64, end_s: f64| QueueExport {
+            exporter: Arc::new(ClipExporter { deps: deps.clone(), detail: detail(), offset_s: shown }),
+            offset_s: shown,
+            segments: vec![Segment { start_s, end_s }],
+            ..export(Stub::Fails, data.path())
+        };
+
+        r.trim(2);
+
+        let (ctx, _) = stub::ctx(data.path(), None);
+        let end = run(&ctx, job(Some(ask(9.5, 11.5)), None)).await;
+        let JobEvent::Done { export: Some(result), .. } = end else { panic!("{end:?}") };
+        assert!((result.actual_in_s - 9.5).abs() < 0.05, "answered in the times on screen: {result:?}");
+        let level = |file: &std::path::Path, hz| nightcap::level_db(&nightcap::samples(&paths.ffmpeg, file), hz);
+        assert!(level(&result.path, 1000.0) > -30.0, "the fourth chunk's tone");
+        assert!(level(&result.path, 1400.0) < -60.0, "not that of the footage at this time now");
+        let logged = &ledger::clips_of(data.path(), RECORDING, detail().offset_s).unwrap()[0];
+        assert!((logged.in_s - 3.5).abs() < 0.05, "{logged:?}");
+
+        // Half gone: the clip has what is left. All gone: it says so.
+        let end = run(&ctx, job(Some(ask(5.0, 8.0)), None)).await;
+        let JobEvent::Done { export: Some(result), .. } = end else { panic!("{end:?}") };
+        assert!((result.actual_in_s - 6.0).abs() < 0.05, "{result:?}");
+        assert!(level(&result.path, 800.0) > -30.0);
+        let end = run(&ctx, job(Some(ask(1.0, 3.0)), None)).await;
+        let JobEvent::Failed { error, .. } = end else { panic!("{end:?}") };
+        assert!(error.to_string().contains("no longer in the recording"), "{error}");
     }
 
     #[tokio::test]
@@ -246,7 +321,7 @@ mod tests {
         };
         let end = run(&ctx, upload_only).await;
         let JobEvent::Done { export: None, upload: Some(upload), .. } = end else { panic!("{end:?}") };
-        assert_eq!(ledger::clips_of(data.path(), RECORDING).unwrap()[0].fireshare_url, Some(upload.url));
+        assert_eq!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0].fireshare_url, Some(upload.url));
         let events = events.lock().unwrap();
         assert!(events.iter().all(|e| matches!(e, JobEvent::Running { phase: JobPhase::Upload, .. })), "{events:?}");
     }
@@ -259,7 +334,7 @@ mod tests {
         let end = run(&ctx, job(Some(export(Stub::Writes(b"already there"), data.path())), meta())).await;
         let JobEvent::Done { upload: Some(upload), .. } = end else { panic!("{end:?}") };
         assert!(upload.duplicate);
-        let logged = &ledger::clips_of(data.path(), RECORDING).unwrap()[0];
+        let logged = &ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0];
         assert_eq!((logged.upload_title.as_deref(), logged.name.as_deref()), (Some("Ace"), Some("ace")));
     }
 
@@ -270,7 +345,7 @@ mod tests {
         let (ctx, events) = stub::ctx(data.path(), Some(test_client(&base)));
         let end = run(&ctx, job(Some(export(Stub::Writes(b"abcdefghij"), data.path())), meta())).await;
         let JobEvent::Done { export: Some(exported), upload: Some(upload), .. } = end else { panic!("{end:?}") };
-        let logged = ledger::clips_of(data.path(), RECORDING).unwrap();
+        let logged = ledger::clips_of(data.path(), RECORDING, 0.0).unwrap();
         assert_eq!((&logged[0].path, logged[0].fireshare_url.as_ref()), (&exported.path, Some(&upload.url)));
         assert!(seen.lock().unwrap()[1].contains("name=\"title\"\r\n\r\nAce\r\n"));
         let phases: Vec<JobPhase> = events
@@ -311,7 +386,7 @@ mod tests {
         assert!(error.to_string().contains("rejected the API token"), "{error}");
         assert_eq!(path, data.path().join("out").join("ace.mp4"));
         assert!(path.is_file());
-        assert_eq!(ledger::clips_of(data.path(), RECORDING).unwrap()[0].fireshare_url, None);
+        assert_eq!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0].fireshare_url, None);
     }
 
     #[tokio::test]
@@ -347,7 +422,7 @@ mod tests {
         let job = job(Some(export(Stub::Hangs, data.path())), meta());
         let end = cancelled_in(data.path(), Some(test_client(&base)), job, JobPhase::Export).await;
         assert!(matches!(end, JobEvent::Cancelled), "{end:?}");
-        assert!(ledger::clips_of(data.path(), RECORDING).unwrap().is_empty());
+        assert!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap().is_empty());
         assert!(seen.lock().unwrap().is_empty());
     }
 
@@ -358,7 +433,7 @@ mod tests {
         let job = job(Some(export(Stub::Writes(b"held upload"), data.path())), meta());
         let end = cancelled_in(data.path(), Some(test_client(&base)), job, JobPhase::Upload).await;
         assert!(matches!(end, JobEvent::Cancelled), "{end:?}");
-        let logged = ledger::clips_of(data.path(), RECORDING).unwrap();
+        let logged = ledger::clips_of(data.path(), RECORDING, 0.0).unwrap();
         assert_eq!((logged.len(), logged[0].fireshare_url.as_ref()), (1, None));
     }
 }

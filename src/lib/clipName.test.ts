@@ -33,7 +33,7 @@ const exporting: JobStatus = { kind: "running", phase: "export", fraction: 0.4 }
 const job = (status: JobStatus, over: Partial<Job> = {}, name: string | null = null): Job => ({
   jobId: "j1",
   gameName: "Goblin Tunnels",
-  export: { sessionId: "rec", segments, name, dir: null, opts: ORIGINAL_OPTS, preset: "original" },
+  export: { sessionId: "rec", offsetS: 0, segments, name, dir: null, opts: ORIGINAL_OPTS, preset: "original", tracks: null },
   path: null,
   upload: null,
   defaultTitle: "Goblin Tunnels, Dec 24",
@@ -43,7 +43,7 @@ const job = (status: JobStatus, over: Partial<Job> = {}, name: string | null = n
 });
 /** Sends the logged file, as "Upload" on a finished clip does. */
 const uploading = (title: string | null, status: JobStatus = { kind: "running", phase: "upload", fraction: 0.2 }) =>
-  job(status, { export: null, path: PATH, clip: { recording: "rec", segments }, upload: meta(title) });
+  job(status, { export: null, path: PATH, clip: { recording: "rec", offsetS: 0, segments }, upload: meta(title) });
 
 describe("a clip is called", () => {
   it("by the title it was uploaded with, before the name of its export", () => {

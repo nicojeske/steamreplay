@@ -9,6 +9,7 @@ use steamreplay_core::highlights::{self, ClipRequest, Segment, Status, Suggestio
 use steamreplay_core::ledger::{
     self, EncodeOpts, ExportModeKind, ExportedClip, Quality, RECENT_LIMIT, UploadKind, UploadedClip, VideoCodec,
 };
+use steamreplay_core::tracks::TrackVolumes;
 
 const BG: &str = "115461900/bg/bg_1445790_20261015_210120";
 const CLIP: &str = "115461900/clip/clip_1623730_20261010_164846";
@@ -26,6 +27,7 @@ fn clip(file: &str, in_s: f64) -> ExportedClip {
         mode: ExportModeKind::Precise,
         preset: None,
         opts: None,
+        tracks: None,
         size_bytes: 1_234_567,
         finished_at: "2026-12-12T20:15:00+01:00".to_owned(),
         fireshare_url: Some("https://fireshare.example/w/abc".to_owned()),
@@ -68,8 +70,8 @@ fn a_joined_clip_keeps_its_segments_and_one_logged_without_them_has_one() {
     write_log(dir.path(), BG, &before.to_string());
     let segments = vec![Segment { start_s: 20.0, end_s: 24.0 }, Segment { start_s: 30.0, end_s: 32.5 }];
     let joined = ExportedClip { segments: segments.clone(), ..clip("joined.mp4", 20.0) };
-    ledger::record(dir.path(), BG, &joined).unwrap();
-    let clips = ledger::clips_of(dir.path(), BG).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &joined).unwrap();
+    let clips = ledger::clips_of(dir.path(), BG, 0.0).unwrap();
     assert_eq!(clips.iter().find(|c| c.path == joined.path), Some(&joined));
     let old = clips.iter().find(|c| c.path == Path::new("old.mp4")).unwrap();
     assert_eq!(old.segments, [Segment { start_s: 5.0, end_s: 9.5 }]);
@@ -92,9 +94,9 @@ fn a_clip_keeps_its_encode_options_and_one_logged_without_them_has_none() {
         crop_16x9: true,
         target: Quality::MaxSizeMb { mb: 10 },
     };
-    ledger::record(dir.path(), BG, &ExportedClip { opts: Some(opts), ..clip("new.mp4", 20.0) }).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &ExportedClip { opts: Some(opts), ..clip("new.mp4", 20.0) }).unwrap();
 
-    let clips = ledger::clips_of(dir.path(), BG).unwrap();
+    let clips = ledger::clips_of(dir.path(), BG, 0.0).unwrap();
     assert_eq!(clips.iter().map(|c| c.opts).collect::<Vec<_>>(), [None, Some(opts)]);
     let stored: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(log).unwrap()).unwrap();
     assert_eq!(
@@ -106,17 +108,32 @@ fn a_clip_keeps_its_encode_options_and_one_logged_without_them_has_none() {
 }
 
 #[test]
+fn a_clip_keeps_the_volumes_of_its_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let tracks = Some(TrackVolumes { game: 0, voice: 60, ..Default::default() });
+    ledger::record(dir.path(), BG, 0.0, &clip("mix.mp4", 1.0)).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &ExportedClip { tracks, ..clip("quiet.mp4", 20.0) }).unwrap();
+
+    let clips = ledger::clips_of(dir.path(), BG, 0.0).unwrap();
+    assert_eq!(clips.iter().map(|c| c.tracks).collect::<Vec<_>>(), [None, tracks]);
+    let stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(ledger::log_path(dir.path(), BG)).unwrap()).unwrap();
+    assert!(stored["clips"][0].get("tracks").is_none(), "{stored}");
+    assert_eq!(stored["clips"][1]["tracks"], json!({"game": 0, "mic": 100, "voice": 60, "other": 100}));
+}
+
+#[test]
 fn the_clips_with_their_files_include_hidden_ones_and_say_which_are_there() {
     let dir = tempfile::tempdir().unwrap();
     let there = dir.path().join("there.mp4");
     std::fs::write(&there, b"clip").unwrap();
     let hidden = ExportedClip { path: there.clone(), removed_from_recent: true, ..clip("x", 1.0) };
     let gone = ExportedClip { path: dir.path().join("gone.mp4"), ..clip("x", 2.0) };
-    ledger::record(dir.path(), BG, &hidden).unwrap();
-    ledger::record(dir.path(), BG, &gone).unwrap();
-    ledger::record(dir.path(), CLIP, &clip("other.mp4", 3.0)).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &hidden).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &gone).unwrap();
+    ledger::record(dir.path(), CLIP, 0.0, &clip("other.mp4", 3.0)).unwrap();
 
-    let got = ledger::clips_with_files(dir.path(), BG).unwrap();
+    let got = ledger::clips_with_files(dir.path(), BG, 0.0).unwrap();
     assert_eq!(got.iter().map(|e| (&e.entry, e.exists)).collect::<Vec<_>>(), [(&hidden, true), (&gone, false)]);
     assert!(got.iter().all(|e| e.recording == BG));
 }
@@ -124,7 +141,7 @@ fn the_clips_with_their_files_include_hidden_ones_and_say_which_are_there() {
 #[test]
 fn a_recording_without_a_log_has_no_clips() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(ledger::clips_of(dir.path(), BG).unwrap().is_empty());
+    assert!(ledger::clips_of(dir.path(), BG, 0.0).unwrap().is_empty());
 }
 
 #[test]
@@ -132,27 +149,27 @@ fn recorded_clips_are_listed_back_in_time_order_with_all_fields() {
     let dir = tempfile::tempdir().unwrap();
     let late = clip("late.mp4", 300.0);
     let early = ExportedClip { name: None, fireshare_url: None, mode: ExportModeKind::Fast, ..clip("early.mp4", 10.0) };
-    ledger::record(dir.path(), BG, &late).unwrap();
-    ledger::record(dir.path(), BG, &early).unwrap();
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [early, late]);
+    ledger::record(dir.path(), BG, 0.0, &late).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &early).unwrap();
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap(), [early, late]);
 }
 
 #[test]
 fn nothing_is_dropped_however_many_clips_there_are() {
     let dir = tempfile::tempdir().unwrap();
     for i in 0..50 {
-        ledger::record(dir.path(), BG, &clip(&format!("{i}.mp4"), f64::from(i))).unwrap();
+        ledger::record(dir.path(), BG, 0.0, &clip(&format!("{i}.mp4"), f64::from(i))).unwrap();
     }
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap().len(), 50);
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap().len(), 50);
 }
 
 #[test]
 fn recordings_keep_their_clips_apart() {
     let dir = tempfile::tempdir().unwrap();
-    ledger::record(dir.path(), BG, &clip("a.mp4", 1.0)).unwrap();
-    ledger::record(dir.path(), CLIP, &clip("b.mp4", 2.0)).unwrap();
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [clip("a.mp4", 1.0)]);
-    assert_eq!(ledger::clips_of(dir.path(), CLIP).unwrap(), [clip("b.mp4", 2.0)]);
+    ledger::record(dir.path(), BG, 0.0, &clip("a.mp4", 1.0)).unwrap();
+    ledger::record(dir.path(), CLIP, 0.0, &clip("b.mp4", 2.0)).unwrap();
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap(), [clip("a.mp4", 1.0)]);
+    assert_eq!(ledger::clips_of(dir.path(), CLIP, 0.0).unwrap(), [clip("b.mp4", 2.0)]);
 }
 
 #[test]
@@ -163,7 +180,7 @@ fn a_log_written_before_game_names_and_the_recent_flag_still_loads() {
         BG,
         r#"{"version":1,"clips":[{"path":"a.mp4","inS":1.0,"outS":2.0,"mode":"fast","sizeBytes":5,"finishedAt":"2026-12-12T20:15:00+01:00"}]}"#,
     );
-    let clips = ledger::clips_of(dir.path(), BG).unwrap();
+    let clips = ledger::clips_of(dir.path(), BG, 0.0).unwrap();
     assert_eq!(clips.len(), 1);
     assert_eq!(clips[0].game_name, "");
     assert_eq!((clips[0].mode, clips[0].preset), (ExportModeKind::Fast, None));
@@ -177,11 +194,11 @@ fn a_log_written_before_game_names_and_the_recent_flag_still_loads() {
 fn a_link_attached_to_a_known_recording_shows_in_its_list_and_leaves_other_clips_alone() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (unlinked("a.mp4", 1.0), unlinked("b.mp4", 2.0));
-    ledger::record(dir.path(), BG, &a).unwrap();
-    ledger::record(dir.path(), BG, &b).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &a).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &b).unwrap();
     ledger::attach_link(dir.path(), Path::new("b.mp4"), Some(BG), "https://fireshare.example/w/xyz", None).unwrap();
     let b_linked = ExportedClip { fireshare_url: Some("https://fireshare.example/w/xyz".to_owned()), ..b };
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [a, b_linked]);
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap(), [a, b_linked]);
 }
 
 #[test]
@@ -189,12 +206,12 @@ fn a_link_attached_without_a_recording_finds_the_clip_in_its_own_logs() {
     let dir = tempfile::tempdir().unwrap();
     let in_bg = unlinked("a.mp4", 1.0);
     let in_clip = unlinked("b.mp4", 2.0);
-    ledger::record(dir.path(), BG, &in_bg).unwrap();
-    ledger::record(dir.path(), CLIP, &in_clip).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &in_bg).unwrap();
+    ledger::record(dir.path(), CLIP, 0.0, &in_clip).unwrap();
     ledger::attach_link(dir.path(), Path::new("b.mp4"), None, "https://x/w/1", None).unwrap();
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [in_bg]);
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap(), [in_bg]);
     let linked = ExportedClip { fireshare_url: Some("https://x/w/1".to_owned()), ..in_clip };
-    assert_eq!(ledger::clips_of(dir.path(), CLIP).unwrap(), [linked]);
+    assert_eq!(ledger::clips_of(dir.path(), CLIP, 0.0).unwrap(), [linked]);
 }
 
 #[test]
@@ -204,37 +221,37 @@ fn a_link_for_an_unknown_path_is_a_no_op_with_or_without_a_recording() {
     ledger::attach_link(dir.path(), Path::new("nope.mp4"), None, "https://x", None).unwrap();
     assert!(!ledger::log_path(dir.path(), BG).exists());
     let a = unlinked("a.mp4", 1.0);
-    ledger::record(dir.path(), BG, &a).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &a).unwrap();
     ledger::attach_link(dir.path(), Path::new("nope.mp4"), Some(BG), "https://x", None).unwrap();
     ledger::attach_link(dir.path(), Path::new("nope.mp4"), None, "https://x", None).unwrap();
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [a]);
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap(), [a]);
 }
 
 #[test]
 fn a_title_given_on_upload_is_stored_with_the_link_and_leaves_the_name_alone() {
     let dir = tempfile::tempdir().unwrap();
     let a = unlinked("a.mp4", 1.0);
-    ledger::record(dir.path(), BG, &a).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &a).unwrap();
     ledger::attach_link(dir.path(), Path::new("a.mp4"), Some(BG), "https://x/w/1", Some("  The big one ")).unwrap();
     let linked = ExportedClip {
         fireshare_url: Some("https://x/w/1".to_owned()),
         upload_title: Some("The big one".to_owned()),
         ..a
     };
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap(), [linked]);
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap(), [linked]);
     assert_eq!(ledger::uploaded(dir.path()).unwrap()[0].title, "The big one");
 }
 
 #[test]
 fn an_upload_with_a_blank_title_keeps_the_title_the_clip_has() {
     let dir = tempfile::tempdir().unwrap();
-    ledger::record(dir.path(), BG, &unlinked("a.mp4", 1.0)).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &unlinked("a.mp4", 1.0)).unwrap();
     let attach = |title| ledger::attach_link(dir.path(), Path::new("a.mp4"), Some(BG), "https://x/w/1", title).unwrap();
     attach(Some(" "));
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap()[0].upload_title, None);
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap()[0].upload_title, None);
     attach(Some("First"));
     attach(None);
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap()[0].upload_title.as_deref(), Some("First"));
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap()[0].upload_title.as_deref(), Some("First"));
 }
 
 #[test]
@@ -246,10 +263,10 @@ fn a_log_without_upload_titles_reads_and_keeps_its_version() {
         "sizeBytes": 77, "finishedAt": "2026-12-20T18:00:00+01:00", "fireshareUrl": "https://x/w/1",
     }]});
     let log = write_log(dir.path(), BG, &before.to_string());
-    assert_eq!(ledger::clips_of(dir.path(), BG).unwrap()[0].upload_title, None);
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap()[0].upload_title, None);
     assert_eq!(ledger::uploaded(dir.path()).unwrap()[0].title, "Ace");
 
-    ledger::record(dir.path(), BG, &unlinked("new.mp4", 20.0)).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &unlinked("new.mp4", 20.0)).unwrap();
     let stored: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(log).unwrap()).unwrap();
     assert_eq!(stored["version"], 1);
     assert!(stored["clips"][0].get("uploadTitle").is_none(), "{stored}");
@@ -265,7 +282,7 @@ fn recent_is_the_newest_clips_of_all_recordings_newest_first_capped_at_the_limit
     for i in 0..25_u32 {
         let minute = (i * 7) % 25;
         let id = if i % 2 == 0 { BG } else { CLIP };
-        ledger::record(dir.path(), id, &finished(&format!("m{minute}.mp4"), minute)).unwrap();
+        ledger::record(dir.path(), id, 0.0, &finished(&format!("m{minute}.mp4"), minute)).unwrap();
     }
     let expected: Vec<String> = (5..25).rev().map(|m| format!("m{m}.mp4")).collect();
     assert_eq!(paths(&ledger::recent(dir.path()).unwrap()), expected);
@@ -277,9 +294,22 @@ fn recent_orders_by_the_moment_not_by_the_text_of_the_time() {
     // 12:00+02:00 is 10:00 UTC, which is earlier than 11:00+00:00 although its text sorts later.
     let earlier = ExportedClip { finished_at: "2026-12-12T12:00:00+02:00".to_owned(), ..clip("earlier.mp4", 1.0) };
     let later = ExportedClip { finished_at: "2026-12-12T11:00:00+00:00".to_owned(), ..clip("later.mp4", 2.0) };
-    ledger::record(dir.path(), BG, &earlier).unwrap();
-    ledger::record(dir.path(), CLIP, &later).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &earlier).unwrap();
+    ledger::record(dir.path(), CLIP, 0.0, &later).unwrap();
     assert_eq!(paths(&ledger::recent(dir.path()).unwrap()), ["later.mp4", "earlier.mp4"]);
+}
+
+#[test]
+fn recent_in_video_time_is_by_the_offset_of_each_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    ledger::record(dir.path(), BG, 0.0, &ExportedClip { in_s: 30.0, out_s: 40.0, ..finished("a.mp4", 1) }).unwrap();
+    let times = |starts: &[(&str, f64)]| {
+        let starts = starts.iter().map(|&(id, s)| (id.to_owned(), s)).collect();
+        let entry = ledger::recent_at(dir.path(), &starts).unwrap().remove(0).entry;
+        (entry.in_s, entry.out_s)
+    };
+    assert_eq!(times(&[]), (30.0, 40.0));
+    assert_eq!(times(&[(BG, 9.0)]), (21.0, 31.0));
 }
 
 #[test]
@@ -287,8 +317,9 @@ fn recent_carries_the_game_and_link_and_whether_the_file_exists() {
     let dir = tempfile::tempdir().unwrap();
     let present = dir.path().join("here.mp4");
     std::fs::write(&present, b"mp4").unwrap();
-    ledger::record(dir.path(), BG, &ExportedClip { path: present.clone(), ..finished("x", 2) }).unwrap();
-    ledger::record(dir.path(), BG, &ExportedClip { path: dir.path().join("gone.mp4"), ..finished("x", 1) }).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &ExportedClip { path: present.clone(), ..finished("x", 2) }).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &ExportedClip { path: dir.path().join("gone.mp4"), ..finished("x", 1) })
+        .unwrap();
     let recent = ledger::recent(dir.path()).unwrap();
     assert_eq!(recent.len(), 2);
     assert!(recent[0].exists && recent[0].entry.path == present);
@@ -300,8 +331,8 @@ fn recent_carries_the_game_and_link_and_whether_the_file_exists() {
 #[test]
 fn a_recent_entry_names_the_recording_its_clip_is_from() {
     let dir = tempfile::tempdir().unwrap();
-    ledger::record(dir.path(), "1/bg/bg_one", &finished("a.mp4", 1)).unwrap();
-    ledger::record(dir.path(), "1/clips/clip_two", &finished("b.mp4", 2)).unwrap();
+    ledger::record(dir.path(), "1/bg/bg_one", 0.0, &finished("a.mp4", 1)).unwrap();
+    ledger::record(dir.path(), "1/clips/clip_two", 0.0, &finished("b.mp4", 2)).unwrap();
 
     let of: Vec<_> = ledger::recent(dir.path()).unwrap().into_iter().map(|r| r.recording).collect();
     assert_eq!(of, ["1/clips/clip_two", "1/bg/bg_one"]);
@@ -310,8 +341,10 @@ fn a_recent_entry_names_the_recording_its_clip_is_from() {
 #[test]
 fn exporting_to_the_same_file_again_shows_it_once_with_the_newest_entry() {
     let dir = tempfile::tempdir().unwrap();
-    ledger::record(dir.path(), BG, &ExportedClip { name: Some("old".to_owned()), ..finished("same.mp4", 1) }).unwrap();
-    ledger::record(dir.path(), BG, &ExportedClip { name: Some("new".to_owned()), ..finished("same.mp4", 2) }).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &ExportedClip { name: Some("old".to_owned()), ..finished("same.mp4", 1) })
+        .unwrap();
+    ledger::record(dir.path(), BG, 0.0, &ExportedClip { name: Some("new".to_owned()), ..finished("same.mp4", 2) })
+        .unwrap();
     let recent = ledger::recent(dir.path()).unwrap();
     assert_eq!(recent.len(), 1);
     assert_eq!(recent[0].entry.name.as_deref(), Some("new"));
@@ -321,11 +354,11 @@ fn exporting_to_the_same_file_again_shows_it_once_with_the_newest_entry() {
 fn removing_from_recent_hides_the_clip_there_but_keeps_it_in_its_recordings_list() {
     let dir = tempfile::tempdir().unwrap();
     for (id, file, minute) in [(BG, "a.mp4", 1), (CLIP, "b.mp4", 2), (BG, "c.mp4", 3)] {
-        ledger::record(dir.path(), id, &finished(file, minute)).unwrap();
+        ledger::record(dir.path(), id, 0.0, &finished(file, minute)).unwrap();
     }
     ledger::remove_from_recent(dir.path(), Path::new("b.mp4")).unwrap();
     assert_eq!(paths(&ledger::recent(dir.path()).unwrap()), ["c.mp4", "a.mp4"]);
-    let kept = ledger::clips_of(dir.path(), CLIP).unwrap();
+    let kept = ledger::clips_of(dir.path(), CLIP, 0.0).unwrap();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].path, Path::new("b.mp4"));
     assert!(kept[0].removed_from_recent);
@@ -337,7 +370,7 @@ fn removing_from_recent_hides_the_clip_there_but_keeps_it_in_its_recordings_list
 fn removing_a_clip_from_recent_shrinks_the_list_instead_of_pulling_an_older_clip_in() {
     let dir = tempfile::tempdir().unwrap();
     for minute in 0..=RECENT_LIMIT as u32 {
-        ledger::record(dir.path(), BG, &finished(&format!("c{minute}.mp4"), minute)).unwrap();
+        ledger::record(dir.path(), BG, 0.0, &finished(&format!("c{minute}.mp4"), minute)).unwrap();
     }
     assert!(!paths(&ledger::recent(dir.path()).unwrap()).contains(&"c0.mp4".to_owned()));
     ledger::remove_from_recent(dir.path(), Path::new("c20.mp4")).unwrap();
@@ -356,7 +389,7 @@ fn removing_an_unknown_path_from_recent_is_a_no_op() {
 #[test]
 fn a_broken_log_does_not_hide_the_other_recordings_recent_clips() {
     let dir = tempfile::tempdir().unwrap();
-    ledger::record(dir.path(), BG, &finished("ok.mp4", 1)).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &finished("ok.mp4", 1)).unwrap();
     let broken = write_log(dir.path(), CLIP, "{ not json");
     assert_eq!(paths(&ledger::recent(dir.path()).unwrap()), ["ok.mp4"]);
     assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{ not json");
@@ -366,12 +399,12 @@ fn a_broken_log_does_not_hide_the_other_recordings_recent_clips() {
 
 #[test]
 fn a_corrupt_or_newer_log_is_an_error_and_stays_as_it_is() {
-    for content in ["{ not json", r#"{"version": 2, "clips": []}"#] {
+    for content in ["{ not json", r#"{"version": 3, "clips": []}"#] {
         let dir = tempfile::tempdir().unwrap();
         let path = write_log(dir.path(), BG, content);
         let results = [
-            ledger::clips_of(dir.path(), BG).map(drop),
-            ledger::record(dir.path(), BG, &clip("a.mp4", 1.0)),
+            ledger::clips_of(dir.path(), BG, 0.0).map(drop),
+            ledger::record(dir.path(), BG, 0.0, &clip("a.mp4", 1.0)),
             ledger::attach_link(dir.path(), Path::new("a.mp4"), Some(BG), "https://x", None),
         ];
         for r in results {
@@ -423,17 +456,19 @@ fn uploaded_lists_linked_highlights_and_exports_of_every_recording_with_file_exi
 
     // BG: a kept highlight with a link and its clip, one without a link, an ignored one that still has a link.
     let batch = [suggestion(100.0), suggestion(200.0), suggestion(300.0), suggestion(400.0)];
-    let added = highlights::add_suggestions(data, BG, "opus", AT, &batch, true).unwrap().added;
+    let added = highlights::add_suggestions(data, BG, 0.0, "opus", AT, &batch, true).unwrap().added;
     let range = |s: f64, t: &str| TitledSegments {
         segments: vec![Segment { start_s: s, end_s: s + 20.0 }],
         title: t.to_owned(),
     };
     let kept_linked =
-        highlights::approve(data, BG, &added[0].id, Status::Suggested, &range(100.0, "Kept"), &[], exporter).unwrap();
-    highlights::record_upload(data, BG, &added[0].id, &format!("{URL}hl1")).unwrap();
+        highlights::approve(data, BG, 0.0, &added[0].id, Status::Suggested, &range(100.0, "Kept"), &[], exporter)
+            .unwrap();
+    highlights::record_upload(data, BG, 0.0, &added[0].id, &format!("{URL}hl1")).unwrap();
     highlights::approve(
         data,
         BG,
+        0.0,
         &added[1].id,
         Status::Suggested,
         &range(200.0, "Kept, never uploaded"),
@@ -442,25 +477,26 @@ fn uploaded_lists_linked_highlights_and_exports_of_every_recording_with_file_exi
     )
     .unwrap();
     // Un-approved after the upload: no clip any more, but the link remains.
-    highlights::approve(data, BG, &added[2].id, Status::Suggested, &range(300.0, "Un-approved"), &[], exporter)
+    highlights::approve(data, BG, 0.0, &added[2].id, Status::Suggested, &range(300.0, "Un-approved"), &[], exporter)
         .unwrap();
-    highlights::record_upload(data, BG, &added[2].id, &format!("{URL}hl3")).unwrap();
-    highlights::unapprove(data, BG, &added[2].id).unwrap();
+    highlights::record_upload(data, BG, 0.0, &added[2].id, &format!("{URL}hl3")).unwrap();
+    highlights::unapprove(data, BG, 0.0, &added[2].id).unwrap();
     // added[3] stays a pending suggestion: it has no link.
 
     // CLIP: another highlight whose clip file was deleted by hand.
-    let other = highlights::add_suggestions(data, CLIP, "opus", AT, &[suggestion(50.0)], true).unwrap().added;
+    let other = highlights::add_suggestions(data, CLIP, 0.0, "opus", AT, &[suggestion(50.0)], true).unwrap().added;
     let gone =
-        highlights::approve(data, CLIP, &other[0].id, Status::Suggested, &range(50.0, "Gone"), &[], exporter).unwrap();
-    highlights::record_upload(data, CLIP, &other[0].id, &format!("{URL}hl4")).unwrap();
+        highlights::approve(data, CLIP, 0.0, &other[0].id, Status::Suggested, &range(50.0, "Gone"), &[], exporter)
+            .unwrap();
+    highlights::record_upload(data, CLIP, 0.0, &other[0].id, &format!("{URL}hl4")).unwrap();
     std::fs::remove_file(gone.clip.as_ref().unwrap()).unwrap();
 
     // Exports: one with a name and a file, one linked whose file is gone and has no name, one without link.
     let present = data.join("Export A.mp4");
     std::fs::write(&present, b"mp4").unwrap();
-    ledger::record(data, BG, &exported(&present, Some("Ace"), 10.0, Some("ex1"))).unwrap();
-    ledger::record(data, BG, &exported(&data.join("missing_clip.mp4"), None, 20.0, Some("ex2"))).unwrap();
-    ledger::record(data, BG, &exported(&present, Some("Not shared"), 30.0, None)).unwrap();
+    ledger::record(data, BG, 0.0, &exported(&present, Some("Ace"), 10.0, Some("ex1"))).unwrap();
+    ledger::record(data, BG, 0.0, &exported(&data.join("missing_clip.mp4"), None, 20.0, Some("ex2"))).unwrap();
+    ledger::record(data, BG, 0.0, &exported(&present, Some("Not shared"), 30.0, None)).unwrap();
 
     let listed = ledger::uploaded(data).unwrap();
     let by_url = |tail: &str| {
@@ -507,7 +543,7 @@ fn a_broken_file_does_not_hide_the_other_recordings_uploads() {
     let data = dir.path();
     let file = data.join("a.mp4");
     std::fs::write(&file, b"x").unwrap();
-    ledger::record(data, BG, &exported(&file, None, 1.0, Some("ok"))).unwrap();
+    ledger::record(data, BG, 0.0, &exported(&file, None, 1.0, Some("ok"))).unwrap();
     let broken = highlights::path(data, CLIP);
     std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
     std::fs::write(&broken, "{ not json").unwrap();
@@ -526,9 +562,9 @@ fn only_a_linked_clip_whose_file_exists_counts_as_an_uploaded_file() {
     for f in [&shared, &private] {
         std::fs::write(f, b"x").unwrap();
     }
-    ledger::record(data, BG, &exported(&shared, None, 1.0, Some("a"))).unwrap();
-    ledger::record(data, BG, &exported(&private, None, 2.0, None)).unwrap();
-    ledger::record(data, BG, &exported(&gone, None, 3.0, Some("b"))).unwrap();
+    ledger::record(data, BG, 0.0, &exported(&shared, None, 1.0, Some("a"))).unwrap();
+    ledger::record(data, BG, 0.0, &exported(&private, None, 2.0, None)).unwrap();
+    ledger::record(data, BG, 0.0, &exported(&gone, None, 3.0, Some("b"))).unwrap();
     assert!(ledger::is_uploaded_on_disk(data, &shared).unwrap());
     assert!(!ledger::is_uploaded_on_disk(data, &private).unwrap());
     assert!(!ledger::is_uploaded_on_disk(data, &gone).unwrap());
@@ -548,7 +584,7 @@ fn legacy(path: &str, recording: Option<&str>, link: Option<&str>) -> serde_json
 fn the_import_adds_an_entry_whose_clip_is_missing_from_its_log() {
     let dir = tempfile::tempdir().unwrap();
     ledger::import_recent_exports(dir.path(), &json!([legacy("old.mp4", Some(BG), Some("https://x/w/1"))])).unwrap();
-    let clips = ledger::clips_of(dir.path(), BG).unwrap();
+    let clips = ledger::clips_of(dir.path(), BG, 0.0).unwrap();
     assert_eq!(
         clips,
         [ExportedClip {
@@ -561,6 +597,7 @@ fn the_import_adds_an_entry_whose_clip_is_missing_from_its_log() {
             mode: ExportModeKind::Fast,
             preset: None,
             opts: None,
+            tracks: None,
             size_bytes: 77,
             finished_at: "2026-11-01T18:00:00+01:00".to_owned(),
             fireshare_url: Some("https://x/w/1".to_owned()),
@@ -584,9 +621,9 @@ fn the_import_passes_game_name_and_link_on_to_a_clip_already_in_the_log() {
     let dir = tempfile::tempdir().unwrap();
     // Logged by an earlier version: no game name, no link.
     let logged = ExportedClip { game_name: String::new(), fireshare_url: None, ..clip("old.mp4", 5.0) };
-    ledger::record(dir.path(), BG, &logged).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &logged).unwrap();
     ledger::import_recent_exports(dir.path(), &json!([legacy("old.mp4", Some(BG), Some("https://x/w/1"))])).unwrap();
-    let clips = ledger::clips_of(dir.path(), BG).unwrap();
+    let clips = ledger::clips_of(dir.path(), BG, 0.0).unwrap();
     assert_eq!(clips.len(), 1, "the clip is not added twice");
     assert_eq!(clips[0].game_name, "Old Game");
     assert_eq!(clips[0].fireshare_url.as_deref(), Some("https://x/w/1"));
@@ -596,11 +633,11 @@ fn the_import_passes_game_name_and_link_on_to_a_clip_already_in_the_log() {
 #[test]
 fn the_import_keeps_what_the_log_already_has_and_can_run_twice() {
     let dir = tempfile::tempdir().unwrap();
-    ledger::record(dir.path(), BG, &clip("old.mp4", 5.0)).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &clip("old.mp4", 5.0)).unwrap();
     let list = json!([legacy("old.mp4", Some(BG), Some("https://x/w/other")), legacy("new.mp4", Some(BG), None)]);
     ledger::import_recent_exports(dir.path(), &list).unwrap();
     ledger::import_recent_exports(dir.path(), &list).unwrap();
-    let clips = ledger::clips_of(dir.path(), BG).unwrap();
+    let clips = ledger::clips_of(dir.path(), BG, 0.0).unwrap();
     assert_eq!(clips.len(), 2);
     let old = clips.iter().find(|c| c.path == Path::new("old.mp4")).unwrap();
     assert_eq!(old.game_name, "Deep Rock");
@@ -617,7 +654,7 @@ fn the_import_skips_an_entry_it_cannot_read_and_still_succeeds() {
 
 #[test]
 fn the_import_fails_on_a_broken_or_newer_log_but_imports_the_rest_and_never_overwrites_it() {
-    for content in ["{ not json", r#"{"version": 2, "clips": []}"#] {
+    for content in ["{ not json", r#"{"version": 3, "clips": []}"#] {
         let dir = tempfile::tempdir().unwrap();
         let path = write_log(dir.path(), BG, content);
         let list = json!([legacy("a.mp4", Some(BG), None), legacy("b.mp4", Some(CLIP), None)]);

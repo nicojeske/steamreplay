@@ -19,6 +19,7 @@ use steamreplay_core::error::{AppError, AppResult, Message};
 use steamreplay_core::highlights::{ClipRequest, Segment};
 use steamreplay_core::media::ffmpeg::{FfmpegPaths, ProgressFn};
 use steamreplay_core::steam::recordings::SessionDetail;
+use steamreplay_core::tracks::TrackVolumes;
 
 /// What this machine offers: the ffmpeg to run, and how an encode picks its encoder (what the
 /// ffmpeg can encode, and the GPU family of the preview backend).
@@ -39,6 +40,7 @@ pub struct Job {
 }
 
 /// Where the clip goes.
+#[derive(Clone, Copy)]
 pub enum Target<'a> {
     /// `<dir>/<name>.mp4`, or the default file name without a `name` (blank counts as none); made
     /// unique. The mp4 title is the name, else the recording's game and start time.
@@ -110,6 +112,9 @@ pub struct Request<'a> {
     /// exactly and joined to the next with a crossfade ([`export::join`]).
     pub segments: &'a [Segment],
     pub opts: EncodeOpts,
+    /// The volumes of the recording's Tracks. The Mix without them, and for a recording without
+    /// separate Tracks.
+    pub tracks: Option<TrackVolumes>,
     pub target: Target<'a>,
 }
 
@@ -121,22 +126,13 @@ pub struct Clip {
     pub name: Option<String>,
 }
 
-/// `session.mpd` changed in the last few seconds: the game is still recording.
-fn is_live(detail: &SessionDetail) -> bool {
-    std::fs::metadata(detail.summary.dir.join("session.mpd"))
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok())
-        .is_some_and(|age| age.as_secs() < export::LIVE_MPD_AGE_S)
-}
-
 fn segment_s(detail: &SessionDetail) -> f64 {
     detail.mpd.as_ref().map_or(3.0, |m| m.segment_duration_s)
 }
 
 /// The chunks that cover the selection.
 pub fn snap(detail: &SessionDetail, in_s: f64, out_s: f64) -> AppResult<Snap> {
-    export::chunk_range(&detail.chunks, segment_s(detail), in_s, out_s, is_live(detail))
+    export::chunk_range(&detail.chunks, segment_s(detail), in_s, out_s)
 }
 
 /// Where the file name's time comes from: `in_s`, within the chunks on disk.
@@ -148,7 +144,7 @@ fn name_time(detail: &SessionDetail, in_s: f64) -> AppResult<f64> {
 /// `<dir>/<Game>_<date>.mp4` for the in point, made unique.
 pub fn default_path(detail: &SessionDetail, dir: &Path, in_s: f64) -> AppResult<PathBuf> {
     let t = name_time(detail, in_s)?;
-    let name = export::default_file_name(&detail.summary.game_name, &detail.summary.started_at, t);
+    let name = export::default_file_name(&detail.summary.game_name, detail.summary.local_time(t));
     Ok(export::dedupe(&dir.join(name)))
 }
 
@@ -163,6 +159,17 @@ fn encoding(deps: &Deps, opts: EncodeOpts, src: Option<(u32, u32)>) -> AppResult
         .ok_or_else(|| AppError::Refused(format!("this ffmpeg has no {:?} encoder", opts.codec)))?;
     let fallback = encoders::software(opts.codec, &deps.caps);
     Ok(Encoding { choice, fallback, opts, src })
+}
+
+/// The streams the clip's sound is made of. Silent Tracks are left out, but one stays, so that the clip
+/// has a sound whatever its volumes.
+fn sound_streams(detail: &SessionDetail, tracks: Option<TrackVolumes>) -> Vec<(u8, f64)> {
+    let Some(tracks) = tracks.filter(|t| detail.separate_tracks && !t.is_mix()) else {
+        return export::MIX.to_vec();
+    };
+    let gains = tracks.gains();
+    let heard: Vec<_> = gains.into_iter().filter(|&(_, gain)| gain > 0.0).collect();
+    if heard.is_empty() { gains[..1].to_vec() } else { heard }
 }
 
 /// The exact cut of `in_s..out_s` inside `snap`, at least one frame of the output long.
@@ -181,7 +188,7 @@ fn output(detail: &SessionDetail, req: &Request) -> AppResult<(PathBuf, String, 
                 Some(n) => export::clip_file_name(n),
                 None => {
                     let t = name_time(detail, req.segments.first().map_or(0.0, |s| s.start_s))?;
-                    export::default_file_name(&detail.summary.game_name, &detail.summary.started_at, t)
+                    export::default_file_name(&detail.summary.game_name, detail.summary.local_time(t))
                 }
             };
             let title =
@@ -206,6 +213,7 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
     let done = export::export(
         &deps.paths,
         &detail.summary.dir,
+        &sound_streams(detail, req.tracks),
         &snap,
         &range,
         &enc,
@@ -253,6 +261,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
     let done = export::export_joined(
         &deps.paths,
         &detail.summary.dir,
+        &sound_streams(detail, req.tracks),
         &cuts,
         &enc,
         &title,
@@ -306,11 +315,12 @@ pub async fn join_clips(deps: &Deps, clips: &[PathBuf], title: &str, out: &Path,
 
 /// The export of a Highlight's clip (ADR 0002): the segments [`steamreplay_core::highlights::approve`]
 /// asks for, each re-encoded exactly with the Original preset and joined with a crossfade, into
-/// `clip.out`.
-pub fn highlight_request<'a>(clip: &ClipRequest<'a>) -> Request<'a> {
+/// `clip.out`, with the Tracks at `tracks`.
+pub fn highlight_request<'a>(clip: &ClipRequest<'a>, tracks: Option<TrackVolumes>) -> Request<'a> {
     Request {
         segments: clip.segments,
         opts: export::ORIGINAL_OPTS,
+        tracks,
         target: Target::File { path: clip.out, title: clip.title },
     }
 }
@@ -347,7 +357,11 @@ pub(crate) mod tests {
                 game_name: "Foo: Bar".into(),
                 started: chrono::NaiveDateTime::parse_from_str(&started_at, "%Y-%m-%dT%H:%M:%S").unwrap(),
                 started_at,
+                started_utc: chrono::NaiveDateTime::parse_from_str("2026-10-15T21:01:20", "%Y-%m-%dT%H:%M:%S").unwrap(),
+                zone: |utc| utc,
                 duration_s: 9.0,
+                offset_s: 0.0,
+                offset_known: true,
                 marker_count: 0,
                 size_bytes: 3000,
                 dir,
@@ -361,6 +375,8 @@ pub(crate) mod tests {
             timeline_file: None,
             timeline_lead_s: None,
             timeline_end_s: None,
+            separate_tracks: false,
+            tracks_note: None,
         }
     }
 
@@ -374,7 +390,7 @@ pub(crate) mod tests {
 
     /// 1 to 8 s of the recording with the Original preset.
     fn request(target: Target<'_>) -> Request<'_> {
-        Request { segments: &[Segment { start_s: 1.0, end_s: 8.0 }], opts: export::ORIGINAL_OPTS, target }
+        Request { segments: &[Segment { start_s: 1.0, end_s: 8.0 }], opts: export::ORIGINAL_OPTS, tracks: None, target }
     }
 
     /// Deps for an ffmpeg that has `encoders` and, for a hardware encoder, the CUDA backend.
@@ -440,6 +456,18 @@ pub(crate) mod tests {
                 .unwrap_or_default();
             names.sort();
             names
+        }
+
+        #[test]
+        fn the_default_file_name_is_the_clock_time_also_across_a_clock_change() {
+            use chrono::TimeZone as _;
+            let root = tempfile::tempdir().unwrap();
+            let mut detail = recording(root.path());
+            // A second before 03:00 CEST becomes 02:00 CET.
+            detail.summary.started_utc = "2026-10-25T00:59:59".parse().unwrap();
+            detail.summary.zone = |utc| chrono_tz::Europe::Berlin.from_utc_datetime(&utc).naive_local();
+            let path = default_path(&detail, root.path(), 3.0).unwrap();
+            assert_eq!(path.file_name().unwrap(), "Foo_Bar_2026-10-25_02-00-02.mp4");
         }
 
         #[cfg_attr(not(unix), ignore = "the stand-in ffmpeg is a shell script")]
@@ -518,6 +546,7 @@ pub(crate) mod tests {
             let req = Request {
                 segments: &[Segment { start_s: 1.0, end_s: 8.0 }],
                 opts: opts(VideoCodec::Hevc),
+                tracks: None,
                 target: Target::Folder { dir: &out, name: Some("clip") },
             };
             let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
@@ -540,6 +569,7 @@ pub(crate) mod tests {
             let req = Request {
                 segments: &[Segment { start_s: 1.0, end_s: 8.0 }],
                 opts: opts(VideoCodec::Hevc),
+                tracks: None,
                 target: Target::Folder { dir: &out, name: None },
             };
             let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
@@ -557,6 +587,7 @@ pub(crate) mod tests {
             let req = Request {
                 segments: &[Segment { start_s: 1.0, end_s: 8.0 }],
                 opts: opts(VideoCodec::Hevc),
+                tracks: None,
                 target: Target::Folder { dir: &out, name: Some("clip") },
             };
             let err = export(&deps, &detail, &req, &job(root.path())).await.unwrap_err();
@@ -597,7 +628,8 @@ pub(crate) mod tests {
                 quote: None,
                 rank: 3,
             }];
-            highlights::add_suggestions(&data, RECORDING, "test", "2026-10-15T22:00:00+00:00", &batch, true).unwrap();
+            highlights::add_suggestions(&data, RECORDING, 0.0, "test", "2026-10-15T22:00:00+00:00", &batch, true)
+                .unwrap();
             data
         }
 
@@ -608,8 +640,8 @@ pub(crate) mod tests {
             job: &Job,
         ) -> AppResult<highlights::HighlightRecord> {
             let saved = TitledSegments { segments: vec![Segment { start_s: 2.0, end_s: 7.0 }], title: "Ace!".into() };
-            highlights::approve(data, RECORDING, "h1", Status::Suggested, &saved, &[], |clip| {
-                tauri::async_runtime::block_on(export(deps, detail, &highlight_request(clip), job)).map(|_| ())
+            highlights::approve(data, RECORDING, 0.0, "h1", Status::Suggested, &saved, &[], |clip| {
+                tauri::async_runtime::block_on(export(deps, detail, &highlight_request(clip, None), job)).map(|_| ())
             })
         }
 
@@ -666,7 +698,7 @@ pub(crate) mod tests {
             let detail = recording(root.path());
             let deps = deps(ffmpeg.clone(), "hevc_nvenc libx265");
             let out = root.path().join("clip.mp4");
-            let req = highlight_request(&ClipRequest { out: &out, segments: &TWO, title: "Ace" });
+            let req = highlight_request(&ClipRequest { out: &out, segments: &TWO, title: "Ace" }, None);
             let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
             assert_eq!((clip.result.encoder.as_str(), clip.result.fell_back), ("libx265", true));
             assert_eq!((clip.result.actual_in_s, clip.result.actual_out_s), (1.0, 8.0));
@@ -686,7 +718,7 @@ pub(crate) mod tests {
             let detail = recording(root.path());
             let deps = deps(ffmpeg, "hevc_nvenc libx265");
             let out = root.path().join("out/clip.mp4");
-            let req = highlight_request(&ClipRequest { out: &out, segments: &TWO, title: "Ace" });
+            let req = highlight_request(&ClipRequest { out: &out, segments: &TWO, title: "Ace" }, None);
             let err = export(&deps, &detail, &req, &job(root.path())).await.unwrap_err();
             assert!(matches!(err, AppError::Ffmpeg(_)), "{err:?}");
             assert!(files(&root.path().join("out")).is_empty(), "{:?}", files(&root.path().join("out")));
@@ -710,7 +742,7 @@ pub(crate) mod tests {
                 ..job(root.path())
             };
             let out = root.path().join("clip.mp4");
-            let req = highlight_request(&ClipRequest { out: &out, segments: &TWO, title: "Ace" });
+            let req = highlight_request(&ClipRequest { out: &out, segments: &TWO, title: "Ace" }, None);
             export(&deps, &detail, &req, &job).await.unwrap();
             let seen = seen.lock().unwrap();
             // Snapshots fill the first half, the encode the second: half the encode is 0.75.
@@ -733,7 +765,7 @@ pub(crate) mod tests {
             let deps = deps(ffmpeg.clone(), "hevc_nvenc libx265");
             let out = root.path().join("clip.mp4");
             let segments = [Segment { start_s: 1.5, end_s: 7.2 }];
-            let req = highlight_request(&ClipRequest { out: &out, segments: &segments, title: "Ace" });
+            let req = highlight_request(&ClipRequest { out: &out, segments: &segments, title: "Ace" }, None);
             export(&deps, &detail, &req, &job(root.path())).await.unwrap();
             // The arguments of the release before segments (v0.7.2), recorded from it.
             assert_eq!(
@@ -766,7 +798,7 @@ pub(crate) mod tests {
                 let out = root.path().join("out");
                 let target = Target::Folder { dir: &out, name: Some("Ace") };
                 let segments = &[Segment { start_s: 1.5, end_s: 7.2 }];
-                let req = Request { segments, opts: DISCORD_CROPPED, target };
+                let req = Request { segments, opts: DISCORD_CROPPED, tracks: None, target };
                 export(&deps, &detail, &req, &job(root.path())).await.unwrap();
                 // The arguments before exports could have cuts (v0.10.3), recorded from it.
                 assert_eq!(
@@ -790,7 +822,7 @@ pub(crate) mod tests {
             let deps = deps(ffmpeg.clone(), "libx264");
             let out = root.path().join("out");
             let target = Target::Folder { dir: &out, name: Some("Ace") };
-            let req = Request { segments: &TWO, opts: DISCORD_CROPPED, target };
+            let req = Request { segments: &TWO, opts: DISCORD_CROPPED, tracks: None, target };
             let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
             assert_eq!((clip.result.path, clip.name.as_deref()), (out.join("Ace.mp4"), Some("Ace")));
             assert_eq!(clip.result.segments, TWO);
@@ -820,7 +852,7 @@ pub(crate) mod tests {
             assert!(matches!(err, AppError::Ffmpeg(_)), "{err:?}");
             assert_eq!(std::fs::read(highlights::path(&data, RECORDING)).unwrap(), before);
             assert!(!highlights::clip_path(&data, RECORDING, "h1").exists());
-            assert_eq!(highlights::list(&data, RECORDING).unwrap().records[0].status, Status::Suggested);
+            assert_eq!(highlights::list(&data, RECORDING, 0.0).unwrap().records[0].status, Status::Suggested);
         }
     }
 
@@ -829,6 +861,7 @@ pub(crate) mod tests {
     pub(crate) mod with_ffmpeg {
         use super::*;
         use steamreplay_core::media::ffmpeg;
+        use steamreplay_testkit::nightcap;
 
         /// Frames per second of [`footage`].
         const FPS: f64 = 20.0;
@@ -964,7 +997,7 @@ pub(crate) mod tests {
             let detail = footage(root.path(), &paths).await;
             let deps = real_deps(paths.clone()).await;
             let out = root.path().join("clip.mp4");
-            let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
+            let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" }, None);
             export(&deps, &detail, &req, &job(root.path())).await.unwrap();
 
             let frame = 1.0 / FPS;
@@ -1029,6 +1062,104 @@ pub(crate) mod tests {
             .await;
         }
 
+        /// 12 s of a recording of Nightcap's, a tone per Track.
+        fn nightcap(paths: &FfmpegPaths, root: &Path) -> (nightcap::Recording, SessionDetail) {
+            let made = nightcap::make(&paths.ffmpeg, &root.join("nightcap"), nightcap::Spec::default());
+            let mut detail = recording(root);
+            detail.summary.dir = made.dir.clone();
+            detail.chunks = ChunkInventory { first: 1, last: 4, count: 4, missing: vec![] };
+            detail.separate_tracks = true;
+            (made, detail)
+        }
+
+        /// The levels of the tones of Game, Mic, Voice and Other in `samples`, in dB.
+        fn levels(samples: &[f32]) -> [f64; 4] {
+            nightcap::Track::ALL.map(|t| nightcap::level_db(samples, t.tone_hz()))
+        }
+
+        /// [`levels`] near the start and near the end of `clip`: apart, as a tone's phase jumps at a join.
+        fn levels_at_both_ends(paths: &FfmpegPaths, clip: &Path) -> [[f64; 4]; 2] {
+            let samples = nightcap::samples(&paths.ffmpeg, clip);
+            let s = nightcap::SAMPLE_RATE as usize;
+            [levels(&samples[s / 2..5 * s / 2]), levels(&samples[samples.len() - 5 * s / 2..samples.len() - s / 2])]
+        }
+
+        #[tokio::test]
+        async fn the_tracks_are_in_a_clip_at_their_volumes() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let (_, detail) = nightcap(&paths, root.path());
+            let deps = real_deps(paths.clone()).await;
+            let out = root.path().join("clip.mp4");
+            let tracks = |game, mic, voice, other| Some(TrackVolumes { game, mic, voice, other });
+            // -18 dB each as recorded; the volume is squared, so 50 % is 12 dB less.
+            for (volumes, want) in [
+                (tracks(0, 100, 100, 100), [-99.0, -18.0, -18.0, -18.0]),
+                (tracks(100, 50, 100, 0), [-18.0, -30.0, -18.0, -99.0]),
+                (tracks(0, 0, 100, 0), [-99.0, -99.0, -18.0, -99.0]),
+                (tracks(0, 0, 0, 0), [-99.0; 4]),
+                (tracks(100, 100, 100, 100), [-18.0; 4]),
+                (None, [-18.0; 4]),
+            ] {
+                for segments in [&[Segment { start_s: 1.0, end_s: 8.0 }][..], &TWO_SHORT] {
+                    let clip = ClipRequest { out: &out, segments, title: "Ace" };
+                    export(&deps, &detail, &highlight_request(&clip, volumes), &job(root.path())).await.unwrap();
+                    let got = levels_at_both_ends(&paths, &out);
+                    let fits =
+                        |(got, want): (f64, f64)| if want < -60.0 { got < -60.0 } else { (got - want).abs() < 1.0 };
+                    assert!(
+                        got.iter().all(|got| got.iter().copied().zip(want).all(fits)),
+                        "{volumes:?}, {segments:?}: {got:?}, want {want:?}"
+                    );
+                }
+            }
+        }
+
+        const TWO_SHORT: [Segment; 2] = [Segment { start_s: 1.0, end_s: 4.0 }, Segment { start_s: 6.0, end_s: 9.5 }];
+
+        #[tokio::test]
+        async fn a_recording_without_separate_tracks_keeps_its_one_sound() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let (_, mut detail) = nightcap(&paths, root.path());
+            detail.separate_tracks = false;
+            let out = root.path().join("clip.mp4");
+            let clip = ClipRequest { out: &out, segments: &TWO_SHORT, title: "Ace" };
+            let quiet = Some(TrackVolumes { game: 0, ..Default::default() });
+            let deps = real_deps(paths.clone()).await;
+            export(&deps, &detail, &highlight_request(&clip, quiet), &job(root.path())).await.unwrap();
+            let got = levels_at_both_ends(&paths, &out);
+            assert!(got.iter().flatten().all(|db| (db + 18.0).abs() < 1.0), "{got:?}");
+        }
+
+        /// Four loud Tracks go over full scale together. Mixed here, all but at full volume, they sound as
+        /// the Mix does: neither side turns anything down.
+        #[tokio::test]
+        async fn mixed_here_the_tracks_are_as_loud_as_the_mix_also_over_full_scale() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let loud = |hz| nightcap::Sound::Lavfi(format!("aevalsrc=0.5*sin(2*PI*{hz}*t):s=48000"));
+            let sounds = nightcap::Sounds { game: loud(600), mic: loud(2200), voice: loud(1000), other: loud(1500) };
+            let spec = nightcap::Spec { sounds, ..Default::default() };
+            let made = nightcap::make(&paths.ffmpeg, &root.path().join("nightcap"), spec);
+            let mut detail = recording(root.path());
+            detail.summary.dir = made.dir.clone();
+            detail.chunks = ChunkInventory { first: 1, last: 4, count: 4, missing: vec![] };
+            detail.separate_tracks = true;
+            let deps = real_deps(paths.clone()).await;
+            let mut got = Vec::new();
+            for tracks in [None, Some(TrackVolumes { other: 99, ..Default::default() })] {
+                let out = root.path().join("clip.mp4");
+                let clip = ClipRequest { out: &out, segments: &[Segment { start_s: 1.0, end_s: 8.0 }], title: "Ace" };
+                export(&deps, &detail, &highlight_request(&clip, tracks), &job(root.path())).await.unwrap();
+                let samples = nightcap::samples(&paths.ffmpeg, &out);
+                got.push((levels(&samples), samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()))));
+            }
+            let [(mix, mix_peak), (ours, our_peak)] = got[..] else { unreachable!() };
+            assert!(mix.iter().zip(ours).all(|(a, b)| (a - b).abs() < 0.5), "{mix:?} {ours:?}");
+            assert!(mix_peak > 1.5 && (mix_peak - our_peak).abs() < 0.1, "peaks {mix_peak} {our_peak}");
+        }
+
         #[tokio::test]
         async fn a_size_target_holds_for_the_joined_clip() {
             let Some(paths) = ffmpeg_or_skip() else { return };
@@ -1046,7 +1177,12 @@ pub(crate) mod tests {
                 Segment { start_s: 25.0, end_s: 29.0 },
             ];
             let opts = EncodeOpts { target: Quality::MaxSizeMb { mb: 1 }, ..opts(VideoCodec::H264) };
-            let req = |segments| Request { segments, opts, target: Target::Folder { dir: &out, name: Some("noise") } };
+            let req = |segments| Request {
+                segments,
+                opts,
+                tracks: None,
+                target: Target::Folder { dir: &out, name: Some("noise") },
+            };
             let whole = export(&deps, &detail, &req(&[Segment { start_s: 1.0, end_s: 29.0 }]), &job(root.path())).await;
             assert!(whole.unwrap_err().to_string().contains("too long for 1 MB"));
             let clip = export(&deps, &detail, &req(&segments), &job(root.path())).await.unwrap().result;
@@ -1065,7 +1201,7 @@ pub(crate) mod tests {
             let deps = real_deps(paths.clone()).await;
             let out = root.path().join("clip.mp4");
             let segments = [Segment { start_s: 2.0, end_s: 2.2 }, Segment { start_s: 10.5, end_s: 12.5 }];
-            let req = highlight_request(&ClipRequest { out: &out, segments: &segments, title: "Ace" });
+            let req = highlight_request(&ClipRequest { out: &out, segments: &segments, title: "Ace" }, None);
             export(&deps, &detail, &req, &job(root.path())).await.unwrap();
             let got = duration(&paths, &out).await;
             assert!((got - 2.2).abs() <= 1.0 / FPS, "{got} s long, want 2.2 s");
@@ -1178,6 +1314,7 @@ pub(crate) mod tests {
         let req = Request {
             segments: &[Segment { start_s: 1.5, end_s: 7.2 }],
             opts: export::ORIGINAL_OPTS,
+            tracks: None,
             target: Target::File { path: Path::new("clip.mp4"), title: "t" },
         };
         let snap = snap(&detail, 1.5, 7.2).unwrap();

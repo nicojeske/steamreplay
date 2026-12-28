@@ -3,7 +3,9 @@
 //! short excerpts of the recording's audio and gets back a Person, or none, per excerpt.
 //!
 //! - **Excerpts** are the Context-page lines ([`context::line_groups`]), each from its first
-//!   word's start to its last word's end. A line spanning under [`MIN_LINE_S`] is not sent.
+//!   word's start to its last word's end. A line spanning under [`MIN_LINE_S`] is not sent, and
+//!   none of the Mic Track: whose microphone that is, "You are" says ([`Speakers`]). The excerpts of
+//!   the Voice Track's lines are cut from that Track.
 //! - **Batches**: excerpts in time order, at most [`BATCH_SPEECH_S`] of them per request, one
 //!   16 kHz mono WAV of the joined excerpts per batch (see [`lookup`]).
 //! - **Cache**: one JSON file per recording in the `speakers` cache folder, keyed like the
@@ -23,12 +25,14 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub use crate::app::Connection;
+use crate::app::You;
 use crate::context;
 use crate::error::{AppError, AppResult};
 use crate::media::audio::{self, Block};
+use crate::media::listen::Listen;
 use crate::media::{self, ffmpeg, pyramid};
 use crate::steam::recordings::{ChunkInventory, SessionDetail};
-use crate::transcript::{self, Transcript, Word};
+use crate::transcript::{self, SpokenTrack, Transcript};
 
 /// A line spanning less than this, from its first word's start to its last word's end, is not
 /// sent and gets no guess: too little voice to match.
@@ -88,6 +92,49 @@ impl Guesses {
     }
 }
 
+/// What the lines of the Mic Track are labelled while "You are" isn't set.
+pub const RECORDER: &str = "Recorder";
+
+/// Who speaks in the lines of a Recording transcript, as far as it is known.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Speakers<'a> {
+    /// The "You are" Person: whose microphone the Mic Track is.
+    pub you: Option<&'a You>,
+    /// The cached Speaker guesses, if any.
+    pub guesses: Option<&'a Guesses>,
+}
+
+impl<'a> Speakers<'a> {
+    /// What the lines of the Mic Track are labelled.
+    pub fn recorder(&self) -> &'a str {
+        self.you.map_or(RECORDER, |y| &y.name)
+    }
+
+    /// Who speaks in the line of `track` starting at `start_s`; `None` when nobody was guessed.
+    pub fn name(&self, track: Option<SpokenTrack>, start_s: f64) -> Option<&'a str> {
+        match track {
+            Some(SpokenTrack::Mic) => Some(self.recorder()),
+            _ => self.guess(track, start_s).map(|p| p.name.as_str()),
+        }
+    }
+
+    /// The Speaker guess of a line that isn't the Mic's. One that says "You are" on the Voice Track is
+    /// wrong, as nobody hears themselves in the voice chat, and doesn't count.
+    fn guess(&self, track: Option<SpokenTrack>, start_s: f64) -> Option<&'a Person> {
+        let guess = self.guesses?.at(start_s)?;
+        let is_you = |y: &You| y.name == guess.name || i64::from(y.person_id) == guess.person_id;
+        (track.is_none() || !self.you.is_some_and(is_you)).then_some(guess)
+    }
+}
+
+/// Someone who speaks in a range of a recording.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Heard {
+    /// The Person's tag on Fireshare; `None` for the "You are" Person, whose tag has the same name.
+    pub tag_id: Option<i64>,
+    pub name: String,
+}
+
 /// Why no Speaker guesses were fetched. Nothing is cached then, so the next fetch tries again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Skip {
@@ -138,15 +185,21 @@ struct Excerpt {
     end_s: f64,
 }
 
-/// The transcript's lines that are sent, in time order: every Context-page line spanning at
-/// least [`MIN_LINE_S`].
+/// The transcript's lines with enough voice in them, each Track's in time order: every Context-page
+/// line spanning at least [`MIN_LINE_S`].
+fn long_lines(t: &Transcript) -> impl Iterator<Item = (Option<SpokenTrack>, Excerpt)> {
+    context::spoken_lines(t)
+        .into_iter()
+        .map(|(track, g)| {
+            let end_s = g.iter().map(|w| w.end_s).fold(f64::MIN, f64::max);
+            (track, Excerpt { start_s: g[0].start_s, end_s })
+        })
+        .filter(|(_, e)| e.end_s - e.start_s >= MIN_LINE_S)
+}
+
+/// The lines that are sent, in time order: the long ones that aren't the Mic's.
 fn excerpts(t: &Transcript) -> Vec<Excerpt> {
-    let words: Vec<&Word> = t.segments.iter().flat_map(|s| &s.words).collect();
-    context::line_groups(&words)
-        .iter()
-        .map(|g| Excerpt { start_s: g[0].start_s, end_s: g.iter().map(|w| w.end_s).fold(f64::MIN, f64::max) })
-        .filter(|e| e.end_s - e.start_s >= MIN_LINE_S)
-        .collect()
+    long_lines(t).filter(|(track, _)| *track != Some(SpokenTrack::Mic)).map(|(_, e)| e).collect()
 }
 
 /// `excerpts` cut into runs of at most [`BATCH_SPEECH_S`] of speech, in order.
@@ -181,15 +234,18 @@ struct Source {
     cache_version: u32,
     pipeline_version: u32,
     model: String,
-    /// SHA-1 of the transcript's words.
+    /// SHA-1 of the transcript's words, without the Mic Track's.
     words: String,
     line_grouping: u32,
+    /// The Track the lines are on, in a recording with separate Tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    track: Option<SpokenTrack>,
 }
 
 impl Source {
     fn of(t: &Transcript) -> Self {
         let mut sha = sha1_smol::Sha1::new();
-        for w in t.segments.iter().flat_map(|s| &s.words) {
+        for w in t.segments.iter().filter(|s| s.track != Some(SpokenTrack::Mic)).flat_map(|s| &s.words) {
             sha.update(format!("{}\t{}\t{}\n", w.start_s, w.end_s, w.text).as_bytes());
         }
         Self {
@@ -198,6 +254,7 @@ impl Source {
             model: t.model.clone(),
             words: sha.digest().to_string(),
             line_grouping: context::LINE_GROUPING_VERSION,
+            track: t.has_tracks().then_some(SpokenTrack::Voice),
         }
     }
 }
@@ -223,26 +280,33 @@ pub fn load(path: &Path, transcript: &Transcript) -> Option<Guesses> {
     }
 }
 
-/// The people guessed in `ranges` (start and end seconds) of recording `session_id` with `chunks`, each once, in the order of their first line. A guessed line counts when it
-/// overlaps a range (touching an end doesn't). Reads the Recording transcript and Speaker guesses
-/// caches under `cache_root` and never calls Fireshare: without a valid cache, nobody.
-pub fn people_in(cache_root: &Path, session_id: &str, chunks: &ChunkInventory, ranges: &[(f64, f64)]) -> Vec<Person> {
-    let transcript_path = transcript::cache_path(
-        &cache_root.join(crate::app::TRANSCRIPT_CACHE_DIR),
-        session_id,
-        chunks.first,
-        chunks.last,
-    );
-    let guesses_path = cache_for(cache_root, session_id, chunks);
-    let Some(guesses) = transcript::load(&transcript_path).and_then(|t| load(&guesses_path, &t)) else {
-        return Vec::new();
-    };
-    let mut people: Vec<Person> = Vec::new();
-    for line in &guesses.lines {
-        let Some(guess) = &line.guess else { continue };
-        let inside = ranges.iter().any(|&(from, to)| line.start_s < to && line.end_s > from);
-        if inside && !people.iter().any(|p| p.person_id == guess.person_id) {
-            people.push(guess.clone());
+/// The people heard in `ranges` (start and end seconds) of a recording, each once, in the order of their
+/// first line: those guessed, and `you` for the Mic Track. A line counts when it overlaps a range
+/// (touching an end doesn't) and is long enough for a guess. Reads the Recording transcript and Speaker
+/// guesses caches under `cache_root` and never calls Fireshare: without a valid cache, nobody.
+pub fn people_in(cache_root: &Path, detail: &SessionDetail, you: Option<&You>, ranges: &[(f64, f64)]) -> Vec<Heard> {
+    let Some(transcript) = transcript::load_cached(cache_root, detail) else { return Vec::new() };
+    let guesses_path = cache_for(cache_root, &detail.summary.id, &detail.chunks);
+    let Some(guesses) = load(&guesses_path, &transcript) else { return Vec::new() };
+    let speakers = Speakers { you, guesses: Some(&guesses) };
+    let inside = |start_s: f64, end_s: f64| ranges.iter().any(|&(from, to)| start_s < to && end_s > from);
+
+    let track = transcript.has_tracks().then_some(SpokenTrack::Voice);
+    let guessed = guesses.lines.iter().filter(|l| inside(l.start_s, l.end_s)).filter_map(|l| {
+        let person = speakers.guess(track, l.start_s)?;
+        Some((l.start_s, Heard { tag_id: Some(person.tag_id), name: person.name.clone() }))
+    });
+    let mut heard: Vec<(f64, Heard)> = guessed.collect();
+    if let Some(you) = you {
+        let own =
+            long_lines(&transcript).filter(|(track, e)| *track == Some(SpokenTrack::Mic) && inside(e.start_s, e.end_s));
+        heard.extend(own.map(|(_, e)| (e.start_s, Heard { tag_id: None, name: you.name.clone() })));
+    }
+    heard.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut people: Vec<Heard> = Vec::new();
+    for (_, person) in heard {
+        if !people.contains(&person) {
+            people.push(person);
         }
     }
     people
@@ -276,6 +340,7 @@ pub async fn fetch(
     let Some(conn) = conn else { return Ok(Err(Skip::NotConnected)) };
     let excerpts = excerpts(transcript);
     let mut guesses = Guesses::default();
+    let listen = if transcript.has_tracks() { Listen::Voice } else { Listen::Mix };
     if !excerpts.is_empty() {
         let client = lookup::Client::new(conn, timeout)?;
         let paths = ffmpeg::locate(ffmpeg_dir)?;
@@ -287,6 +352,8 @@ pub async fn fetch(
                 &detail.summary.dir,
                 &detail.chunks,
                 media::segment_s(detail),
+                listen,
+                detail.chunks.first,
                 RATE,
                 None,
                 &tx,

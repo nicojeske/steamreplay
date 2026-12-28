@@ -38,7 +38,7 @@ export function usePickerOptions(connected: boolean, gameName: string, clip: Cli
     Promise.all([
       loadOptions(reload > 0),
       loadPeople(clip),
-      unwrap(commands.getFireshareGame(gameName)).catch(() => null),
+      unwrap(commands.getFireshareGame(gameName, clip?.recording ?? null)).catch(() => null),
     ]).then(
       ([{ tags, games, folderRules }, people, remembered]) =>
         settle({ status: "ready", tags, games, folderRules, ...people, remembered }),

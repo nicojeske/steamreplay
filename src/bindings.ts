@@ -6,7 +6,10 @@ import { invoke as __TAURI_INVOKE, Channel } from "@tauri-apps/api/core";
 export const commands = {
 	getDiscoveryInfo: () => typedError<DiscoveryInfo, AppError>(__TAURI_INVOKE("get_discovery_info")),
 	listAccounts: () => typedError<SteamAccount[], AppError>(__TAURI_INVOKE("list_accounts")),
-	/**  All sessions of all accounts, newest first. Also refreshes the game name cache. */
+	/**
+	 *  All sessions of all accounts, newest first. Also refreshes the game name cache, and keys settings
+	 *  of earlier versions by the appid these sessions tell.
+	 */
 	listSessions: () => typedError<SessionSummary[], AppError>(__TAURI_INVOKE("list_sessions")),
 	/**
 	 *  The status counts of those recordings `ids` that have records, for the library's cards. One
@@ -175,19 +178,20 @@ export const commands = {
 	clearSpikePresets: () => typedError<null, AppError>(__TAURI_INVOKE("clear_spike_presets")),
 	/**
 	 *  The highlights of a recording (records in time order, counts, gathered or not). A file that
-	 *  can't be read is an error, never an empty list.
+	 *  can't be read is an error, never an empty list. As with every command that takes or returns ranges of a
+	 *  recording, `offset_s` is the offset of the caller's video time (see [`stored_ranges`]).
 	 */
-	getHighlights: (id: string) => typedError<Listing_Serialize, AppError>(__TAURI_INVOKE("get_highlights", { id })),
+	getHighlights: (id: string, offsetS: number | null) => typedError<Listing_Serialize, AppError>(__TAURI_INVOKE("get_highlights", { id, offsetS })),
 	/**
 	 *  The clips exported from a recording since the export log exists, in time order. A file that
 	 *  can't be read is an error, never an empty list.
 	 */
-	getExportedClips: (id: string) => typedError<ExportedClip_Serialize[], AppError>(__TAURI_INVOKE("get_exported_clips", { id })),
+	getExportedClips: (id: string, offsetS: number | null) => typedError<ExportedClip_Serialize[], AppError>(__TAURI_INVOKE("get_exported_clips", { id, offsetS })),
 	/**
 	 *  Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
 	 *  status no longer allows it is `conflict`.
 	 */
-	ignoreHighlight: (recording: string, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, highlight })),
+	ignoreHighlight: (recording: string, offsetS: number | null, highlight: string) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("ignore_highlight", { recording, offsetS, highlight })),
 	/**
 	 *  Starts a running gag with record `highlight` of `recording` as its only member and its title as
 	 *  the name. A record that is gone is `notFound`; one already in a gag is `conflict`.
@@ -204,16 +208,16 @@ export const commands = {
 	/**  Puts a deleted running gag back as it was: Undo of a delete. An id or a member taken meanwhile is `conflict`. */
 	restoreGag: (recording: string, gag: Gag_Deserialize) => typedError<Gag_Serialize, AppError>(__TAURI_INVOKE("restore_gag", { recording, gag })),
 	/**  Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written. */
-	ignoreRestOfGag: (recording: string, gag: string) => typedError<HighlightRecord_Serialize[], AppError>(__TAURI_INVOKE("ignore_rest_of_gag", { recording, gag })),
+	ignoreRestOfGag: (recording: string, offsetS: number | null, gag: string) => typedError<HighlightRecord_Serialize[], AppError>(__TAURI_INVOKE("ignore_rest_of_gag", { recording, offsetS, gag })),
 	/**
 	 *  Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
 	 *  approve (its clip is deleted). `put_back` is the range and title it had before; `None` keeps them.
 	 */
-	restoreHighlight: (recording: string, highlight: string, putBack: {
-	/**  Seconds from the recording's start, in time order. */
+	restoreHighlight: (recording: string, offsetS: number | null, highlight: string, putBack: {
+	/**  In seconds of video time, in time order. */
 	segments: Segment[],
 	title: string,
-} | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, highlight, putBack })),
+} | null) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("restore_highlight", { recording, offsetS, highlight, putBack })),
 	/**
 	 *  Publishes record `highlight` of `recording` as one job, run as `job_id`: with `approve`, exports
 	 *  its clip (exact range, Original preset) and keeps the record; then, with `upload` and Fireshare
@@ -221,16 +225,18 @@ export const commands = {
 	 *  the link on it. Without `approve` it starts at the upload (Upload and Retry from a row). Progress
 	 *  comes down `events`; returns the end event (never an error). Undo goes through `undo_highlight_approve`.
 	 */
-	publishHighlight: (recording: string, highlight: string, approve: {
+	publishHighlight: (recording: string, offsetS: number | null, highlight: string, approve: {
 	expected: Status,
 	saved: TitledSegments,
 	people: string[],
+	/**  The volumes of the recording's Tracks in the clip; null: the Mix. */
+	tracks: TrackVolumes | null,
 } | null, upload: {
 	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
 	steamGame: string,
 	/**  The Fireshare game picked in the approve picker, `0` for "no game"; null when the picker didn't ask. */
 	game: number | null,
-} | null, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("publish_highlight", { recording, highlight, approve, upload, jobId, events })),
+} | null, jobId: string, events: Channel<JobEvent_Deserialize>) => typedError<JobEvent_Serialize, AppError>(__TAURI_INVOKE("publish_highlight", { recording, offsetS, highlight, approve, upload, jobId, events })),
 	/**
 	 *  Makes the video of running gag `gag` of `recording` and/or uploads it, as one job run as
 	 *  `job_id`. With `make`, joins the clips of its kept members (crossfade, Original preset) into
@@ -252,7 +258,7 @@ export const commands = {
 	 *  approve) and deletes its clip. The restored record, or null when nothing changed. A restored record
 	 *  with a link is still on Fireshare.
 	 */
-	undoHighlightApprove: (recording: string, highlight: string, before: TitledSegments) => typedError<{
+	undoHighlightApprove: (recording: string, offsetS: number | null, highlight: string, before: TitledSegments) => typedError<{
 	id: string,
 	/**  The recording id this record belongs to. */
 	recording: string,
@@ -275,19 +281,22 @@ export const commands = {
 	clip?: string | null,
 	people: string[],
 	fireshareUrl?: string | null,
-} | null, AppError>(__TAURI_INVOKE("undo_highlight_approve", { recording, highlight, before })),
+} | null, AppError>(__TAURI_INVOKE("undo_highlight_approve", { recording, offsetS, highlight, before })),
 	/**
 	 *  Un-approves kept highlight `highlight` of `recording`: it becomes ignored and its clip is set aside,
 	 *  for `undo_unapprove_highlight`, until `discard_set_aside_clip`.
 	 */
-	unapproveHighlight: (recording: string, highlight: string) => typedError<Unapproved_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, highlight })),
+	unapproveHighlight: (recording: string, offsetS: number | null, highlight: string) => typedError<Unapproved_Serialize, AppError>(__TAURI_INVOKE("unapprove_highlight", { recording, offsetS, highlight })),
 	/**
 	 *  Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
 	 *  clip. Refused if the record changed since, also by an approve that is still running.
 	 */
-	undoUnapproveHighlight: (recording: string, unapproved: Unapproved_Deserialize) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("undo_unapprove_highlight", { recording, unapproved })),
+	undoUnapproveHighlight: (recording: string, offsetS: number | null, unapproved: Unapproved_Deserialize) => typedError<HighlightRecord_Serialize, AppError>(__TAURI_INVOKE("undo_unapprove_highlight", { recording, offsetS, unapproved })),
 	/**  Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered. */
 	discardSetAsideClip: (file: string) => typedError<null, AppError>(__TAURI_INVOKE("discard_set_aside_clip", { file })),
+	/**  The volumes of the Tracks that a Nightcap Recording opens with. */
+	getTrackVolumes: () => typedError<TrackVolumes, AppError>(__TAURI_INVOKE("get_track_volumes")),
+	setTrackVolumes: (volumes: TrackVolumes) => typedError<null, AppError>(__TAURI_INVOKE("set_track_volumes", { volumes })),
 	getExportDirOverride: () => typedError<string | null, AppError>(__TAURI_INVOKE("get_export_dir_override")),
 	/**  `None` returns to the account's Steam export folder. */
 	setExportDirOverride: (path: string | null) => typedError<null, AppError>(__TAURI_INVOKE("set_export_dir_override", { path })),
@@ -295,9 +304,13 @@ export const commands = {
 	 *  Every logged clip of a recording with whether its file exists, hidden ones too: what a new export
 	 *  is compared with.
 	 */
-	getLoggedClips: (id: string) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_logged_clips", { id })),
-	/**  The newest 20 exported clips of all recordings, newest first, with whether each file still exists. */
-	getRecentExports: () => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports")),
+	getLoggedClips: (id: string, offsetS: number | null) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_logged_clips", { id, offsetS })),
+	/**
+	 *  The newest 20 exported clips of all recordings, newest first, with whether each file still exists.
+	 *  `offsets` holds the `offsetS` of each recording the app has read; times of the others count from their
+	 *  recording's start.
+	 */
+	getRecentExports: (offsets: { [key in string]: number | null }) => typedError<RecentEntry_Serialize[], AppError>(__TAURI_INVOKE("get_recent_exports", { offsets })),
 	/**  Hides an exported clip from Recent exports; it stays in its recording's export log. */
 	removeRecentExport: (path: string) => typedError<null, AppError>(__TAURI_INVOKE("remove_recent_export", { path })),
 	/**  Puts a clip's file on the system's clipboard. If the file is gone, the clipboard stays as it was. */
@@ -342,9 +355,13 @@ export const commands = {
 	/**  Deletes the token on the server (best effort) and forgets it. The URL stays. */
 	fireshareDisconnect: () => typedError<FireshareConfig, AppError>(__TAURI_INVOKE("fireshare_disconnect")),
 	fireshareOptions: () => typedError<FireshareOptions, AppError>(__TAURI_INVOKE("fireshare_options")),
-	/**  The Fireshare game last chosen for this Steam game. */
-	getFireshareGame: (steamGame: string) => typedError<number | null, AppError>(__TAURI_INVOKE("get_fireshare_game", { steamGame })),
-	setFireshareGame: (steamGame: string, gameId: number | null) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_game", { steamGame, gameId })),
+	/**
+	 *  The Fireshare game last chosen for the game of `recording`, which is called `steam_game`.
+	 *  `recording`: `None` when what is uploaded isn't known to be of one.
+	 */
+	getFireshareGame: (steamGame: string, recording: string | null) => typedError<number | null, AppError>(__TAURI_INVOKE("get_fireshare_game", { steamGame, recording })),
+	/**  `None` forgets the game. */
+	setFireshareGame: (steamGame: string, recording: string | null, gameId: number | null) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_game", { steamGame, recording, gameId })),
 	/**
 	 *  The Fireshare tag names of the last approval with Fireshare connected; they start ticked in the
 	 *  next approve picker.
@@ -353,10 +370,25 @@ export const commands = {
 	setFireshareLastPeople: (people: string[]) => typedError<null, AppError>(__TAURI_INVOKE("set_fireshare_last_people", { people })),
 	/**
 	 *  The people whose Speaker guesses fall inside `ranges` (the Segments an approve would save) of
-	 *  recording `id`, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
+	 *  recording `id`, and the "You are" Person when they speak there on the Mic Track, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
 	 *  means nobody. The approve picker starts with them ticked.
 	 */
-	getGuessedPeople: (id: string, ranges: Segment[]) => typedError<GuessedPerson[], AppError>(__TAURI_INVOKE("get_guessed_people", { id, ranges })),
+	getGuessedPeople: (id: string, offsetS: number | null, ranges: Segment[]) => typedError<GuessedPerson[], AppError>(__TAURI_INVOKE("get_guessed_people", { id, offsetS, ranges })),
+	/**  The "You are" Person, who speaks on the Mic Track; `null` when nobody is chosen. */
+	getYouAre: () => typedError<{
+	personId: number,
+	/**  The Person's name when Fireshare last listed them. */
+	name: string,
+	/**  The Fireshare server the Person is on. */
+	server: string,
+} | null, AppError>(__TAURI_INVOKE("get_you_are")),
+	/**  Chooses the "You are" Person among those of the connected Fireshare, or nobody. */
+	setYouAre: (person: {
+	id: number,
+	name: string,
+} | null) => typedError<null, AppError>(__TAURI_INVOKE("set_you_are", { person })),
+	/**  Every Person on the connected Fireshare. Brings the name in "You are" up to date. */
+	firesharePersons: () => typedError<Person[], AppError>(__TAURI_INVOKE("fireshare_persons")),
 	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
 	listUploadedClips: () => typedError<UploadedClip[], AppError>(__TAURI_INVOKE("list_uploaded_clips")),
 	/**
@@ -468,6 +500,8 @@ export type ApproveRequest = {
 	expected: Status,
 	saved: TitledSegments,
 	people: string[],
+	/**  The volumes of the recording's Tracks in the clip; null: the Mix. */
+	tracks: TrackVolumes | null,
 };
 
 /**  How a segment is decoded, scaled and encoded. */
@@ -501,7 +535,10 @@ export type ChangedBy = {
 	at: string | null,
 };
 
-/**  Based on the video stream files that exist on disk. */
+/**
+ *  Based on the video stream files that exist on disk. Of a recording that is being written or trimmed
+ *  the newest chunk is left out, here and so in everything that is shown or made of the recording.
+ */
 export type ChunkInventory = {
 	first: number,
 	last: number,
@@ -644,6 +681,8 @@ export type DirectInfo = {
 export type DiscoveryInfo = {
 	checkedRoots: RootCheck[],
 	steamRoots: string[],
+	/**  The root Nightcap's pointer file names; `null` without that file. */
+	nightcap: RootCheck | null,
 	accounts: SteamAccount[],
 	recordingsRootOverride: string | null,
 };
@@ -697,6 +736,8 @@ export type ExportPreset = "discord" | "discordNitro" | "original" | "custom";
 
 export type ExportRequest = {
 	id: string,
+	/**  The offset of the video time that `segments` are in, and the result will be. */
+	offsetS: number,
 	/**
 	 *  What to export, at least one segment, in time order and apart from each other. Two or more
 	 *  are joined into one clip.
@@ -712,6 +753,8 @@ export type ExportRequest = {
 	opts: EncodeOpts,
 	/**  The preset `opts` come from, kept in the Clip ledger. */
 	preset: ExportPreset,
+	/**  The volumes of a Nightcap Recording's Tracks; `None`: the Recording's one sound, the Mix. */
+	tracks: TrackVolumes | null,
 };
 
 export type ExportResult = {
@@ -737,7 +780,7 @@ export type ExportedClip_Deserialize = {
 	name?: string | null,
 	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
 	gameName?: string,
-	/**  The range the clip covers, in seconds from the recording's start. */
+	/**  The range the clip covers, in seconds of video time. */
 	inS: number,
 	outS: number,
 	/**
@@ -753,6 +796,8 @@ export type ExportedClip_Deserialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
+	/**  The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix. */
+	tracks?: TrackVolumes | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -771,7 +816,7 @@ export type ExportedClip_Serialize = {
 	name?: string | null,
 	/**  The Steam game the Recording is of; empty for a Clip logged before the ledger kept it. */
 	gameName: string,
-	/**  The range the clip covers, in seconds from the recording's start. */
+	/**  The range the clip covers, in seconds of video time. */
 	inS: number,
 	outS: number,
 	/**
@@ -787,6 +832,8 @@ export type ExportedClip_Serialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
+	/**  The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix. */
+	tracks?: TrackVolumes | null,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -900,7 +947,8 @@ export type Gap = {
  *  tag on Fireshare and their name when the guess was fetched.
  */
 export type GuessedPerson = {
-	tagId: number,
+	/**  `None` for the "You are" Person: their tag is the one with this name. */
+	tagId: number | null,
 	name: string,
 };
 
@@ -1124,6 +1172,8 @@ export type PreviewInfo = {
 	mode: PreviewMode,
 	/**  Set when the original chunks may be played (mode `auto` or `original`). */
 	direct: DirectInfo | null,
+	/**  Set when the recording has separate Tracks. */
+	tracks: TrackChunks | null,
 };
 
 /**  How the preview plays (setting `previewMode`). */
@@ -1220,7 +1270,7 @@ export type ReviewStates = {
 	clips: ClipReviewState[],
 };
 
-/**  A Steam root candidate and what was found there (for the empty state and diagnostics). */
+/**  A Steam root candidate, or Nightcap's root, and what was found there (for the empty state and diagnostics). */
 export type RootCheck = {
 	path: string,
 	exists: boolean,
@@ -1237,7 +1287,7 @@ export type SavedCorrection = {
 	keptPersons: { [key in string]: number },
 };
 
-/**  One continuous range of a recording, in seconds from its start. */
+/**  One continuous range of a recording, in seconds of video time. */
 export type Segment = {
 	startS: number,
 	endS: number,
@@ -1258,6 +1308,13 @@ export type SessionDetail = {
 	timelineLeadS: number | null,
 	/**  Timeline `endtime` in seconds since the timeline start. */
 	timelineEndS: number | null,
+	/**
+	 *  Whether the Game, Mic, Voice and Other Tracks (streams 2 to 5) can be used. Without them the
+	 *  recording has its one sound, stream 1: Steam's, and Nightcap's with a [`Self::tracks_note`].
+	 */
+	separateTracks: boolean,
+	/**  Why a Recording of Nightcap's has no separate Tracks; `None` with them, and for Steam's. */
+	tracksNote: TracksNote | null,
 };
 
 export type SessionKind = "background" | "clip";
@@ -1273,6 +1330,11 @@ export type SessionSummary = {
 	startedAt: string,
 	/**  From the chunk inventory, not `mediaPresentationDuration`. */
 	durationS: number,
+	/**
+	 *  Seconds from the Recording's start to video time 0 ([`video_offset`]): what lies between video
+	 *  time and the times stored of it (see [`crate::stored_ranges`]).
+	 */
+	offsetS: number,
 	markerCount: number,
 	sizeBytes: number,
 	/**  The folder that holds `session.mpd`. */
@@ -1335,7 +1397,9 @@ export type StatusCounts = {
 	ignored: number,
 };
 
+/**  One source of recordings: a Steam account, the folder override, or Nightcap's root. */
 export type SteamAccount = {
+	/**  Steam's number, `custom` or [`nightcap::ACCOUNT_ID`]. */
 	accountId: string,
 	recordingsRoot: string,
 	exportDir: string | null,
@@ -1366,13 +1430,43 @@ export type Tag = {
  *  approve, or the ones a record had before, put back by Undo.
  */
 export type TitledSegments = {
-	/**  Seconds from the recording's start, in time order. */
+	/**  In seconds of video time, in time order. */
 	segments: Segment[],
 	title: string,
 };
 
 /**  What a test of the connection found: the token's user, or that the server rejected the token. */
 export type TokenCheck = { kind: "connected"; user: string } | { kind: "rejected"; message: string };
+
+/**
+ *  What the player needs to append the chunks of Nightcap's Tracks (`replay://…/chunk/<id>/<2-5>/…`), which
+ *  play beside the video in any mode. The fields are as in [`DirectInfo`].
+ */
+export type TrackChunks = {
+	mime: string,
+	first: number,
+	count: number,
+	missing: number[],
+	chunkS: number,
+	v0: number,
+};
+
+/**  The volumes of the four Tracks in percent, 100 being the Track as it was recorded. */
+export type TrackVolumes = {
+	game: number,
+	mic: number,
+	voice: number,
+	other: number,
+};
+
+/**  Why a Recording of Nightcap's plays with the Mix alone, like one of Steam's. */
+export type TracksNote = 
+/**  `nightcap.json` has a format version we don't know: a newer SteamReplay may. */
+"otherFormat" | 
+/**  `nightcap.json` is missing, can't be read or names no format. */
+"noInfo" | 
+/**  The format is ours, but not all of streams 2 to 5 are there. */
+"incomplete";
 
 export type TranscriptSpeaker = {
 	/**  `speaker_0`, `speaker_1`, … */
@@ -1462,6 +1556,18 @@ export type WaveformMeta = {
 	durationS: number,
 	/**  Missing chunks, drawn hatched. */
 	gaps: Gap[],
+};
+
+/**
+ *  The Person on Fireshare who records on this PC, as chosen in "You are". Their name labels the lines of
+ *  the Mic Track, also while Fireshare isn't connected.
+ */
+export type You = {
+	personId: number,
+	/**  The Person's name when Fireshare last listed them. */
+	name: string,
+	/**  The Fireshare server the Person is on. */
+	server: string,
 };
 
 /* Tauri Specta runtime */

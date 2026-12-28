@@ -33,12 +33,18 @@ use steamreplay_core::highlights;
 use steamreplay_core::ledger::{self, ExportedClip, RecentEntry, UploadedClip};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 use steamreplay_core::media::laughter::{self, LaughState};
+use steamreplay_core::media::listen::Listen;
 use steamreplay_core::media::pyramid::Samples;
 use steamreplay_core::media::spikes::{self, Spike, SpikeParams};
 use steamreplay_core::media::{self, Analysis, Progress, WaveformMeta, audio, chunks};
+use steamreplay_core::steam::appid;
 use steamreplay_core::steam::diagnostics;
-use steamreplay_core::steam::locate::{self, RootCheck, SteamAccount};
-use steamreplay_core::steam::recordings::{self, SessionDetail, SessionSummary};
+use steamreplay_core::steam::locate::{self, Discovery, RootCheck, SteamAccount};
+use steamreplay_core::steam::nightcap;
+use steamreplay_core::steam::recordings::{self, ChunkInventory, SessionDetail, SessionSummary};
+use steamreplay_core::steam::zone;
+use steamreplay_core::stored_ranges;
+use steamreplay_core::tracks::TrackVolumes;
 
 use crate::settings::{read as read_setting, write as write_setting};
 
@@ -47,6 +53,8 @@ use crate::settings::{read as read_setting, write as write_setting};
 pub struct DiscoveryInfo {
     pub checked_roots: Vec<RootCheck>,
     pub steam_roots: Vec<PathBuf>,
+    /// The root Nightcap's pointer file names; `null` without that file.
+    pub nightcap: Option<RootCheck>,
     pub accounts: Vec<SteamAccount>,
     pub recordings_root_override: Option<PathBuf>,
 }
@@ -58,13 +66,13 @@ fn read_path_setting(app: &AppHandle, key: &str) -> AppResult<Option<PathBuf>> {
 
 fn discover(app: &AppHandle) -> AppResult<DiscoveryInfo> {
     let recordings_root_override = read_path_setting(app, app_dirs::RECORDINGS_ROOT_OVERRIDE_KEY)?;
-    let found = locate::discover(&locate::candidate_roots(), recordings_root_override.as_deref());
-    Ok(DiscoveryInfo {
-        checked_roots: found.checked_roots,
-        steam_roots: found.steam_roots,
-        accounts: found.accounts,
-        recordings_root_override,
-    })
+    let found = locate::discover(
+        &locate::candidate_roots(),
+        nightcap::pointer_file().as_deref(),
+        recordings_root_override.as_deref(),
+    );
+    let Discovery { checked_roots, steam_roots, nightcap, accounts } = found;
+    Ok(DiscoveryInfo { checked_roots, steam_roots, nightcap, accounts, recordings_root_override })
 }
 
 /// Runs filesystem work off the async runtime.
@@ -86,16 +94,33 @@ pub async fn list_accounts(app: AppHandle) -> AppResult<Vec<SteamAccount>> {
     blocking(move || Ok(discover(&app)?.accounts)).await
 }
 
-/// All sessions of all accounts, newest first. Also refreshes the game name cache.
+/// All sessions of all accounts, newest first. Also refreshes the game name cache, and keys settings
+/// of earlier versions by the appid these sessions tell.
 #[tauri::command]
 #[specta::specta]
 pub async fn list_sessions(app: AppHandle) -> AppResult<Vec<SessionSummary>> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        Ok(recordings::list_sessions(&info.accounts, &names))
+        let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
+        if let Err(e) = migrate_game_settings(&app, &sessions) {
+            log::warn!("could not key the per-game settings by appid: {}", e.full());
+        }
+        let dir = app_dirs::data_dir()?;
+        sessions.iter().for_each(|s| stored_ranges::migrate(&dir, s));
+        Ok(sessions)
     })
     .await
+}
+
+/// Safe to run again and again: each step leaves what it already did.
+fn migrate_game_settings(app: &AppHandle, sessions: &[SessionSummary]) -> AppResult<()> {
+    fireshare::config::migrate_games(app, sessions)?;
+    let mut presets = read_setting::<SpikePresets>(app, SPIKE_PRESETS_KEY).unwrap_or_default();
+    if rekey_presets(&mut presets) {
+        write_setting(app, SPIKE_PRESETS_KEY, Some(presets))?;
+    }
+    Ok(())
 }
 
 /// The status counts of those recordings `ids` that have records, for the library's cards. One
@@ -111,9 +136,9 @@ pub async fn get_highlight_counts(ids: Vec<String>) -> AppResult<BTreeMap<String
 #[specta::specta]
 pub async fn get_session(app: AppHandle, id: String) -> AppResult<SessionDetail> {
     blocking(move || {
-        let info = discover(&app)?;
-        let names = locate::game_names(&info.steam_roots, false);
-        recordings::get_session(&info.accounts, &names, &id)
+        let detail = session(&app, &id)?;
+        stored_ranges::migrate(&app_dirs::data_dir()?, &detail.summary);
+        Ok(detail)
     })
     .await
 }
@@ -143,14 +168,10 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
     blocking(move || {
         let info = discover(&app)?;
         let names = locate::game_names(&info.steam_roots, true);
-        let sessions = recordings::list_sessions(&info.accounts, &names);
-        let report = diagnostics::report(
-            &info.checked_roots,
-            &info.steam_roots,
-            info.recordings_root_override.as_deref(),
-            &info.accounts,
-            &sessions,
-        );
+        let sessions = recordings::list_sessions(&info.accounts, &names, zone::this_pc);
+        let DiscoveryInfo { checked_roots, steam_roots, nightcap, accounts, recordings_root_override } = info;
+        let found = Discovery { checked_roots, steam_roots, nightcap, accounts };
+        let report = diagnostics::report(&found, recordings_root_override.as_deref(), &sessions);
         Ok(format!("SteamReplay {}\n{report}", app.package_info().version))
     })
     .await
@@ -159,7 +180,7 @@ pub async fn get_diagnostics(app: AppHandle) -> AppResult<String> {
 fn session(app: &AppHandle, id: &str) -> AppResult<recordings::SessionDetail> {
     let info = discover(app)?;
     let names = locate::game_names(&info.steam_roots, false);
-    recordings::get_session(&info.accounts, &names, id)
+    recordings::get_session(&info.accounts, &names, id, zone::this_pc)
 }
 
 fn waveform_cache_dir() -> AppResult<PathBuf> {
@@ -215,6 +236,8 @@ pub async fn analyze_audio(
     job_id: String,
     progress: Channel<Progress>,
 ) -> AppResult<WaveformMeta> {
+    // First of all, so that a cancel during the steps before the decode counts too.
+    let job = state.start_job(&job_id);
     let detail = {
         let (app, id) = (app.clone(), id.clone());
         blocking(move || session(&app, &id)).await?
@@ -232,7 +255,6 @@ pub async fn analyze_audio(
         Some(a) => a,
         None => {
             let paths = ffmpeg_paths(&app, &state).await?;
-            let job = state.start_job(&job_id);
             let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
                 let _ = progress.send(Progress { fraction });
             });
@@ -274,7 +296,7 @@ async fn clip_analysis(
     app: &AppHandle,
     state: &MediaState,
     path: &Path,
-    decode: Option<(&str, ffmpeg::ProgressFn)>,
+    decode: Option<(&CancellationToken, ffmpeg::ProgressFn)>,
 ) -> AppResult<Arc<Analysis>> {
     check_clip_file(app, path).await?;
     let cache_dir = waveform_cache_dir()?;
@@ -293,10 +315,9 @@ async fn clip_analysis(
     let analysis = match (cached, decode) {
         (Some(a), _) => a,
         (None, None) => return Err(AppError::NotFound(format!("{} has not been analysed yet", path.display()))),
-        (None, Some((job_id, on_progress))) => {
+        (None, Some((cancel, on_progress))) => {
             let paths = ffmpeg_paths(app, state).await?;
-            let job = state.start_job(job_id);
-            media::analyze_clip(&paths, &cache_dir, path, on_progress, &job.token).await?
+            media::analyze_clip(&paths, &cache_dir, path, on_progress, cancel).await?
         }
     };
     let analysis = Arc::new(analysis);
@@ -318,7 +339,8 @@ pub async fn analyze_clip_audio(
     let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
         let _ = progress.send(Progress { fraction });
     });
-    Ok(clip_analysis(&app, &state, &path, Some((&job_id, on_progress))).await?.meta())
+    let job = state.start_job(&job_id);
+    Ok(clip_analysis(&app, &state, &path, Some((&job.token, on_progress))).await?.meta())
 }
 
 /// Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin` of a Clip's waveform.
@@ -397,7 +419,7 @@ fn laughter_model(app: &AppHandle, laugh: &LaughState) -> AppResult<Arc<laughter
 
 fn laughs_from_cache(detail: &SessionDetail) -> AppResult<Option<laughter::Laughs>> {
     let (first, last) = (detail.chunks.first, detail.chunks.last);
-    let path = laughter::cache_path(&laughter_cache_dir()?, &detail.summary.id, first, last);
+    let path = laughter::cache_file(&laughter_cache_dir()?, detail);
     Ok(laughter::load(&path).map(|curve| laughter::Laughs {
         curve,
         duration_s: media::duration_s(detail),
@@ -435,6 +457,8 @@ pub async fn analyze_laughter(
     job_id: String,
     progress: Channel<Progress>,
 ) -> AppResult<()> {
+    // First of all, as in `analyze_audio`.
+    let job = state.start_job(&job_id);
     let detail = {
         let (app, id) = (app.clone(), id.clone());
         blocking(move || session(&app, &id)).await?
@@ -456,37 +480,29 @@ pub async fn analyze_laughter(
         blocking(move || laughter_model(&app, &laugh)).await?
     };
     let paths = ffmpeg_paths(&app, &state).await?;
-    let job = state.start_job(&job_id);
     let on_progress: ffmpeg::ProgressFn = Arc::new(move |fraction| {
         let _ = progress.send(Progress { fraction });
     });
     let t = std::time::Instant::now();
     let seg = media::segment_s(&detail);
-    let curve = laughter::analyze(
+    let files = laughter::Files::of(&app_dirs::cache_root()?, &detail);
+    let curve = laughter::analyze_sounds(
         &paths,
         &detail.summary.dir,
         &detail.chunks,
         seg,
+        Listen::for_sounds(&detail),
+        &files,
         model,
         laughter::default_threads(),
         on_progress,
         &job.token,
     )
-    .await;
-    let curve = curve?;
+    .await?
+    .laugh;
     let duration_s = media::duration_s(&detail);
     log::info!("laughter analysis of {id}: {:.0} s of audio in {:.1} s", duration_s, t.elapsed().as_secs_f64());
-    let path = laughter::cache_path(&laughter_cache_dir()?, &id, first, last);
-    let l = Arc::new(laughter::Laughs { curve, duration_s, first, last });
-    let saved = l.clone();
-    blocking(move || {
-        if let Err(e) = laughter::save(&path, &saved.curve) {
-            log::warn!("could not write laughter cache: {}", e.full());
-        }
-        Ok(())
-    })
-    .await?;
-    laugh.put(&id, l);
+    laugh.put(&id, Arc::new(laughter::Laughs { curve, duration_s, first, last }));
     Ok(())
 }
 
@@ -524,12 +540,29 @@ fn spike_defaults(app: &AppHandle) -> Option<SpikeParams> {
     read_setting(app, SPIKE_DEFAULTS_KEY).and_then(spikes::params_from_json)
 }
 
+/// The key of the game's preset: its 32-bit appid.
+fn preset_key(app_id: &str) -> String {
+    appid::of_app_id(app_id).map_or_else(|| app_id.to_owned(), |a| a.to_string())
+}
+
+/// Moves the presets that versions up to 0.15 kept under a shortcut's 64-bit id to its 32-bit appid;
+/// one that is there already wins. True when something moved.
+fn rekey_presets(presets: &mut SpikePresets) -> bool {
+    let old: Vec<_> = presets.keys().filter(|k| preset_key(k) != **k).cloned().collect();
+    for k in &old {
+        if let Some(preset) = presets.remove(k) {
+            presets.entry(preset_key(k)).or_insert(preset);
+        }
+    }
+    !old.is_empty()
+}
+
 /// The game's preset, else the user's defaults, else the built-in values.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_spike_params(app: AppHandle, app_id: String) -> AppResult<SpikeParams> {
     let preset = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY)
-        .and_then(|mut m| m.remove(&app_id))
+        .and_then(|mut m| m.remove(&preset_key(&app_id)))
         .and_then(spikes::params_from_json);
     Ok(spikes::resolve_spike_params(preset, spike_defaults(&app)))
 }
@@ -540,9 +573,11 @@ pub async fn get_spike_params(app: AppHandle, app_id: String) -> AppResult<Spike
 pub async fn set_spike_params(app: AppHandle, app_id: String, params: Option<SpikeParams>) -> AppResult<()> {
     let mut presets = read_setting::<SpikePresets>(&app, SPIKE_PRESETS_KEY).unwrap_or_default();
     match params {
-        Some(p) => presets
-            .insert(app_id.clone(), serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?),
-        None => presets.remove(&app_id),
+        Some(p) => presets.insert(
+            preset_key(&app_id),
+            serde_json::to_value(p.clamped()).map_err(|e| AppError::Store(e.to_string()))?,
+        ),
+        None => presets.remove(&preset_key(&app_id)),
     };
     write_setting(&app, SPIKE_PRESETS_KEY, (!presets.is_empty()).then_some(presets))
 }
@@ -568,30 +603,35 @@ pub async fn clear_spike_presets(app: AppHandle) -> AppResult<()> {
 }
 
 /// The highlights of a recording (records in time order, counts, gathered or not). A file that
-/// can't be read is an error, never an empty list.
+/// can't be read is an error, never an empty list. As with every command that takes or returns ranges of a
+/// recording, `offset_s` is the offset of the caller's video time (see [`stored_ranges`]).
 #[tauri::command]
 #[specta::specta]
-pub async fn get_highlights(id: String) -> AppResult<highlights::Listing> {
+pub async fn get_highlights(id: String, offset_s: f64) -> AppResult<highlights::Listing> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::list(&dir, &id)).await
+    blocking(move || highlights::list(&dir, &id, offset_s)).await
 }
 
 /// The clips exported from a recording since the export log exists, in time order. A file that
 /// can't be read is an error, never an empty list.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_exported_clips(id: String) -> AppResult<Vec<ExportedClip>> {
+pub async fn get_exported_clips(id: String, offset_s: f64) -> AppResult<Vec<ExportedClip>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || ledger::clips_of(&dir, &id)).await
+    blocking(move || ledger::clips_of(&dir, &id, offset_s)).await
 }
 
 /// Ignores suggestion `highlight` of `recording`. A record that is gone is `notFound`; one whose
 /// status no longer allows it is `conflict`.
 #[tauri::command]
 #[specta::specta]
-pub async fn ignore_highlight(recording: String, highlight: String) -> AppResult<highlights::HighlightRecord> {
+pub async fn ignore_highlight(
+    recording: String,
+    offset_s: f64,
+    highlight: String,
+) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::ignore(&dir, &recording, &highlight)).await
+    blocking(move || highlights::ignore(&dir, &recording, offset_s, &highlight)).await
 }
 
 /// Starts a running gag with record `highlight` of `recording` as its only member and its title as
@@ -647,9 +687,13 @@ pub async fn restore_gag(recording: String, gag: highlights::Gag) -> AppResult<h
 /// Ignores the members of running gag `gag` that are still suggested, in one write; returns them as written.
 #[tauri::command]
 #[specta::specta]
-pub async fn ignore_rest_of_gag(recording: String, gag: String) -> AppResult<Vec<highlights::HighlightRecord>> {
+pub async fn ignore_rest_of_gag(
+    recording: String,
+    offset_s: f64,
+    gag: String,
+) -> AppResult<Vec<highlights::HighlightRecord>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::ignore_rest_of_gag(&dir, &recording, &gag)).await
+    blocking(move || highlights::ignore_rest_of_gag(&dir, &recording, offset_s, &gag)).await
 }
 
 /// Puts record `highlight` of `recording` back among the suggestions: Undo of an ignore, or of an
@@ -658,11 +702,12 @@ pub async fn ignore_rest_of_gag(recording: String, gag: String) -> AppResult<Vec
 #[specta::specta]
 pub async fn restore_highlight(
     recording: String,
+    offset_s: f64,
     highlight: String,
     put_back: Option<highlights::TitledSegments>,
 ) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::restore(&dir, &recording, &highlight, put_back.as_ref())).await
+    blocking(move || highlights::restore(&dir, &recording, offset_s, &highlight, put_back.as_ref())).await
 }
 
 /// The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
@@ -673,6 +718,8 @@ pub struct ApproveRequest {
     pub expected: highlights::Status,
     pub saved: highlights::TitledSegments,
     pub people: Vec<String>,
+    /// The volumes of the recording's Tracks in the clip; null: the Mix.
+    pub tracks: Option<TrackVolumes>,
 }
 
 /// The upload step of [`publish_highlight`].
@@ -716,8 +763,8 @@ pub async fn publish_highlight(
     app: AppHandle,
     state: State<'_, MediaState>,
     preview: State<'_, PreviewState>,
-    publishing: State<'_, Publishing>,
     recording: String,
+    offset_s: f64,
     highlight: String,
     approve: Option<ApproveRequest>,
     upload: Option<HighlightUpload>,
@@ -725,26 +772,31 @@ pub async fn publish_highlight(
     events: Channel<JobEvent>,
 ) -> AppResult<JobEvent> {
     let job = state.start_job(&job_id);
+    // Not a parameter: a command can have ten.
+    let publishing = app.state::<Publishing>();
     // Registered before the setup, so that Undo reaches the job from the first moment.
     let entry = publishing.enter(&recording, &highlight, job.token.clone());
     let phase = if approve.is_some() { JobPhase::Export } else { JobPhase::Upload };
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
-        let game =
-            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game) });
+        let game = upload.map(|u| GameChoice {
+            picked: u.game,
+            remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)),
+        });
         let approve = match approve {
-            Some(ApproveRequest { expected, saved, people }) => {
+            Some(ApproveRequest { expected, saved, people, tracks }) => {
                 let detail = {
                     let (app, id) = (app.clone(), recording.clone());
                     blocking(move || session(&app, &id)).await?
                 };
                 let deps = clip_deps(&app, &state, &preview, &detail).await?;
-                Some(Approval { exporter: Arc::new(ClipExporter { deps, detail }), expected, saved, people })
+                let exporter = Arc::new(ClipExporter { deps, detail, offset_s });
+                Some(Approval { exporter, expected, saved, people, tracks })
             }
             None => None,
         };
         let ctx = job_ctx(&job, &job_id, fireshare, events)?;
-        Ok((ctx, Publish { recording: recording.clone(), id: highlight.clone(), approve, upload: game }))
+        Ok((ctx, Publish { recording: recording.clone(), offset_s, id: highlight.clone(), approve, upload: game }))
     };
     // A job that could not start failed in its first step; the command itself never fails.
     Ok(match setup.await {
@@ -778,8 +830,10 @@ pub async fn publish_gag_video(
     let phase = if make { JobPhase::Export } else { JobPhase::Upload };
     let setup = async {
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
-        let game =
-            upload.map(|u| GameChoice { picked: u.game, remembered: fireshare::config::game(&app, &u.steam_game) });
+        let game = upload.map(|u| GameChoice {
+            picked: u.game,
+            remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)),
+        });
         let make = if make {
             let detail = {
                 let (app, id) = (app.clone(), recording.clone());
@@ -818,11 +872,12 @@ pub async fn publish_gag_video(
 pub async fn undo_highlight_approve(
     publishing: State<'_, Publishing>,
     recording: String,
+    offset_s: f64,
     highlight: String,
     before: highlights::TitledSegments,
 ) -> AppResult<Option<highlights::HighlightRecord>> {
     let dir = app_dirs::data_dir()?;
-    publishing.undo(&dir, &recording, &highlight, &before).await
+    publishing.undo(&dir, &recording, offset_s, &highlight, &before).await
 }
 
 /// What the clip export module needs of this machine: the ffmpeg, its encoders and the GPU family of
@@ -835,7 +890,7 @@ async fn clip_deps(
 ) -> AppResult<clip_export::Deps> {
     let paths = ffmpeg_paths(app, state).await?;
     let caps = capabilities(state, &paths).await;
-    let backend = preview_backend(app, preview, state, &paths, &detail.summary.dir, detail.chunks.first).await;
+    let backend = preview_backend(app, preview, state, &paths, &detail.summary.dir, &detail.chunks).await;
     Ok(clip_export::Deps { paths, caps, backend })
 }
 
@@ -843,9 +898,13 @@ async fn clip_deps(
 /// for `undo_unapprove_highlight`, until `discard_set_aside_clip`.
 #[tauri::command]
 #[specta::specta]
-pub async fn unapprove_highlight(recording: String, highlight: String) -> AppResult<highlights::Unapproved> {
+pub async fn unapprove_highlight(
+    recording: String,
+    offset_s: f64,
+    highlight: String,
+) -> AppResult<highlights::Unapproved> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || highlights::unapprove(&dir, &recording, &highlight)).await
+    blocking(move || highlights::unapprove(&dir, &recording, offset_s, &highlight)).await
 }
 
 /// Undo of an un-approve: `unapproved`, as `unapprove_highlight` returned it, is kept again with its
@@ -855,10 +914,11 @@ pub async fn unapprove_highlight(recording: String, highlight: String) -> AppRes
 pub async fn undo_unapprove_highlight(
     publishing: State<'_, Publishing>,
     recording: String,
+    offset_s: f64,
     unapproved: highlights::Unapproved,
 ) -> AppResult<highlights::HighlightRecord> {
     let dir = app_dirs::data_dir()?;
-    publishing.undo_unapprove(&dir, &recording, unapproved).await
+    publishing.undo_unapprove(&dir, &recording, offset_s, unapproved).await
 }
 
 /// Deletes the clip `file` that un-approving set aside, once its Undo is no longer offered.
@@ -959,7 +1019,7 @@ async fn preview_backend(
     media: &MediaState,
     paths: &FfmpegPaths,
     dir: &Path,
-    first_chunk: u32,
+    inv: &ChunkInventory,
 ) -> Backend {
     if let Some(b) = read_setting::<Backend>(app, PREVIEW_BACKEND_KEY) {
         return b;
@@ -973,7 +1033,9 @@ async fn preview_backend(
     }
     let cancel = CancellationToken::new();
     let caps = capabilities(media, paths).await;
-    let b = preview::transcode::detect(paths, &caps, dir, first_chunk, &preview.cache.tmp_dir(), &cancel).await;
+    // Not the first one: that is deleted next, and a failed try would settle for software.
+    let chunk = thumbs::middle_chunk(inv).unwrap_or(inv.first);
+    let b = preview::transcode::detect(paths, &caps, dir, chunk, &preview.cache.tmp_dir(), &cancel).await;
     *preview.detected.lock().expect("detected lock") = Some(b);
     if let Err(e) = write_setting(app, PREVIEW_DETECTED_KEY, Some(b)) {
         log::warn!("could not store the preview backend: {}", e.full());
@@ -1008,14 +1070,9 @@ pub async fn get_preview_info(
     }
     let paths = ffmpeg_paths(&app, &media).await?;
     let dir = detail.summary.dir.clone();
-    let v0 = chunks::probe_start(
-        &paths,
-        &dir,
-        chunks::VIDEO_INIT,
-        &chunks::video_chunk(detail.chunks.first),
-        &CancellationToken::new(),
-    )
-    .await?;
+    let v0 =
+        chunks::probe_video_start(&paths, &dir, &detail.chunks, media::segment_s(&detail), &CancellationToken::new())
+            .await?;
     {
         let (cache, id, first) = (preview.cache.clone(), id.clone(), detail.chunks.first);
         blocking(move || {
@@ -1031,11 +1088,15 @@ pub async fn get_preview_info(
         }
         _ => None,
     };
+    let tracks = (detail.mpd.as_ref())
+        .filter(|_| detail.separate_tracks)
+        .and_then(|m| preview::track_chunks(&detail.chunks, chunk_s, v0, &m.audio.codecs));
     let backend = match direct {
         Some(_) => None,
-        None => Some(preview_backend(&app, &preview, &media, &paths, &dir, detail.chunks.first).await),
+        None => Some(preview_backend(&app, &preview, &media, &paths, &dir, &detail.chunks).await),
     };
-    let session = preview.open(SessionSetup { id, dir, inv: detail.chunks, chunk_s, v0, paths, backend, mode, direct });
+    let session =
+        preview.open(SessionSetup { id, dir, inv: detail.chunks, chunk_s, v0, paths, backend, mode, direct, tracks });
     session.set_playhead(0.0);
     Ok(session.info())
 }
@@ -1054,7 +1115,7 @@ pub async fn preview_fallback(
     let session = preview.get(&id).ok_or_else(|| AppError::NotFound(format!("preview of {id} is not open")))?;
     if !session.is_transcoding() {
         let paths = ffmpeg_paths(&app, &media).await?;
-        let b = preview_backend(&app, &preview, &media, &paths, session.dir(), session.inv.first).await;
+        let b = preview_backend(&app, &preview, &media, &paths, session.dir(), &session.inv).await;
         log::info!("preview of {id}: original video not playable, transcoding with {b:?}");
         session.enable_transcoding(b);
     }
@@ -1275,13 +1336,15 @@ pub async fn run_export_job(
                 let deps = clip_deps(&app, &state, &preview, &detail).await?;
                 Some(QueueExport {
                     recording: spec.id,
+                    offset_s: spec.offset_s,
                     game_name: detail.summary.game_name.clone(),
                     segments: spec.segments,
                     name: spec.name,
                     dir,
                     opts: spec.opts,
                     preset: spec.preset,
-                    exporter: Arc::new(ClipExporter { deps, detail }),
+                    tracks: spec.tracks.filter(|t| detail.separate_tracks && !t.is_mix()),
+                    exporter: Arc::new(ClipExporter { deps, detail, offset_s: spec.offset_s }),
                 })
             }
             None => None,
@@ -1312,8 +1375,23 @@ pub async fn get_export_capabilities(
     };
     let paths = ffmpeg_paths(&app, &state).await?;
     let caps = capabilities(&state, &paths).await;
-    let backend = preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, detail.chunks.first).await;
+    let backend = preview_backend(&app, &preview, &state, &paths, &detail.summary.dir, &detail.chunks).await;
     Ok(VideoCodec::ALL.into_iter().filter(|&c| encoders::choose(backend, c, &caps).is_some()).collect())
+}
+
+const TRACK_VOLUMES_KEY: &str = "trackVolumes";
+
+/// The volumes of the Tracks that a Nightcap Recording opens with.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_track_volumes(app: AppHandle) -> AppResult<TrackVolumes> {
+    Ok(read_setting(&app, TRACK_VOLUMES_KEY).unwrap_or_default())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_track_volumes(app: AppHandle, volumes: TrackVolumes) -> AppResult<()> {
+    write_setting(&app, TRACK_VOLUMES_KEY, Some(volumes))
 }
 
 const EXPORT_MODE_KEY: &str = "exportMode";
@@ -1356,17 +1434,19 @@ pub async fn set_export_dir_override(app: AppHandle, path: Option<PathBuf>) -> A
 /// is compared with.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_logged_clips(id: String) -> AppResult<Vec<RecentEntry>> {
+pub async fn get_logged_clips(id: String, offset_s: f64) -> AppResult<Vec<RecentEntry>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || ledger::clips_with_files(&dir, &id)).await
+    blocking(move || ledger::clips_with_files(&dir, &id, offset_s)).await
 }
 
 /// The newest 20 exported clips of all recordings, newest first, with whether each file still exists.
+/// `offsets` holds the `offsetS` of each recording the app has read; times of the others count from their
+/// recording's start.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_recent_exports() -> AppResult<Vec<RecentEntry>> {
+pub async fn get_recent_exports(offsets: HashMap<String, f64>) -> AppResult<Vec<RecentEntry>> {
     let dir = app_dirs::data_dir()?;
-    blocking(move || ledger::recent(&dir)).await
+    blocking(move || ledger::recent_at(&dir, &offsets)).await
 }
 
 /// Hides an exported clip from Recent exports; it stays in its recording's export log.
@@ -1484,17 +1564,28 @@ pub async fn fireshare_disconnect(app: AppHandle) -> AppResult<FireshareConfig> 
     fireshare::config::disconnect(&app).await
 }
 
-/// The Fireshare game last chosen for this Steam game.
+/// The Fireshare game last chosen for the game of `recording`, which is called `steam_game`.
+/// `recording`: `None` when what is uploaded isn't known to be of one.
 #[tauri::command]
 #[specta::specta]
-pub async fn get_fireshare_game(app: AppHandle, steam_game: String) -> AppResult<Option<u32>> {
-    Ok(fireshare::config::game(&app, &steam_game))
+pub async fn get_fireshare_game(
+    app: AppHandle,
+    steam_game: String,
+    recording: Option<String>,
+) -> AppResult<Option<u32>> {
+    Ok(fireshare::config::game(&app, &steam_game, recording.as_deref()))
 }
 
+/// `None` forgets the game.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_fireshare_game(app: AppHandle, steam_game: String, game_id: Option<u32>) -> AppResult<()> {
-    fireshare::config::set_game(&app, steam_game, game_id)
+pub async fn set_fireshare_game(
+    app: AppHandle,
+    steam_game: String,
+    recording: Option<String>,
+    game_id: Option<u32>,
+) -> AppResult<()> {
+    fireshare::config::set_game(&app, steam_game, recording.as_deref(), game_id)
 }
 
 /// The Fireshare tag names of the last approval with Fireshare connected; they start ticked in the
@@ -1516,28 +1607,35 @@ pub async fn set_fireshare_last_people(app: AppHandle, people: Vec<String>) -> A
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GuessedPerson {
-    pub tag_id: u32,
+    /// `None` for the "You are" Person: their tag is the one with this name.
+    pub tag_id: Option<u32>,
     pub name: String,
 }
 
 /// The people whose Speaker guesses fall inside `ranges` (the Segments an approve would save) of
-/// recording `id`, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
+/// recording `id`, and the "You are" Person when they speak there on the Mic Track, from the cache `steamreplay-cli analyze` left. Never calls Fireshare; no cache
 /// means nobody. The approve picker starts with them ticked.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_guessed_people(
     app: AppHandle,
     id: String,
+    offset_s: f64,
     ranges: Vec<highlights::Segment>,
 ) -> AppResult<Vec<GuessedPerson>> {
     blocking(move || {
         let detail = session(&app, &id)?;
+        let ranges = highlights::moved_segments(&ranges, offset_s - detail.offset_s);
         let ranges: Vec<(f64, f64)> = ranges.iter().map(|s| (s.start_s, s.end_s)).collect();
-        let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &id, &detail.chunks, &ranges);
+        let you = fireshare::you::stored(&app);
+        let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &detail, you.as_ref(), &ranges);
         // A tag id Fireshare's `Tag` can't hold can't be offered either.
         Ok(people
             .into_iter()
-            .filter_map(|p| Some(GuessedPerson { tag_id: u32::try_from(p.tag_id).ok()?, name: p.name }))
+            .filter_map(|p| {
+                let tag_id = p.tag_id.map(u32::try_from).transpose().ok()?;
+                Some(GuessedPerson { tag_id, name: p.name })
+            })
             .collect())
     })
     .await
@@ -1603,7 +1701,32 @@ pub async fn fireshare_revert_correction(
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_speakers(app: AppHandle, video_id: String) -> AppResult<SpeakerList> {
-    fireshare_client(&app)?.speakers(&video_id).await
+    let list = fireshare_client(&app)?.speakers(&video_id).await?;
+    fireshare::you::refresh(&app, &list.persons);
+    Ok(list)
+}
+
+/// Every Person on the connected Fireshare. Brings the name in "You are" up to date.
+#[tauri::command]
+#[specta::specta]
+pub async fn fireshare_persons(app: AppHandle) -> AppResult<Vec<fireshare::Person>> {
+    let persons = fireshare::you::persons(&fireshare_client(&app)?).await?;
+    fireshare::you::refresh(&app, &persons);
+    Ok(persons)
+}
+
+/// The "You are" Person, who speaks on the Mic Track; `null` when nobody is chosen.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_you_are(app: AppHandle) -> AppResult<Option<app_dirs::You>> {
+    Ok(fireshare::you::stored(&app))
+}
+
+/// Chooses the "You are" Person among those of the connected Fireshare, or nobody.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_you_are(app: AppHandle, person: Option<fireshare::Person>) -> AppResult<()> {
+    fireshare::you::set(&app, person)
 }
 
 /// Names a clip's Speaker as a Person (`null`: anonymous); the Speaker as named now, and whose
@@ -1937,4 +2060,32 @@ pub async fn clear_caches(
     laugh.clear_loaded();
     log::info!("caches cleared, {skipped} entries in use");
     Ok(ClearResult { skipped })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn presets_move_from_a_shortcuts_64_bit_id_to_its_appid_once() {
+        let mut presets = SpikePresets::from([
+            ("17456775015620935680".into(), json!({ "padS": 3.0 })),
+            ("730".into(), json!({ "padS": 1.0 })),
+        ]);
+        assert!(rekey_presets(&mut presets));
+        let want =
+            SpikePresets::from([("4064472163".into(), json!({ "padS": 3.0 })), ("730".into(), json!({ "padS": 1.0 }))]);
+        assert_eq!(presets, want);
+        assert!(!rekey_presets(&mut presets));
+        assert_eq!(presets, want);
+    }
+
+    #[test]
+    fn a_preset_of_the_appid_wins_over_the_64_bit_one() {
+        let mut presets =
+            SpikePresets::from([("17456775015620935680".into(), json!(1)), ("4064472163".into(), json!(2))]);
+        rekey_presets(&mut presets);
+        assert_eq!(presets, SpikePresets::from([("4064472163".into(), json!(2))]));
+    }
 }

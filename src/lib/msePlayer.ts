@@ -1,20 +1,19 @@
-import { commands, type DirectInfo, type PreviewInfo } from "../bindings";
+import { commands, type DirectInfo, type PreviewInfo, type TrackChunks } from "../bindings";
 import { chunkUrl, previewUrl } from "./replay";
 import { piecesOf } from "./segmentPieces";
+import { isBuffered, PAUSE_HOLD_MS } from "./mediaElement";
+import type { TrackStream } from "./tracks";
 
 /** Fetch the next segment when less than this is buffered ahead of the playhead. */
 const AHEAD_S = 8;
 /** Buffered data further behind the playhead is removed. */
 const KEEP_BEHIND_S = 60;
-/**
- * Stalls in front of a buffered range closer than this plus one segment are jumped over (gaps in
- * the recording: a missing chunk or segment, or the ragged end of a recording).
- */
-const MAX_GAP_JUMP_S = 3;
-/** How long after a pause a `play` that nothing here asked for is undone (ms). */
-const PAUSE_HOLD_MS = 1500;
 /** A video that has not moved yet counts as standing at any time before this (s). */
 const AT_START_S = 0.1;
+/** So far into the first segment behind missing ones, where the sound has started too: `snap` leaves that alone. */
+const BEHIND_GAP_S = 0.05;
+/** Times closer than this are the same place; `snap` moves by at least as much. */
+const SAME_S = 0.0005;
 
 const isQuota = (e: unknown) => e instanceof DOMException && e.name === "QuotaExceededError";
 
@@ -48,6 +47,20 @@ export function originalSource(id: string, d: DirectInfo): Source {
     // The chunks carry the time since the recording started.
     offset: -d.v0,
     urls: (s) => (missing.has(d.first + s) ? null : kinds.map((k) => chunkUrl(id, k, d.first + s))),
+  };
+}
+
+/** The chunks of one of Nightcap's Tracks, whose times are those of the video's chunks. */
+export function trackSource(id: string, t: TrackChunks, stream: TrackStream): Source {
+  const missing = new Set(t.missing);
+  return {
+    kind: "original",
+    segS: t.chunkS,
+    count: t.count,
+    mimes: [t.mime],
+    init: [chunkUrl(id, stream, "init")],
+    offset: -t.v0,
+    urls: (s) => (missing.has(t.first + s) ? null : [chunkUrl(id, stream, t.first + s)]),
   };
 }
 
@@ -86,7 +99,7 @@ class Stale extends Error {}
  * new run.
  */
 export class MsePlayer {
-  private readonly video: HTMLVideoElement;
+  private readonly video: HTMLMediaElement;
   private readonly opts: Options;
   private ms: MediaSource | null = null;
   private sbs: SourceBuffer[] = [];
@@ -110,10 +123,12 @@ export class MsePlayer {
   private quotaReloaded = false;
   private destroyed = false;
   private failedSegment: number | null = null;
+  /** Nothing but init segments was appended to this MediaSource. */
+  private empty = true;
   /** An append failed between two pieces of a segment: only a fresh MediaSource can go on. */
   private halfAppended = false;
 
-  constructor(video: HTMLVideoElement, opts: Options) {
+  constructor(video: HTMLMediaElement, opts: Options) {
     this.video = video;
     this.opts = opts;
     video.addEventListener("timeupdate", this.onTimeUpdate);
@@ -163,6 +178,7 @@ export class MsePlayer {
     this.sbs = [];
     this.next = null;
     this.halfAppended = false;
+    this.empty = true;
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
     this.objectUrl = URL.createObjectURL(ms);
     this.video.src = this.objectUrl;
@@ -221,11 +237,7 @@ export class MsePlayer {
 
   /** True when `[t, t + 0.5]` (or up to the end) is buffered. */
   private isBuffered(t: number) {
-    const b = this.video.buffered;
-    for (let i = 0; i < b.length; i++) {
-      if (b.start(i) <= t + 0.05 && b.end(i) >= Math.min(t + 0.5, this.count * this.segS - 0.1)) return true;
-    }
-    return false;
+    return isBuffered(this.video.buffered, t, Math.min(t + 0.5, this.count * this.segS - 0.1));
   }
 
   /**
@@ -241,10 +253,12 @@ export class MsePlayer {
     return t;
   }
 
-  private bufferedEnd(t: number) {
+  /** How many seconds are buffered from `t` on, also behind a gap. */
+  private bufferedAhead(t: number) {
     const b = this.video.buffered;
-    for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.05 && b.end(i) >= t) return b.end(i);
-    return t;
+    let seconds = 0;
+    for (let i = 0; i < b.length; i++) seconds += Math.max(0, b.end(i) - Math.max(b.start(i), t));
+    return seconds;
   }
 
   /** True while the video plays, or is going to once the pending seek has landed. */
@@ -376,7 +390,7 @@ export class MsePlayer {
     if (!responses || responses[0]?.status === 404) {
       // A segment with no chunks on disk: leave a gap and continue after it.
       this.next = s + 1;
-      if (this.target !== null && this.segmentOf(this.target) === s) this.target = (s + 1) * this.segS;
+      if (this.target !== null && this.segmentOf(this.target) === s) this.target = (s + 1) * this.segS + BEHIND_GAP_S;
       this.enqueueAppend(gen, s + 1);
       return;
     }
@@ -397,6 +411,11 @@ export class MsePlayer {
     }
     this.check(gen);
     if (this.sbs.length === 0) throw new Error("Preview not available");
+    // Setting `currentTime` flushes the pipeline. While the decoder is being set up, which the first
+    // segment starts, WebKitGTK's main thread can lock up with it for good: the window stops
+    // answering. So a new MediaSource is told where to go before it gets any footage.
+    if (this.empty && this.target !== null && this.target >= AT_START_S) this.video.currentTime = this.target;
+    this.empty = false;
     for (const [i, sb] of this.sbs.entries()) {
       const d = data[i];
       if (!d) continue;
@@ -424,10 +443,8 @@ export class MsePlayer {
     }
     if (this.target !== null && this.segmentOf(this.target) === s) {
       const at = this.snap(this.target);
-      // Setting `currentTime` flushes the pipeline, also to where the video stands. On a new
-      // MediaSource the decoder is just being set up then, and WebKitGTK's main thread can lock up
-      // with it for good: the window stops answering.
-      if (this.video.currentTime !== 0 || at >= AT_START_S) this.video.currentTime = at;
+      // Not again to where the video stands, or was sent before the append: that would flush, see above.
+      if (Math.abs(this.video.currentTime - at) > SAME_S && (this.video.currentTime !== 0 || at >= AT_START_S)) this.video.currentTime = at;
       this.target = null;
       this.opts.onStatus({ kind: "idle" });
       if (this.resume) {
@@ -435,8 +452,9 @@ export class MsePlayer {
         void this.video.play().catch(() => {});
       }
     }
-    // A gap that was not buffered yet when the video stalled ("waiting" fired before this append).
-    if (!this.video.paused) this.jumpGap();
+    // A gap that was not buffered yet when the video stalled ("waiting" fired before this append), or
+    // that a seek went into: that one would never end.
+    if (!this.video.paused || this.video.seeking) this.jumpGap();
     this.topUp();
   }
 
@@ -469,7 +487,7 @@ export class MsePlayer {
   private topUp() {
     if (this.destroyed || this.next === null || this.loadingNext || this.target !== null) return;
     const t = this.video.currentTime;
-    if (this.next < this.count && this.next !== this.failedSegment && this.bufferedEnd(t) - t < AHEAD_S) {
+    if (this.next < this.count && this.next !== this.failedSegment && this.bufferedAhead(t) < AHEAD_S) {
       this.enqueueAppend(this.generation, this.next);
     }
     const sbs = this.sbs;
@@ -491,13 +509,16 @@ export class MsePlayer {
     this.topUp();
   };
 
-  /** When the video is stuck in front of a gap, moves it to the buffered range after the gap. */
+  /**
+   * When the video is stuck in front of a gap (missing chunks, however many), moves it to the buffered
+   * range after it. Segments are appended in one run, so a later range is always behind a gap.
+   */
   private jumpGap() {
     const t = this.video.currentTime;
     if (this.target !== null || this.isBuffered(t)) return true;
     const b = this.video.buffered;
     for (let i = 0; i < b.length; i++) {
-      if (b.start(i) > t && b.start(i) - t < MAX_GAP_JUMP_S + this.segS) {
+      if (b.start(i) > t) {
         this.video.currentTime = b.start(i) + 0.01;
         return true;
       }

@@ -52,7 +52,7 @@ fn list_returns_every_record_and_run_sorted_by_start_time() {
 #[test]
 fn list_fails_with_parse_on_a_corrupt_or_newer_file_and_leaves_it_alone() {
     let t = TestEnv::with_recordings();
-    for content in ["{ not json", r#"{"version": 3, "records": [], "runs": []}"#] {
+    for content in ["{ not json", r#"{"version": 99, "records": [], "runs": []}"#] {
         let path = write_highlights(&t, MAIN_ID, content);
         let err = t.run(&["highlights", "list", "--recording", MAIN_ID]).err(1);
         assert_eq!(err["kind"], "parse", "{err}");
@@ -88,7 +88,7 @@ fn list_shows_a_suggestion_the_app_ignored_with_everything_claude_proposed() {
     let before = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
 
     // The app decides through the core.
-    steamreplay_core::highlights::ignore(&t.env.data_dir, MAIN_ID, id).unwrap();
+    steamreplay_core::highlights::ignore(&t.env.data_dir, MAIN_ID, 0.0, id).unwrap();
 
     let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
     let mut expected = before["records"][0].clone();
@@ -114,14 +114,14 @@ fn list_shows_a_suggestion_the_app_approved_and_uploaded_with_its_clip_path_peop
     };
     let expected_status = steamreplay_core::highlights::Status::Suggested;
     let people = ["Nico".to_owned(), "Jonas".to_owned()];
-    steamreplay_core::highlights::approve(&t.env.data_dir, MAIN_ID, id, expected_status, &saved, &people, |req| {
+    steamreplay_core::highlights::approve(&t.env.data_dir, MAIN_ID, 0.0, id, expected_status, &saved, &people, |req| {
         std::fs::write(req.out, "clip").unwrap();
         Ok(())
     })
     .unwrap();
     // Then the clip's upload to Fireshare finishes.
     let link = "https://fireshare.example/w/abc";
-    steamreplay_core::highlights::record_upload(&t.env.data_dir, MAIN_ID, id, link).unwrap();
+    steamreplay_core::highlights::record_upload(&t.env.data_dir, MAIN_ID, 0.0, id, link).unwrap();
 
     let out = t.run(&["highlights", "list", "--recording", MAIN_ID]).ok();
     let clip = steamreplay_core::highlights::clip_path(&t.env.data_dir, MAIN_ID, id);

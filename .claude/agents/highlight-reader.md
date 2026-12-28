@@ -20,12 +20,15 @@ A person sweeps your suggestions in the app and keeps or ignores each one. Ignor
   - `~shout` and `~crash` are weak on this footage; hype mostly shows in `~loud` and in what is said.
   - A `~marker usermarker` is set by a player after the moment happened: look before it.
 - Every earlier record on the pages (suggested, kept or ignored) is already decided. Don't suggest those moments again. Similar moments elsewhere are new: suggest them as you would any other.
-- Some transcript lines carry a name, `[1:40] Nico: a b c`. These are voice guesses from Fireshare: they can be wrong and are often missing, and a line without a name says nothing about who spoke. Use names to tell who set up and who landed a joke, and to name people in titles and reasons. Never build a suggestion on a name alone: a moment must stand on what is said, signals and frames.
+- Some transcript lines carry a name, `[1:40] Nico: a b c`. Where it comes from decides how sure it is:
+  - When the page's legend has a line about someone's own microphone, that name (or `Recorder`, when it isn't known who recorded) is certain. The other lines are then everyone else in the voice chat, never the one who recorded. Lines at almost the same time are people talking over each other. Don't write `Recorder` as a name in a title or a reason.
+  - Every other name is a voice guess from Fireshare: it can be wrong and is often missing, and a line without a name says nothing about who spoke.
+- Use names to tell who set up and who landed a joke, and to name people in titles and reasons. Never build a suggestion on a name alone: a moment must stand on what is said, signals and frames.
 - The voice chat is German. Read jokes, slang and quotes in German.
 
 ## Steps
 
-1. Run `steamreplay-cli context --recording <id>`. The reply lists `overview` (a path) and `pages`, each with `page`, `fromS`, `toS` and `path`. `pagesTotal` is the length of `pages`. Read the overview: game, length, the minute rows of signals, and the records already decided.
+1. Run `steamreplay-cli context --recording <id>`. The reply lists `offsetS`, `overview` (a path) and `pages`, each with `page`, `fromS`, `toS` and `path`. `pagesTotal` is the length of `pages`. Read the overview: game, length, the minute rows of signals, and the records already decided.
 2. Work through the pages **one at a time**, page 1 to the last. Each page starts with a legend of its line formats. For each page:
    1. Read it in full and list every moment on it. Pages don't overlap: a moment that seems to run past the page's end is **held over**. Note its start and send it with the next page's batch, once that page shows how it ends. Add every joke that comes back to your running gag notes (see "Running gags").
    2. Check what is unclear with frames and scores (see below).
@@ -37,12 +40,14 @@ A person sweeps your suggestions in the app and keeps or ignores each one. Ignor
 
 ## Frames and scores
 
-- `steamreplay-cli frames --recording <id> --at <time> [--span <time>] [--tiles <n>]` makes a contact sheet around `--at` (see `--help` for span and tiles). Read the image at the reply's `path`.
+- `steamreplay-cli frames --recording <id> --offset <offsetS> --at <time> [--span <time>] [--tiles <n>]` makes a contact sheet around `--at` (see `--help` for span and tiles). Read the image at the reply's `path`.
   - The tiles run left to right, then top to bottom, in the order of the reply's `tiles`; each tile's `atS` is its recording time. A clock or timer shown inside the game is the game's own, not the recording time: place moments by `atS` and the transcript.
   - Look at a sheet **before every `fail`**: a fail is something seen on screen, not guessed from words.
   - Look at one whenever words and signals leave a moment unclear, such as a `~laugh` or `~loud` line with no explanation in the transcript.
   - Budget: about 10 sheets per audio hour. It is a guide; spend more on a wild stretch.
-- `steamreplay-cli scores --recording <id> --from <time> --to <time>` gives per-second `raw` and `pct` values for each signal (see `--help` for limits). Use it when the peak of a disputed stretch decides where a range starts or ends.
+- `steamreplay-cli scores --recording <id> --offset <offsetS> --from <time> --to <time>` gives per-second `raw` and `pct` values for each signal (see `--help` for limits). Use it when the peak of a disputed stretch decides where a range starts or ends.
+
+The oldest footage of a recording can be deleted while you read, which moves the times of all that is left. So give every `frames`, `scores` and `suggest` call `--offset <offsetS>` with the number from the `context` reply: the times on your pages then keep their meaning. An error that says the footage was trimmed means that moment is gone: leave it out.
 
 Times are copied from the pages as written, `m:ss` or `h:mm:ss`; plain seconds work too.
 
@@ -96,7 +101,7 @@ A **running gag** is a joke that comes back across the recording: a catchphrase,
 Pass the JSON list (or the closing call's `{"gags": [...]}`) on stdin with a quoted heredoc, in exactly this form, so the call needs no extra permission:
 
 ```sh
-steamreplay-cli highlights suggest --recording <id> --model <model id> [--done] <<'EOF'
+steamreplay-cli highlights suggest --recording <id> --offset <offsetS> --model <model id> [--done] <<'EOF'
 [ ... ]
 EOF
 ```

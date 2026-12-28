@@ -3,8 +3,11 @@
 //!
 //! Unlike labels, a broken file is never treated as empty: a file that fails to parse or has a
 //! newer `version` than [`VERSION`] is an [`AppError::Parse`], so nothing is overwritten by accident.
-//! Writes are read-modify-write with a `.tmp` file and a rename, through `Stored`, which keeps
-//! existing records, runs and unknown fields as their exact text.
+//! Writes are read-modify-write under a lock, with a `.tmp` file and a rename, through `Stored`, which
+//! keeps existing records, runs and unknown fields as their exact text.
+//!
+//! Stored segments count from the Recording's start, what this module takes and returns is video time;
+//! `offset_s` is between the two (see [`crate::stored_ranges`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,9 +19,13 @@ use specta::Type;
 
 use crate::error::{AppError, AppResult, Message};
 use crate::steam::recordings::file_stem;
+use crate::stored_ranges::{self, WriteLock, moved};
 
-/// The file format version this build reads and writes.
-pub const VERSION: u32 = 2;
+/// The newest file format version this build reads, and the one it writes. Version 1 had one range per
+/// record, version 2 has segments in video time, version 3 counts them from the Recording's start.
+pub const VERSION: u32 = 3;
+/// The version of a file whose times are still video time, until [`migrate`] can convert it.
+const VIDEO_TIME_VERSION: u32 = 2;
 
 /// Most segments a suggestion can come with. A person can cut it into more in the app.
 pub const MAX_SEGMENTS: usize = 3;
@@ -46,7 +53,7 @@ pub enum Status {
     Ignored,
 }
 
-/// One continuous range of a recording, in seconds from its start.
+/// One continuous range of a recording, in seconds of video time.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Segment {
@@ -54,6 +61,18 @@ pub struct Segment {
     pub start_s: f64,
     #[specta(type = specta_typescript::Number)]
     pub end_s: f64,
+}
+
+impl Segment {
+    /// The same footage where times are `by_s` larger.
+    pub fn moved(self, by_s: f64) -> Self {
+        Self { start_s: moved(self.start_s, by_s), end_s: moved(self.end_s, by_s) }
+    }
+}
+
+/// `segments` where times are `by_s` larger.
+pub fn moved_segments(segments: &[Segment], by_s: f64) -> Vec<Segment> {
+    segments.iter().map(|s| s.moved(by_s)).collect()
 }
 
 /// One suggested moment and what became of it. `id` is unique in its file and never reused or changed.
@@ -230,8 +249,8 @@ pub struct Listing {
 
 /// The records of recording `id` with its counts and gathered state. A file that can't be read
 /// or is from a newer version is an error, never an empty listing.
-pub fn list(data_dir: &Path, id: &str) -> AppResult<Listing> {
-    let file = load(data_dir, id)?;
+pub fn list(data_dir: &Path, id: &str, offset_s: f64) -> AppResult<Listing> {
+    let file = load(data_dir, id, offset_s)?;
     Ok(Listing {
         records: file.records_by_time(),
         counts: file.counts(),
@@ -245,7 +264,7 @@ pub fn list(data_dir: &Path, id: &str) -> AppResult<Listing> {
 /// never fails the others.
 pub fn counts_of(data_dir: &Path, ids: &[String]) -> BTreeMap<String, StatusCounts> {
     ids.iter()
-        .filter_map(|id| match load(data_dir, id) {
+        .filter_map(|id| match load(data_dir, id, 0.0) {
             Ok(file) => (!file.records.is_empty()).then(|| (id.clone(), file.counts())),
             Err(e) => {
                 log::warn!("no counts for {id}: {}", e.full());
@@ -262,12 +281,37 @@ pub fn path(data_dir: &Path, id: &str) -> PathBuf {
 
 /// The highlights of recording `id`; empty when there is no file yet.
 /// A file that can't be read as such, or is from a newer version, is an error.
-pub fn load(data_dir: &Path, id: &str) -> AppResult<HighlightsFile> {
+pub fn load(data_dir: &Path, id: &str, offset_s: f64) -> AppResult<HighlightsFile> {
     let path = path(data_dir, id);
     match read(&path, FILE)? {
-        Some(data) => parse(&path, &data),
+        Some(data) => parse(&path, &data, offset_s),
         None => Ok(HighlightsFile::default()),
     }
+}
+
+/// Converts the file of recording `id`, whose video time has `offset_s` now, if its times are still
+/// video time (see [`crate::stored_ranges`]). Whether it was converted; no file, or one that counts
+/// from the recording's start already, is left alone, and so is a broken or newer one, which is an error.
+pub(crate) fn migrate(data_dir: &Path, id: &str, offset_s: f64) -> AppResult<bool> {
+    let path = path(data_dir, id);
+    let is_current = |data: &[u8]| stored_ranges::version_of(data) == Some(VERSION);
+    if read(&path, FILE)?.is_none_or(|data| is_current(&data)) {
+        return Ok(false);
+    }
+    let _lock = stored_ranges::lock(data_dir);
+    // Read again: another process may have converted it, or added to it, while this one waited.
+    let Some(data) = read(&path, FILE)?.filter(|data| !is_current(data)) else { return Ok(false) };
+    parse(&path, &data, offset_s)?;
+    let failed = |e| parse_error(&path, e);
+    let mut stored = Stored::from_slice(&data).map_err(failed)?;
+    for record in &mut stored.records {
+        let mut fields: Fields = serde_json::from_str(record.get()).map_err(failed)?;
+        fields.move_segments(offset_s).map_err(failed)?;
+        *record = fields.render()?;
+    }
+    stored.version = VERSION;
+    write_atomic(&path, FILE, &stored.render())?;
+    Ok(true)
 }
 
 /// What the highlights file is called in a sentence.
@@ -291,7 +335,12 @@ fn parse_error(path: &Path, e: serde_json::Error) -> AppError {
     AppError::Parse(file_error(path, &format!("{FILE} can't be read"), e))
 }
 
-fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
+/// What is added to a video time with `offset_s` to store it in a file of `version`.
+fn stored_shift(version: u32, offset_s: f64) -> f64 {
+    if version > VIDEO_TIME_VERSION { offset_s } else { 0.0 }
+}
+
+fn parse(path: &Path, data: &[u8], offset_s: f64) -> AppResult<HighlightsFile> {
     let mut value: serde_json::Value = serde_json::from_slice(data).map_err(|e| parse_error(path, e))?;
     if let Some(version) = value.get("version").and_then(serde_json::Value::as_u64)
         && version > u64::from(VERSION)
@@ -312,7 +361,12 @@ fn parse(path: &Path, data: &[u8]) -> AppResult<HighlightsFile> {
             }
         }
     }
-    serde_json::from_value(value).map_err(|e| parse_error(path, e))
+    let mut file: HighlightsFile = serde_json::from_value(value).map_err(|e| parse_error(path, e))?;
+    let shift_s = stored_shift(file.version, offset_s);
+    for record in &mut file.records {
+        record.segments = moved_segments(&record.segments, -shift_s);
+    }
+    Ok(file)
 }
 
 // ---- Writing ----
@@ -630,8 +684,10 @@ pub struct Suggested {
 /// The file as it is on disk, with records, runs and fields this build doesn't know kept as
 /// their exact text, so that a write never alters what is already there (number formatting,
 /// newer fields).
-#[derive(Default)]
 struct Stored {
+    /// The version it is written back as: a file in video time stays one, as nothing here knows when
+    /// its ranges were true ([`migrate`] converts it).
+    version: u32,
     records: Vec<Box<RawValue>>,
     runs: Vec<Box<RawValue>>,
     gags: Vec<Box<RawValue>>,
@@ -639,8 +695,15 @@ struct Stored {
     extra: BTreeMap<String, Box<RawValue>>,
 }
 
+impl Default for Stored {
+    fn default() -> Self {
+        Self { version: VERSION, records: Vec::new(), runs: Vec::new(), gags: Vec::new(), extra: BTreeMap::new() }
+    }
+}
+
 impl Stored {
     fn from_slice(data: &[u8]) -> Result<Self, serde_json::Error> {
+        let version = stored_ranges::version_of(data).unwrap_or_default().max(VIDEO_TIME_VERSION);
         let mut top: BTreeMap<String, Box<RawValue>> = serde_json::from_slice(data)?;
         top.remove("version");
         let mut list = |key: &str| -> Result<Vec<Box<RawValue>>, serde_json::Error> {
@@ -652,7 +715,7 @@ impl Stored {
         }
         let runs = list("runs")?;
         let gags = list("gags")?;
-        Ok(Self { records, runs, gags, extra: top })
+        Ok(Self { version, records, runs, gags, extra: top })
     }
 
     fn render(&self) -> String {
@@ -669,7 +732,7 @@ impl Stored {
             }
             out.push_str("  ]");
         }
-        let mut out = format!("{{\n  \"version\": {VERSION},\n  \"records\": ");
+        let mut out = format!("{{\n  \"version\": {},\n  \"records\": ", self.version);
         array(&mut out, &self.records);
         out.push_str(",\n  \"runs\": ");
         array(&mut out, &self.runs);
@@ -684,6 +747,39 @@ impl Stored {
         out.push_str("\n}\n");
         out
     }
+}
+
+/// A recording's file opened for a change; nobody else writes it meanwhile.
+struct Opened {
+    path: PathBuf,
+    /// False for a new file, which is empty and only there once it is written.
+    exists: bool,
+    /// In the caller's video time.
+    file: HighlightsFile,
+    /// The same file: `file.records` and `stored.records` are one array, read twice, and so are the gags.
+    stored: Stored,
+    /// What is added to the caller's times to store them.
+    shift_s: f64,
+    _lock: WriteLock,
+}
+
+impl Opened {
+    fn write(&self) -> AppResult<()> {
+        write_atomic(&self.path, FILE, &self.stored.render())
+    }
+}
+
+/// Opens the file of `recording`, or a new one. A broken or newer file is [`AppError::Parse`].
+fn open(data_dir: &Path, recording: &str, offset_s: f64) -> AppResult<Opened> {
+    let lock = stored_ranges::lock(data_dir);
+    let path = path(data_dir, recording);
+    let data = read(&path, FILE)?;
+    let (file, stored) = match &data {
+        None => (HighlightsFile::default(), Stored::default()),
+        Some(data) => (parse(&path, data, offset_s)?, Stored::from_slice(data).map_err(|e| parse_error(&path, e))?),
+    };
+    let shift_s = stored_shift(stored.version, offset_s);
+    Ok(Opened { path, exists: data.is_some(), file, stored, shift_s, _lock: lock })
 }
 
 /// Gives a version 1 record (`startS`, `endS`) its range as its one segment, where `startS` stood
@@ -748,21 +844,24 @@ pub(crate) fn write_atomic(path: &Path, what: &str, text: &str) -> AppResult<()>
 pub fn add_suggestions(
     data_dir: &Path,
     recording: &str,
+    offset_s: f64,
     model: &str,
     created_at: &str,
     batch: &[Suggestion],
     done: bool,
 ) -> AppResult<Suggested> {
-    add_suggestions_and_gags(data_dir, recording, model, created_at, batch, &[], done)
+    add_suggestions_and_gags(data_dir, recording, offset_s, model, created_at, batch, &[], done)
 }
 
 /// [`add_suggestions`], and with `done` also creates the running gags `drafts` in the same
 /// write, with new `g<number>` ids that are never reused. Gags are only accepted with `done`; a
 /// draft [`check_gag_drafts`] refuses (also when the file changed since the caller read it) is an
 /// [`AppError::Conflict`] and nothing is written.
+#[allow(clippy::too_many_arguments)]
 pub fn add_suggestions_and_gags(
     data_dir: &Path,
     recording: &str,
+    offset_s: f64,
     model: &str,
     created_at: &str,
     batch: &[Suggestion],
@@ -772,17 +871,10 @@ pub fn add_suggestions_and_gags(
     if !drafts.is_empty() && !done {
         return Err(AppError::Conflict("running gags are only accepted with done".to_owned()));
     }
-    let path = path(data_dir, recording);
-    let data = read(&path, FILE)?;
-    let (file, mut stored) = match &data {
-        None => (HighlightsFile::default(), Stored::default()),
-        Some(data) => {
-            let file = parse(&path, data)?;
-            (file, Stored::from_slice(data).map_err(|e| parse_error(&path, e))?)
-        }
-    };
+    let mut opened = open(data_dir, recording, offset_s)?;
+    let Opened { file, stored, shift_s, .. } = &mut opened;
 
-    check_gag_drafts(&file, drafts).map_err(AppError::Conflict)?;
+    check_gag_drafts(file, drafts).map_err(AppError::Conflict)?;
 
     // Records are never deleted, so the highest number in use is the most that was ever handed out.
     let mut next = file.records.iter().filter_map(|r| id_number(&r.id)).max().map_or(1, |n| n + 1);
@@ -868,12 +960,13 @@ pub fn add_suggestions_and_gags(
             stored.extra.insert("gagsMade".to_owned(), to_raw(&gags_made)?);
         }
         for record in &added {
-            stored.records.push(to_raw(record)?);
+            let segments = moved_segments(&record.segments, *shift_s);
+            stored.records.push(to_raw(&HighlightRecord { segments, ..record.clone() })?);
         }
         if let Some(run) = &run {
             stored.runs.push(to_raw(run)?);
         }
-        write_atomic(&path, FILE, &stored.render())?;
+        opened.write()?;
     }
     Ok(Suggested { added, dropped, run, run_added, gags: made_gags })
 }
@@ -919,6 +1012,25 @@ impl Fields {
         self.0.retain(|(k, _)| k != key);
     }
 
+    /// Adds `by_s` to the times of a record's segments; whatever else a segment holds stays.
+    fn move_segments(&mut self, by_s: f64) -> Result<(), serde_json::Error> {
+        let Some((_, value)) = self.0.iter_mut().find(|(k, _)| k == "segments").filter(|_| by_s != 0.0) else {
+            return Ok(());
+        };
+        let mut segments: Vec<serde_json::Map<String, serde_json::Value>> = serde_json::from_str(value.get())?;
+        for segment in &mut segments {
+            for key in ["startS", "endS"] {
+                if let Some(t) = segment.get_mut(key)
+                    && let Some(s) = t.as_f64()
+                {
+                    *t = moved(s, by_s).into();
+                }
+            }
+        }
+        *value = RawValue::from_string(serde_json::to_string(&segments)?)?;
+        Ok(())
+    }
+
     fn render(&self) -> AppResult<Box<RawValue>> {
         let mut out = String::from("{");
         for (i, (key, value)) in self.0.iter().enumerate() {
@@ -939,7 +1051,7 @@ impl Fields {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TitledSegments {
-    /// Seconds from the recording's start, in time order.
+    /// In seconds of video time, in time order.
     pub segments: Vec<Segment>,
     pub title: String,
 }
@@ -991,14 +1103,6 @@ struct RecordEdit<'a> {
 const NO_EDIT: RecordEdit<'static> =
     RecordEdit { saved: None, clip: ClipChange::Keep, people: None, fireshare_url: None };
 
-/// The record `id` of `recording` as the file has it now, with the file as read.
-struct FoundRecord {
-    path: PathBuf,
-    stored: Stored,
-    index: usize,
-    record: HighlightRecord,
-}
-
 /// Why a decision on a highlight fails that is gone from the file, or whose file is gone. Like the other
 /// reasons of the decisions, it doesn't name the highlight: the caller knows it, and says what failed.
 pub(crate) fn record_gone() -> AppError {
@@ -1010,15 +1114,10 @@ pub(crate) fn gag_gone() -> AppError {
     AppError::NotFound("The running gag is not on record any more".into())
 }
 
-/// A missing file or record is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
-fn find(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundRecord> {
-    let path = path(data_dir, recording);
-    let data = read(&path, FILE)?.ok_or_else(record_gone)?;
-    let mut file = parse(&path, &data)?;
-    let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
-    // `file.records` and `stored.records` are the same array, read twice.
-    let index = file.records.iter().position(|r| r.id == id).ok_or_else(record_gone)?;
-    Ok(FoundRecord { path, stored, index, record: file.records.swap_remove(index) })
+/// The record `id` of `recording` as the file has it now. A missing file or record is
+/// [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
+fn find(data_dir: &Path, recording: &str, offset_s: f64, id: &str) -> AppResult<HighlightRecord> {
+    load(data_dir, recording, offset_s)?.records.into_iter().find(|r| r.id == id).ok_or_else(record_gone)
 }
 
 /// [`AppError::Conflict`] unless `record`'s status is one of `from`.
@@ -1044,14 +1143,18 @@ fn allow(record: &HighlightRecord, from: &[Status]) -> AppResult<()> {
 fn decide(
     data_dir: &Path,
     recording: &str,
+    offset_s: f64,
     id: &str,
     check: impl FnOnce(&HighlightRecord) -> AppResult<()>,
     to: Option<Status>,
     change: &RecordEdit,
 ) -> AppResult<HighlightRecord> {
-    let FoundRecord { path, mut stored, index, record } = find(data_dir, recording, id)?;
+    let mut opened = open(data_dir, recording, offset_s)?;
+    let index = opened.file.records.iter().position(|r| r.id == id).ok_or_else(record_gone)?;
+    let record = opened.file.records.swap_remove(index);
     check(&record)?;
-    let mut fields: Fields = serde_json::from_str(stored.records[index].get()).map_err(|e| parse_error(&path, e))?;
+    let mut fields: Fields =
+        serde_json::from_str(opened.stored.records[index].get()).map_err(|e| parse_error(&opened.path, e))?;
     let mut after = record.clone();
     if let Some(to) = to {
         fields.set("status", &to)?;
@@ -1062,9 +1165,10 @@ fn decide(
         after.fireshare_url = Some(url.to_owned());
     }
     if let Some(saved) = change.saved {
-        fields.set("segments", &saved.segments)?;
+        let segments = moved_segments(&saved.segments, opened.shift_s);
+        fields.set("segments", &segments)?;
         fields.set("title", &saved.title)?;
-        (after.segments, after.title) = (saved.segments.clone(), saved.title.clone());
+        (after.segments, after.title) = (moved_segments(&segments, -opened.shift_s), saved.title.clone());
     }
     if let Some(people) = change.people {
         fields.set("people", &people)?;
@@ -1081,8 +1185,8 @@ fn decide(
             after.clip = None;
         }
     }
-    stored.records[index] = fields.render()?;
-    write_atomic(&path, FILE, &stored.render())?;
+    opened.stored.records[index] = fields.render()?;
+    opened.write()?;
     // Only once the record no longer names it, so a failed write never leaves a kept highlight without footage.
     if let (ClipChange::Delete, Some(clip)) = (&change.clip, &record.clip) {
         remove_clip_file(&named_clip(data_dir, clip));
@@ -1107,9 +1211,11 @@ fn remove_clip_file(path: &Path) {
 /// record whose status differs now is a [`AppError::Conflict`], checked before exporting and
 /// again before writing. On any error, the exporter's included, the file is unchanged and no
 /// clip is left behind.
+#[allow(clippy::too_many_arguments)]
 pub fn approve(
     data_dir: &Path,
     recording: &str,
+    offset_s: f64,
     id: &str,
     expected: Status,
     saved: &TitledSegments,
@@ -1120,7 +1226,7 @@ pub fn approve(
         allow(record, &[Status::Suggested, Status::Ignored])?;
         allow(record, &[expected])
     };
-    check(&find(data_dir, recording, id)?.record)?;
+    check(&find(data_dir, recording, offset_s, id)?)?;
     let out = clip_path(data_dir, recording, id);
     let dir = out.parent().expect("a clip path has a folder");
     std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
@@ -1129,6 +1235,7 @@ pub fn approve(
         decide(
             data_dir,
             recording,
+            offset_s,
             id,
             check,
             Some(Status::Kept),
@@ -1144,9 +1251,9 @@ pub fn approve(
 /// Ignores suggestion `id`: it stays on record with Claude's range and title, so a gather run
 /// doesn't suggest it again. Only a suggested record can be ignored (a kept one is un-approved).
 /// See [`decide`] for errors.
-pub fn ignore(data_dir: &Path, recording: &str, id: &str) -> AppResult<HighlightRecord> {
+pub fn ignore(data_dir: &Path, recording: &str, offset_s: f64, id: &str) -> AppResult<HighlightRecord> {
     let check = |r: &HighlightRecord| allow(r, &[Status::Suggested]);
-    decide(data_dir, recording, id, check, Some(Status::Ignored), &NO_EDIT)
+    decide(data_dir, recording, offset_s, id, check, Some(Status::Ignored), &NO_EDIT)
 }
 
 /// A highlight that was un-approved, with what [`undo_unapprove`] needs.
@@ -1201,7 +1308,7 @@ fn set_clip_aside(data_dir: &Path, clip: &str) -> std::io::Result<Option<String>
 /// Un-approves kept highlight `id`: it becomes ignored with the range and title the person saved,
 /// and its clip is set aside for [`undo_unapprove`] until [`discard_set_aside`]. If the clip can't be
 /// moved (open in a player on Windows), the highlight stays kept. See [`decide`] for errors.
-pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<Unapproved> {
+pub fn unapprove(data_dir: &Path, recording: &str, offset_s: f64, id: &str) -> AppResult<Unapproved> {
     let mut clip = None;
     let check = |r: &HighlightRecord| {
         allow(r, &[Status::Kept])?;
@@ -1209,14 +1316,14 @@ pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<Unappr
         Ok(())
     };
     let edit = RecordEdit { clip: ClipChange::Detach, ..NO_EDIT };
-    let record = decide(data_dir, recording, id, check, Some(Status::Ignored), &edit)?;
+    let record = decide(data_dir, recording, offset_s, id, check, Some(Status::Ignored), &edit)?;
     let Some(clip) = clip else { return Ok(Unapproved { record, set_aside: None }) };
     // Only once the record no longer names it, so that breaking off in between never leaves a kept
     // highlight without footage.
     match set_clip_aside(data_dir, &clip) {
         Ok(file) => Ok(Unapproved { record, set_aside: file.map(|file| SetAside { clip, file }) }),
         Err(e) => {
-            keep_again(data_dir, recording, &record, clip.clone())?;
+            keep_again(data_dir, recording, offset_s, &record, clip.clone())?;
             Err(AppError::Io(Message::new(
                 "Its clip could not be moved, perhaps because another program has it open",
                 format!("{}: {e}", named_clip(data_dir, &clip).display()),
@@ -1228,31 +1335,43 @@ pub fn unapprove(data_dir: &Path, recording: &str, id: &str) -> AppResult<Unappr
 /// [`AppError::Conflict`] unless `now` is still `unapproved`, the record as un-approving it left it.
 /// A link may have come since, from an upload that was still running.
 fn still_unapproved(now: &HighlightRecord, unapproved: &HighlightRecord) -> AppResult<()> {
-    let without_link = |r: &HighlightRecord| HighlightRecord { fireshare_url: None, ..r.clone() };
-    if without_link(now) == without_link(unapproved) {
+    let rest = |r: &HighlightRecord| HighlightRecord { fireshare_url: None, segments: Vec::new(), ..r.clone() };
+    if same_segments(&now.segments, &unapproved.segments) && rest(now) == rest(unapproved) {
         return Ok(());
     }
     Err(AppError::Conflict("It has changed since".into()))
+}
+
+/// Whether both are the same footage: times that went through the app can differ in the last digits.
+fn same_segments(a: &[Segment], b: &[Segment]) -> bool {
+    let same = |x: f64, y: f64| (x - y).abs() <= TOUCH_TOLERANCE_S;
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a.start_s, b.start_s) && same(a.end_s, b.end_s))
 }
 
 /// Makes `unapproved` a kept highlight with the clip file `clip` again, if it is still as un-approving left it.
 fn keep_again(
     data_dir: &Path,
     recording: &str,
+    offset_s: f64,
     unapproved: &HighlightRecord,
     clip: String,
 ) -> AppResult<HighlightRecord> {
     let check = |now: &HighlightRecord| still_unapproved(now, unapproved);
     let edit = RecordEdit { clip: ClipChange::Set(clip), ..NO_EDIT };
-    decide(data_dir, recording, &unapproved.id, check, Some(Status::Kept), &edit)
+    decide(data_dir, recording, offset_s, &unapproved.id, check, Some(Status::Kept), &edit)
 }
 
 /// Undo of [`unapprove`]: the record is kept again and has its clip file back, both as they were. A
 /// record that changed since is an [`AppError::Conflict`], a clip that is no longer set aside is
 /// [`AppError::NotFound`]; either way, and on any other error, the record stays as it is.
-pub fn undo_unapprove(data_dir: &Path, recording: &str, unapproved: &Unapproved) -> AppResult<HighlightRecord> {
+pub fn undo_unapprove(
+    data_dir: &Path,
+    recording: &str,
+    offset_s: f64,
+    unapproved: &Unapproved,
+) -> AppResult<HighlightRecord> {
     let Unapproved { record, set_aside } = unapproved;
-    still_unapproved(&find(data_dir, recording, &record.id)?.record, record)?;
+    still_unapproved(&find(data_dir, recording, offset_s, &record.id)?, record)?;
     let gone = || AppError::NotFound("Its clip is gone".into());
     let SetAside { clip, file } = set_aside.as_ref().ok_or_else(gone)?;
     let (aside, back) = (set_aside_path(data_dir, file), named_clip(data_dir, clip));
@@ -1261,7 +1380,7 @@ pub fn undo_unapprove(data_dir: &Path, recording: &str, unapproved: &Unapproved)
         std::io::ErrorKind::NotFound => gone(),
         _ => AppError::Io(Message::new("Its clip could not be put back", format!("{}: {e}", back.display()))),
     })?;
-    keep_again(data_dir, recording, record, clip.clone()).inspect_err(|_| {
+    keep_again(data_dir, recording, offset_s, record, clip.clone()).inspect_err(|_| {
         if let Err(e) = std::fs::rename(&back, &aside) {
             log::warn!("could not set {} aside again: {e}", back.display());
         }
@@ -1292,6 +1411,7 @@ pub fn clear_set_aside(data_dir: &Path) {
 pub fn restore(
     data_dir: &Path,
     recording: &str,
+    offset_s: f64,
     id: &str,
     put_back: Option<&TitledSegments>,
 ) -> AppResult<HighlightRecord> {
@@ -1299,6 +1419,7 @@ pub fn restore(
     decide(
         data_dir,
         recording,
+        offset_s,
         id,
         check,
         Some(Status::Suggested),
@@ -1309,29 +1430,30 @@ pub fn restore(
 /// Records that record `id`'s clip is on Fireshare at `url`, replacing an earlier link. Allowed
 /// on any status, since an upload can finish after the record was un-approved or restored; it
 /// changes nothing but the link. See [`decide`] for errors.
-pub fn record_upload(data_dir: &Path, recording: &str, id: &str, url: &str) -> AppResult<HighlightRecord> {
+pub fn record_upload(
+    data_dir: &Path,
+    recording: &str,
+    offset_s: f64,
+    id: &str,
+    url: &str,
+) -> AppResult<HighlightRecord> {
     let edit = RecordEdit { fireshare_url: Some(url), ..NO_EDIT };
-    decide(data_dir, recording, id, |_| Ok(()), None, &edit)
+    decide(data_dir, recording, offset_s, id, |_| Ok(()), None, &edit)
 }
 
 // ---- Running gags ----
 
-/// A recording's file opened for a change to one of its gags.
-struct FoundGag {
-    path: PathBuf,
-    file: HighlightsFile,
-    stored: Stored,
-    index: usize,
+/// The recording's file opened for a change to gag `id`, and the gag's index in it. A missing file or
+/// gag is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
+fn open_gag(data_dir: &Path, recording: &str, offset_s: f64, id: &str) -> AppResult<(Opened, usize)> {
+    let opened = open(data_dir, recording, offset_s)?;
+    let index = opened.file.gags.iter().position(|g| g.id == id).ok_or_else(gag_gone)?;
+    Ok((opened, index))
 }
 
-/// A missing file or gag is [`AppError::NotFound`]; a broken or newer file is [`AppError::Parse`].
-fn find_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<FoundGag> {
-    let path = path(data_dir, recording);
-    let data = read(&path, FILE)?.ok_or_else(gag_gone)?;
-    let file = parse(&path, &data)?;
-    let stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
-    let index = file.gags.iter().position(|g| g.id == id).ok_or_else(gag_gone)?;
-    Ok(FoundGag { path, file, stored, index })
+/// The fields of gag `index` as stored.
+fn gag_fields(opened: &Opened, index: usize) -> AppResult<Fields> {
+    serde_json::from_str(opened.stored.gags[index].get()).map_err(|e| parse_error(&opened.path, e))
 }
 
 /// Changes gag `id` of `recording` with `edit` and returns it as written. Read-modify-write like
@@ -1342,25 +1464,25 @@ fn edit_gag(
     id: &str,
     edit: impl FnOnce(&mut Gag, &HighlightsFile) -> AppResult<()>,
 ) -> AppResult<Gag> {
-    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
-    let before = &file.gags[index];
+    let (mut opened, index) = open_gag(data_dir, recording, 0.0, id)?;
+    let before = &opened.file.gags[index];
     let mut after = before.clone();
-    edit(&mut after, &file)?;
-    let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
+    edit(&mut after, &opened.file)?;
+    let mut fields = gag_fields(&opened, index)?;
     if after.title != before.title {
         fields.set("title", &after.title)?;
     }
     if after.members != before.members {
         fields.set("members", &after.members)?;
     }
-    stored.gags[index] = fields.render()?;
-    write_atomic(&path, FILE, &stored.render())?;
+    opened.stored.gags[index] = fields.render()?;
+    opened.write()?;
     Ok(after)
 }
 
 /// Records that gag `id`'s video is the file `video` (its file name is stored), made from the kept `members`, replacing an
 /// earlier one. The link of the earlier video's upload goes, since it is another video. Changes
-/// nothing else; see [`find_gag`] for errors.
+/// nothing else; see [`open_gag`] for errors.
 pub fn record_gag_video(
     data_dir: &Path,
     recording: &str,
@@ -1368,8 +1490,8 @@ pub fn record_gag_video(
     video: &Path,
     members: &[String],
 ) -> AppResult<Gag> {
-    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
-    let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
+    let (mut opened, index) = open_gag(data_dir, recording, 0.0, id)?;
+    let mut fields = gag_fields(&opened, index)?;
     let video = video
         .file_name()
         .ok_or_else(|| AppError::Conflict(format!("{} is not a file", video.display())))?
@@ -1378,33 +1500,30 @@ pub fn record_gag_video(
     fields.set("video", &video)?;
     fields.set("videoMembers", &members)?;
     fields.remove("fireshareUrl");
-    stored.gags[index] = fields.render()?;
-    write_atomic(&path, FILE, &stored.render())?;
-    let gag = &file.gags[index];
+    opened.stored.gags[index] = fields.render()?;
+    opened.write()?;
+    let gag = &opened.file.gags[index];
     Ok(Gag { video: Some(video), video_members: members.to_vec(), fireshare_url: None, ..gag.clone() })
 }
 
 /// Records that gag `id`'s video is on Fireshare at `url`, replacing an earlier link. Changes
-/// nothing else; see [`find_gag`] for errors.
+/// nothing else; see [`open_gag`] for errors.
 pub fn record_gag_upload(data_dir: &Path, recording: &str, id: &str, url: &str) -> AppResult<Gag> {
-    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
-    let mut fields: Fields = serde_json::from_str(stored.gags[index].get()).map_err(|e| parse_error(&path, e))?;
+    let (mut opened, index) = open_gag(data_dir, recording, 0.0, id)?;
+    let mut fields = gag_fields(&opened, index)?;
     fields.set("fireshareUrl", &url)?;
-    stored.gags[index] = fields.render()?;
-    write_atomic(&path, FILE, &stored.render())?;
-    Ok(Gag { fireshare_url: Some(url.to_owned()), ..file.gags[index].clone() })
+    opened.stored.gags[index] = fields.render()?;
+    opened.write()?;
+    Ok(Gag { fireshare_url: Some(url.to_owned()), ..opened.file.gags[index].clone() })
 }
 
 /// Starts a running gag for a person: with `record` as its only member, named like it, without a
 /// reason and with [`BY_PERSON`] as its model. A record that is not in the file is
 /// [`AppError::NotFound`]; one already in a gag is [`AppError::Conflict`]. Nothing else changes.
 pub fn start_gag(data_dir: &Path, recording: &str, record: &str, created_at: &str) -> AppResult<Gag> {
-    let path = path(data_dir, recording);
-    let data = read(&path, FILE)?.ok_or_else(record_gone)?;
-    let file = parse(&path, &data)?;
-    let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
-    let member = file.record_without_gag(record)?;
-    let number = file.last_gag_number() + 1;
+    let mut opened = open(data_dir, recording, 0.0)?;
+    let member = opened.file.record_without_gag(record)?;
+    let number = opened.file.last_gag_number() + 1;
     let gag = Gag {
         id: format!("g{number}"),
         title: member.title.clone(),
@@ -1416,9 +1535,9 @@ pub fn start_gag(data_dir: &Path, recording: &str, record: &str, created_at: &st
         video_members: Vec::new(),
         fireshare_url: None,
     };
-    stored.gags.push(to_raw(&gag)?);
-    stored.extra.insert("gagsMade".to_owned(), to_raw(&number)?);
-    write_atomic(&path, FILE, &stored.render())?;
+    opened.stored.gags.push(to_raw(&gag)?);
+    opened.stored.extra.insert("gagsMade".to_owned(), to_raw(&number)?);
+    opened.write()?;
     Ok(gag)
 }
 
@@ -1460,21 +1579,21 @@ pub fn remove_gag_member(data_dir: &Path, recording: &str, id: &str, record: &st
 /// Deletes running gag `id`: only the grouping goes, its members stay as they are. The count of
 /// gags ever made stays, so the id is not handed out again.
 pub fn delete_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<()> {
-    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
-    stored.gags.remove(index);
-    stored.extra.insert("gagsMade".to_owned(), to_raw(&file.last_gag_number())?);
-    write_atomic(&path, FILE, &stored.render())
+    let (mut opened, index) = open_gag(data_dir, recording, 0.0, id)?;
+    opened.stored.gags.remove(index);
+    opened.stored.extra.insert("gagsMade".to_owned(), to_raw(&opened.file.last_gag_number())?);
+    opened.write()
 }
 
 /// Puts `gag`, as it was, back among the file's gags: Undo of [`delete_gag`], in id order. The id
 /// being in use or a member being in another gag meanwhile is an [`AppError::Conflict`], and so is
 /// a member that is not a record; nothing is written then.
 pub fn restore_gag(data_dir: &Path, recording: &str, gag: &Gag) -> AppResult<Gag> {
-    let path = path(data_dir, recording);
-    let data =
-        read(&path, FILE)?.ok_or_else(|| AppError::NotFound("The recording has no highlights any more".into()))?;
-    let file = parse(&path, &data)?;
-    let mut stored = Stored::from_slice(&data).map_err(|e| parse_error(&path, e))?;
+    let mut opened = open(data_dir, recording, 0.0)?;
+    if !opened.exists {
+        return Err(AppError::NotFound("The recording has no highlights any more".into()));
+    }
+    let Opened { file, stored, .. } = &mut opened;
     if file.gags.iter().any(|g| g.id == gag.id) {
         return Err(AppError::Conflict("It is there already".into()));
     }
@@ -1489,26 +1608,32 @@ pub fn restore_gag(data_dir: &Path, recording: &str, gag: &Gag) -> AppResult<Gag
     let number = gag_number(&gag.id);
     let at = file.gags.iter().position(|g| gag_number(&g.id) > number).unwrap_or(file.gags.len());
     stored.gags.insert(at, to_raw(gag)?);
-    write_atomic(&path, FILE, &stored.render())?;
+    opened.write()?;
     Ok(gag.clone())
 }
 
 /// Ignores the members of running gag `id` that are still suggested, in one write, and returns
 /// them as written (in member order). Kept and ignored members are left as they are.
-pub fn ignore_rest_of_gag(data_dir: &Path, recording: &str, id: &str) -> AppResult<Vec<HighlightRecord>> {
-    let FoundGag { path, file, mut stored, index } = find_gag(data_dir, recording, id)?;
+pub fn ignore_rest_of_gag(
+    data_dir: &Path,
+    recording: &str,
+    offset_s: f64,
+    id: &str,
+) -> AppResult<Vec<HighlightRecord>> {
+    let (mut opened, index) = open_gag(data_dir, recording, offset_s, id)?;
+    let Opened { path, file, stored, .. } = &mut opened;
     let mut changed = Vec::new();
     for member in &file.gags[index].members {
         let Some(at) = file.records.iter().position(|r| &r.id == member && r.status == Status::Suggested) else {
             continue;
         };
-        let mut fields: Fields = serde_json::from_str(stored.records[at].get()).map_err(|e| parse_error(&path, e))?;
+        let mut fields: Fields = serde_json::from_str(stored.records[at].get()).map_err(|e| parse_error(path, e))?;
         fields.set("status", &Status::Ignored)?;
         stored.records[at] = fields.render()?;
         changed.push(HighlightRecord { status: Status::Ignored, ..file.records[at].clone() });
     }
     if !changed.is_empty() {
-        write_atomic(&path, FILE, &stored.render())?;
+        opened.write()?;
     }
     Ok(changed)
 }

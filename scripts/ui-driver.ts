@@ -3,11 +3,11 @@
 //
 // Linux only. Needs the debug build (`cargo build --workspace` in src-tauri), ffmpeg, tauri-driver,
 // WebKitWebDriver, and kwin_wayland or Xvfb for the headless display. With `--visible` the app opens
-// on the current display instead, slowed down, with a pointer and key captions drawn into the page.
+// on the current display instead (with `--slow` paused after each action), with a pointer and key captions drawn into the page.
 // Everything a run writes, screenshots included, is in one temp folder that it prints and leaves behind.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -20,10 +20,10 @@ export const bin = (name: string) => join(root, "src-tauri/target/debug", name);
 const VITE_PORT = 1420;
 const DRIVER_PORT = 4544;
 const NATIVE_PORT = 4545;
-/** Shown to a person: on their display, slowly, with the pointer and the keys drawn. */
+/** Shown to a person: on their display, with the pointer and the keys drawn. */
 const VISIBLE = process.argv.includes("--visible");
-/** Pause after each action when `VISIBLE`, and how long the drawn pointer takes to a target (ms). */
-const PACE_MS = 700;
+/** With `--slow` as well: the pause after each action, and how long the drawn pointer takes to a target (ms). */
+const PACE_MS = process.argv.includes("--slow") ? 700 : 0;
 const DISPLAY_SIZE = { width: 1440, height: 900 };
 
 const SESSION = "bg_1445790_20261015_210120";
@@ -35,8 +35,11 @@ const RUN_PREFIX = "steamreplay-ui-";
 const KEEP_RUNS_MS = 2 * 24 * 60 * 60 * 1000;
 /** Everything this run writes. `TMPDIR` moves it; `/tmp` is often in RAM. */
 export const runDir = mkdtempSync(join(tmpdir(), RUN_PREFIX));
-/** Where the app and the CLI keep their files in this run, instead of the user's folders. */
-export const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache") };
+/**
+ * Where the app and the CLI keep their files in this run, instead of the user's folders. `XDG_CONFIG_HOME` is
+ * also where Nightcap says where its recordings are: the user's own must never show up in a run.
+ */
+export const profile = { XDG_DATA_HOME: join(runDir, "data"), XDG_CACHE_HOME: join(runDir, "cache"), XDG_CONFIG_HOME: join(runDir, "config") };
 export const dataDir = join(profile.XDG_DATA_HOME, "de.steamreplay.app");
 const children: ChildProcess[] = [];
 
@@ -122,6 +125,12 @@ export function withFakeOpeners(): string {
 /** Fills the profile before the app starts; returns env the app gets on top. For a library other than the default one. */
 export type Seed = (fireshare: FireshareMock | undefined) => NodeJS.ProcessEnv;
 
+/** Makes the recording in `dir` one that was finished an hour ago. While its manifest is new it counts as being written, and its newest chunk is left out. */
+export function finished(dir: string) {
+  const at = Date.now() / 1000 - 3600;
+  utimesSync(join(dir, "session.mpd"), at, at);
+}
+
 /** A `gamerecordings` folder with one recording in Steam's layout: test picture, tone with a loud part. */
 function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessEnv {
   const recordings = join(runDir, "gamerecordings");
@@ -139,6 +148,7 @@ function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessE
     ...["-media_seg_name", "chunk-stream$RepresentationID$-$Number%05d$.m4s"],
     join(dir, "session.mpd"),
   ]);
+  finished(dir);
   mkdirSync(dataDir, { recursive: true });
   const settings = {
     recordingsRootOverride: recordings,
@@ -160,7 +170,7 @@ function seedOneRecording(fireshare: FireshareMock | undefined): NodeJS.ProcessE
 export function moreRecordings(count: number): () => void {
   const videos = join(runDir, "gamerecordings", "video");
   const copies = Array.from({ length: count }, (_, i) => join(videos, SESSION.replace("20261015", `202610${String(i + 1).padStart(2, "0")}`)));
-  for (const copy of copies) cpSync(join(videos, SESSION), copy, { recursive: true });
+  for (const copy of copies) cpSync(join(videos, SESSION), copy, { recursive: true, preserveTimestamps: true });
   return () => copies.forEach((copy) => rmSync(copy, { recursive: true, force: true }));
 }
 
@@ -247,7 +257,7 @@ const DRAW_INPUT = `
     onTop();
     const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
     caption.textContent = [...mods, e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key].join(" + ");
-    caption.animate([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], glide * 2);
+    caption.animate([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], 1400);
   }, true);
 `;
 

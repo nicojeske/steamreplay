@@ -1,4 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
+import type { TrackStream } from "./tracks";
 
 /** `replay://localhost/` on Linux, `http://replay.localhost/` on Windows. */
 const BASE = convertFileSrc("", "replay");
@@ -11,8 +12,8 @@ export function previewUrl(id: string, s: number): string {
   return `${BASE}preview/${encodeURIComponent(id)}/${s}.mp4`;
 }
 
-/** URL of a raw Steam DASH file: video or audio, init segment or chunk number (direct playback). */
-export function chunkUrl(id: string, kind: "v" | "a", chunk: number | "init"): string {
+/** URL of a raw DASH file: video, audio or the stream of one of Nightcap's Tracks, init segment or chunk number (direct playback). */
+export function chunkUrl(id: string, kind: "v" | "a" | TrackStream, chunk: number | "init"): string {
   return `${BASE}chunk/${encodeURIComponent(id)}/${kind}/${chunk}.m4s`;
 }
 
