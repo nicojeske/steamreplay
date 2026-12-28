@@ -98,7 +98,7 @@ async fn send(
     })
     .await?;
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
-    let options = ctx.cancellable(client.options()).await?;
+    let options = ctx.upload_options(client).await?;
     let recorded_at = ctx.recorded_at(recording, details.start_s).await;
     let facts = ClipFacts { recorded_at, reason: Some(details.reason), ..Default::default() };
     let meta = UploadMeta { facts, ..upload_meta_of(&options, &details.title, &details.people, game) };

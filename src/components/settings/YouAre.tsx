@@ -25,7 +25,7 @@ export function YouAre() {
       show(await unwrap(commands.getYouAre()));
       if (!server) return;
       try {
-        const persons = await fireshareCall(commands.firesharePersons());
+        const { persons } = await fireshareCall(commands.fireshareOptions());
         // The list may have brought a new name.
         show(await unwrap(commands.getYouAre()));
         if (current) setAnswer({ connection, persons, problem: null });
@@ -61,8 +61,8 @@ export function YouAre() {
   // The connection's box above says that the token was rejected, and why.
   else if (listed.rejected) note = you ? "Connect again to choose someone else." : "Connect again to choose.";
   else if (listed.problem) note = listed.problem;
+  else if (persons.length === 0) note = missing ? `This Fireshare lists nobody. Your lines keep the name ${missing.name}.` : "This Fireshare lists nobody.";
   else if (missing) note = `${missing.name} is no longer a person on this Fireshare. Your lines keep the name until you choose someone else.`;
-  else if (persons.length === 0) note = "There are no people on this Fireshare yet.";
 
   return (
     <Field

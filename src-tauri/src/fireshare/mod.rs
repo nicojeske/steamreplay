@@ -50,6 +50,8 @@ pub struct FireshareOptions {
     pub games: Vec<Game>,
     pub tags: Vec<Tag>,
     pub folder_rules: Vec<FolderRule>,
+    /// Every Person, by name; empty from a Fireshare that lists none.
+    pub persons: Vec<Person>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Type)]

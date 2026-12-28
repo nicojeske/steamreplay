@@ -373,7 +373,7 @@ export class FireshareMock {
         this.tokenRevoked = true;
         return { status: 204 };
       case "GET /api/upload/token/options":
-        return ok({ default_folder: "uploads", games: this.games, tags: this.tags, folder_rules: { video: this.folderRules } });
+        return ok({ default_folder: "uploads", games: this.games, tags: this.tags, folder_rules: { video: this.folderRules }, persons: this.persons });
       case "GET /api/upload/token/exists": {
         const id = req.query.video_id;
         return ok(this.clips.has(id) ? { exists: true, url: `/w/${id}` } : { exists: false });
