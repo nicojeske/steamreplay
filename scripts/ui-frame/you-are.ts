@@ -65,6 +65,18 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(themeButton("Dark"));
   await page.click(settingsTab("Fireshare"));
 
+  await close();
+  fireshare.tokenRevoked = true;
+  await open();
+  await says("Connect again to choose someone else.");
+  const rejections = (await settingsText(page)).split("rejected the API token").length - 1;
+  check(`a rejected token is said once: ${rejections}`, rejections === 1);
+  await page.screenshot("you are, token rejected");
+  await close();
+  fireshare.tokenRevoked = false;
+  await open();
+  await offers("Not set,Anna,Ben");
+
   await page.click(buttonIn("Settings", "Disconnect"));
   await see("the question", dialog(QUESTION));
   await page.click(buttonIn(QUESTION, "Disconnect"));

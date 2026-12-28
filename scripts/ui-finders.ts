@@ -913,3 +913,6 @@ export const catchTracks = (page: Page) =>
 /** How far the sound of each Track is ahead of the picture (ms). */
 export const trackOffsets = (page: Page) =>
   page.js<number[]>(`const v = document.querySelector(".player video"); return window.caughtTracks.slice(-4).map((a) => Math.round((a.currentTime - v.currentTime) * 1000))`);
+
+/** The outline of the panel with the Track sliders, `none` when it has no ring. */
+export const trackPanelOutline = (page: Page) => page.js<string>(`return getComputedStyle(document.querySelector(".track-volumes")).outlineStyle`);
