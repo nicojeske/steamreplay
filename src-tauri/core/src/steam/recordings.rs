@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use regex::Regex;
@@ -15,6 +16,10 @@ use super::nightcap;
 use super::timeline::{Marker, NAME_TS_FORMAT, Timeline, parse_timeline_filename, read_timeline};
 use super::zone::Zone;
 use crate::error::{AppError, AppResult};
+
+/// A manifest that was written less than this long ago belongs to a recording that is being written or
+/// trimmed: its newest chunk may not be there in every stream, or not whole.
+const LIVE_MPD_AGE: Duration = Duration::from_secs(5);
 
 /// Used when `session.mpd` is missing or unreadable. Steam always writes 3 s segments.
 const DEFAULT_SEGMENT_S: f64 = 3.0;
@@ -107,7 +112,8 @@ impl SessionSummary {
     }
 }
 
-/// Based on the video stream files that exist on disk.
+/// Based on the video stream files that exist on disk. Of a recording that is being written or trimmed
+/// the newest chunk is left out, here and so in everything that is shown or made of the recording.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ChunkInventory {
@@ -190,6 +196,26 @@ pub fn chunk_inventory(numbers: &BTreeSet<u32>) -> ChunkInventory {
         count: numbers.len() as u32,
         missing: (first..=last).filter(|n| !numbers.contains(n)).collect(),
     }
+}
+
+impl ChunkInventory {
+    /// All but the newest chunk; one chunk always stays.
+    fn without_newest(mut self) -> Self {
+        while self.last > self.first {
+            self.last -= 1;
+            if self.missing.pop_if(|n| *n == self.last).is_none() {
+                self.count -= 1;
+                break;
+            }
+        }
+        self
+    }
+}
+
+/// Whether the manifest at `mpd` was just written. One from the future counts too: its clock is another one.
+fn is_live(mpd: &Path) -> bool {
+    let modified = std::fs::metadata(mpd).and_then(|m| m.modified());
+    modified.is_ok_and(|t| t.elapsed().map_or(true, |age| age < LIVE_MPD_AGE))
 }
 
 /// Seconds from the bg folder timestamp to the start of the first chunk on disk.
@@ -330,6 +356,8 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>, zone
     });
     let mpd_path = c.dir.join("session.mpd");
     let has_mpd = mpd_path.is_file();
+    // A saved clip is a copy, and nothing is added to it.
+    let chunks = if c.kind == SessionKind::Background && is_live(&mpd_path) { chunks.without_newest() } else { chunks };
     let (mpd, mpd_error) = if has_mpd {
         match read_mpd(&mpd_path) {
             Ok(m) => (Some(m), None),
@@ -450,6 +478,14 @@ mod tests {
         t
     }
 
+    /// Writes a manifest of a recording that was finished an hour ago: one just written means that it is
+    /// still being written.
+    fn write_manifest(path: &Path, text: &str) {
+        fs::write(path, text).unwrap();
+        let manifest = fs::File::options().write(true).open(path).unwrap();
+        manifest.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+    }
+
     fn touch_chunks(dir: &Path, numbers: impl IntoIterator<Item = u32>) {
         fs::create_dir_all(dir).unwrap();
         for n in numbers {
@@ -549,6 +585,15 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_chunk_that_is_there_is_left_out_but_never_the_only_one() {
+        let inv = |numbers: &[u32]| chunk_inventory(&numbers.iter().copied().collect());
+        assert_eq!(inv(&[3, 4, 5]).without_newest(), inv(&[3, 4]));
+        assert_eq!(inv(&[3, 4, 6, 9]).without_newest(), inv(&[3, 4, 6]));
+        assert_eq!(inv(&[3]).without_newest(), inv(&[3]));
+        assert_eq!(inv(&[]).without_newest(), inv(&[]));
+    }
+
+    #[test]
     fn offsets() {
         let pruned = crate::steam::mpd::parse_mpd(&fixture("session_1623730_pruned.mpd")).unwrap();
         let inv = ChunkInventory { first: 3418, last: 4727, count: 1310, missing: vec![] };
@@ -588,10 +633,10 @@ mod tests {
         let root = dir.path().join("gamerecordings");
         let bg = root.join("video/bg_1445790_20261015_210120");
         touch_chunks(&bg, 1..=1240);
-        fs::write(bg.join("session.mpd"), fixture("session_1445790.mpd")).unwrap();
+        write_manifest(&bg.join("session.mpd"), &fixture("session_1445790.mpd"));
         let pruned = root.join("video/bg_1623730_20261010_164846");
         touch_chunks(&pruned, 3418..=3420);
-        fs::write(pruned.join("session.mpd"), fixture("session_1623730_pruned.mpd")).unwrap();
+        write_manifest(&pruned.join("session.mpd"), &fixture("session_1623730_pruned.mpd"));
         fs::create_dir_all(root.join("video/bg_1623730_20261016_100000")).unwrap(); // just created
         fs::create_dir_all(root.join("video/not_a_session")).unwrap();
         fs::create_dir_all(root.join("timelines")).unwrap();
