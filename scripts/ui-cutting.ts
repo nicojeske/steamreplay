@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CROSSFADE_S } from "../src/bindings.ts";
 import { type Page, RECORDING_ID, check, dataDir, runDir, until } from "./ui-driver.ts";
-import { playheadSeconds, videoStandsStill, waveformPoint } from "./ui-finders.ts";
+import { playheadSeconds, trackPoint, videoStandsStill, waveformPoint } from "./ui-finders.ts";
 
 export type Segment = { startS: number; endS: number };
 type Logged = { path: string; inS: number; outS: number; segments: Segment[]; fireshareUrl?: string };
@@ -31,6 +31,17 @@ export async function seek(page: Page, t: number) {
   });
   await until(`the video paused at ${t} s`, async () => (await videoStandsStill(page)) && close(await playheadSeconds(page), t, 0.1));
   return playheadSeconds(page);
+}
+
+/** Clicks at `t` in the timeline of a recording that is `lengthS` long, paused. Where that lands isn't waited for: it can be missing footage. */
+export async function clickTimeline(page: Page, t: number, lengthS: number) {
+  await page.key("k");
+  const at = await trackPoint(page, "Markers", t, lengthS);
+  await page.perform({
+    type: "pointer",
+    id: "mouse",
+    actions: [{ type: "pointerMove", ...at }, { type: "pointerDown", button: 0 }, { type: "pointerUp", button: 0 }],
+  });
 }
 
 /** How alike the clip at `clipS` and the recording at `recordingS` look, in dB. */

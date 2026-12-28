@@ -5,13 +5,14 @@
 
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { seek } from "./ui-cutting.ts";
+import { clickTimeline, seek } from "./ui-cutting.ts";
 import { type Page, check, combo, CTRL, dataDir, ESC, KEYS, runDir, sleep, until, withApp, withFakeOpeners } from "./ui-driver.ts";
 import {
   button,
   catchTracks,
   focusTrackSlider,
   leaveFocus,
+  lengthText,
   playheadSeconds,
   recording,
   recordingIsReady,
@@ -35,6 +36,7 @@ let first: NightcapRecording;
 let second: NightcapRecording;
 let broken: NightcapRecording;
 let unknown: NightcapRecording;
+let growing: NightcapRecording;
 const idOf = (r: NightcapRecording) => `nightcap/bg/${basename(r.dir)}`;
 
 const sound = canListen ? await startSound() : {};
@@ -48,6 +50,7 @@ function seed(): NodeJS.ProcessEnv {
   // Its Voice Track is no sound file.
   writeFileSync(join(broken.dir, "init-stream4.m4s"), "nothing to play");
   unknown = make(40, "Unknown", 21, { format: 99 });
+  growing = make(50, "Growing", 22, { chunks: 24 });
   // Steam's: the same footage, which has one sound more than Steam's would; only the first is used.
   const steam = join(steamRoot, "userdata/111111111/gamerecordings/video", STEAM);
   mkdirSync(join(steamRoot, "steamapps"), { recursive: true });
@@ -225,6 +228,55 @@ async function steps(page: Page) {
   await page.key(ESC);
   await page.key("k");
   await page.js(`return window.__TAURI_INTERNALS__.invoke("set_preview_settings", { mode: "auto", backend: null, cacheMb: 2000 })`);
+
+  // Being written, then trimmed, while it is open. "Other" is off by default by now.
+  growing.age("recording");
+  await page.click(button("Refresh the recordings"));
+  await open(page, idOf(growing));
+  await page.click(trackVolumesButton);
+  await setTrack(page, "Game", KEYS.Home);
+  await leaveFocus(page);
+  const onlyMicAndVoice = (l: Levels) => gone(l.game) && gone(l.other) && there(l.mic) && there(l.voice);
+  const refreshed = async (length: string) => {
+    await page.click(button("Refresh the recordings"));
+    await until(`the length ${length}`, async () => (await lengthText(page)).includes(length), 60_000);
+    await until("its video", () => recordingIsReady(page), 60_000);
+    // A click outside the player's column closed the sliders.
+    await page.click(trackVolumesButton);
+  };
+  growing.append(4);
+  growing.age("recording");
+  await refreshed("1:21");
+  check("after Refresh its volumes are as they were set", (await trackSliderValues(page)).join() === "0,100,100,0");
+  await clickTimeline(page, 70, 81);
+  await leaveFocus(page);
+  await page.key(" ");
+  await inTime(page, "in new footage");
+  await clickTimeline(page, 70, 81);
+  await page.key(" ");
+  await listen("in new footage, the Tracks are heard at their volumes", onlyMicAndVoice);
+  await clickTimeline(page, 62, 81);
+  growing.trim(6);
+  await clickTimeline(page, 5, 81);
+  await page.key(" ");
+  await inTime(page, "behind footage deleted since");
+  await listen("and there they are heard", onlyMicAndVoice);
+  await page.key("k");
+  await refreshed("1:03");
+  await clickTimeline(page, 2, 63);
+  await page.key(" ");
+  await inTime(page, "after Refresh, with other times");
+  await listen("and there they are heard", onlyMicAndVoice);
+  await page.key(ESC);
+
+  // WebKitGTK's window could lock up when a player opens in the middle; now five open at once, as "Other" is off.
+  for (let i = 0; i < 12; i++) {
+    await open(page, idOf(i % 2 ? first : second));
+    await seek(page, 30 + i);
+    await page.key(" ");
+  }
+  await listen("after opening twelve in a row, the Tracks are heard", (l) => gone(l.other) && [l.game, l.mic, l.voice].every(there));
+  await page.key("k");
 
   await open(page, idOf(broken));
   await until("the message", () => shows(page, toast("so you hear the Mix")), 30_000);
