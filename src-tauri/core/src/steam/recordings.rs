@@ -301,7 +301,8 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
         (ChunkInventory::default(), 0)
     });
     let mpd_path = c.dir.join("session.mpd");
-    let (mpd, mpd_error) = if mpd_path.is_file() {
+    let has_mpd = mpd_path.is_file();
+    let (mpd, mpd_error) = if has_mpd {
         match read_mpd(&mpd_path) {
             Ok(m) => (Some(m), None),
             Err(e) => {
@@ -341,7 +342,7 @@ fn scan(account: &SteamAccount, c: Candidate, names: &HashMap<u64, String>) -> S
         started: started_at,
         duration_s,
         offset_s,
-        offset_known: chunks.count > 0 && (mpd.is_some() || c.kind == SessionKind::Background),
+        offset_known: chunks.count > 0 && (mpd.is_some() || (!has_mpd && c.kind == SessionKind::Background)),
         marker_count: markers.len() as u32,
         size_bytes,
         dir: c.dir,
