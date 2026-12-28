@@ -17,6 +17,8 @@ import {
   settingsTab,
   shows,
   themeButton,
+  tracksNote,
+  tracksNoteRoom,
   videoStandsStill,
 } from "./ui-finders.ts";
 import { type NightcapRecording, makeNightcap, pointAt, trackLevels } from "./ui-nightcap.ts";
@@ -45,15 +47,6 @@ function seed(): NodeJS.ProcessEnv {
   return { HOME: home, PATH: withFakeOpeners() };
 }
 
-const note = (page: Page) =>
-  page.js<string | null>(`return document.querySelector('[aria-label="Player"] .tracks-note')?.innerText ?? null`);
-
-/** The note's box and the video's, to see that it is in the player's panel and the video keeps its room. */
-const room = (page: Page) =>
-  page.js<{ inside: boolean; video: number }>(`const p = document.querySelector('[aria-label="Player"]').getBoundingClientRect();
-    const n = document.querySelector('.tracks-note').getBoundingClientRect();
-    return { inside: n.bottom <= p.bottom && n.left >= p.left && n.right <= p.right, video: document.querySelector('.video-frame').getBoundingClientRect().height }`);
-
 async function open(page: Page, r: NightcapRecording) {
   const id = `nightcap/bg/${basename(r.dir)}`;
   await page.click(recording(id));
@@ -74,7 +67,7 @@ async function steps(page: Page) {
   check("an unreadable nightcap.json leaves no name", library.includes("App 4000002"));
 
   await open(page, newer);
-  const said = await note(page);
+  const said = await tracksNote(page);
   check(`a newer format has its note: ${said}`, said?.includes("update SteamReplay for its Tracks") === true);
   await seek(page, 5);
   const from = await playheadSeconds(page);
@@ -96,7 +89,7 @@ async function steps(page: Page) {
     await theme(page, name);
     for (const [width, height] of [[1440, 900], [960, 600]]) {
       await page.resize(width, height);
-      const { inside, video } = await room(page);
+      const { inside, video } = await tracksNoteRoom(page);
       check(`${name} ${width}×${height}: the note is inside the player, the video ${Math.round(video)} high`, inside && video > 100);
       await page.screenshot(`newer ${name} ${width}x${height}`);
     }
@@ -104,14 +97,14 @@ async function steps(page: Page) {
   }
 
   await open(page, broken);
-  const saidBroken = await note(page);
+  const saidBroken = await tracksNote(page);
   check(`an unreadable nightcap.json has its own note: ${saidBroken}`, saidBroken?.includes("missing or unreadable") === true);
   await page.resize(960, 600);
   await page.screenshot("unreadable 960x600");
   await page.resize(1440, 900);
 
   await open(page, known);
-  check("a known format has no note", (await note(page)) === null);
+  check("a known format has no note", (await tracksNote(page)) === null);
   await page.screenshot("known");
 }
 
