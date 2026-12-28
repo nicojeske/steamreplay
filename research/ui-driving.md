@@ -30,6 +30,7 @@ Keep vitest for logic. On Windows, Playwright over CDP looks best, but it is unt
 - `scripts/ui-check-cuts.ts`: cutting twice out of a suggestion, playing across the join, undo, and the approved clip compared with the recording, in about 12 s.
 - `scripts/ui-check-export-cuts.ts`: cutting twice out of a free selection, exporting it and then uploading that file, cutting a kept highlight for an export only, and a Shift+drag over a cut suggestion, which starts a selection of its own; the clips are compared with the recording and the Clip ledger, in about 30 s. It shares helpers with the check above in `scripts/ui-cutting.ts`; key codes and `combo` are in `ui-driver.ts`.
 - `scripts/ui-check-frame.ts`: the window's frame, in about 10 s. It runs every file in `scripts/ui-frame/`, each from a freshly seeded app; `node scripts/ui-check-frame.ts panels` runs one. **To check another part of the window, add a file there** (a default export `{ steps, fireshare? }`, see `panels.ts`); nothing else has to change. A part that fails is reported and the next one still runs.
+- `scripts/ui-check-nightcap.ts`: a recording of Nightcap's beside one of Steam's, found through the pointer file and without the folder override: name, markers, playing, exporting, in about 10 s. `scripts/ui-nightcap.ts` makes such recordings (six streams, a tone per Track) and measures the tones in a clip.
 - `scripts/ui-check.ts`: the sweep. To check another change, write a file like it that calls `withApp`.
 - `scripts/ui-trial.ts` and `ui-trial-library.ts`: the app kept open on a larger made-up library, for walking through it by hand (see "A trial run").
 - Needs: ffmpeg, `cargo install tauri-driver`, `WebKitWebDriver` (part of the WebKitGTK package on Arch, `webkit2gtk-driver` on Ubuntu), and `kwin_wayland` or `Xvfb` for headless. Ports 1420, 4544 and 4545 must be free, so stop `pnpm dev` first. The Rust side must be rebuilt after a Rust change; the frontend comes from Vite.
@@ -49,7 +50,7 @@ The drawn pointer can distort what WebKitGTK paints around it: in the trial of 2
 |---|---|
 | Steam recording | 60 s test picture and tone in Steam's DASH layout, made with ffmpeg; `recordingsRootOverride` points at it. No Steam needed. |
 | Suggestions | Added through `steamreplay-cli highlights suggest`, the real write path |
-| Profile (settings, highlights, caches, localStorage) | `XDG_DATA_HOME` and `XDG_CACHE_HOME` point into the temp folder. The real profile stayed untouched (checked by file times). |
+| Profile (settings, highlights, caches, localStorage) | `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_CONFIG_HOME` (Nightcap's pointer file) point into the temp folder. The real profile stayed untouched (checked by file times). |
 | Preview, clip export | Real, nothing faked |
 | Analysis | Real. The loudness pass finishes and gives one moment. The laughter model then starts but is cancelled when the short run ends; a check of laughs must wait for it. It needs `pnpm fetch-model`; without it the app stays with loudness. |
 | Fireshare | Not connected by default, so approving asks only for the title and uploads nothing. With `withApp(steps, { fireshare })` it is the mock, on a local port; the real server is never called. |
@@ -89,7 +90,7 @@ await key("n"); await shot("next"); log(await toasts());
 JS
 ```
 
-- **Library:** eight recordings and a Steam clip in a fake Steam folder. They cover two accounts, a very long name, an unnamed game, a silent recording, lost chunks, a broken manifest and an emptied session. The main recording has markers, ten suggestions and a running gag. Fireshare is the mock, already connected; to walk the connect flow, disconnect in the settings first.
+- **Library:** eight recordings and a Steam clip in a fake Steam folder. They cover two accounts, a very long name, an unnamed game, a silent recording, lost chunks, a broken manifest and an emptied session. Two more are Nightcap's, one of a shortcut and one trimmed. The main recording has markers, ten suggestions and a running gag. Fireshare is the mock, already connected; to walk the connect flow, disconnect in the settings first.
 - **Screenshots:** a step ends with `shots: <file>`, everything it took tiled in one picture (needs ImageMagick's `montage`), also when it failed halfway. Look at that one file.
 - **Settings:** `log(await settings("Fireshare"))` opens a section and returns what it says.
 - **Finders:** every finder of `ui-finders.ts` is there by name in a step (`highlightRows(page)`, `page.click(highlightRow("…"))`); `toasts()` and `text(selector)` are shorthands. `coveredControls(page, "Jobs")` names the buttons a click would miss.

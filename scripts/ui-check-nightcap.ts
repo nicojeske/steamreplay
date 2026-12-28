@@ -7,12 +7,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { close, seek } from "./ui-cutting.ts";
-import { type Page, check, combo, CTRL, dataDir, ESC, runDir, sleep, until, withApp, withFakeOpeners } from "./ui-driver.ts";
+import { type Page, check, combo, CTRL, dataDir, ESC, runDir, until, withApp, withFakeOpeners } from "./ui-driver.ts";
 import {
   button,
   exportCardText,
+  exportFolder,
   finishedJobTexts,
   libraryText,
+  markerLabels,
   pageText,
   playheadSeconds,
   recording,
@@ -20,9 +22,8 @@ import {
   selectionTimes,
   settingsTab,
   settingsText,
+  shows,
   tab,
-  trackBlocks,
-  tracks,
   videoStandsStill,
 } from "./ui-finders.ts";
 import { type NightcapRecording, makeNightcap, pointAt, trackLevels } from "./ui-nightcap.ts";
@@ -58,15 +59,15 @@ function seed(): NodeJS.ProcessEnv {
 
 async function steps(page: Page) {
   const id = `nightcap/bg/${basename(shortcut.dir)}`;
-  await until("the recordings", async () => (await libraryText(page)).includes("My Shortcut"));
+  await until("the recordings", () => shows(page, recording(id)), 30_000);
+  check("it has the name that Nightcap knows", (await libraryText(page)).includes("My Shortcut"));
   check("a recording of Steam's is listed beside it", (await libraryText(page)).includes("Goblin Tunnels"));
   await page.screenshot("library");
 
   await page.click(recording(id));
   await until("the recording", () => recordingIsReady(page), 30_000);
-  check("its markers are on the timeline", (await tracks(page)).some((t) => t.name === "Markers" && t.count === "2"));
-  const labels = (await trackBlocks(page, "Markers")).map((b) => b.label).join("; ");
-  check(`one is the achievement: ${labels}`, labels.includes("First Win"));
+  const markers = await markerLabels(page);
+  check(`its markers are where they are in the footage on disk: ${markers.join("; ")}`, markers.length === 2 && markers[0].endsWith("0:03") && /First Win.*0:15/.test(markers[1]));
 
   await seek(page, 5);
   const from = await playheadSeconds(page);
@@ -104,9 +105,13 @@ async function steps(page: Page) {
     return text.includes(nightcapRoot) && text;
   });
   check("About lists Nightcap's folder", /Nightcap\s+\S/.test(about));
-  await sleep(300);
   await page.screenshot("about");
+  await page.click(settingsTab("Export"));
+  await page.click(button("Use Steam's"));
   await page.key(ESC);
+  await until("the video folder as the export folder", async () => (await exportFolder(page)) === join(home, "Videos"));
+  console.log("ok  without an export folder in the settings, clips of Nightcap's go to the video folder");
+  await page.screenshot("video folder");
 }
 
 await withApp(steps, { seed });
