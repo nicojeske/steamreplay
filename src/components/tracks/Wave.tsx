@@ -26,7 +26,8 @@ export function Wave({ tiles, view: { start, end }, width, height, tints = NO_TI
   const canvasRef = useRef<HTMLCanvasElement>(null);
   /** Goes up when the same stretch has to be drawn again: more of the waveform is loaded, or the theme changed. */
   const [redraws, setRedraws] = useState(0);
-  useEffect(() => tiles.subscribe(() => setRedraws((n) => n + 1)), [tiles]);
+  // Before the drawing below: what is loaded between a drawing and a later subscription would never show.
+  useLayoutEffect(() => tiles.subscribe(() => setRedraws((n) => n + 1)), [tiles]);
   useEffect(() => onThemeChange(() => setRedraws((n) => n + 1)), []);
 
   useLayoutEffect(() => {
