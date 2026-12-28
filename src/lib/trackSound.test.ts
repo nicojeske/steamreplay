@@ -75,7 +75,7 @@ class FakeMedia extends EventTarget {
 
 const chunks: TrackChunks = { mime: "audio/mp4", first: 1, count: 60, missing: [], chunkS: 3, v0: 0 };
 let video: FakeMedia;
-let main: { seeking: boolean; pause: () => void };
+let main: { seeking: boolean; seek: (t: number) => void; play: () => void; pause: () => void };
 let sound: InstanceType<typeof TrackSound>;
 const onFailed = vi.fn();
 const start = (volumes = FULL_VOLUMES, at = 10) => {
@@ -103,7 +103,7 @@ beforeEach(() => {
   onFailed.mockReset();
   useUi.getState().set({ volume: 1, muted: false });
   video = new FakeMedia();
-  main = { seeking: false, pause: vi.fn(() => video.pause()) };
+  main = { seeking: false, seek: vi.fn((t: number) => void (video.currentTime = t)), play: vi.fn(() => void video.play()), pause: vi.fn(() => video.pause()) };
 });
 afterEach(() => {
   sound.destroy();
@@ -191,27 +191,54 @@ describe("the Tracks and the picture", () => {
     expect(players.map((p) => p.el.currentTime)).toEqual([42, 42, 42, 42]);
   });
 
-  it("are moved back in time after they ran off", () => {
+  it("are put right together with the video after they ran off", () => {
     start();
     void video.play();
-    run(1000);
+    run(2000);
     for (const { el } of players) el.currentTime += 0.13;
-    run(1000);
-    for (const { el } of players) expect(Math.abs(el.currentTime - video.currentTime)).toBeLessThan(0.04);
+    run(2000);
+    expect(main.seek).toHaveBeenCalledTimes(1);
+    for (const { el } of players) expect(Math.abs(el.currentTime - video.currentTime)).toBeLessThan(0.02);
   });
 
-  it("are left alone after a few moves that didn't help", () => {
+  it("are put right when only one of them ran off", () => {
+    start();
+    void video.play();
+    run(2000);
+    players[3].el.currentTime += 0.08;
+    run(2000);
+    expect(main.seek).toHaveBeenCalledTimes(1);
+    expect(Math.abs(players[3].el.currentTime - video.currentTime)).toBeLessThan(0.02);
+  });
+
+  it("are left alone when a single comparison is off, or by less than people notice", () => {
+    start();
+    void video.play();
+    run(2000);
+    for (const { el } of players) el.currentTime += 0.13;
+    run(200);
+    for (const { el } of players) el.currentTime -= 0.2;
+    run(4000);
+    expect(main.seek).not.toHaveBeenCalled();
+  });
+
+  it("are not put right for ever when that doesn't help", () => {
+    start();
+    void video.play();
+    for (let i = 0; i < 200; i++) {
+      players.forEach(({ el }) => (el.currentTime = video.currentTime + 0.1));
+      run(100);
+    }
+    expect(main.seek).toHaveBeenCalledTimes(3);
+  });
+
+  it("start a new speed together with the video", () => {
     start();
     void video.play();
     run(1000);
-    const before = players[0].seeks.length;
-    // Whatever is asked for, they end up 60 ms off.
-    const late = () => players.forEach(({ el }) => (el.currentTime = video.currentTime - 0.06));
-    for (let i = 0; i < 100; i++) {
-      late();
-      run(100);
-    }
-    expect(players[0].seeks.length - before).toBe(4);
+    video.playbackRate = 2;
+    video.dispatchEvent(new Event("ratechange"));
+    expect(main.seek).toHaveBeenCalledTimes(1);
   });
 
   it("a Track behind a gap in its sound waits there for the picture", () => {
@@ -239,5 +266,19 @@ describe("the Tracks and the picture", () => {
     players[0].el.pause();
     expect(main.pause).toHaveBeenCalledTimes(1);
     expect(players.some((p) => p.playing)).toBe(false);
+  });
+
+  it("the video plays with a Track that a media key started, but not with one that starts late", () => {
+    start();
+    void video.play();
+    run(1000);
+    video.pause();
+    run(100);
+    void players[0].el.play();
+    expect(main.play).not.toHaveBeenCalled();
+    run(3000);
+    void players[0].el.play();
+    expect(main.play).toHaveBeenCalledTimes(1);
+    expect(players.every((p) => p.playing)).toBe(true);
   });
 });

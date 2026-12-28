@@ -128,6 +128,8 @@ export function Player({ id, onInfo }: Props) {
         get seeking() {
           return playerRef.current?.seeking ?? true;
         },
+        seek: (t) => playerRef.current?.seek(t),
+        play: () => playerRef.current?.play(),
         pause: () => playerRef.current?.pause(),
       },
       onFailed: (message) => {

@@ -3,16 +3,19 @@ import { followVolume, setVolumeShare } from "../state/volume";
 import { MsePlayer, trackSource } from "./msePlayer";
 import { isMix, trackGain, TRACKS, type TrackKey } from "./tracks";
 
-/** A Track this far from the picture is moved back to it (s). Sound that comes 45 ms early starts to show. */
-const OFF_S = 0.04;
-/** How often the Tracks are compared with the picture (ms). */
+/** Sound this far ahead of the picture, or this far behind it, is put right (s of listening). People notice early sound sooner. */
+const EARLY_S = 0.045;
+const LATE_S = 0.09;
+/** How often the Tracks are compared with the picture (ms), and how many of the last times count: a single one can be 50 ms wrong. */
 const CHECK_MS = 200;
+const CHECKS = 5;
 /** How long after a start, a seek or a new speed a Track's time says nothing yet (ms). */
 const SETTLE_MS = 400;
-/** Moved this many times in a row, a Track that is still a little off stays there: each move is a short gap in the sound. */
-const MAX_MOVES = 4;
-/** Further off than this it is moved however often it was (s). */
-const FAR_OFF_S = 0.25;
+/** Putting it right is a short hiccup, so after this many in a row it waits this long before the next (ms). */
+const MAX_FIXES = 3;
+const FIX_PAUSE_MS = 30_000;
+/** A Track that starts this soon after the video paused (ms) was still told to play before; one later on was started by a media key. */
+const PAUSE_HOLD_MS = 1500;
 
 type Track = { key: TrackKey; el: HTMLMediaElement; player: MsePlayer; stopVolume: () => void };
 
@@ -23,21 +26,22 @@ type Options = {
   /** Where the video is, or is on its way to (s). */
   at: number;
   /** The player of the video. */
-  main: { readonly seeking: boolean; pause: () => void };
+  main: { readonly seeking: boolean; seek: (t: number) => void; play: () => void; pause: () => void };
   /** The Tracks can't be played; the video has its own sound again. */
   onFailed: (message: string) => void;
 };
 
 /**
  * Plays Nightcap's four Tracks beside the video, each at its own volume, in place of the video's own
- * sound, the Mix: that one goes silent as soon as the Tracks play in time with the picture.
+ * sound, the Mix: that one goes silent as soon as the Tracks play.
  *
  * Each Track is an audio element with the Track's own chunks, and follows the video: it plays, pauses,
  * seeks and changes speed with it. Compared in the app with two other ways (#212): mixing the chunks
  * anew for each volume and swapping them in the video's SourceBuffer was heard 0.1 to 0.2 s late, with
  * a dropout at each step of a slider; decoding them into Web Audio ran 50 to 70 ms behind the picture and
- * by up to 160 ms off at other speeds. The elements change at once and without a gap, and run on
- * the clock of the video's own sound.
+ * by up to 160 ms off at other speeds. The elements change at once and without a gap, and don't drift
+ * apart. Where they do run off, as after a new speed, video and Tracks are sent to the same time together:
+ * a Track moved alone starts up to 130 ms early.
  */
 export class TrackSound {
   private readonly tracks: Track[];
@@ -47,9 +51,11 @@ export class TrackSound {
   private failed = false;
   /** The Tracks' times count again from here on (`performance.now()`). */
   private settledAt = 0;
-  private moves = 0;
-  /** How long a Track takes to play on after it was moved (s), learned from where it ends up. */
-  private lag = 0.02;
+  /** The last comparisons: how far each Track was ahead (s of listening), those without sound there as 0. */
+  private offs: number[][] = [];
+  /** When it was put right lately (`performance.now()`). */
+  private fixes: number[] = [];
+  private pausedAt = -Infinity;
 
   constructor(
     private readonly video: HTMLVideoElement,
@@ -70,9 +76,11 @@ export class TrackSound {
         },
       });
       el.addEventListener("pause", this.onTrackPause);
+      el.addEventListener("play", this.onTrackPlay);
       return { key, el, player, stopVolume: followVolume(() => el) };
     });
     for (const e of FOLLOWED) video.addEventListener(e, this.follow);
+    video.addEventListener("pause", this.onPause);
     video.addEventListener("seeking", this.onSeeking);
     video.addEventListener("ratechange", this.onRate);
     this.applyVolumes();
@@ -95,11 +103,13 @@ export class TrackSound {
   destroy() {
     clearInterval(this.timer);
     for (const e of FOLLOWED) this.video.removeEventListener(e, this.follow);
+    this.video.removeEventListener("pause", this.onPause);
     this.video.removeEventListener("seeking", this.onSeeking);
     this.video.removeEventListener("ratechange", this.onRate);
     for (const { el, player, stopVolume } of this.tracks) {
       stopVolume();
       el.removeEventListener("pause", this.onTrackPause);
+      el.removeEventListener("play", this.onTrackPlay);
       el.pause();
       player.destroy();
     }
@@ -123,7 +133,7 @@ export class TrackSound {
 
   private settle() {
     this.settledAt = performance.now() + SETTLE_MS;
-    this.moves = 0;
+    this.offs = [];
   }
 
   /** Whether the picture runs. */
@@ -135,7 +145,7 @@ export class TrackSound {
   private onSeeking = () => {
     const t = this.video.currentTime;
     // Not where `seek` already sent them.
-    if (this.tracks.some(({ el, player }) => !player.seeking && Math.abs(el.currentTime - t) > OFF_S / 2)) this.seek(t);
+    if (this.tracks.some(({ el, player }) => !player.seeking && Math.abs(el.currentTime - t) > EARLY_S / 2)) this.seek(t);
     this.follow();
   };
 
@@ -145,7 +155,16 @@ export class TrackSound {
       el.playbackRate = this.video.playbackRate;
     }
     this.settle();
+    // One pipeline takes longer over a new speed than another, and it stays that way.
+    if (this.heard && this.running && !this.video.seeking) this.together();
   };
+
+  /** Sends the video and the Tracks to where the picture is. */
+  private together() {
+    const t = this.video.currentTime;
+    this.opts.main.seek(t);
+    this.seek(t);
+  }
 
   /** Something else than this paused a Track, as a media key does: the video pauses with it. */
   private onTrackPause = (e: Event) => {
@@ -153,6 +172,16 @@ export class TrackSound {
     if (track && this.heard && this.running && !track.player.seeking && !track.player.playing && !track.el.ended && this.covered(track)) {
       this.opts.main.pause();
     }
+  };
+
+  private onPause = () => {
+    this.pausedAt = performance.now();
+  };
+
+  /** And one that something else started starts the video. */
+  private onTrackPlay = () => {
+    const { main } = this.opts;
+    if (this.heard && this.video.paused && !this.video.ended && !main.seeking && performance.now() - this.pausedAt > PAUSE_HOLD_MS) main.play();
   };
 
   /** Whether `track` has sound where the picture is; not in a gap, nor after its end. */
@@ -169,7 +198,7 @@ export class TrackSound {
     for (const track of this.tracks) {
       const { el, player } = track;
       // Behind a gap in its sound it waits for the picture.
-      const early = el.currentTime - this.video.currentTime > OFF_S && !player.seeking && !this.covered(track);
+      const early = el.currentTime - this.video.currentTime > EARLY_S && !player.seeking && !this.covered(track);
       const play = running && !early;
       if (play === player.playing) continue;
       if (play) {
@@ -188,23 +217,22 @@ export class TrackSound {
       return;
     }
     if (performance.now() < this.settledAt) return;
-    const t = this.video.currentTime;
-    const offs = this.tracks.filter((track) => this.covered(track) && !track.el.paused).map(({ el }) => el.currentTime - t);
-    const off = offs.reduce((most, o) => (Math.abs(o) > Math.abs(most) ? o : most), 0);
-    if (Math.abs(off) <= OFF_S) this.moves = 0;
-    else if (this.moves < MAX_MOVES || Math.abs(off) > FAR_OFF_S) {
-      const rate = this.video.playbackRate;
-      // Where the last move ended up tells how long one takes.
-      if (this.moves > 0) this.lag = Math.min(0.5, Math.max(0, this.lag - off / rate));
-      const moves = this.moves + 1;
-      this.seek(t + this.lag * rate);
-      this.moves = moves;
-      return;
-    }
+    // What is still off is put right while they are heard: better than no sound until then.
     this.hear();
+    const t = this.video.currentTime;
+    const offs = this.tracks.map((track) => (this.covered(track) && !track.el.paused ? (track.el.currentTime - t) / this.video.playbackRate : 0));
+    this.offs = [...this.offs, offs].slice(-CHECKS);
+    if (this.offs.length < CHECKS) return;
+    const off = this.tracks.map((_, i) => middle(this.offs.map((o) => o[i])));
+    const now = performance.now();
+    this.fixes = this.fixes.filter((at) => now - at < FIX_PAUSE_MS);
+    if ((Math.max(...off) > EARLY_S || Math.min(...off) < -LATE_S) && this.fixes.length < MAX_FIXES) {
+      this.fixes.push(now);
+      this.together();
+    }
   };
 
-  /** From the Mix to the Tracks, once they are loaded and in time. */
+  /** From the Mix to the Tracks, once they are loaded and play. */
   private hear() {
     if (this.heard) return;
     this.heard = true;
@@ -213,3 +241,5 @@ export class TrackSound {
 }
 
 const FOLLOWED = ["play", "playing", "pause", "waiting", "stalled", "seeked", "ended", "emptied", "canplay"] as const;
+
+const middle = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
