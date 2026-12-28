@@ -100,6 +100,12 @@ impl Earlier {
     }
 }
 
+/// Whether the chunks `a` (first, last) were there later than `b`: a Recording only gets chunks at its end and
+/// loses them at its start.
+pub fn is_newer(a: (u32, u32), b: (u32, u32)) -> bool {
+    (a.1, a.0) > (b.1, b.0)
+}
+
 /// `<stem>-<first>-<last>.<ext>` → its parts.
 fn parse(path: &Path) -> Option<(String, u32, u32)> {
     let mut parts = path.file_stem()?.to_str()?.split('-');
@@ -148,13 +154,13 @@ pub fn load(path: &Path) -> Option<Vec<Bin>> {
     bins
 }
 
-/// Writes atomically (temp file + rename) and removes stale files of the same session.
+/// Writes atomically (temp file + rename) and removes the files of earlier footage of the same session.
 pub fn save(path: &Path, level0: &[Bin]) -> AppResult<()> {
     write_cache(path, &encode(level0))
 }
 
-/// Writes a cache file atomically (temp file + rename) and removes the other `<stem>-*.bin` files
-/// of the same session next to it. Shared with the laughter cache.
+/// Writes a cache file atomically (temp file + rename) and removes the `<stem>-*.bin` files
+/// of earlier footage of the same session next to it. Shared with the laughter cache.
 pub fn write_cache(path: &Path, data: &[u8]) -> AppResult<()> {
     let dir = path.parent().ok_or_else(|| AppError::Io(format!("bad cache path {}", path.display()).into()))?;
     std::fs::create_dir_all(dir).map_err(|e| AppError::io(dir.display(), e))?;
@@ -168,10 +174,13 @@ pub fn write_cache(path: &Path, data: &[u8]) -> AppResult<()> {
     Ok(())
 }
 
-/// Deletes other `<stem>-*.bin`/`.json` files next to `keep` (the session was pruned or grew).
+/// Deletes other `<stem>-*.bin`/`.json` files next to `keep` (the session was pruned or grew). One of newer
+/// footage stays, also while it is still being written: `keep` can be from an analysis that ended late.
 fn remove_stale(keep: &Path) {
     let (Some(dir), Some(name)) = (keep.parent(), keep.file_name().and_then(|n| n.to_str())) else { return };
     let Some((stem, _)) = name.split_once('-') else { return };
+    let chunks = |path: &Path| parse(path).map(|(_, first, last)| (first, last));
+    let kept = chunks(keep);
     let prefix = format!("{stem}-");
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for entry in rd.flatten() {
@@ -180,6 +189,7 @@ fn remove_stale(keep: &Path) {
         if n.starts_with(&prefix)
             && n != name
             && (n.ends_with(".bin") || n.ends_with(".json") || n.ends_with(".tmp"))
+            && !chunks(&entry.path()).zip(kept).is_some_and(|(other, kept)| is_newer(other, kept))
             && let Err(e) = std::fs::remove_file(entry.path())
         {
             log::warn!("removing stale cache {n}: {e}");

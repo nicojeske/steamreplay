@@ -133,6 +133,7 @@ export function TimelinePanel({ detail, analysis }: { detail: SessionDetail; ana
         onRetryExports={() => void useExportedClips.getState().load(id)}
         markers={detail.markers}
         gaps={status.kind === "ready" ? status.meta.gaps : chunkGaps}
+        chunks={detail.chunks}
         segS={segS}
         curve={lane && ready ? params : null}
       />

@@ -543,6 +543,11 @@ export const trackPoint = (page: Page, name: string, t: number, shown = SHOWN_S)
     shown,
   );
 
+/** What is written on a track of the timeline, such as why it could not be read, and its Retry. */
+export const laneText = (page: Page, name: string) =>
+  page.js<string>(`return document.querySelector('[aria-label="Timeline"] .track[aria-label="' + arguments[0] + '"] .track-lane').innerText`, name);
+export const retryOnTrack = (name: string) => `//*[@aria-label="Timeline"]//*[@aria-label="${name}"]//button[normalize-space(.)="Retry"]`;
+
 /** How high the waveform is drawn on a track of the timeline between two times, px: its highest column. As in `trackPoint`, `shown` seconds are in sight. */
 export const waveHeight = (page: Page, name: string, from: number, to: number, shown = SHOWN_S) =>
   page.js<number>(

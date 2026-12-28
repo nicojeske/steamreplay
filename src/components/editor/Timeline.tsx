@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import type { Gap, Marker, Spike } from "../../bindings";
+import type { ChunkInventory, Gap, Marker, Spike } from "../../bindings";
 import { blocksHeight } from "../../lib/blockLayout";
 import type { LaneMark } from "../../lib/exportMarks";
 import { formatDuration } from "../../lib/format";
 import { itemInTime, segmentBoxes, STRIP_H, timeToPx } from "../../lib/laneGeometry";
-import { hasSound, timelineHeights, TRACK_LANE_H, type TrackWaves } from "../../lib/trackLanes";
+import { hasSound, isThin, timelineHeights, TRACK_LANE_H, type TrackWaves } from "../../lib/trackLanes";
 import { TRACKS } from "../../lib/tracks";
 import { formatLaughThreshold } from "../../lib/spikeTuning";
 import { inTimeOrder, outerBounds } from "../../lib/suggestions";
@@ -62,6 +62,8 @@ type Props = {
   onRetryExports: () => void;
   markers: Marker[];
   gaps: Gap[];
+  /** The Recording's chunks. */
+  chunks: Pick<ChunkInventory, "first">;
   /** Chunk length: the hover frames are one per chunk. */
   segS: number;
   /** Laughter or Loudness as a track of its own, with this threshold; `null`: switched off. */
@@ -105,6 +107,7 @@ export function Timeline({
   onRetryExports,
   markers,
   gaps,
+  chunks,
   segS,
   curve,
 }: Props) {
@@ -127,11 +130,15 @@ export function Timeline({
   });
   const noExports = exports.length === 0 && exportsError === null;
   const thinOr = (track: TrackId, height: number, empty = false) => (empty || hidden.includes(track) ? THIN_H : height);
-  /** One that takes its share of extra room with the others like it, unless it is a thin line. */
-  const shares = (track: TrackId, height: number, empty = false) => ({
+  /** One that takes its share of extra room with the others like it if it has a waveform (`sound`), unless it is hidden. */
+  const shares = (track: TrackId, height: number, { empty, sound }: { empty: boolean; sound: boolean }) => ({
     least: thinOr(track, height, empty),
-    grows: !empty && !hidden.includes(track),
+    grows: sound && !hidden.includes(track),
   });
+  // An error is as high as a lane but needs no more.
+  const lanes = trackWaves
+    ? TRACKS.map(({ key }) => shares(key, TRACK_LANE_H, { empty: isThin(trackWaves[key]), sound: hasSound(trackWaves[key]) }))
+    : [];
   const noHighlights = highlights.length === 0 || hidden.includes("highlights");
   const {
     highlightRows: rows,
@@ -139,7 +146,7 @@ export function Timeline({
   } = timelineHeights(
     room,
     noHighlights ? null : highlights.length,
-    [shares("moments", WAVE_H), ...(trackWaves ? TRACKS.map(({ key }) => shares(key, TRACK_LANE_H, !hasSound(trackWaves[key]))) : [])],
+    [shares("moments", WAVE_H, { empty: false, sound: true }), ...lanes],
     (noHighlights ? THIN_H : 0) +
       thinOr("exports", ROW_H, noExports) +
       thinOr("markers", ROW_H, markers.length === 0) +
@@ -213,6 +220,8 @@ export function Timeline({
           <TrackLanes
             waves={trackWaves}
             noMix={noMix}
+            chunks={chunks}
+            segS={segS}
             heights={laneHeights}
             eye={eye}
             view={view}

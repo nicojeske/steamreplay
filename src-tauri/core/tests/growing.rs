@@ -258,6 +258,20 @@ async fn a_recording_that_grew_and_was_trimmed_keeps_its_middle() {
 }
 
 #[tokio::test]
+async fn an_older_analysis_that_ends_late_leaves_the_newer_cache() {
+    let Some(f) = Fixture::new(4) else { return };
+    let before = f.detail();
+    f.r.append(1);
+    let grown = f.detail();
+    for listen in SOUNDS {
+        let newest = f.waveform("kept", &grown, listen).await;
+        assert_eq!(f.waveform("kept", &before, listen).await.len(), 4 * BINS_PER_CHUNK);
+        let cached = media::load_cached(&f.cache("kept"), &grown, listen).map(|a| a.pyramid.level0().to_vec());
+        assert_eq!(cached, Some(newest), "{listen:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_chunk_missing_on_one_track_is_a_gap_of_that_track_only() {
     let Some(f) = Fixture::new(4) else { return };
     fs::remove_file(f.r.chunk(4, 2)).unwrap();

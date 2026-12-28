@@ -26,8 +26,11 @@ export const commands = {
 	 *  `job_id` is chosen by the frontend, so it can call `cancel_job` while this runs.
 	 */
 	analyzeAudio: (id: string, track: "game" | "mic" | "voice" | "other" | null, jobId: string, progress: Channel<Progress>) => typedError<WaveformMeta, AppError>(__TAURI_INVOKE("analyze_audio", { id, track, jobId, progress })),
-	/**  Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin`, of the Mix or of `track`. */
-	getWaveform: (id: string, track: "game" | "mic" | "voice" | "other" | null, level: number, startBin: number, count: number) => typedError<Samples, AppError>(__TAURI_INVOKE("get_waveform", { id, track, level, startBin, count })),
+	/**
+	 *  Flat `[min, max, rms]*` for `count` bins of `level` from `start_bin`, of the Mix or of `track`. `first_chunk` is
+	 *  the layout's: bins count from there, so an analysis of a Recording trimmed since has other ones.
+	 */
+	getWaveform: (id: string, track: "game" | "mic" | "voice" | "other" | null, firstChunk: number, level: number, startBin: number, count: number) => typedError<Samples, AppError>(__TAURI_INVOKE("get_waveform", { id, track, firstChunk, level, startBin, count })),
 	/**
 	 *  Decodes the audio of an uploaded Clip's file (or loads it from the cache) and returns the
 	 *  waveform layout. Like `analyze_audio`: `job_id` can be passed to `cancel_job`.
@@ -1557,6 +1560,8 @@ export type VideoCodec = "h264" | "hevc" | "av1";
 export type WaveformMeta = {
 	binMs: number,
 	levels: LevelInfo[],
+	/**  The chunk its time 0 is the start of: a later one once footage was trimmed. */
+	firstChunk: number,
 	durationS: number,
 	/**  Missing chunks, drawn hatched. */
 	gaps: Gap[],
