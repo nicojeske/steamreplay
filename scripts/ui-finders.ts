@@ -336,6 +336,20 @@ export const chooseGag = (page: Page, name: string) =>
     name,
   );
 
+/** The "You are" choice in the Fireshare settings: who is chosen and who is offered. */
+export const youAre = (page: Page) =>
+  page.js<{ chosen: string; offered: string[]; off: boolean } | null>(
+    `const s = document.querySelector('[role="dialog"] select[aria-label="You are"]');
+     return s && { chosen: s.selectedOptions[0]?.text, offered: [...s.options].map((o) => o.text), off: s.disabled }`,
+  );
+
+export const chooseYouAre = (page: Page, name: string) =>
+  page.js(
+    `const s = document.querySelector('[role="dialog"] select[aria-label="You are"]');
+     s.focus(); s.value = [...s.options].find((o) => o.text === arguments[0]).value; s.dispatchEvent(new Event("change", { bubbles: true }))`,
+    name,
+  );
+
 /** Which rows and gag headers of the Highlights list have buttons for their file, with the names of these, as "Title: Play in …, …". */
 export const fileButtons = (page: Page) =>
   page.js<string[]>(`return [...document.querySelectorAll("li.highlight")].filter((li) => li.querySelector(".path-actions")).map((li) =>
@@ -392,6 +406,9 @@ export type HighlightRow = {
   /** Marked as no longer having the stored range. */
   changed: boolean;
 };
+
+/** The Moments list shows only the laughs once this is pressed. */
+export const laughsFilter = `//section[@aria-label="Highlights and Moments"]//button[normalize-space(.)="Laughs"]`;
 
 /** What the Highlights tab says, all of it. */
 export const highlightsText = (page: Page) =>

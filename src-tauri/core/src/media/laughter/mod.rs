@@ -16,10 +16,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::audio::{self, Block};
 use super::ffmpeg::{FfmpegPaths, ProgressFn};
+use super::listen::Listen;
 use super::pyramid::Earlier;
 use super::spikes::Spike;
+use crate::app::{LAUGHTER_CACHE_DIR, SOUNDS_CACHE_DIR};
 use crate::error::{AppError, AppResult};
-use crate::steam::recordings::ChunkInventory;
+use crate::steam::recordings::{ChunkInventory, SessionDetail};
 use mel::{MelFrontend, SAMPLE_RATE, WINDOW};
 use model::{BATCH, Model, Sounds};
 
@@ -305,6 +307,14 @@ pub struct Files {
 }
 
 impl Files {
+    /// The files of the recording as it is now, under `cache_root`.
+    pub fn of(cache_root: &Path, detail: &SessionDetail) -> Self {
+        Self {
+            laugh: cache_file(&cache_root.join(LAUGHTER_CACHE_DIR), detail),
+            sounds: sounds::cache_file(&cache_root.join(SOUNDS_CACHE_DIR), detail),
+        }
+    }
+
     pub fn load(&self) -> Option<SoundCurves> {
         let (laugh, s) = (load(&self.laugh)?, sounds::load(&self.sounds)?);
         (laugh.len() == s.shout.len()).then_some(SoundCurves { laugh, shout: s.shout, crash: s.crash })
@@ -375,6 +385,7 @@ pub async fn analyze_sounds(
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    listen: Listen,
     files: &Files,
     model: Arc<Model>,
     threads: usize,
@@ -390,7 +401,8 @@ pub async fn analyze_sounds(
             if first > 0 {
                 log::info!("sounds of {}: known up to {first} s", dir.display());
             }
-            let scores = scores_from(first, paths, dir, inv, segment_s, model, threads, on_progress, cancel).await?;
+            let scores =
+                scores_from(first, paths, dir, inv, segment_s, listen, model, threads, on_progress, cancel).await?;
             let known = known.map(|k| k.curves);
             let part = |known: fn(&SoundCurves) -> &Vec<f32>, score: fn(&Sounds) -> f32, k: &Option<SoundCurves>| {
                 let new = scores.iter().map(score);
@@ -420,6 +432,7 @@ async fn scores_from(
     dir: &Path,
     inv: &ChunkInventory,
     segment_s: f64,
+    listen: Listen,
     model: Arc<Model>,
     threads: usize,
     on_progress: ProgressFn,
@@ -435,7 +448,8 @@ async fn scores_from(
         tokio::task::spawn_blocking(move || score_windows(rx, total, first, &model, threads, &on_progress, &job))
     };
     let decoded =
-        audio::stream_placed(paths, dir, inv, segment_s, from, SAMPLE_RATE, Some(DECODE_FILTER), &tx, &job).await;
+        audio::stream_placed(paths, dir, inv, segment_s, listen, from, SAMPLE_RATE, Some(DECODE_FILTER), &tx, &job)
+            .await;
     if decoded.is_err() {
         // Before `tx` goes: the feeder must not take a failed decode for the end of the audio.
         job.cancel();
@@ -511,6 +525,12 @@ pub(super) fn model_id() -> &'static [u8] {
 
 pub fn cache_path(dir: &Path, session_id: &str, first: u32, last: u32) -> PathBuf {
     super::pyramid::cache_path(dir, session_id, first, last)
+}
+
+/// The laughter cache of a recording in `dir`, for the sound its laughter is found in.
+pub fn cache_file(dir: &Path, detail: &SessionDetail) -> PathBuf {
+    let id = Listen::for_sounds(detail).cache_id(&detail.summary.id);
+    cache_path(dir, &id, detail.chunks.first, detail.chunks.last)
 }
 
 fn encode(curve: &[f32]) -> Vec<u8> {
@@ -842,10 +862,11 @@ mod tests {
         let files =
             Files { laugh: cache.path().join("laugh/x-1-1.bin"), sounds: cache.path().join("sounds/x-1-1.bin") };
         let progress: ProgressFn = Arc::new(|_| {});
-        let c = analyze_sounds(&paths, &dir, &inv, 3.0, &files, model, 2, progress, &CancellationToken::new())
-            .await
-            .unwrap()
-            .laugh;
+        let c =
+            analyze_sounds(&paths, &dir, &inv, 3.0, Listen::Mix, &files, model, 2, progress, &CancellationToken::new())
+                .await
+                .unwrap()
+                .laugh;
         let runtime = t.elapsed().as_secs_f64();
         let duration = audio::total_samples(&inv, 3.0, SAMPLE_RATE) as f64 / f64::from(SAMPLE_RATE);
         let p = crate::media::spikes::SpikeParams::default();

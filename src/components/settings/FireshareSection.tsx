@@ -10,6 +10,7 @@ import { Button } from "../ui/Button";
 import { Field } from "../ui/Field";
 import { Modal } from "../ui/Modal";
 import { Callout } from "../ui/misc";
+import { YouAre } from "./YouAre";
 
 /** The Fireshare server, connected through the browser (M12) or with a pasted API token. */
 export function FireshareSection() {
@@ -139,6 +140,7 @@ export function FireshareSection() {
           )}
         </Callout>
       )}
+      <YouAre />
       <details className="settings-advanced folded">
         <summary>
           <ChevronRight size={14} aria-hidden />

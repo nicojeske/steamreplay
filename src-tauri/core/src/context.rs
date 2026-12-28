@@ -11,7 +11,10 @@
 //! - then one line per entry, in time order, each starting with a time stamp in brackets
 //!   (see [`format_time`]):
 //!   - transcript lines `[12:34] what was said`: words grouped by their start times, a new line
-//!     at a pause over [`LINE_PAUSE_S`] or once the line spans [`LINE_SPAN_S`];
+//!     at a pause over [`LINE_PAUSE_S`] or once the line spans [`LINE_SPAN_S`]. With a name,
+//!     `[12:34] Nico: what was said`: who speaks. In a recording with separate Tracks the lines of
+//!     the Mic Track carry the "You are" Person or [`RECORDER`], and the Tracks are grouped each on
+//!     its own, so two people who talk at once have a line each; any other name is a Speaker guess;
 //!   - marked lines `[12:34] ~…`: anything that is not speech. The mark is [`MARK`], which no
 //!     transcript line starts with. Records read `[12:30–12:55] ~record h3 kept fail "title"`,
 //!     with the record's range as the time stamp; a record of several segments lists each, as
@@ -56,9 +59,9 @@ use std::path::{Path, PathBuf};
 use crate::error::{AppError, AppResult};
 use crate::highlights::{Gag, HighlightRecord, Kind, Status};
 use crate::signals::{BIN_S, Event, Signal, Signals};
-use crate::speakers::Guesses;
+use crate::speakers::{RECORDER, Speakers};
 use crate::steam::recordings::file_stem;
-use crate::transcript::Word;
+use crate::transcript::{Track, Transcript, Word};
 
 /// A page's length in seconds.
 pub const PAGE_S: f64 = 30.0 * 60.0;
@@ -94,6 +97,15 @@ pub const LEGEND: &[&str] = &[
 /// Added to the legend of pages when at least one line is named by a Speaker guess.
 pub const GUESS_LEGEND: &str = "- [time] Name: text: Names before a line's text (Nico: …) are voice guesses from Fireshare; they can be wrong and are often missing.";
 
+/// Added to the legend of the pages of a recording whose Mic Track has lines.
+fn mic_legend(name: &str) -> String {
+    let who =
+        if name == RECORDER { "the person who recorded this, whose name isn't known" } else { "who recorded this" };
+    format!(
+        "- [time] {name}: text: {name} is {who}. These lines come from their own microphone, so they are certain, not guessed. Everyone else is on the voice chat's lines."
+    )
+}
+
 /// The legend under the overview's header, one entry per line.
 pub const OVERVIEW_LEGEND: &[&str] = &[
     "Legend:",
@@ -115,16 +127,15 @@ pub struct Recording<'a> {
     /// Local ISO 8601 time of the recording's second 0.
     pub started_at: &'a str,
     pub duration_s: f64,
-    /// The transcript's words, in any order.
-    pub words: Vec<&'a Word>,
+    pub transcript: &'a Transcript,
     /// The recording's records, every status.
     pub records: &'a [HighlightRecord],
     /// The recording's running gags.
     pub gags: &'a [Gag],
     /// The recording's events, in any order.
     pub events: &'a [Event],
-    /// The cached Speaker guesses, if any: a guessed line reads `[12:34] Name: text`.
-    pub guesses: Option<&'a Guesses>,
+    /// Who speaks, as far as it is known: such a line reads `[12:34] Name: text`.
+    pub speakers: Speakers<'a>,
 }
 
 /// One page's range and text. `number` counts from 1.
@@ -317,7 +328,11 @@ fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) 
         text.push_str(entry);
         text.push('\n');
     }
-    if rec.guesses.is_some_and(|g| g.named() > 0) {
+    if rec.transcript.segments.iter().any(|s| s.track == Some(Track::Mic)) {
+        text.push_str(&mic_legend(&one_line(rec.speakers.recorder())));
+        text.push('\n');
+    }
+    if rec.speakers.guesses.is_some_and(|g| g.named() > 0) {
         text.push_str(GUESS_LEGEND);
         text.push('\n');
     }
@@ -327,7 +342,7 @@ fn header(rec: &Recording, number: usize, total: usize, from_s: f64, to_s: f64) 
 
 /// All of the recording's timed lines, in page order.
 fn lines(rec: &Recording) -> Vec<Line> {
-    let mut lines = transcript_lines(&rec.words, rec.guesses);
+    let mut lines = transcript_lines(rec.transcript, &rec.speakers);
     // A record wholly in trimmed footage is on no page, only in the overview.
     lines.extend(rec.records.iter().filter(|r| r.end_s() > 0.0).map(record_line));
     lines.extend(gag_lines(rec));
@@ -358,14 +373,28 @@ pub fn line_groups<'a>(words: &[&'a Word]) -> Vec<Vec<&'a Word>> {
     groups
 }
 
-fn transcript_lines(words: &[&Word], guesses: Option<&Guesses>) -> Vec<Line> {
-    line_groups(words)
+/// The lines of `transcript`: [`line_groups`] of each of its Tracks, or of all its words without Tracks.
+pub fn spoken_lines(transcript: &Transcript) -> Vec<(Option<Track>, Vec<&Word>)> {
+    [None, Some(Track::Mic), Some(Track::Voice)]
         .into_iter()
-        .map(|g| {
+        .flat_map(|track| {
+            let segments = transcript.segments.iter().filter(|s| s.track == track);
+            let words: Vec<&Word> = segments.flat_map(|s| &s.words).collect();
+            line_groups(&words).into_iter().map(move |line| (track, line))
+        })
+        .collect()
+}
+
+fn transcript_lines(transcript: &Transcript, speakers: &Speakers) -> Vec<Line> {
+    let mut spoken = spoken_lines(transcript);
+    spoken.sort_by(|(_, a), (_, b)| a[0].start_s.total_cmp(&b[0].start_s));
+    spoken
+        .into_iter()
+        .map(|(track, g)| {
             let text = one_line(&g.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "));
             // A transcript line never starts with the mark.
             let text = text.trim_start_matches(MARK).trim_start();
-            let name = guesses.and_then(|gs| gs.at(g[0].start_s)).map(|p| format!("{}: ", one_line(&p.name)));
+            let name = speakers.name(track, g[0].start_s).map(|name| format!("{}: ", one_line(name)));
             let name = name.as_deref().unwrap_or("");
             Line { at_s: g[0].start_s, marked: false, text: format!("[{}] {name}{text}", format_time(g[0].start_s)) }
         })

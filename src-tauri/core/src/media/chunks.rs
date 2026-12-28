@@ -12,11 +12,21 @@ pub const AUDIO_INIT: &str = "init-stream1.m4s";
 pub const VIDEO_INIT: &str = "init-stream0.m4s";
 
 pub fn audio_chunk(n: u32) -> String {
-    format!("chunk-stream1-{n:05}.m4s")
+    stream_chunk(1, n)
 }
 
 pub fn video_chunk(n: u32) -> String {
-    format!("chunk-stream0-{n:05}.m4s")
+    stream_chunk(0, n)
+}
+
+/// The init segment of stream `stream`.
+pub fn stream_init(stream: u8) -> String {
+    format!("init-stream{stream}.m4s")
+}
+
+/// Chunk `n` of stream `stream`.
+pub fn stream_chunk(stream: u8, n: u32) -> String {
+    format!("chunk-stream{stream}-{n:05}.m4s")
 }
 
 /// The files concatenated, in order.

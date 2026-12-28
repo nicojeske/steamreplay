@@ -5,6 +5,7 @@ pub mod chunks;
 pub mod ffmpeg;
 pub mod frames;
 pub mod laughter;
+pub mod listen;
 pub mod pyramid;
 pub mod spikes;
 

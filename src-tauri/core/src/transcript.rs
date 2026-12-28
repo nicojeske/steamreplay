@@ -7,16 +7,25 @@
 //!
 //! A recording that grew or whose oldest footage went keeps what was transcribed: [`transcribe`] cuts
 //! the transcript of the earlier chunk range to the footage there is and only transcribes the rest.
+//!
+//! A recording with separate Tracks has two such files, one of its Mic and one of its Voice Track
+//! ([`Listen::for_speech`]). [`merge`] makes the Recording transcript of them each time it is read:
+//! one segment per line of a Track, in time order. Who speaks is no part of a cache either, so
+//! choosing another Person in "You are" needs no new transcription.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
+use crate::app::TRANSCRIPT_CACHE_DIR;
 use crate::asr;
+use crate::context;
 use crate::error::{AppError, AppResult};
 use crate::media;
+use crate::media::listen::Listen;
 use crate::media::pyramid::{self, Earlier};
+use crate::speakers::Speakers;
 use crate::steam::recordings::SessionDetail;
 
 /// Bumped whenever the transcription pipeline changes what it makes from the same audio.
@@ -50,13 +59,29 @@ impl From<Word> for (f64, f64, String) {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The separate Track a line was said on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Track {
+    /// The recorder's own microphone.
+    Mic,
+    /// The voice chat: everyone else.
+    Voice,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Segment {
     pub start_s: f64,
     pub end_s: f64,
     pub text: String,
     pub words: Vec<Word>,
+    /// `None` when the recording has no separate Tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<Track>,
+    /// Who speaks, once [`Transcript::name_speakers`] has filled it in; never in a cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
 }
 
 /// Times are seconds from the recording's start (the clock of the waveform and the highlights),
@@ -82,6 +107,57 @@ impl Transcript {
         let segments = self.segments.iter().filter(|s| s.start_s < to_s && s.end_s > from_s).cloned().collect();
         Self { segments, ..self.clone() }
     }
+
+    /// Whether the lines are told apart by Track.
+    pub fn has_tracks(&self) -> bool {
+        self.segments.iter().any(|s| s.track.is_some())
+    }
+
+    /// Fills in who speaks in each segment of a Track. Without Tracks a segment can hold several people's
+    /// lines, so it stays as it is.
+    pub fn name_speakers(&mut self, speakers: &Speakers) {
+        for s in self.segments.iter_mut().filter(|s| s.track.is_some()) {
+            s.speaker = speakers.name(s.track, s.start_s).map(str::to_owned);
+        }
+    }
+}
+
+/// The transcripts of the Mic and the Voice Track as one: each cut into its Context-page lines, all in time order.
+pub fn merge(mic: &Transcript, voice: &Transcript) -> Transcript {
+    let mut segments = Vec::new();
+    for (track, transcript) in [(Track::Mic, mic), (Track::Voice, voice)] {
+        let words: Vec<&Word> = transcript.segments.iter().flat_map(|s| &s.words).collect();
+        segments.extend(context::line_groups(&words).into_iter().map(|line| Segment {
+            start_s: line[0].start_s,
+            end_s: line.iter().map(|w| w.end_s).fold(f64::MIN, f64::max),
+            text: line.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "),
+            words: line.into_iter().cloned().collect(),
+            track: Some(track),
+            speaker: None,
+        }));
+    }
+    segments.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
+    Transcript { speech_s: media::round_s(mic.speech_s + voice.speech_s), segments, ..mic.clone() }
+}
+
+/// The Recording transcript, from a transcript of each sound of [`Listen::for_speech`], in that order.
+pub fn of_sounds(mut transcripts: Vec<Transcript>) -> Transcript {
+    match transcripts.as_slice() {
+        [mic, voice] => merge(mic, voice),
+        _ => transcripts.remove(0),
+    }
+}
+
+/// The cache of the transcript of one sound of a recording, under `cache_root`.
+pub fn cache_file(cache_root: &Path, detail: &SessionDetail, listen: Listen) -> PathBuf {
+    let id = listen.cache_id(&detail.summary.id);
+    cache_path(&cache_root.join(TRANSCRIPT_CACHE_DIR), &id, detail.chunks.first, detail.chunks.last)
+}
+
+/// The Recording transcript as cached under `cache_root`; `None` unless every sound of it is.
+pub fn load_cached(cache_root: &Path, detail: &SessionDetail) -> Option<Transcript> {
+    let sounds = Listen::for_speech(detail).iter().map(|&l| load(&cache_file(cache_root, detail, l)));
+    Some(of_sounds(sounds.collect::<Option<_>>()?))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -219,10 +295,10 @@ fn save_made(path: &Path, Made { transcript, heard }: Made) -> AppResult<()> {
     pyramid::write_cache(path, &data)
 }
 
-/// Transcribes the recording's speech with Parakeet (see [`asr::pipeline`]), using the ffmpeg
+/// Transcribes the speech in the recording's sound `listen` with Parakeet (see [`asr::pipeline`]), using the ffmpeg
 /// in `ffmpeg_dir` or the usual places. `cancel` stops it.
 ///
-/// `cache` is the recording's [`cache_path`]: what a transcript of an earlier chunk range has beside it is
+/// `cache` is the sound's [`cache_file`]: what a transcript of an earlier chunk range has beside it is
 /// kept, and the complete one is written there.
 ///
 /// Finds the ASR and VAD files first (in `asr_dir` only when given, see
@@ -230,6 +306,7 @@ fn save_made(path: &Path, Made { transcript, heard }: Made) -> AppResult<()> {
 /// whatever else is missing. Only when there is nothing new to transcribe they aren't needed.
 pub async fn transcribe(
     detail: &SessionDetail,
+    listen: Listen,
     cache: &Path,
     ffmpeg_dir: Option<&Path>,
     asr_dir: Option<&Path>,
@@ -246,7 +323,7 @@ pub async fn transcribe(
         Some((made, true)) => made,
         known => {
             let known = known.and_then(|(made, _)| Some((made.resume()?, made)));
-            transcribe_from(known, detail, duration_s, ffmpeg_dir, asr_dir, threads, cancel).await?
+            transcribe_from(known, detail, listen, duration_s, ffmpeg_dir, asr_dir, threads, cancel).await?
         }
     };
     if let Err(e) = save_made(cache, made.clone()) {
@@ -257,9 +334,11 @@ pub async fn transcribe(
 
 /// Goes on from sample `known.0` of `known.1`, or transcribes all of the recording.
 #[cfg(feature = "transcription")]
+#[allow(clippy::too_many_arguments)]
 async fn transcribe_from(
     known: Option<(i64, Made)>,
     detail: &SessionDetail,
+    listen: Listen,
     duration_s: f64,
     ffmpeg_dir: Option<&Path>,
     asr_dir: Option<&Path>,
@@ -275,9 +354,18 @@ async fn transcribe_from(
     if at > 0 {
         log::info!("transcript: known up to {:.0} s", at as f64 / RATE);
     }
-    let new =
-        pipeline::transcribe(&paths, dir, &detail.chunks, segment_s, Resume { at }, files, threads.max(1), cancel)
-            .await?;
+    let new = pipeline::transcribe(
+        &paths,
+        dir,
+        &detail.chunks,
+        segment_s,
+        listen,
+        Resume { at },
+        files,
+        threads.max(1),
+        cancel,
+    )
+    .await?;
     let known = known.map_or_else(
         || Made {
             transcript: Transcript { model: asr::model_id(), duration_s, speech_s: 0.0, segments: Vec::new() },
@@ -289,9 +377,11 @@ async fn transcribe_from(
 }
 
 #[cfg(not(feature = "transcription"))]
+#[allow(clippy::too_many_arguments)]
 async fn transcribe_from(
     _known: Option<(i64, Made)>,
     _detail: &SessionDetail,
+    _listen: Listen,
     _duration_s: f64,
     _ffmpeg_dir: Option<&Path>,
     asr_dir: Option<&Path>,
@@ -316,6 +406,7 @@ mod tests {
                 end_s: 2.0,
                 text: "hi".into(),
                 words: vec![Word::new(1.0, 2.0, "hi")],
+                ..Default::default()
             }],
         }
     }
@@ -344,7 +435,7 @@ mod tests {
     fn segment(words: &[(f64, f64, &str)]) -> Segment {
         let words: Vec<_> = words.iter().map(|(a, b, t)| Word::new(*a, *b, *t)).collect();
         let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-        Segment { start_s: words[0].start_s, end_s: words[words.len() - 1].end_s, text, words }
+        Segment { start_s: words[0].start_s, end_s: words[words.len() - 1].end_s, text, words, ..Default::default() }
     }
 
     /// A minute with speech from 1 s to 5 s and from 40 s to 44 s, recognized as two chunks.

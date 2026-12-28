@@ -16,6 +16,7 @@ use chrono::DateTime;
 use serde_json::{Map, Value};
 use steamreplay_cli::{Env, run};
 use steamreplay_core::media::laughter::sounds;
+use steamreplay_core::media::listen::Listen;
 use tempfile::TempDir;
 
 /// "Now" in every test: a Tuesday noon, a few days after the fake recordings.
@@ -298,9 +299,9 @@ impl TestEnv {
         level0.resize(audio::total_bins(&detail.chunks, media::segment_s(&detail)), bin(QUIET_DB));
         let root = &self.env.cache_root;
         pyramid::save(&pyramid::cache_path(&root.join(app::WAVEFORM_CACHE_DIR), id, first, last), &level0).unwrap();
-        laugh::save(&laugh::cache_path(&root.join(app::LAUGHTER_CACHE_DIR), id, first, last), &c.laugh).unwrap();
+        laugh::save(&laugh::cache_file(&root.join(app::LAUGHTER_CACHE_DIR), &detail), &c.laugh).unwrap();
         let s = sounds::Sounds { shout: c.shout.clone(), crash: c.crash.clone() };
-        sounds::save(&sounds::cache_path(&root.join(app::SOUNDS_CACHE_DIR), id, first, last), &s).unwrap();
+        sounds::save(&sounds::cache_file(&root.join(app::SOUNDS_CACHE_DIR), &detail), &s).unwrap();
     }
 
     /// Quiet waveform, laughter and sounds caches for recording `id` (see [`Self::quiet_curves`]).
@@ -321,6 +322,7 @@ impl TestEnv {
             end_s: start + 4.0,
             text: text.to_owned(),
             words: vec![Word::new(start, start + 2.0, a), Word::new(start + 2.0, start + 4.0, b)],
+            ..Default::default()
         };
         let t = Transcript {
             model: asr::model_id(),
@@ -342,8 +344,13 @@ impl TestEnv {
     /// Writes a transcript cache for recording `id` through core's save function with these words
     /// (start time, text; each 0.5 s long), all in one segment as given.
     pub fn place_words(&self, id: &str, words: &[(f64, &str)]) {
+        self.place_words_of(id, Listen::Mix, words);
+    }
+
+    /// Like [`Self::place_words`], for the transcript of one of the recording's sounds.
+    pub fn place_words_of(&self, id: &str, listen: Listen, words: &[(f64, &str)]) {
         use steamreplay_core::transcript::{self, Segment, Transcript, Word};
-        use steamreplay_core::{app, asr, media};
+        use steamreplay_core::{asr, media};
         let detail = self.detail(id);
         let words: Vec<Word> = words.iter().map(|&(start, text)| Word::new(start, start + 0.5, text)).collect();
         let segments = match (words.first(), words.last()) {
@@ -352,12 +359,12 @@ impl TestEnv {
                 end_s: last.end_s,
                 text: words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "),
                 words: words.clone(),
+                ..Default::default()
             }],
             _ => Vec::new(),
         };
         let t = Transcript { model: asr::model_id(), duration_s: media::duration_s(&detail), speech_s: 0.0, segments };
-        let dir = self.env.cache_root.join(app::TRANSCRIPT_CACHE_DIR);
-        transcript::save(&transcript::cache_path(&dir, id, detail.chunks.first, detail.chunks.last), &t).unwrap();
+        transcript::save(&transcript::cache_file(&self.env.cache_root, &detail, listen), &t).unwrap();
     }
 }
 
