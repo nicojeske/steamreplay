@@ -389,8 +389,6 @@ export const commands = {
 	id: number,
 	name: string,
 } | null) => typedError<null, AppError>(__TAURI_INVOKE("set_you_are", { person })),
-	/**  Every Person on the connected Fireshare. Brings the name in "You are" up to date. */
-	firesharePersons: () => typedError<Person[], AppError>(__TAURI_INVOKE("fireshare_persons")),
 	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
 	listUploadedClips: () => typedError<UploadedClip[], AppError>(__TAURI_INVOKE("list_uploaded_clips")),
 	/**
@@ -863,6 +861,8 @@ export type FireshareOptions = {
 	games: Game[],
 	tags: Tag[],
 	folderRules: FolderRule[],
+	/**  Every Person, by name; empty from a Fireshare that lists none. */
+	persons: Person[],
 };
 
 /**  Uploads of this game go to `folder` on the server. */

@@ -19,7 +19,7 @@ use serde::Serialize;
 use specta::Type;
 use tokio_util::sync::CancellationToken;
 
-use crate::fireshare::{Client, UploadResult};
+use crate::fireshare::{Client, FireshareOptions, UploadResult, you};
 use crate::media::clip_export::{self, Clip, Request};
 use crate::media::export::{ExportResult, Exported};
 use steamreplay_core::error::{AppError, AppResult};
@@ -112,6 +112,8 @@ pub struct Ctx {
     pub work_dir: PathBuf,
     /// The connected Fireshare server; `None` when Fireshare isn't connected.
     pub fireshare: Option<Client>,
+    /// The "You are" setting.
+    pub you: Arc<dyn you::Choice>,
     /// Asked about a Recording whose id doesn't tell its start: a saved clip.
     pub find_start: FindStart,
     pub cancel: CancellationToken,
@@ -131,6 +133,11 @@ impl Ctx {
             progress: self.progress(JobPhase::Export),
             cancel: self.cancel.clone(),
         }
+    }
+
+    /// The server's upload options, read with [`you::options`].
+    async fn upload_options(&self, client: &Client) -> AppResult<FireshareOptions> {
+        self.cancellable(you::options(self.you.as_ref(), client)).await
     }
 
     /// When a Clip of `recording` was recorded that starts `start_s` after the Recording's start, as an
@@ -234,6 +241,7 @@ impl Joiner for ClipJoiner {
 pub(crate) mod stub {
     use super::*;
     use crate::media::clip_export::Target;
+    use steamreplay_core::app::You;
 
     pub enum Stub {
         /// Writes `bytes` as the clip, reporting half way and done.
@@ -286,6 +294,24 @@ pub(crate) mod stub {
         }
     }
 
+    /// The "You are" setting in memory.
+    pub struct Chosen(std::sync::Mutex<Option<You>>);
+
+    impl you::Choice for Chosen {
+        fn stored(&self) -> Option<You> {
+            self.0.lock().unwrap().clone()
+        }
+
+        fn keep(&self, you: Option<You>) -> AppResult<()> {
+            *self.0.lock().unwrap() = you;
+            Ok(())
+        }
+    }
+
+    pub fn chosen(you: You) -> Arc<Chosen> {
+        Arc::new(Chosen(std::sync::Mutex::new(Some(you))))
+    }
+
     /// A context on `data_dir` whose events land in the returned list.
     pub fn ctx(data_dir: &std::path::Path, fireshare: Option<Client>) -> (Ctx, Arc<std::sync::Mutex<Vec<JobEvent>>>) {
         let events = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -294,6 +320,7 @@ pub(crate) mod stub {
             data_dir: data_dir.to_owned(),
             work_dir: data_dir.join("job"),
             fireshare,
+            you: Arc::new(Chosen(Default::default())),
             find_start: Arc::new(|_| None),
             cancel: CancellationToken::new(),
             report: Arc::new(move |e| seen.lock().unwrap().push(e)),

@@ -1,4 +1,5 @@
-// "You are" in the Fireshare settings: the choice, a Person who gets another name or goes, and no connection.
+// "You are" in the Fireshare settings, on a server without clips: the choice, a Person who gets another name or
+// goes, a server that lists nobody, and no connection.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,6 +35,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   check("nobody is chosen at first", (await youAre(page))?.chosen === "Not set");
   await page.screenshot("you are, not set");
 
+  check("the server has no clip", fireshare.clips.size === 0);
   await chooseYouAre(page, "Ana");
   await until("the choice to be stored", () => stored()?.personId === 1);
   await shown("Ana");
@@ -66,6 +68,15 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(settingsTab("Fireshare"));
 
   await close();
+  const listed = fireshare.persons;
+  fireshare.persons = [];
+  await open();
+  await says("This Fireshare lists nobody. Your lines keep the name Anna.");
+  check("an empty list leaves the choice", stored()?.name === "Anna" && (await youAre(page))?.chosen === "Anna");
+  await page.screenshot("you are, nobody listed");
+  await close();
+  fireshare.persons = listed;
+
   fireshare.tokenRevoked = true;
   await open();
   await says("Connect again to choose someone else.");
@@ -85,9 +96,16 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.screenshot("you are, not connected 960x600");
   await chooseYouAre(page, "Not set");
   await until("nobody to be stored", () => !stored());
-  await until("the choice to be off", async () => (await youAre(page))?.off);
+  await until("the choice to be off", async () => (await youAre(page))?.off === true);
   await says("Connect to Fireshare to choose.");
   console.log("ok  without a connection it can be unset, but nobody chosen");
+
+  // A Fireshare from before the list: its options name no Persons at all.
+  fireshare.answer("GET /api/upload/token/options", { body: { default_folder: "uploads" } });
+  await page.click(buttonIn("Settings", "Connect"));
+  await says("This Fireshare lists nobody.");
+  check("nobody listed and nobody chosen: nothing to choose", (await youAre(page))?.off === true);
+  await page.screenshot("you are, older server 960x600");
 }
 
-export default { fireshare: { clips: { aa11: {} } }, steps } satisfies Part;
+export default { fireshare: {}, steps } satisfies Part;

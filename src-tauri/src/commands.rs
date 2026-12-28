@@ -761,6 +761,7 @@ fn job_ctx(
         data_dir: app_dirs::data_dir()?,
         work_dir: export_cache_dir()?.join(job_id),
         fireshare,
+        you: Arc::new(app.clone()),
         find_start: Arc::new({
             let app = app.clone();
             move |id| session(&app, id).ok()?.summary.recording_start()
@@ -1555,7 +1556,7 @@ pub async fn fireshare_check(app: AppHandle) -> AppResult<TokenCheck> {
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_options(app: AppHandle) -> AppResult<FireshareOptions> {
-    fireshare_client(&app)?.options().await
+    fireshare::you::options(&app, &fireshare_client(&app)?).await
 }
 
 /// Starts connecting to the server at `url` (M12) and stores the URL. The user approves
@@ -1645,7 +1646,7 @@ pub async fn get_guessed_people(
         let detail = session(&app, &id)?;
         let ranges = highlights::moved_segments(&ranges, offset_s - detail.offset_s);
         let ranges: Vec<(f64, f64)> = ranges.iter().map(|s| (s.start_s, s.end_s)).collect();
-        let you = fireshare::you::stored(&app);
+        let you = fireshare::you::Choice::stored(&app);
         let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &detail, you.as_ref(), &ranges);
         // A tag id Fireshare's `Tag` can't hold can't be offered either.
         Ok(people
@@ -1719,25 +1720,17 @@ pub async fn fireshare_revert_correction(
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_speakers(app: AppHandle, video_id: String) -> AppResult<SpeakerList> {
-    let list = fireshare_client(&app)?.speakers(&video_id).await?;
-    fireshare::you::refresh(&app, &list.persons);
+    let client = fireshare_client(&app)?;
+    let list = client.speakers(&video_id).await?;
+    fireshare::you::refresh(&app, &list.persons, client.server());
     Ok(list)
-}
-
-/// Every Person on the connected Fireshare. Brings the name in "You are" up to date.
-#[tauri::command]
-#[specta::specta]
-pub async fn fireshare_persons(app: AppHandle) -> AppResult<Vec<fireshare::Person>> {
-    let persons = fireshare::you::persons(&fireshare_client(&app)?).await?;
-    fireshare::you::refresh(&app, &persons);
-    Ok(persons)
 }
 
 /// The "You are" Person, who speaks on the Mic Track; `null` when nobody is chosen.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_you_are(app: AppHandle) -> AppResult<Option<app_dirs::You>> {
-    Ok(fireshare::you::stored(&app))
+    Ok(fireshare::you::Choice::stored(&app))
 }
 
 /// Chooses the "You are" Person among those of the connected Fireshare, or nobody.
