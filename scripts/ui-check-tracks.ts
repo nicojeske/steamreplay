@@ -268,8 +268,9 @@ async function steps(page: Page) {
   await inTime(page, "behind footage deleted since");
   await listen("and there they are heard", onlyMicAndVoice);
   await page.key("k");
-  await refreshed("1:03");
-  await clickTimeline(page, 2, 63);
+  // Trimming leaves it finished, so its newest chunk counts too.
+  await refreshed("1:06");
+  await clickTimeline(page, 2, 66);
   await page.key(" ");
   await inTime(page, "after Refresh, with other times");
   await listen("and there they are heard", onlyMicAndVoice);
