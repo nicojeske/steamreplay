@@ -26,7 +26,7 @@ use crate::media;
 use crate::media::listen::Listen;
 use crate::media::pyramid::{self, Earlier};
 use crate::speakers::Speakers;
-use crate::steam::recordings::SessionDetail;
+use crate::steam::recordings::{ReadAt, SessionDetail};
 
 /// Bumped whenever the transcription pipeline changes what it makes from the same audio.
 pub const PIPELINE_VERSION: u32 = 1;
@@ -285,14 +285,14 @@ fn load_made(path: &Path) -> Option<Made> {
 /// Writes atomically (temp file + rename) and removes stale files of the same recording. Of a file written
 /// here a later one can keep what is left of the footage, but not go on from it: [`transcribe`] writes its own.
 pub fn save(path: &Path, transcript: &Transcript) -> AppResult<()> {
-    save_made(path, Made { transcript: transcript.clone(), heard: None })
+    save_made(path, Made { transcript: transcript.clone(), heard: None }, ReadAt::now())
 }
 
-fn save_made(path: &Path, Made { transcript, heard }: Made) -> AppResult<()> {
+fn save_made(path: &Path, Made { transcript, heard }: Made, read_at: ReadAt) -> AppResult<()> {
     let file = CacheFile { pipeline_version: PIPELINE_VERSION, model: asr::model_id(), transcript, heard };
     let data = serde_json::to_vec(&file)
         .map_err(|e| AppError::Parse(format!("could not write the transcript: {e}").into()))?;
-    pyramid::write_cache(path, &data)
+    pyramid::write_cache(path, &data, read_at)
 }
 
 /// Transcribes the speech in the recording's sound `listen` with Parakeet (see [`asr::pipeline`]), using the ffmpeg
@@ -326,7 +326,7 @@ pub async fn transcribe(
             transcribe_from(known, detail, listen, duration_s, ffmpeg_dir, asr_dir, threads, cancel).await?
         }
     };
-    if let Err(e) = save_made(cache, made.clone()) {
+    if let Err(e) = save_made(cache, made.clone(), detail.read_at) {
         log::warn!("could not write the transcript cache: {}", e.full());
     }
     Ok(made.transcript)

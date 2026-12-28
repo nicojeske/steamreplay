@@ -31,7 +31,7 @@ use crate::error::{AppError, AppResult};
 use crate::media::audio::{self, Block};
 use crate::media::listen::Listen;
 use crate::media::{self, ffmpeg, pyramid};
-use crate::steam::recordings::{ChunkInventory, SessionDetail};
+use crate::steam::recordings::{ChunkInventory, ReadAt, SessionDetail};
 use crate::transcript::{self, SpokenTrack, Transcript};
 
 /// A line spanning less than this, from its first word's start to its last word's end, is not
@@ -315,10 +315,14 @@ pub fn people_in(cache_root: &Path, detail: &SessionDetail, you: Option<&You>, r
 /// Caches `guesses` as made from `transcript`. Writes atomically (temp file + rename) and removes
 /// stale files of the same recording. [`fetch`] calls it; tests place caches with it.
 pub fn save(path: &Path, transcript: &Transcript, guesses: &Guesses) -> AppResult<()> {
+    save_read_at(path, transcript, guesses, ReadAt::now())
+}
+
+fn save_read_at(path: &Path, transcript: &Transcript, guesses: &Guesses, read_at: ReadAt) -> AppResult<()> {
     let file = CacheFile { source: Source::of(transcript), lines: guesses.lines.clone() };
     let data = serde_json::to_vec(&file)
         .map_err(|e| AppError::Parse(format!("could not write Speaker guesses: {e}").into()))?;
-    pyramid::write_cache(path, &data)
+    pyramid::write_cache(path, &data, read_at)
 }
 
 /// Asks Fireshare who speaks in each line of `transcript`, the Recording transcript of `detail`,
@@ -385,7 +389,7 @@ pub async fn fetch(
             Err(e) => return Err(e),
         }
     }
-    save(cache_path, transcript, &guesses)?;
+    save_read_at(cache_path, transcript, &guesses, detail.read_at)?;
     Ok(Ok(guesses))
 }
 

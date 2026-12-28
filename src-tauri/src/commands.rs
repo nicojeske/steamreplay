@@ -255,8 +255,8 @@ pub async fn analyze_audio(
         return Err(AppError::NotFound(format!("{id} has no separate Tracks")));
     }
     let key = listen.cache_id(&id);
-    let range = (detail.chunks.first, detail.chunks.last);
-    if let Some(a) = state.get(&key, Some(range)) {
+    let listed = ((detail.chunks.first, detail.chunks.last), detail.read_at);
+    if let Some(a) = state.get(&key, Some(listed)) {
         return Ok(a.meta());
     }
     let cache_dir = waveform_cache_dir()?;

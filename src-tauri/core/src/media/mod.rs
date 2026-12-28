@@ -26,7 +26,7 @@ use pyramid::{Earlier, FACTOR, Pyramid};
 use spikes::Curves;
 
 use crate::error::{AppError, AppResult};
-use crate::steam::recordings::SessionDetail;
+use crate::steam::recordings::{ReadAt, SessionDetail};
 use crate::tracks::TRACK_STREAMS;
 
 /// Analyses kept in memory: the Mix and all Tracks of two Recordings. The timeline draws from all five at once.
@@ -44,6 +44,8 @@ pub struct Analysis {
     pub gaps: Vec<Gap>,
     pub first: u32,
     pub last: u32,
+    /// When the chunks it was made of were listed.
+    pub read_at: ReadAt,
     /// The spike curves of the last `(short_ms, baseline_ms)`, so threshold changes skip them.
     curves: Mutex<Option<CachedCurves>>,
     /// See [`WaveformMeta::reference_level`].
@@ -89,8 +91,8 @@ pub struct Progress {
 }
 
 impl Analysis {
-    pub fn new(pyramid: Pyramid, gaps: Vec<Gap>, first: u32, last: u32) -> Self {
-        Self { pyramid, gaps, first, last, curves: Mutex::new(None), reference_level: OnceLock::new() }
+    pub fn new(pyramid: Pyramid, gaps: Vec<Gap>, first: u32, last: u32, read_at: ReadAt) -> Self {
+        Self { pyramid, gaps, first, last, read_at, curves: Mutex::new(None), reference_level: OnceLock::new() }
     }
 
     /// The spike curves for these windows, computed once per key. Blocking.
@@ -196,13 +198,14 @@ impl MediaState {
         *self.ffmpeg.lock().expect("ffmpeg lock") = paths;
     }
 
-    /// The loaded analysis, if it still matches the chunk range on disk. An outdated one is forgotten.
-    pub fn get(&self, id: &str, range: Option<(u32, u32)>) -> Option<Arc<Analysis>> {
+    /// The loaded analysis, if it still matches the chunk range on disk, as listed at the time given with it.
+    /// One that a later list shows to be outdated is forgotten.
+    pub fn get(&self, id: &str, listed: Option<((u32, u32), ReadAt)>) -> Option<Arc<Analysis>> {
         let mut loaded = self.loaded.lock().expect("loaded lock");
         let a = loaded.get(id)?.clone();
-        match range {
-            Some(r) if r != (a.first, a.last) => {
-                if pyramid::is_newer(r, (a.first, a.last)) {
+        match listed {
+            Some((range, read_at)) if range != (a.first, a.last) => {
+                if read_at > a.read_at {
                     loaded.pop(id);
                 }
                 None
@@ -211,10 +214,10 @@ impl MediaState {
         }
     }
 
-    /// Keeps `a`, unless there is one of newer footage already: an analysis can end after a later one.
+    /// Keeps `a`, unless there is one of a later list of chunks already: an analysis can end after a later one.
     pub fn put(&self, id: &str, a: Arc<Analysis>) {
         let mut loaded = self.loaded.lock().expect("loaded lock");
-        if loaded.peek(id).is_none_or(|there| !pyramid::is_newer((there.first, there.last), (a.first, a.last))) {
+        if loaded.peek(id).is_none_or(|there| there.read_at <= a.read_at) {
             loaded.put(id.to_owned(), a);
         }
     }
@@ -271,7 +274,7 @@ pub fn cache_file(cache_dir: &Path, detail: &SessionDetail, listen: Listen) -> P
 }
 
 fn finish(detail: &SessionDetail, level0: Vec<Bin>, gaps: Vec<Gap>) -> Analysis {
-    Analysis::new(Pyramid::build(level0), gaps, detail.chunks.first, detail.chunks.last)
+    Analysis::new(Pyramid::build(level0), gaps, detail.chunks.first, detail.chunks.last, detail.read_at)
 }
 
 /// Loads the analysis of `listen` from the disk cache. Blocking.
@@ -328,7 +331,7 @@ pub async fn analyze(
         }
     };
     let gaps = audio::gaps(&audio::plan_runs(dir, inv, listen), inv, seg);
-    save_and_build(path, level0, gaps, (inv.first, inv.last)).await
+    save_and_build(path, level0, gaps, (inv.first, inv.last), detail.read_at).await
 }
 
 /// Writes level 0 to the cache at `path` and builds the analysis, off the async runtime.
@@ -337,12 +340,13 @@ async fn save_and_build(
     level0: Vec<Bin>,
     gaps: Vec<Gap>,
     (first, last): (u32, u32),
+    read_at: ReadAt,
 ) -> AppResult<Analysis> {
     tokio::task::spawn_blocking(move || {
-        if let Err(e) = pyramid::save(&path, &level0) {
+        if let Err(e) = pyramid::save_read_at(&path, &level0, read_at) {
             log::warn!("could not write waveform cache: {}", e.full());
         }
-        Analysis::new(Pyramid::build(level0), gaps, first, last)
+        Analysis::new(Pyramid::build(level0), gaps, first, last, read_at)
     })
     .await
     .map_err(|e| AppError::Io(format!("background task failed: {e}").into()))
@@ -366,7 +370,7 @@ pub fn load_cached_clip(cache_dir: &Path, clip: &Path) -> Option<Analysis> {
 /// Loads a Clip's waveform from its cache file (`clip_cache_file`). Blocking.
 pub fn load_clip_cache_file(cache_file: &Path) -> Option<Analysis> {
     let level0 = pyramid::load(cache_file)?;
-    Some(Analysis::new(Pyramid::build(level0), Vec::new(), 0, 0))
+    Some(Analysis::new(Pyramid::build(level0), Vec::new(), 0, 0, ReadAt::now()))
 }
 
 /// Decodes the audio of one Clip file, builds the pyramid and writes the cache. A Highlight Clip
@@ -381,7 +385,7 @@ pub async fn analyze_clip(
     let path = clip_cache_file(cache_dir, clip)
         .ok_or_else(|| AppError::NotFound(format!("cannot read {}", clip.display())))?;
     let level0 = audio::extract_file(paths, clip, on_progress, cancel).await?;
-    save_and_build(path, level0, Vec::new(), (0, 0)).await
+    save_and_build(path, level0, Vec::new(), (0, 0), ReadAt::now()).await
 }
 
 #[cfg(test)]
@@ -395,7 +399,7 @@ mod tests {
     #[test]
     fn curves_cached_per_key() {
         let level0: Vec<Bin> = (0..5000).map(|i| [-0.1, 0.1, 0.01 + (i % 100) as f32 * 1e-4]).collect();
-        let a = Analysis::new(Pyramid::build(level0), Vec::new(), 1, 10);
+        let a = Analysis::new(Pyramid::build(level0), Vec::new(), 1, 10, ReadAt::now());
         assert!(a.cached_curves().is_none());
         let c1 = a.curves_for(250, 30.0);
         assert!(Arc::ptr_eq(&c1, &a.curves_for(250, 30.0)));
@@ -407,7 +411,8 @@ mod tests {
 
     #[test]
     fn the_layout_says_how_loud_the_loudest_sample_is() {
-        let peak = |level0: Vec<Bin>| Analysis::new(Pyramid::build(level0), Vec::new(), 1, 1).meta().peak;
+        let peak =
+            |level0: Vec<Bin>| Analysis::new(Pyramid::build(level0), Vec::new(), 1, 1, ReadAt::now()).meta().peak;
         let mut bins = vec![[-0.01, 0.02, 0.01]; 9000];
         assert_eq!(peak(bins.clone()), 0.02);
         bins[7777] = [-0.5, 0.1, 0.2];
@@ -422,7 +427,7 @@ mod tests {
         let sounds = [Listen::Mix, Listen::Game, Listen::Mic, Listen::Voice, Listen::Other];
         let ids: Vec<_> = ["a", "b"].iter().flat_map(|id| sounds.map(|s| s.cache_id(id).into_owned())).collect();
         for id in &ids {
-            state.put(id, Arc::new(Analysis::new(Pyramid::build(Vec::new()), Vec::new(), 1, 1)));
+            state.put(id, Arc::new(Analysis::new(Pyramid::build(Vec::new()), Vec::new(), 1, 1, ReadAt::now())));
         }
         let gone: Vec<_> = ids.iter().filter(|id| state.get(id, None).is_none()).collect();
         assert!(gone.is_empty(), "{gone:?}");
@@ -431,19 +436,23 @@ mod tests {
     #[test]
     fn an_older_analysis_that_ends_late_replaces_no_newer_one() {
         let state = MediaState::default();
-        let put = |first, last| {
-            state.put("x", Arc::new(Analysis::new(Pyramid::build(Vec::new()), Vec::new(), first, last)));
+        let listed: Vec<ReadAt> = (0..6).map(|_| ReadAt::now()).collect();
+        let put = |first, last, at: usize| {
+            let a = Analysis::new(Pyramid::build(Vec::new()), Vec::new(), first, last, listed[at]);
+            state.put("x", Arc::new(a));
             state.get("x", None).map(|a| (a.first, a.last))
         };
-        assert_eq!(put(1, 10), Some((1, 10)));
-        assert_eq!(put(1, 12), Some((1, 12)), "grown");
-        assert_eq!(put(1, 11), Some((1, 12)));
-        assert_eq!(put(3, 12), Some((3, 12)), "trimmed");
-        assert_eq!(put(1, 12), Some((3, 12)));
+        assert_eq!(put(1, 10, 0), Some((1, 10)));
+        assert_eq!(put(1, 12, 2), Some((1, 12)), "grown");
+        assert_eq!(put(1, 11, 1), Some((1, 12)));
+        assert_eq!(put(3, 12, 3), Some((3, 12)), "trimmed");
+        assert_eq!(put(1, 12, 2), Some((3, 12)));
+        assert_eq!(put(3, 11, 4), Some((3, 11)), "lost its end");
+        assert_eq!(put(3, 12, 3), Some((3, 11)));
         // One that starts late with an earlier list of chunks doesn't throw it out either.
-        assert!(state.get("x", Some((1, 12))).is_none());
-        assert!(state.get("x", Some((3, 12))).is_some());
-        assert!(state.get("x", Some((3, 13))).is_none());
+        assert!(state.get("x", Some(((3, 12), listed[3]))).is_none());
+        assert!(state.get("x", Some(((3, 11), listed[4]))).is_some());
+        assert!(state.get("x", Some(((3, 13), listed[5]))).is_none());
         assert!(state.get("x", None).is_none(), "outdated");
     }
 
