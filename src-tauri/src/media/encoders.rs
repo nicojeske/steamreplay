@@ -10,8 +10,10 @@ use steamreplay_core::error::{AppError, AppResult};
 pub use steamreplay_core::ledger::{Quality, VideoCodec};
 use steamreplay_core::media::ffmpeg::{self, FfmpegPaths};
 
-/// Audio bitrate of a precise export, in kbit/s.
+/// Audio bitrate of a precise export with one sound, in kbit/s.
 pub const AUDIO_KBPS: u32 = 160;
+/// Bitrate of each of the five audio streams of a Clip with Tracks, in kbit/s.
+pub const TRACK_KBPS: u32 = 128;
 /// Below this video bitrate a size-limited export looks too bad to be useful.
 pub const MIN_VIDEO_KBPS: u32 = 300;
 

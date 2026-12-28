@@ -126,6 +126,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         mode: ExportModeKind::Precise,
         preset: Some(preset),
         opts: Some(opts),
+        has_tracks: clip.has_tracks,
         size_bytes: *size_bytes,
         finished_at: chrono::Local::now().to_rfc3339(),
         fireshare_url: None,
@@ -247,6 +248,24 @@ mod tests {
         assert!((got - 9.15).abs() <= 0.05, "{got} s long, want 9.15 s");
         let logged = &ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0];
         assert_eq!((logged.in_s, logged.out_s, &logged.segments), (1.0, 24.5, &segments));
+    }
+
+    #[tokio::test]
+    async fn a_logged_clip_says_whether_it_has_tracks() {
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let deps = with_ffmpeg::real_deps(paths.clone()).await;
+        for tracks in [false, true] {
+            let data = tempfile::tempdir().unwrap();
+            let detail = match tracks {
+                false => with_ffmpeg::footage(data.path(), &paths).await,
+                true => with_ffmpeg::footage_with_tracks(data.path(), &paths).await,
+            };
+            let exporter = Arc::new(ClipExporter { deps: deps.clone(), detail, offset_s: 0.0 });
+            let spec = QueueExport { exporter, ..export(Stub::Fails, data.path()) };
+            let (ctx, _) = stub::ctx(data.path(), None);
+            run(&ctx, job(Some(spec), None)).await;
+            assert_eq!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0].has_tracks, tracks);
+        }
     }
 
     /// A Recording was trimmed while the app showed it: what is asked for in the times on screen is cut

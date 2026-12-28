@@ -13,7 +13,7 @@ use specta::Type;
 use tokio_util::sync::CancellationToken;
 
 use super::encoders::{self, Capabilities};
-use super::export::{self, EncodeOpts, Encoding, ExportResult, Exported, JoinInput, PreciseRange, Snap};
+use super::export::{self, ClipSound, EncodeOpts, Encoding, ExportResult, Exported, JoinInput, PreciseRange, Snap};
 use super::preview::Backend;
 use steamreplay_core::error::{AppError, AppResult, Message};
 use steamreplay_core::highlights::{ClipRequest, Segment};
@@ -120,6 +120,8 @@ pub struct Clip {
     pub result: ExportResult,
     /// The name the user gave it (trimmed), if any.
     pub name: Option<String>,
+    /// It holds the Tracks beside the Mix.
+    pub has_tracks: bool,
 }
 
 fn segment_s(detail: &SessionDetail) -> f64 {
@@ -149,12 +151,17 @@ fn source_size(detail: &SessionDetail) -> Option<(u32, u32)> {
     detail.mpd.as_ref().and_then(|m| m.video.width.zip(m.video.height))
 }
 
-/// The encoder of an encode with `opts` from a source of size `src`, and its software fallback.
-fn encoding(deps: &Deps, opts: EncodeOpts, src: Option<(u32, u32)>) -> AppResult<Encoding> {
+/// The sound of a clip of `detail`'s recording: its Tracks too, always, when they are separate.
+fn clip_sound(detail: &SessionDetail) -> ClipSound {
+    if detail.separate_tracks { ClipSound::Tracks } else { ClipSound::Mix }
+}
+
+/// The encoder of an encode with `opts` and `sound` from a source of size `src`, and its software fallback.
+fn encoding(deps: &Deps, opts: EncodeOpts, src: Option<(u32, u32)>, sound: ClipSound) -> AppResult<Encoding> {
     let choice = encoders::choose(deps.backend, opts.codec, &deps.caps)
         .ok_or_else(|| AppError::Refused(format!("this ffmpeg has no {:?} encoder", opts.codec)))?;
     let fallback = encoders::software(opts.codec, &deps.caps);
-    Ok(Encoding { choice, fallback, opts, src })
+    Ok(Encoding { choice, fallback, opts, src, sound })
 }
 
 /// The exact cut of `in_s..out_s` inside `snap`, at least one frame of the output long.
@@ -191,7 +198,7 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
     };
     let snap = snap(detail, segment.start_s, segment.end_s)?;
     let (out, title, name) = output(detail, req)?;
-    let enc = encoding(deps, req.opts, source_size(detail))?;
+    let enc = encoding(deps, req.opts, source_size(detail), clip_sound(detail))?;
     let range = cut(&snap, segment.start_s, segment.end_s, &req.opts);
     let (actual_in_s, actual_out_s) = (range.actual_in_s, range.actual_out_s);
     let started = std::time::Instant::now();
@@ -225,7 +232,7 @@ pub async fn export(deps: &Deps, detail: &SessionDetail, req: &Request<'_>, job:
         encoder: done.encoder,
         fell_back: done.fell_back,
     };
-    Ok(Clip { result, name })
+    Ok(Clip { result, name, has_tracks: enc.sound == ClipSound::Tracks })
 }
 
 /// The segments of `req`, each cut exactly with its options and joined with a crossfade.
@@ -240,7 +247,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
         .map(|r: AppResult<_>| r.map(|(snap, s)| (snap, cut(&snap, s.start_s, s.end_s, &req.opts))))
         .collect::<AppResult<Vec<_>>>()?;
     let (out, title, name) = output(detail, req)?;
-    let enc = encoding(deps, req.opts, source_size(detail))?;
+    let enc = encoding(deps, req.opts, source_size(detail), clip_sound(detail))?;
     let started = std::time::Instant::now();
     let done = export::export_joined(
         &deps.paths,
@@ -274,7 +281,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
         encoder: done.encoder,
         fell_back: done.fell_back,
     };
-    Ok(Clip { result, name })
+    Ok(Clip { result, name, has_tracks: enc.sound == ClipSound::Tracks })
 }
 
 /// Writes `inputs` (each a range of a file) into `out` as one clip: each input cut exactly, joined
@@ -283,7 +290,7 @@ async fn export_segments(deps: &Deps, detail: &SessionDetail, req: &Request<'_>,
 /// falling back to software. Progress through `job` covers the joined length; a failed or
 /// cancelled join leaves no output file.
 async fn join(deps: &Deps, inputs: &[JoinInput], title: &str, out: &Path, job: &Job) -> AppResult<Exported> {
-    let enc = encoding(deps, export::ORIGINAL_OPTS, None)?;
+    let enc = encoding(deps, export::ORIGINAL_OPTS, None, ClipSound::Mix)?;
     export::join(&deps.paths, inputs, &enc, title, out, job.progress.clone(), &job.cancel).await
 }
 
@@ -405,7 +412,7 @@ pub(crate) mod tests {
 
         /// An `ffmpeg` that logs its arguments to `<script>.log`, then runs `body` (shell). The output
         /// file of an export is its last argument, in `$last`.
-        fn stub(root: &Path, body: &str) -> PathBuf {
+        pub(super) fn stub(root: &Path, body: &str) -> PathBuf {
             let path = root.join("ffmpeg");
             let script =
                 format!("#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\necho \"$@\" >> \"$0.log\"\n{body}\n");
@@ -841,6 +848,7 @@ pub(crate) mod tests {
     pub(crate) mod with_ffmpeg {
         use super::*;
         use steamreplay_core::media::ffmpeg;
+        use steamreplay_core::tracks::has_tracks;
         use steamreplay_testkit::nightcap;
 
         /// Frames per second of [`footage`].
@@ -879,6 +887,14 @@ pub(crate) mod tests {
         /// [`film`] in Steam's layout.
         pub(crate) async fn footage(root: &Path, paths: &FfmpegPaths) -> SessionDetail {
             footage_of(film(), root, paths).await
+        }
+
+        /// [`film`] in Nightcap's layout: every Track has the beeps.
+        pub(crate) async fn footage_with_tracks(root: &Path, paths: &FfmpegPaths) -> SessionDetail {
+            let mut args = film();
+            args.extend(["-map", "0:v"].map(str::to_owned));
+            args.extend(["-map", "1:a"].map(str::to_owned).into_iter().cycle().take(2 * 5));
+            SessionDetail { separate_tracks: true, ..footage_of(args, root, paths).await }
         }
 
         /// 30 s of `film` (ffmpeg's input arguments) in Steam's layout: ten 3 s chunks, H.264 + AAC.
@@ -943,12 +959,13 @@ pub(crate) mod tests {
             ((luma - 16.0) / 6.0).round() + ((blue - 32.0) / 9.0).round() / FPS
         }
 
-        /// When each beep of `file`'s sound starts, in seconds of `file`.
-        async fn beeps(paths: &FfmpegPaths, file: &Path) -> Vec<f64> {
+        /// When each beep of audio stream `stream` of `file` starts, in seconds of `file`.
+        async fn beeps(paths: &FfmpegPaths, file: &Path, stream: usize) -> Vec<f64> {
             const RATE: f64 = 8000.0;
+            let stream = format!("0:a:{stream}");
             #[rustfmt::skip]
             let raw = run(paths, &[
-                "-i", file.to_str().unwrap(), "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
+                "-i", file.to_str().unwrap(), "-map", &stream, "-ac", "1", "-ar", "8000", "-f", "s16le", "-",
             ]).await;
             let loud: Vec<bool> =
                 raw.as_chunks::<2>().0.iter().map(|&b| i16::from_le_bytes(b).unsigned_abs() > 3000).collect();
@@ -967,14 +984,48 @@ pub(crate) mod tests {
             starts
         }
 
-        /// Exports the highlight clip of `segments` from [`footage`] and checks it: its length is the
-        /// segments' less a crossfade per join, the picture after each crossfade is the right moment
-        /// of its segment, and every beep heard outside the crossfades is on a frame filmed on a whole
-        /// second, so the sound stays in sync after each join. All within a frame.
-        async fn check_joined(segments: &[Segment]) {
+        /// What ffprobe says of each audio stream of `file` for `entries`, such as `duration`.
+        async fn audio_streams(paths: &FfmpegPaths, file: &Path, entries: &str) -> Vec<String> {
+            let mut cmd = ffmpeg::ffprobe_command(paths);
+            cmd.args(["-v", "error", "-select_streams", "a", "-of", "csv=p=0", "-show_entries"])
+                .arg(format!("stream={entries}"))
+                .arg(file);
+            let out = ffmpeg::run(cmd, None, None, &CancellationToken::new()).await.unwrap();
+            String::from_utf8(out).unwrap().lines().map(str::to_owned).collect()
+        }
+
+        /// The beeps of the clip `file`, after checking that it has Tracks if `tracks`, else one sound; that all of
+        /// its sound is `want` seconds long; and that the Tracks beep with the Mix.
+        async fn beeps_of_all(paths: &FfmpegPaths, file: &Path, tracks: bool, want: f64) -> Vec<f64> {
+            assert_eq!(has_tracks(paths, file, &CancellationToken::new()).await.unwrap(), tracks);
+            let lengths: Vec<f64> =
+                audio_streams(paths, file, "duration").await.iter().map(|s| s.parse().unwrap()).collect();
+            assert_eq!(lengths.len(), if tracks { 5 } else { 1 });
+            assert!((lengths[0] - want).abs() <= 1.0 / FPS, "{lengths:?} s of sound, want {want} s");
+            assert!(lengths.iter().all(|s| (s - lengths[0]).abs() < 0.001), "sounds of other lengths: {lengths:?} s");
+            let mix = beeps(paths, file, 0).await;
+            for stream in 1..lengths.len() {
+                let track = beeps(paths, file, stream).await;
+                let together = track.len() == mix.len() && track.iter().zip(&mix).all(|(t, m)| (t - m).abs() < 0.002);
+                assert!(together, "stream {stream} beeps at {track:?} s, the Mix at {mix:?} s");
+            }
+            mix
+        }
+
+        /// Exports the highlight clip of `segments` from [`footage`] and from [`footage_with_tracks`] and
+        /// checks it: its length is the segments' less a crossfade per join, the picture after each
+        /// crossfade is the right moment of its segment, and every beep heard outside the crossfades is on
+        /// a frame filmed on a whole second, so the sound stays in sync after each join. All within a
+        /// frame, and the same for every Track.
+        async fn check_clip(segments: &[Segment]) {
             let Some(paths) = ffmpeg_or_skip() else { return };
             let root = tempfile::tempdir().unwrap();
-            let detail = footage(root.path(), &paths).await;
+            check_clip_of(footage(root.path(), &paths).await, segments, &paths).await;
+            check_clip_of(footage_with_tracks(root.path(), &paths).await, segments, &paths).await;
+        }
+
+        async fn check_clip_of(detail: SessionDetail, segments: &[Segment], paths: &FfmpegPaths) {
+            let root = tempfile::tempdir().unwrap();
             let deps = real_deps(paths.clone()).await;
             let out = root.path().join("clip.mp4");
             let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
@@ -984,7 +1035,7 @@ pub(crate) mod tests {
             let fade = export::CROSSFADE_S;
             let length: f64 = segments.iter().map(|s| s.end_s - s.start_s).sum();
             let want = length - fade * (segments.len() - 1) as f64;
-            let got = duration(&paths, &out).await;
+            let got = duration(paths, &out).await;
             assert!((got - want).abs() <= frame, "{got} s long, want {want} s");
 
             // Where each segment starts in the clip, and where it ends.
@@ -992,22 +1043,22 @@ pub(crate) mod tests {
             for s in &segments[..segments.len() - 1] {
                 starts.push(starts.last().unwrap() + s.end_s - s.start_s - fade);
             }
-            assert!((filmed_at(&paths, &out, 0.0).await - segments[0].start_s).abs() <= frame);
+            assert!((filmed_at(paths, &out, 0.0).await - segments[0].start_s).abs() <= frame);
             for (k, (s, &at)) in segments.iter().zip(&starts).enumerate().skip(1) {
                 let after_fade = fade + 0.1;
-                let filmed = filmed_at(&paths, &out, at + after_fade).await;
+                let filmed = filmed_at(paths, &out, at + after_fade).await;
                 let want = s.start_s + after_fade;
                 assert!((filmed - want).abs() <= frame + 1e-6, "segment {k}: filmed at {filmed} s, want {want} s");
             }
 
-            let heard = beeps(&paths, &out).await;
+            let heard = beeps_of_all(paths, &out, detail.separate_tracks, want).await;
             let in_fade = |t: f64| starts[1..].iter().any(|&at| t >= at - frame && t <= at + fade + frame);
             for (k, (s, &at)) in segments.iter().zip(&starts).enumerate() {
                 let end = at + s.end_s - s.start_s;
                 let beeps: Vec<f64> = heard.iter().copied().filter(|&t| t > at && t < end && !in_fade(t)).collect();
                 assert!(!beeps.is_empty(), "segment {k} ({at}–{end} s of the clip) has no beep: {heard:?}");
                 for t in beeps {
-                    let filmed = filmed_at(&paths, &out, t + 0.01).await;
+                    let filmed = filmed_at(paths, &out, t + 0.01).await;
                     let off = filmed - filmed.round();
                     assert!(off.abs() <= frame + 1e-6, "segment {k}: beep at {t} s is on a frame filmed at {filmed} s");
                 }
@@ -1015,8 +1066,13 @@ pub(crate) mod tests {
         }
 
         #[tokio::test]
+        async fn a_one_segment_highlight_clip_is_that_segment() {
+            check_clip(&[Segment { start_s: 2.25, end_s: 8.0 }]).await;
+        }
+
+        #[tokio::test]
         async fn a_three_segment_highlight_clip_is_all_three_joined_with_crossfades() {
-            check_joined(&[
+            check_clip(&[
                 Segment { start_s: 1.0, end_s: 4.0 },
                 Segment { start_s: 8.25, end_s: 10.5 },
                 Segment { start_s: 20.0, end_s: 24.5 },
@@ -1026,13 +1082,13 @@ pub(crate) mod tests {
 
         #[tokio::test]
         async fn a_two_segment_highlight_clip_is_both_segments_joined_with_a_crossfade() {
-            check_joined(&[Segment { start_s: 2.0, end_s: 5.0 }, Segment { start_s: 10.5, end_s: 14.0 }]).await;
+            check_clip(&[Segment { start_s: 2.0, end_s: 5.0 }, Segment { start_s: 10.5, end_s: 14.0 }]).await;
         }
 
         #[tokio::test]
         async fn a_highlight_clip_of_five_segments_is_all_of_them_joined_with_crossfades() {
             // The third and fourth end with a 3 s chunk, whose sound is a little shorter than its picture.
-            check_joined(&[
+            check_clip(&[
                 Segment { start_s: 0.5, end_s: 2.5 },
                 Segment { start_s: 4.0, end_s: 6.75 },
                 Segment { start_s: 9.5, end_s: 12.0 },
@@ -1042,14 +1098,14 @@ pub(crate) mod tests {
             .await;
         }
 
-        /// 12 s of a recording of Nightcap's, a tone per Track.
-        fn nightcap(paths: &FfmpegPaths, root: &Path) -> (nightcap::Recording, SessionDetail) {
-            let made = nightcap::make(&paths.ffmpeg, &root.join("nightcap"), nightcap::Spec::default());
+        /// 12 s of a recording of Nightcap's as `spec` says, by default with a tone per Track.
+        fn nightcap(paths: &FfmpegPaths, root: &Path, spec: nightcap::Spec) -> SessionDetail {
+            let made = nightcap::make(&paths.ffmpeg, &root.join("nightcap"), spec);
             let mut detail = recording(root);
-            detail.summary.dir = made.dir.clone();
+            detail.summary.dir = made.dir;
             detail.chunks = ChunkInventory { first: 1, last: 4, count: 4, missing: vec![] };
             detail.separate_tracks = true;
-            (made, detail)
+            detail
         }
 
         /// The levels of the tones of Game, Mic, Voice and Other in `samples`, in dB.
@@ -1057,30 +1113,128 @@ pub(crate) mod tests {
             nightcap::Track::ALL.map(|t| nightcap::level_db(samples, t.tone_hz()))
         }
 
-        /// [`levels`] near the start and near the end of `clip`: apart, as a tone's phase jumps at a join.
-        fn levels_at_both_ends(paths: &FfmpegPaths, clip: &Path) -> [[f64; 4]; 2] {
-            let samples = nightcap::samples(&paths.ffmpeg, clip);
+        /// [`levels`] near the start and near the end of audio stream `stream` of `clip`: apart, as a tone's phase
+        /// jumps at a join.
+        fn levels_at_both_ends(paths: &FfmpegPaths, clip: &Path, stream: usize) -> [[f64; 4]; 2] {
+            let samples = nightcap::stream_samples(&paths.ffmpeg, clip, stream);
             let s = nightcap::SAMPLE_RATE as usize;
             [levels(&samples[s / 2..5 * s / 2]), levels(&samples[samples.len() - 5 * s / 2..samples.len() - s / 2])]
         }
 
-        /// The Mix holds all four Tracks as they were recorded, -18 dB each.
+        /// Checks that `clip` has Tracks, each with its own tone alone, and all of them in its Mix, at the -18 dB they
+        /// were recorded with. `silent`: a Track that has none.
+        async fn check_tracks(paths: &FfmpegPaths, clip: &Path, silent: Option<nightcap::Track>) {
+            assert!(has_tracks(paths, clip, &CancellationToken::new()).await.unwrap(), "{} has none", clip.display());
+            for stream in 0..5 {
+                for got in levels_at_both_ends(paths, clip, stream) {
+                    for (track, db) in nightcap::Track::ALL.into_iter().zip(got) {
+                        // The Mix is the first, and Game, the first Track, stream 2 of a Recording.
+                        let there = (stream == 0 || usize::from(track.stream()) == stream + 1) && silent != Some(track);
+                        let right = if there { (db + 18.0).abs() < 1.0 } else { db < -60.0 };
+                        assert!(right, "{track:?} in stream {stream} of {}: {db} dB", clip.display());
+                    }
+                }
+            }
+        }
+
+        const ONE: [Segment; 1] = [Segment { start_s: 1.0, end_s: 8.0 }];
+        const TWO_SHORT: [Segment; 2] = [Segment { start_s: 1.0, end_s: 4.0 }, Segment { start_s: 6.0, end_s: 9.5 }];
+
         #[tokio::test]
-        async fn a_clip_of_a_recording_of_nightcaps_has_its_mix_as_recorded() {
+        async fn every_clip_of_a_recording_of_nightcaps_has_its_mix_and_its_tracks_as_recorded() {
             let Some(paths) = ffmpeg_or_skip() else { return };
             let root = tempfile::tempdir().unwrap();
-            let (_, detail) = nightcap(&paths, root.path());
+            let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+            let deps = real_deps(paths.clone()).await;
+            for (name, segments) in [("single", &ONE[..]), ("joined", &TWO_SHORT)] {
+                let target = Target::Folder { dir: root.path(), name: Some(name) };
+                let exported = Request { segments, opts: opts(VideoCodec::H264), target };
+                let out = root.path().join(format!("{name} highlight.mp4"));
+                let highlight = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
+                for req in [exported, highlight] {
+                    let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+                    assert!(clip.has_tracks);
+                    check_tracks(&paths, &clip.result.path, None).await;
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn a_recording_without_a_microphone_gives_a_clip_with_a_silent_mic() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let sounds = nightcap::Sounds { mic: nightcap::Sound::Silence, ..Default::default() };
+            let detail = nightcap(&paths, root.path(), nightcap::Spec { sounds, ..Default::default() });
+            let deps = real_deps(paths.clone()).await;
+            for segments in [&ONE[..], &TWO_SHORT] {
+                let out = root.path().join("clip.mp4");
+                let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
+                export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+                check_tracks(&paths, &out, Some(nightcap::Track::Mic)).await;
+            }
+        }
+
+        #[tokio::test]
+        async fn every_sound_of_a_clip_with_tracks_is_48_khz_stereo_at_128_kbit() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            // Noise, which takes every bit it is given.
+            let noise = |seed: u8| nightcap::Sound::Lavfi(format!("anoisesrc=a=0.2:r=48000:seed={seed}"));
+            let sounds = nightcap::Sounds { game: noise(1), mic: noise(2), voice: noise(3), other: noise(4) };
+            let detail = nightcap(&paths, root.path(), nightcap::Spec { sounds, ..Default::default() });
             let deps = real_deps(paths.clone()).await;
             let out = root.path().join("clip.mp4");
-            for segments in [&[Segment { start_s: 1.0, end_s: 8.0 }][..], &TWO_SHORT] {
-                let clip = ClipRequest { out: &out, segments, title: "Ace" };
-                export(&deps, &detail, &highlight_request(&clip), &job(root.path())).await.unwrap();
-                let got = levels_at_both_ends(&paths, &out);
+            let req = highlight_request(&ClipRequest { out: &out, segments: &ONE, title: "Ace" });
+            export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+            let streams = audio_streams(&paths, &out, "sample_rate,channels,bit_rate").await;
+            assert_eq!(streams.len(), 5);
+            for stream in streams {
+                let bits: f64 = stream.strip_prefix("48000,2,").expect(&stream).parse().unwrap();
+                assert!((bits / 128_000.0 - 1.0).abs() < 0.05, "{bits} bit/s");
+            }
+        }
+
+        /// As Nightcap's in a format that isn't known: the streams are there, but what they hold isn't.
+        #[tokio::test]
+        async fn a_recording_without_separate_tracks_gives_a_clip_with_one_sound() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let made = nightcap(&paths, root.path(), nightcap::Spec::default());
+            let detail = SessionDetail { separate_tracks: false, ..made };
+            let deps = real_deps(paths.clone()).await;
+            for segments in [&ONE[..], &TWO_SHORT] {
+                let out = root.path().join("clip.mp4");
+                let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
+                assert!(!export(&deps, &detail, &req, &job(root.path())).await.unwrap().has_tracks);
+                assert_eq!(audio_streams(&paths, &out, "codec_name").await, ["aac"]);
+                let got = levels_at_both_ends(&paths, &out, 0);
                 assert!(got.iter().flatten().all(|db| (db + 18.0).abs() < 1.0), "{segments:?}: {got:?}");
             }
         }
 
-        const TWO_SHORT: [Segment; 2] = [Segment { start_s: 1.0, end_s: 4.0 }, Segment { start_s: 6.0, end_s: 9.5 }];
+        #[cfg_attr(not(unix), ignore = "the ffmpeg that has no GPU is a shell script")]
+        #[tokio::test]
+        async fn the_software_encoder_gives_a_clip_with_tracks_too_when_the_hardware_one_fails() {
+            let Some(paths) = ffmpeg_or_skip() else { return };
+            let root = tempfile::tempdir().unwrap();
+            let detail = nightcap(&paths, root.path(), nightcap::Spec::default());
+            let script = format!(
+                "case \" $* \" in *\" hevc_nvenc \"*) echo 'no device' >&2; exit 1;; esac\nexec '{}' \"$@\"",
+                paths.ffmpeg.display()
+            );
+            let no_gpu = with_stub_ffmpeg::stub(root.path(), &script);
+            let deps = Deps {
+                paths: FfmpegPaths { ffmpeg: no_gpu.clone(), ..paths.clone() },
+                ..deps(no_gpu, "hevc_nvenc libx265")
+            };
+            for segments in [&ONE[..], &TWO_SHORT] {
+                let out = root.path().join("clip.mp4");
+                let req = highlight_request(&ClipRequest { out: &out, segments, title: "Ace" });
+                let clip = export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+                assert!(clip.result.fell_back);
+                check_tracks(&paths, &out, None).await;
+            }
+        }
 
         #[tokio::test]
         async fn a_size_target_holds_for_the_joined_clip() {
@@ -1114,16 +1268,25 @@ pub(crate) mod tests {
         async fn a_segment_shorter_than_the_crossfade_is_cut_in_without_one() {
             let Some(paths) = ffmpeg_or_skip() else { return };
             let root = tempfile::tempdir().unwrap();
-            let detail = footage(root.path(), &paths).await;
             let deps = real_deps(paths.clone()).await;
-            let out = root.path().join("clip.mp4");
-            let segments = [Segment { start_s: 2.0, end_s: 2.2 }, Segment { start_s: 10.5, end_s: 12.5 }];
-            let req = highlight_request(&ClipRequest { out: &out, segments: &segments, title: "Ace" });
-            export(&deps, &detail, &req, &job(root.path())).await.unwrap();
-            let got = duration(&paths, &out).await;
-            assert!((got - 2.2).abs() <= 1.0 / FPS, "{got} s long, want 2.2 s");
-            let filmed = filmed_at(&paths, &out, 0.3).await;
-            assert!((filmed - 10.6).abs() <= 1.0 / FPS + 1e-6, "filmed at {filmed} s, want 10.6 s");
+            for tracks in [false, true] {
+                let detail = match tracks {
+                    false => footage(root.path(), &paths).await,
+                    true => footage_with_tracks(root.path(), &paths).await,
+                };
+                let out = root.path().join("clip.mp4");
+                let segments = [Segment { start_s: 2.0, end_s: 2.2 }, Segment { start_s: 10.5, end_s: 12.5 }];
+                let req = highlight_request(&ClipRequest { out: &out, segments: &segments, title: "Ace" });
+                export(&deps, &detail, &req, &job(root.path())).await.unwrap();
+                let got = duration(&paths, &out).await;
+                assert!((got - 2.2).abs() <= 1.0 / FPS, "{got} s long, want 2.2 s");
+                let filmed = filmed_at(&paths, &out, 0.3).await;
+                assert!((filmed - 10.6).abs() <= 1.0 / FPS + 1e-6, "filmed at {filmed} s, want 10.6 s");
+                // Those of 11 and 12 s; `beeps` tells none that the clip starts with.
+                let heard = beeps_of_all(&paths, &out, tracks, 2.2).await;
+                let right = heard.len() == 2 && heard.iter().zip([0.7, 1.7]).all(|(t, at)| (t - at).abs() < 0.03);
+                assert!(right, "beeps at {heard:?} s");
+            }
         }
 
         #[tokio::test]
@@ -1144,7 +1307,7 @@ pub(crate) mod tests {
             assert!((filmed_at(&paths, &out, 0.0).await - 1.0).abs() <= 1.0 / FPS + 1e-6);
             let filmed = filmed_at(&paths, &out, 2.7 + 0.4).await;
             assert!((filmed - 17.4).abs() <= 1.0 / FPS + 1e-6, "filmed at {filmed} s, want 17.4 s");
-            for t in beeps(&paths, &out).await.into_iter().filter(|&t| !(2.65..=3.05).contains(&t)) {
+            for t in beeps(&paths, &out, 0).await.into_iter().filter(|&t| !(2.65..=3.05).contains(&t)) {
                 let filmed = filmed_at(&paths, &out, t + 0.01).await;
                 assert!((filmed - filmed.round()).abs() <= 1.0 / FPS + 1e-6, "beep at {t} s filmed at {filmed} s");
             }
@@ -1234,7 +1397,7 @@ pub(crate) mod tests {
             target: Target::File { path: Path::new("clip.mp4"), title: "t" },
         };
         let snap = snap(&detail, 1.5, 7.2).unwrap();
-        let enc = encoding(&deps, req.opts, source_size(&detail)).unwrap();
+        let enc = encoding(&deps, req.opts, source_size(&detail), clip_sound(&detail)).unwrap();
         let range = cut(&snap, 1.5, 7.2, &req.opts);
         assert_eq!(
             (enc.choice.encoder.as_str(), enc.fallback.map(|f| f.encoder)),

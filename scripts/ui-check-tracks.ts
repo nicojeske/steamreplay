@@ -1,6 +1,6 @@
 // The volumes of a Nightcap Recording's Tracks: heard in the preview at once and in time with the picture,
 // kept for that Recording only unless saved as default, and none of it for other recordings. Clips take no
-// notice of them: exports and approved highlights have the full Mix.
+// notice of them: exports, joined ones too, and approved highlights have the full Mix and all four Tracks.
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-tracks.ts [--visible]
 
@@ -34,7 +34,7 @@ import {
   trackVolumesNote,
   videoStandsStill,
 } from "./ui-finders.ts";
-import { type NightcapRecording, makeNightcap, pointAt, trackLevels } from "./ui-nightcap.ts";
+import { type NightcapRecording, audioStreams, makeNightcap, pointAt, trackLevels } from "./ui-nightcap.ts";
 import { canListen, heardLevels, startSound } from "./ui-sound.ts";
 
 const nightcapRoot = join(runDir, "nightcap");
@@ -131,13 +131,32 @@ const inTime = async (page: Page, what: string, rate = 1) => {
   check(`${what}, the Tracks are in time with the picture: ${got.join(", ")} ms`, got.every(isInTime));
 };
 
-async function exportClip(page: Page, from: number, to: number): Promise<string> {
+/** Checks that the clip has the full Mix and every Track, alone and as loud as it was recorded. */
+function checkTracks(what: string, clip: string) {
+  const names = audioStreams(clip).join();
+  check(`${what} has the Mix and the four Tracks: ${names}`, names === "Mix*,Game,Mic,Voice,Other");
+  // The start of a joined clip, before its first crossfade.
+  const mix = trackLevels(clip, 0, 2);
+  check(`its Mix is the full one: ${say(mix)}`, all(mix));
+  for (const [i, track] of (["game", "mic", "voice", "other"] as const).entries()) {
+    const levels = trackLevels(clip, i + 1, 2);
+    const alone = Object.entries(levels).every(([name, db]) => (name === track ? there(db) : gone(db)));
+    check(`and its ${track} is there alone, at full level: ${say(levels)}`, alone);
+  }
+}
+
+/** Exports what is between `from` and `to`, without what is between the times of `cut`. */
+async function exportClip(page: Page, from: number, to: number, cut: number[] = []): Promise<string> {
   const before = existsSync(exportsDir) ? readdirSync(exportsDir) : [];
   await page.key("k");
   await seek(page, from);
   await page.key("i");
   await seek(page, to);
   await page.key("o");
+  for (const t of cut) {
+    await seek(page, t);
+    await page.key("c");
+  }
   await combo(page, CTRL, "e");
   const isNew = () => (existsSync(exportsDir) ? readdirSync(exportsDir) : []).find((f) => f.endsWith(".mp4") && !f.endsWith(".part.mp4") && !before.includes(f));
   const file = await until("the clip", isNew, 60_000);
@@ -203,8 +222,8 @@ async function steps(page: Page) {
   await page.key(ESC);
   check("Esc closes the sliders", !(await shows(page, trackSlider("Game"))));
 
-  const clip = trackLevels(await exportClip(page, 10, 14));
-  check(`a clip exported with Game at 0 % has the full Mix: ${say(clip)}`, all(clip));
+  checkTracks("a clip exported with Game at 0 %", await exportClip(page, 10, 14));
+  checkTracks("a joined one", await exportClip(page, 16, 26, [19, 22]));
 
   await page.click(tab("Highlights"));
   await page.click(highlightRow(SUGGESTION));
@@ -212,8 +231,7 @@ async function steps(page: Page) {
   await until("the title field to take the focus", () => focusedTitle(page));
   await page.key(ENTER);
   await until("the highlight to be kept", async () => (await highlightRowByTitle(page, SUGGESTION))?.status === "kept", 60_000);
-  const approved = trackLevels(storedRecords(idOf(first))[0].clip!);
-  check(`and so has a highlight approved with it: ${say(approved)}`, all(approved));
+  checkTracks("a highlight approved with it", storedRecords(idOf(first))[0].clip!);
   await page.click(tab("Export"));
 
   // A change that isn't saved, then another Recording is opened.
@@ -350,11 +368,14 @@ async function steps(page: Page) {
     await page.key(" ");
     await listen("and plays its one sound, whatever the defaults", all);
     await page.click(tab("Export"));
-    const levels = trackLevels(await exportClip(page, 10, 14));
-    check(`and exports it: ${say(levels)}`, all(levels));
+    const clip = await exportClip(page, 10, 14);
+    check(`and exports it: ${say(trackLevels(clip))}`, all(trackLevels(clip)) && audioStreams(clip).length === 1);
   }
-  const logs = readdirSync(join(dataDir, "exports")).map((f) => readFileSync(join(dataDir, "exports", f), "utf8"));
-  check("no clip's record holds volumes", logs.length > 0 && !logs.some((l) => l.includes('"tracks"')));
+  type Log = { clips: { hasTracks: boolean; tracks?: unknown }[] };
+  const logs = readdirSync(join(dataDir, "exports")).map((f) => JSON.parse(readFileSync(join(dataDir, "exports", f), "utf8")) as Log);
+  const clips = logs.flatMap((l) => l.clips);
+  check("no clip's record holds volumes", clips.length === 4 && clips.every((c) => c.tracks === undefined));
+  check("and the two of the Nightcap Recording say that they have Tracks", clips.filter((c) => c.hasTracks).length === 2);
 }
 
 await withApp(steps, { seed });

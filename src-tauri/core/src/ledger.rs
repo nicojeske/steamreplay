@@ -135,6 +135,9 @@ pub struct ExportedClip {
     /// before the ledger kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opts: Option<EncodeOpts>,
+    /// Its file holds the Tracks beside the Mix. Not named `tracks`: older entries have Track volumes under that.
+    #[serde(default)]
+    pub has_tracks: bool,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// RFC 3339 local time.
@@ -603,6 +606,7 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
                     clips.push(ExportedClip {
                         preset: None,
                         opts: None,
+                        has_tracks: false,
                         path: entry.path,
                         name: entry.name,
                         game_name: entry.game_name,

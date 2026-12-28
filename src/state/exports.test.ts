@@ -36,7 +36,7 @@ let runs: Run[] = [];
 let logged: RecentEntry[] = [];
 
 const opts: EncodeOpts = { codec: "hevc", maxHeight: null, fps: null, crop16x9: false, target: { kind: "crf", q: 22 } };
-const spec: ExportSpec = { sessionId: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" };
+const spec: ExportSpec = { sessionId: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original", hasTracks: false };
 const meta: UploadMeta = { title: "Ace", gameId: 2, tagIds: [1], folder: null };
 const result: ExportResult = { path: "/videos/ace.mp4", actualInS: 0, actualOutS: 9, segments: [{ startS: 0, endS: 9 }], sizeBytes: 10, encoder: "copy", fellBack: false };
 const URL = "https://clips.example.com/w/abc";
@@ -358,6 +358,7 @@ const entry: ExportedClip = {
   mode: "precise",
   preset: "original",
   opts,
+  hasTracks: false,
   sizeBytes: 10,
   finishedAt: "2026-12-23T10:00:00+01:00",
   removedFromRecent: false,
@@ -425,6 +426,25 @@ describe("exporting the same clip again", () => {
     await exportClip();
     expect(runs).toHaveLength(0);
     expect(toastTexts().join()).toContain("Already exported");
+  });
+
+  it("counts a clip only when it has Tracks as the new one would", async () => {
+    const withTracks = onDisk({ hasTracks: true, path: "/videos/tracks.mp4" });
+    // From before clips had Tracks.
+    logged = [onDisk()];
+    await exportClip({ hasTracks: true });
+    exportAnyway();
+    logged = [withTracks];
+    await exportClip({ hasTracks: false, name: "ace" });
+    exportAnyway();
+    expect(toastTexts()).toEqual([]);
+    expect(useExports.getState().jobs).toHaveLength(2);
+    useExports.setState({ jobs: [] });
+    // The older one is the newest that fits.
+    logged = [withTracks, onDisk()];
+    await exportClip({ hasTracks: true });
+    expect(useExports.getState().jobs).toHaveLength(0);
+    expect(toastTexts()).toEqual(["Already exported as tracks.mp4"]);
   });
 
   it("exports when the file is gone", async () => {

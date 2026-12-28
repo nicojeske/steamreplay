@@ -9,6 +9,8 @@ export type AskedExport = {
   opts: EncodeOpts;
   /** The folder, the default one as its path. */
   dir: string;
+  /** The clip holds the Tracks beside the Mix, as every new one of a recording with separate Tracks does. */
+  hasTracks: boolean;
 };
 
 /** How far two times of the same segment can be apart after a round trip through the ledger's JSON. */
@@ -29,6 +31,7 @@ export function sameExport(logged: readonly RecentEntry[], asked: AskedExport): 
           name: entry.name ?? null,
           opts: entry.opts,
           dir: entry.path.slice(0, Math.max(entry.path.lastIndexOf("/"), entry.path.lastIndexOf("\\")) + 1),
+          hasTracks: entry.hasTracks,
         },
         asked,
       ),
@@ -40,6 +43,7 @@ export function sameExport(logged: readonly RecentEntry[], asked: AskedExport): 
 export function sameRequest(a: AskedExport, b: AskedExport): boolean {
   return (
     a.name === b.name &&
+    a.hasTracks === b.hasTracks &&
     sameSegments(a.segments, b.segments) &&
     sameValue(a.opts, b.opts) &&
     folderKey(a.dir) === folderKey(b.dir)
