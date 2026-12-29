@@ -4,7 +4,7 @@
 import type { FireshareMock, Speaker, Transcript } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, until, DELETE } from "../ui-driver.ts";
-import { clipBar, clipBarButton, clipTracks, menuItem, mergeSpeakerButton, openMenu, pickSpeakerPerson, reviewEntry, seer, tab, transcript, transcriptWord } from "../ui-finders.ts";
+import { clipBar, clipBarButton, clipTracks, menuItem, mergeSpeakerButton, openMenu, pickSpeakerPerson, reviewEntry, seer, stayingPerson, tab, transcript, transcriptWord } from "../ui-finders.ts";
 import { clip } from "../ui-review.ts";
 
 const [TRACKS, OTHER, MIX] = ["d1", "d2", "d3"];
@@ -99,7 +99,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("the merge menu", openMenu("Merge Ben into"));
   await page.click(menuItem("Cem"));
   await see("the question who stays", openMenu("Which Person stays?"));
-  says("merging into the Recorder says who was picked", await saved(() => page.click(`${openMenu("Which Person stays?")}//*[@role="menuitem"][normalize-space(.)="Ben"]`)), { mic: BEN });
+  says("merging into the Recorder says who was picked", await saved(() => page.click(stayingPerson("Ben"))), { mic: BEN });
   await openAgain("Linked");
   await speakersAre("Ben");
 

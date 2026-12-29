@@ -995,6 +995,9 @@ export const mergeSpeakerButton = (name: string) => `${speakerTrack(name)}//butt
 /** The open menu, once it says `saying`. */
 export const openMenu = (saying: string) => `//*[@role="menu"][contains(.,"${saying}")]`;
 
+/** The Person `name` in the merge menu's question who stays. */
+export const stayingPerson = (name: string) => `${openMenu("Which Person stays?")}//*[@role="menuitem"][normalize-space(.)="${name}"]`;
+
 export const addSpeakerButton = `${speakerTrack("Add Speaker")}//button`;
 export const acceptAllButton = `//section[@aria-label="Speaker tracks"]//button[normalize-space(.)="Accept all"]`;
 
