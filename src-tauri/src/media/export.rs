@@ -998,7 +998,8 @@ mod tests {
         let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(text.windows(2).any(|w| w == ["-/filter_complex", GRAPH_FILE]), "{text:?}");
         assert!(!text.contains(&"-filter_complex".to_owned()));
-        assert!(text.windows(2).any(|w| w == ["-i", "input79/a4.mp4"]), "{text:?}");
+        let last = Path::new("input79").join("a4.mp4");
+        assert!(args.windows(2).any(|w| w[0] == "-i" && w[1] == last.as_os_str()), "{text:?}");
         assert!(graph.unwrap().to_string_lossy().contains("acrossfade"));
     }
 

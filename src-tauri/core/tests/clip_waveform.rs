@@ -81,8 +81,8 @@ async fn a_clip_with_tracks_draws_its_first_audio_stream() {
     let cache = tmp.path().join("waveform");
     let a = media::analyze_clip(&paths, &cache, &clip, Arc::new(|_| {}), &CancellationToken::new()).await.unwrap();
 
-    // The other streams' tones are a fifth as loud.
-    let rms = FIRST_PEAK / std::f64::consts::SQRT_2;
+    // The other streams' tones are a fifth as loud, 0.07 at most. ffmpeg 7.1 makes this one waver between 0.27 and 0.48.
     let middle = &a.pyramid.level0()[50..150];
-    assert!(middle.iter().all(|b| (f64::from(b[2]) - rms).abs() < 0.03), "RMS {}", middle[0][2]);
+    let quietest = middle.iter().map(|b| b[2]).fold(f32::INFINITY, f32::min);
+    assert!(f64::from(quietest) > FIRST_PEAK / 2.5, "RMS {quietest}");
 }
