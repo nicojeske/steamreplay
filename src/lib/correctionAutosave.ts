@@ -1,5 +1,5 @@
 import type { ClipTranscript, CorrectionSave, LoadedTranscription, SavedCorrection } from "../bindings";
-import { adoptPersons, firstSave, laterSave, MIC_LABEL, type Persons, type SaveBody } from "./correctionModel";
+import { adoptPersons, firstSave, laterSave, MIC_LABEL, wordlessRecorder, type Persons, type SaveBody } from "./correctionModel";
 import type { IpcError } from "./ipc";
 import { createSaver, type SaverState } from "./saver";
 
@@ -70,15 +70,15 @@ export function createAutosaver({ send, correction, transcription = null, person
 
   /** Extends the Correction `on`. */
   const extend = async (on: Base, body: SaveBody) => {
-    const later = fromTracks ? laterSave(body, known) : body;
-    stored(await send({ extends: on.id, revision: on.revision, transcription: null, untouched: [], ...later }));
-    learnRecorder(later.persons);
+    const { words, persons } = fromTracks ? laterSave(body, known) : body;
+    stored(await send({ extends: on.id, revision: on.revision, transcription: null, untouched: [], words, persons }));
+    learnRecorder(persons);
   };
 
   /** Starts the Correction, leaving the names the editor did not change to Fireshare. */
   const start = async (body: SaveBody) => {
     const at = known;
-    const first = firstSave(body, at);
+    const first = firstSave(fromTracks ? wordlessRecorder(body, at) : body, at);
     const answer = await send({ extends: null, revision: null, transcription, words: body.words, ...first });
     stored(answer);
     learnRecorder(first.persons);

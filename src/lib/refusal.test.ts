@@ -30,7 +30,7 @@ describe("the notice after a refused save", () => {
 
   it("says that the clip was transcribed again, by nobody", () => {
     const refusal = new IpcError({ kind: "transcriptOutdated", message: "The clip was transcribed again since this version was loaded." });
-    expect(refusalNotice(refusal, "Tim")).toBe("This clip was transcribed again since you loaded it. The editor loaded the new transcript; your last edit was not saved.");
+    expect(refusalNotice(refusal, "Tim")).toBe("This clip was transcribed again since you loaded it. The editor loaded the new transcript; your last changes were not saved.");
   });
 
   it("is the reset notice for a Correction that is gone", () => {

@@ -39,10 +39,15 @@ export type Doc = {
   known: string[];
   /** Next number for an inserted word's id. */
   seq: number;
+  /**
+   * The Recorder's name was cleared and none given since (session only). `persons` alone can't tell
+   * that from a Recorder merged away, once they have no words.
+   */
+  recorderCleared?: boolean;
 };
 
 /** The body of a Correction save, minus `extends`. */
-export type SaveBody = { words: CorrectionWord[]; persons: Record<string, number | null> };
+export type SaveBody = { words: CorrectionWord[]; persons: Record<string, number | null>; recorderCleared?: boolean };
 
 /**
  * The doc for a Clip Context transcript. Persons are the confirmed Speakers' (a suggestion is not
@@ -75,6 +80,7 @@ export function toSave(doc: Doc): SaveBody {
   return {
     words: doc.words.map((w) => ({ text: w.text, start: w.start, end: w.end, speaker: w.speaker, logprob: w.logprob })),
     persons: { ...doc.persons },
+    ...(doc.recorderCleared ? { recorderCleared: true } : {}),
   };
 }
 
@@ -760,6 +766,9 @@ function named(doc: Doc, persons: Persons, label: string, personId: number | nul
   return out;
 }
 
+/** `doc` with `persons`. A name for the Recorder takes back that theirs was cleared. */
+const withPersons = (doc: Doc, persons: Persons): Doc => ({ ...doc, persons, ...(persons[MIC_LABEL] != null && doc.recorderCleared ? { recorderCleared: false } : {}) });
+
 function samePersons(a: Persons, b: Persons): boolean {
   const ka = Object.keys(a);
   return ka.length === Object.keys(b).length && ka.every((k) => k in b && a[k] === b[k]);
@@ -768,7 +777,8 @@ function samePersons(a: Persons, b: Persons): boolean {
 /** Names Speaker `label` as Person `personId`, or makes it anonymous with `null`. */
 export function setPerson(doc: Doc, label: string, personId: number | null): Doc {
   const persons = named(doc, doc.persons, label, personId);
-  return samePersons(persons, doc.persons) ? doc : { ...doc, persons };
+  if (samePersons(persons, doc.persons)) return doc;
+  return label === MIC_LABEL && personId === null ? { ...doc, persons, recorderCleared: true } : withPersons(doc, persons);
 }
 
 /**
@@ -782,7 +792,7 @@ export function mergeSpeakers(doc: Doc, from: string, into: string, keepPersonId
   if (ids.length > 0 && moved === doc) return doc;
   const rest = { ...moved.persons };
   delete rest[from];
-  return { ...moved, persons: named(moved, rest, into, keepPersonId) };
+  return withPersons(moved, named(moved, rest, into, keepPersonId));
 }
 
 /** The Persons that Speaker `from` merged into `into` could be, `into`'s first. Two: someone has to say which one stays. */
@@ -815,7 +825,7 @@ export function acceptAll(doc: Doc, suggestions: Record<string, Suggestion>): Do
     const s = suggestionFor(doc, suggestions, label);
     if (s) persons = named(doc, persons, label, s.personId);
   }
-  return persons === doc.persons ? doc : { ...doc, persons };
+  return persons === doc.persons ? doc : withPersons(doc, persons);
 }
 
 const mid = (w: Word) => (w.start + w.end) / 2;
@@ -1013,13 +1023,26 @@ export function firstSave(body: SaveBody, base: Persons): { persons: Persons; un
 }
 
 /**
+ * A save of a Transcript made from the Tracks, as far as it is about a Recorder without words, who
+ * is in the Correction only if the save mentions them. A name the editor knows goes along; `null`
+ * says that it was cleared, while Fireshare still has it by `base`; else they are left out. With
+ * words, `body` is returned as it is.
+ */
+export function wordlessRecorder(body: SaveBody, base: Persons): SaveBody {
+  if (body.words.some((w) => w.speaker === MIC_LABEL) || body.persons[MIC_LABEL] != null) return body;
+  const persons = { ...body.persons };
+  if (body.recorderCleared && base[MIC_LABEL] != null) persons[MIC_LABEL] = null;
+  else delete persons[MIC_LABEL];
+  return { ...body, persons };
+}
+
+/**
  * A save that extends a Correction of a Transcript made from the Tracks. Its `mic` is the clip's
  * Recorder, whom Fireshare works out itself, and naming it corrects that: it is left out unless the
- * editor changed it against `base`, and stated as `null` once cleared. Without words the Recorder
- * is in the Correction only if the save says so, so it goes as it is.
+ * editor changed it against `base`, and stated as `null` once cleared (`wordlessRecorder` without words).
  */
 export function laterSave(body: SaveBody, base: Persons): SaveBody {
-  if (!body.words.some((w) => w.speaker === MIC_LABEL)) return body;
+  if (!body.words.some((w) => w.speaker === MIC_LABEL)) return wordlessRecorder(body, base);
   const persons = { ...body.persons };
   const now = persons[MIC_LABEL] ?? null;
   if (now === (base[MIC_LABEL] ?? null)) delete persons[MIC_LABEL];
@@ -1040,7 +1063,7 @@ export function adoptPersons(persons: Persons, base: Persons, kept: Persons): Pe
 
 /** The same for every doc of the session, so that undo does not take a kept name away. */
 export function adoptSession(session: Session, adopt: (persons: Persons) => Persons): Session {
-  const doc = (d: Doc): Doc => ({ ...d, persons: adopt(d.persons) });
+  const doc = (d: Doc): Doc => withPersons(d, adopt(d.persons));
   return { ...session, doc: doc(session.doc), history: session.history.map(doc), future: session.future.map(doc) };
 }
 
