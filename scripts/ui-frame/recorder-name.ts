@@ -1,26 +1,15 @@
 // What a save tells Fireshare about the Recorder of a clip with Tracks: nothing until the name is
 // changed, `null` once it is cleared, and after a reload the clip has what was chosen last.
 
-import type { FireshareMock, Speaker, Transcript } from "../fireshare-mock.ts";
+import type { FireshareMock, Transcript } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { type Page, check, until, DELETE } from "../ui-driver.ts";
-import { clipBar, clipBarButton, clipTracks, menuItem, mergeSpeakerButton, openMenu, pickSpeakerPerson, reviewEntry, seer, stayingPerson, tab, transcript, transcriptWord } from "../ui-finders.ts";
-import { clip } from "../ui-review.ts";
+import { type Page, check, until } from "../ui-driver.ts";
+import { clipBarButton, clipTracks, menuItem, mergeSpeakerButton, openMenu, pickSpeakerPerson, reviewEntry, seer, stayingPerson, tab, transcript } from "../ui-finders.ts";
+import { PUT_CORRECTION, PUT_SPEAKER, clip, correctionSaves, line, removeWord, savedAfter, speaker } from "../ui-review.ts";
 
 const [TRACKS, OTHER, MIX] = ["d1", "d2", "d3"];
 const OTHERS = "From others";
 const [ANA, BEN, CEM] = [1, 2, 3];
-const PUT = "PUT /api/clips/*/correction";
-
-const speaker = (label: string, person: { id: number; name: string } | null): Speaker => ({
-  label,
-  name: person?.name ?? null,
-  person_id: person?.id ?? null,
-  status: person ? "confirmed" : "anonymous",
-  score: null,
-  has_voice: true,
-});
-const line = (text: string, start: number, label: string) => text.split(" ").map((t, i) => ({ text: t, start: start + i * 0.4, end: start + i * 0.4 + 0.35, speaker: label, logprob: -0.1 }));
 const said = (made_from: Transcript["made_from"], me: string): Transcript => ({
   language: "en",
   speakers: [speaker(me, made_from ? null : { id: ANA, name: "Ana" }), speaker("speaker_1", { id: BEN, name: "Ben" })],
@@ -28,26 +17,19 @@ const said = (made_from: Transcript["made_from"], me: string): Transcript => ({
   made_from,
 });
 
+/** The Recorder is in it with no word. */
+const quiet: Transcript = { language: "en", speakers: [speaker("mic", null), speaker("speaker_1", { id: BEN, name: "Ben" })], words: line("hello there friend", 3, "speaker_1"), made_from: "tracks" };
+
 const inOrder = (persons: Record<string, number | null>) => JSON.stringify(Object.fromEntries(Object.entries(persons).sort(([a], [b]) => (a < b ? -1 : 1))));
 
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);
   const names = async () => (await clipTracks(page)).map((t) => t.name).join(", ");
   const speakersAre = (wanted: string) => until(`the Speakers ${wanted}`, async () => (await names()).startsWith(`${wanted}, Add Speaker`));
-  const saves = () => fireshare.requestsTo(PUT).map((r) => r.body as { extends: string | null; persons: Record<string, number | null> });
   /** Does `edit` and waits for the one save it leads to; what that says about Persons. */
-  const saved = async (edit: () => Promise<unknown>) => {
-    const before = saves().length;
-    await edit();
-    await until("the edit to be saved", () => saves().length > before);
-    await see("Saved", clipBar("Saved"));
-    return inOrder(saves()[saves().length - 1].persons);
-  };
+  const saved = async (edit: () => Promise<unknown>) => inOrder((await savedAfter(page, fireshare, edit)).persons);
   const says = (what: string, persons: string, wanted: Record<string, number | null>) => check(`${what}: ${persons}`, persons === inOrder(wanted));
-  const remove = (word: string) => async () => {
-    await page.click(transcriptWord(word));
-    await page.key(DELETE);
-  };
+  const remove = (word: string) => () => removeWord(page, word);
   const open = async (title: string) => {
     await page.click(reviewEntry(title, OTHERS));
     await see(`the transcript of ${title}`, transcript("hello"));
@@ -101,9 +83,35 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await see("the merge menu", openMenu("Merge Ben into"));
   await page.click(menuItem("Cem"));
   await see("the question who stays", openMenu("Which Person stays?"));
+  says("merging into the Recorder keeping theirs leaves them out", await saved(() => page.click(stayingPerson("Cem"))), {});
+  says("undone, the other Speaker is back", await saved(() => page.click(clipBarButton("Undo"))), { speaker_1: BEN });
+  await page.click(mergeSpeakerButton("Ben"));
+  await page.click(menuItem("Cem"));
   says("merging into the Recorder says who was picked", await saved(() => page.click(stayingPerson("Ben"))), { mic: BEN });
   await openAgain("Linked");
   await speakersAre("Ben");
+
+  // The clearing is not stored yet when the Recorder's words go: the save that takes them away says it.
+  await open("Silenced");
+  await speakersAre("Ana, Ben");
+  const nameStored = fireshare.answer(PUT_SPEAKER, { status: 500, body: { error: "Busy." } });
+  await pickSpeakerPerson(page, "Ana", null);
+  await until("the name to be tried", () => fireshare.requestsTo(PUT_SPEAKER).length > 0);
+  const wordsStored = fireshare.answer(PUT_CORRECTION, { status: 500, body: { error: "Busy." } });
+  for (const word of ["I", "am", "recording", "here"]) await removeWord(page, word);
+  wordsStored();
+  await until("the words to be stored", () => fireshare.clips.get("d5")!.correction?.transcript.words.length === 3, 70_000);
+  nameStored();
+  const silenced = correctionSaves(fireshare).at(-1)!;
+  check("the stored save has no word of the Recorder", silenced.words.every((w) => w.speaker !== "mic"));
+  says("and states the clearing", inOrder(silenced.persons), { mic: null });
+  await openAgain("Silenced");
+  await speakersAre("Recorder, Ben");
+
+  // A Recorder without words whom nobody named stays out of a save.
+  await open("Quiet");
+  await speakersAre("Recorder, Ben");
+  says("a Recorder without words and without a name is left out", await saved(remove("friend")), {});
 
   // On a Transcript from the Mix every name goes along, and a cleared one is left out.
   await open("Mix");
@@ -119,6 +127,8 @@ export default {
     clips: {
       [TRACKS]: clip("Tracks", "tim", 1, { transcript: said("tracks", "mic"), recorder: ANA }),
       d4: clip("Linked", "tim", 2, { transcript: said("tracks", "mic"), recorder: ANA }),
+      d5: clip("Silenced", "tim", 5, { transcript: said("tracks", "mic"), recorder: ANA }),
+      d6: clip("Quiet", "tim", 6, { transcript: quiet, recorder: null }),
       [OTHER]: clip("Other", "tim", 3, { transcript: said("tracks", "mic") }),
       [MIX]: clip("Mix", "tim", 4, { transcript: said(null, "speaker_0") }),
     },

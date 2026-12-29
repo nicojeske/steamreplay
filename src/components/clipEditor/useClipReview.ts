@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, type ClipContext, type ClipReview, type Person } from "../../bindings";
 import { createSavers, discard, dispose, flush, isDirty, settled, storeForReview, type Savers } from "../../lib/clipSavers";
-import { loadedTranscription, type SaveState } from "../../lib/correctionAutosave";
+import { type SaveState } from "../../lib/correctionAutosave";
 import {
   adoptSession,
   canRedo,
@@ -117,10 +117,8 @@ export function useClipReview(videoId: string, url: string) {
         sessionRef.current = s;
         // A disposed saver calls nothing back, so these act on the clip as loaded here.
         const both: Savers = createSavers({
-          correction: c.transcript?.correction ?? null,
-          transcription: loadedTranscription(c.transcript),
+          transcript: c.transcript,
           persons: s?.doc.persons ?? {},
-          fromTracks: c.transcript?.fromTracks ?? false,
           delay: AUTOSAVE_MS,
           sendName: async (label, personId) => {
             const named = await ask(url, () => commands.fireshareSetSpeakerPerson(videoId, label, personId));

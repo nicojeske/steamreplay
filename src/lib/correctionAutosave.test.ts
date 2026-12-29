@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClipTranscript, CorrectionSave, SavedCorrection } from "../bindings";
 import { IpcError } from "./ipc";
 import { createAutosaver, loadedTranscription } from "./correctionAutosave";
-import { fromTranscript, record, redo, startSession, toSave, undo, editWord, type SaveBody } from "./correctionModel";
+import { deleteWords, editWord, fromTranscript, mergeSpeakers, moveWords, record, redo, setPerson, startSession, toSave, undo, type Doc, type SaveBody } from "./correctionModel";
 
 const body = (n: number): SaveBody => ({ words: [{ text: `v${n}`, start: 0, end: 1, speaker: "speaker_0", logprob: null }], persons: {} });
 
@@ -200,7 +200,7 @@ describe("createAutosaver", () => {
 
     it("comes back when the clearing is undone after the save, and is never touched when undone before", async () => {
       const after = editor({ persons: { mic: 1 } });
-      await after.store(says({}));
+      expect(await after.store(says({}))).toEqual({ mic: null });
       expect(await after.store(says({ mic: 1 }))).toEqual({ mic: 1 });
 
       const before = editor({ persons: { mic: 1 } });
@@ -255,6 +255,66 @@ describe("createAutosaver", () => {
     it("goes along for a Recorder without words, who would be gone from the clip otherwise", async () => {
       const { store } = editor({ persons: { mic: 1 } });
       expect(await store(says({ mic: 1 }, ["speaker_1"]))).toEqual({ mic: 1 });
+    });
+
+    /** The editor's doc with the Recorder, Person 1, and Speaker 1, Person 2, and what it saves after `ops`. */
+    const loaded = fromTranscript({
+      language: null,
+      speakers: ["mic", "speaker_1"].map((label, i) => ({ label, name: null, personId: i + 1, status: "confirmed" as const, score: null, hasVoice: true, chosen: false })),
+      words: ["mic", "speaker_1"].map((speaker, i) => ({ text: `w${i}`, start: i, end: i + 1, speaker, logprob: null, unsure: false })),
+      fromTracks: true,
+      correction: null,
+      transcription: "t1",
+    });
+    const after = (...ops: ((doc: Doc) => Doc)[]) => toSave(ops.reduce((doc, op) => op(doc), loaded));
+    const clear = (doc: Doc) => setPerson(doc, "mic", null);
+    const deleteTheirs = (doc: Doc) => deleteWords(doc, ["w0"]);
+    const moveTheirs = (doc: Doc) => moveWords(doc, ["w0"], "speaker_1");
+    const mergeAway = (doc: Doc) => mergeSpeakers(doc, "mic", "speaker_1", 2);
+    const names = { mic: 1, speaker_1: 2 };
+
+    it.each([
+      ["deleted", deleteTheirs],
+      ["moved away", moveTheirs],
+      ["merged away with their Speaker", mergeAway],
+    ])("is stated as null when the Recorder's words are %s before the clearing is saved", async (_, gone) => {
+      for (const correction of [undefined, null]) {
+        const { store } = editor({ correction, persons: names });
+        expect(await store(after(clear, gone))).toEqual({ mic: null, speaker_1: 2 });
+      }
+    });
+
+    it("is stated as null when their words go while the clearing's save fails", async () => {
+      const { send, calls } = fakeServer();
+      const saver = createAutosaver({ send, correction: opened(), persons: names, fromTracks: true, delay: 10 });
+      saver.edit(after(clear));
+      await vi.advanceTimersByTimeAsync(10);
+      calls[0].reject(new IpcError({ kind: "serverError", message: "Busy." }));
+      await vi.advanceTimersByTimeAsync(0);
+      saver.edit(after(clear, deleteTheirs));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(calls[1].body.persons).toEqual({ mic: null, speaker_1: 2 });
+    });
+
+    it("says nothing of a clearing that is undone, or named over", async () => {
+      const { store } = editor({ persons: names });
+      expect(await store(after(clear, (doc) => setPerson(doc, "mic", 1), mergeAway))).toEqual({ speaker_1: 2 });
+      expect(await store(toSave(undo(record(startSession(loaded), clear(loaded))).doc))).toEqual({ speaker_1: 2 });
+    });
+
+    it("goes without the Recorder's words, as null when cleared and then undoing brings the name back", async () => {
+      const { store } = editor({ persons: names });
+      const session = record(record(startSession(loaded), clear(loaded)), deleteTheirs(clear(loaded)));
+      expect(await store(toSave(session.doc))).toEqual({ mic: null, speaker_1: 2 });
+      expect(await store(toSave(undo(session).doc))).toEqual({ speaker_1: 2 });
+      expect(await store(toSave(undo(undo(session)).doc))).toEqual({ mic: 1, speaker_1: 2 });
+    });
+
+    it("is left out for a Recorder without words whom nobody named", async () => {
+      for (const correction of [undefined, null]) {
+        const { store } = editor({ correction, persons: { mic: null, speaker_1: 2 } });
+        expect(await store(says({ mic: null, speaker_1: 2 }, ["speaker_1"]))).toEqual({ speaker_1: 2 });
+      }
     });
 
     it("is sent as it is on any other Transcript", async () => {

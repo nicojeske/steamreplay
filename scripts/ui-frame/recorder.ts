@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FireshareMock, Speaker, Transcript } from "../fireshare-mock.ts";
+import type { FireshareMock, Transcript } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, until, ESC } from "../ui-driver.ts";
 import {
@@ -35,7 +35,7 @@ import {
   wordFinder,
 } from "../ui-finders.ts";
 import { screenshotThemes, setTheme } from "../ui-lanes.ts";
-import { day } from "../ui-review.ts";
+import { day, line, speaker } from "../ui-review.ts";
 
 const [BOTH, ALONE] = ["b1", "b2"];
 const OTHERS = "From others";
@@ -59,9 +59,7 @@ function fiveStreams(): Buffer {
   }
 }
 
-const speaker = (label: string): Speaker => ({ label, name: null, person_id: null, status: "anonymous", score: null, has_voice: true });
-const line = (text: string, start: number, label: string) => text.split(" ").map((t, i) => ({ text: t, start: start + i * 0.4, end: start + i * 0.4 + 0.35, speaker: label, logprob: -0.1 }));
-const said = (...words: Transcript["words"]): Transcript => ({ language: "en", speakers: [...new Set(words.map((w) => w.speaker))].map(speaker), words });
+const said = (...words: Transcript["words"]): Transcript => ({ language: "en", speakers: [...new Set(words.map((w) => w.speaker))].map((label) => speaker(label, null)), words });
 
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);

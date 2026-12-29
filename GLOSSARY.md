@@ -104,6 +104,10 @@ _Avoid_: Export history, recent exports list
 The Transcript Fireshare keeps for a clip, whoever uploaded it and from where: its speech split into turns by Speaker, which a person corrects and marks reviewed. Its Correction and Review state are Fireshare's terms.
 _Avoid_: Transcript (on its own), subtitles
 
+**Recorder**:
+In a **Clip transcript** that Fireshare made from the **Tracks**, the Speaker who is everything on the Mic Track, and the Person Fireshare has for them on that clip. Fireshare works out who it is, and a Reviewer can correct or clear it; it need not be **You are** on this PC. The clip editor labels a Recorder without a name "Recorder".
+_Avoid_: Mic speaker, uploader
+
 **Crosstalk**:
 Words of two different Speakers overlapping in time, where people talk over each other. One Speaker's own words never overlap. Fireshare's term; see nicojeske/fireshare `docs/adr/0001-crosstalk-in-corrections.md`.
 _Avoid_: Overlap (on its own), interruption

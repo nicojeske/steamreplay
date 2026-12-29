@@ -48,19 +48,23 @@ pub(super) fn clip_error(answer: &Answer) -> AppError {
     let reply = serde_json::from_str::<ServerMessage>(&answer.body).ok();
     let text = reply.as_ref().and_then(|m| m.error.clone().or_else(|| m.message.clone()));
     let status = answer.status.as_u16();
-    if status == 409 && reply.as_ref().and_then(|m| m.code.as_deref()) == Some(CORRECTION_RESET) {
-        return AppError::CorrectionReset(text.unwrap_or_else(|| "The correction was reset.".into()));
-    }
-    if status == 409 && reply.as_ref().and_then(|m| m.code.as_deref()) == Some(CORRECTION_OUTDATED) {
-        let theirs = serde_json::from_str::<RawOutdated>(&answer.body).unwrap_or_default();
-        return AppError::CorrectionOutdated(ChangedBy {
-            name: mention_name(theirs.saved_by),
-            by_you: theirs.by_you,
-            at: theirs.saved_at,
-        });
-    }
-    if status == 409 && reply.as_ref().and_then(|m| m.code.as_deref()) == Some(TRANSCRIPT_OUTDATED) {
-        return AppError::TranscriptOutdated(text.unwrap_or_else(|| "The clip was transcribed again.".into()));
+    let conflict = if status == 409 { reply.as_ref().and_then(|m| m.code.as_deref()) } else { None };
+    match conflict {
+        Some(CORRECTION_RESET) => {
+            return AppError::CorrectionReset(text.unwrap_or_else(|| "The correction was reset.".into()));
+        }
+        Some(CORRECTION_OUTDATED) => {
+            let theirs = serde_json::from_str::<RawOutdated>(&answer.body).unwrap_or_default();
+            return AppError::CorrectionOutdated(ChangedBy {
+                name: mention_name(theirs.saved_by),
+                by_you: theirs.by_you,
+                at: theirs.saved_at,
+            });
+        }
+        Some(TRANSCRIPT_OUTDATED) => {
+            return AppError::TranscriptOutdated(text.unwrap_or_else(|| "The clip was transcribed again.".into()));
+        }
+        _ => {}
     }
     let refused = |text: &str| AppError::Fireshare(answer.says(text));
     match (status, text) {
@@ -856,11 +860,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_transcript_says_whether_it_was_made_from_the_tracks() {
-        let context = |made_from: &str| {
-            let body = format!(r#"{{"transcript": {{"language": "de", "speakers": [], "words": []{made_from}}}}}"#);
-            &*Box::leak(body.into_boxed_str())
-        };
-        let answers = [r#", "made_from": "tracks""#, r#", "made_from": null"#, ""].map(|m| (200, context(m)));
+        let answers = [
+            (200, r#"{"transcript": {"language": "de", "speakers": [], "words": [], "made_from": "tracks"}}"#),
+            (200, r#"{"transcript": {"language": "de", "speakers": [], "words": [], "made_from": null}}"#),
+            (200, r#"{"transcript": {"language": "de", "speakers": [], "words": []}}"#),
+        ];
         let (base, _) = mock(answers.to_vec()).await;
         let client = test_client(&base);
         for expected in [true, false, false] {
