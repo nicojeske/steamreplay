@@ -1081,7 +1081,7 @@ export const clipSoundHz = (page: Page) =>
     })()`);
 
 /** Picks the Person in the header of the Speaker called `name`, as choosing it in the list does. */
-export const pickSpeakerPerson = (page: Page, name: string, personId: number) =>
+export const pickSpeakerPerson = (page: Page, name: string, personId: number | null) =>
   page.js(`const s = document.querySelector('section[aria-label="Speaker tracks"] select[aria-label="Person of ' + arguments[0] + '"]');
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, arguments[1]);
-    s.dispatchEvent(new Event("change", { bubbles: true }))`, name, String(personId));
+    s.dispatchEvent(new Event("change", { bubbles: true }))`, name, String(personId ?? ""));

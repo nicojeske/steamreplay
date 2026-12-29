@@ -1,5 +1,5 @@
 import type { CorrectionSave, SavedCorrection } from "../bindings";
-import { adoptPersons, firstSave, type Persons, type SaveBody } from "./correctionModel";
+import { adoptPersons, firstSave, laterSave, MIC_LABEL, type Persons, type SaveBody } from "./correctionModel";
 import type { IpcError } from "./ipc";
 import { createSaver, type SaverState } from "./saver";
 
@@ -31,6 +31,8 @@ type Options = {
   correction: Base | null;
   /** The Speakers' Persons as the editor opened with them. */
   persons?: Persons;
+  /** Fireshare made the Transcript from the clip's Tracks: a save names the Recorder only when that changed. */
+  fromTracks?: boolean;
   /** Resolves once a save may be built and sent. */
   ready?: () => Promise<unknown>;
   delay?: number;
@@ -40,7 +42,7 @@ type Options = {
   onRefused?: (refusal: IpcError) => void;
 };
 
-export function createAutosaver({ send, correction, persons = {}, ready, delay = 1500, onChange = () => {}, onKept = () => {}, onRefused }: Options) {
+export function createAutosaver({ send, correction, persons = {}, fromTracks = false, ready, delay = 1500, onChange = () => {}, onKept = () => {}, onRefused }: Options) {
   let base: Base | null = correction && { id: correction.id, revision: correction.revision };
   /** The names as Fireshare has them, as far as the editor knows. */
   let known = persons;
@@ -49,12 +51,25 @@ export function createAutosaver({ send, correction, persons = {}, ready, delay =
     base = { id: correction.id, revision: correction.revision };
   };
 
+  /** Fireshare has the Recorder's name as a stored save said it. */
+  const learnRecorder = (said: Persons) => {
+    if (MIC_LABEL in said) known = { ...known, [MIC_LABEL]: said[MIC_LABEL] };
+  };
+
+  /** Extends the Correction `on`. */
+  const extend = async (on: Base, body: SaveBody) => {
+    const later = fromTracks ? laterSave(body, known) : body;
+    stored(await send({ extends: on.id, revision: on.revision, untouched: [], ...later }));
+    learnRecorder(later.persons);
+  };
+
   /** Starts the Correction, leaving the names the editor did not change to Fireshare. */
   const start = async (body: SaveBody) => {
     const at = known;
     const first = firstSave(body, at);
     const answer = await send({ extends: null, revision: null, words: body.words, ...first });
     stored(answer);
+    learnRecorder(first.persons);
     // Without a revision Fireshare was told every name.
     if (answer.correction.revision === null) return;
     // A name left out that it did not keep was cleared by somebody else meanwhile.
@@ -70,7 +85,7 @@ export function createAutosaver({ send, correction, persons = {}, ready, delay =
     send: async (body) => {
       if (ready) await ready();
       if (base === null) await start(body);
-      else stored(await send({ extends: base.id, revision: base.revision, untouched: [], ...body }));
+      else await extend(base, body);
     },
     merge: (_older, newer) => newer,
     delay,

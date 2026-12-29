@@ -18,6 +18,8 @@ type Options = {
   correction: Base | null;
   /** The Speakers' Persons as the editor opened with them. */
   persons: Persons;
+  /** Fireshare made the Transcript from the clip's Tracks. */
+  fromTracks: boolean;
   /** How long the Correction saver waits for further edits (ms). */
   delay: number;
   sendName: (label: string, personId: number | null) => Promise<void>;
@@ -28,7 +30,7 @@ type Options = {
 };
 
 /** The savers of one loaded clip. */
-export function createSavers({ correction, persons, delay, sendName, sendCorrection, onChange, onKept, onRefused }: Options): Savers {
+export function createSavers({ correction, persons, fromTracks, delay, sendName, sendCorrection, onChange, onKept, onRefused }: Options): Savers {
   const names: NameSaver = createNameSaver({
     send: async (label, personId) => {
       await sendName(label, personId);
@@ -40,6 +42,7 @@ export function createSavers({ correction, persons, delay, sendName, sendCorrect
     send: sendCorrection,
     correction,
     persons,
+    fromTracks,
     // A name still on its way would overwrite the one in this Correction if it came later, and make
     // the save after it outdated.
     ready: () => names.settled(),
