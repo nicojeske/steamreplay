@@ -60,6 +60,7 @@ describe("storing the edits before a review action", () => {
     const s = createSavers({
       correction: { id: "c0", revision: 1 },
       persons: {},
+      fromTracks: false,
       delay: 60_000,
       sendName: () => Promise.resolve(),
       sendCorrection: () => Promise.reject(new IpcError({ kind: "correctionOutdated", message: "Changed." })),
@@ -109,7 +110,7 @@ describe("one person's saves", () => {
   it("are never refused, with names and words stored right after each other", async () => {
     const server = fireshare();
     const onRefused = vi.fn();
-    const s = createSavers({ correction: null, persons: {}, delay: 10, sendName: server.sendName, sendCorrection: server.sendCorrection, onRefused });
+    const s = createSavers({ correction: null, persons: {}, fromTracks: false, delay: 10, sendName: server.sendName, sendCorrection: server.sendCorrection, onRefused });
     s.names.edit({ speaker_0: 2 });
     // While the name is on its way, the first word starts the Correction; it waits for the name.
     s.correction.edit(words("one"));

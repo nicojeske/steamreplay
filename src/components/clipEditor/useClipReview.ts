@@ -119,6 +119,7 @@ export function useClipReview(videoId: string, url: string) {
         const both: Savers = createSavers({
           correction: c.transcript?.correction ?? null,
           persons: s?.doc.persons ?? {},
+          fromTracks: c.transcript?.fromTracks ?? false,
           delay: AUTOSAVE_MS,
           sendName: async (label, personId) => {
             const named = await ask(url, () => commands.fireshareSetSpeakerPerson(videoId, label, personId));

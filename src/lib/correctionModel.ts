@@ -1012,6 +1012,21 @@ export function firstSave(body: SaveBody, base: Persons): { persons: Persons; un
   return { persons, untouched };
 }
 
+/**
+ * A save that extends a Correction of a Transcript made from the Tracks. Its `mic` is the clip's
+ * Recorder, whom Fireshare works out itself, and naming it corrects that: it is left out unless the
+ * editor changed it against `base`, and stated as `null` once cleared. Without words the Recorder
+ * is in the Correction only if the save says so, so it goes as it is.
+ */
+export function laterSave(body: SaveBody, base: Persons): SaveBody {
+  if (!body.words.some((w) => w.speaker === MIC_LABEL)) return body;
+  const persons = { ...body.persons };
+  const now = persons[MIC_LABEL] ?? null;
+  if (now === (base[MIC_LABEL] ?? null)) delete persons[MIC_LABEL];
+  else persons[MIC_LABEL] = now;
+  return { ...body, persons };
+}
+
 /** `persons` with the names Fireshare kept, wherever the editor changed nothing against `base`. */
 export function adoptPersons(persons: Persons, base: Persons, kept: Persons): Persons {
   const out = { ...persons };

@@ -276,6 +276,9 @@ pub struct ClipTranscript {
     pub language: Option<String>,
     pub speakers: Vec<TranscriptSpeaker>,
     pub words: Vec<TranscriptWord>,
+    /// Fireshare made it from the clip's Tracks, so its `mic` is the clip's Recorder. `false` from the
+    /// Mix, and from a Fireshare before 1.22, which doesn't say.
+    pub from_tracks: bool,
     pub correction: Option<CorrectionMeta>,
 }
 
