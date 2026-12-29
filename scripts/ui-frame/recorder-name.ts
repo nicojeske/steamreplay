@@ -28,6 +28,8 @@ const said = (made_from: Transcript["made_from"], me: string): Transcript => ({
   made_from,
 });
 
+const inOrder = (persons: Record<string, number | null>) => JSON.stringify(Object.fromEntries(Object.entries(persons).sort(([a], [b]) => (a < b ? -1 : 1))));
+
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);
   const names = async () => (await clipTracks(page)).map((t) => t.name).join(", ");
@@ -39,9 +41,9 @@ async function steps(page: Page, fireshare: FireshareMock) {
     await edit();
     await until("the edit to be saved", () => saves().length > before);
     await see("Saved", clipBar("Saved"));
-    return JSON.stringify(saves()[saves().length - 1].persons);
+    return inOrder(saves()[saves().length - 1].persons);
   };
-  const says = (what: string, persons: string, wanted: object) => check(`${what}: ${persons}`, persons === JSON.stringify(wanted));
+  const says = (what: string, persons: string, wanted: Record<string, number | null>) => check(`${what}: ${persons}`, persons === inOrder(wanted));
   const remove = (word: string) => async () => {
     await page.click(transcriptWord(word));
     await page.key(DELETE);
