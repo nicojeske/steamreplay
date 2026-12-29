@@ -280,6 +280,9 @@ pub struct ClipTranscript {
     /// Mix, and from a Fireshare before 1.22, which doesn't say.
     pub from_tracks: bool,
     pub correction: Option<CorrectionMeta>,
+    /// Names the transcription these words are, for the save that starts a Correction. `None` when they
+    /// are a Correction's, and from a Fireshare before 1.22, which names none.
+    pub transcription: Option<String>,
 }
 
 /// Laughter Scribe heard, in seconds of the clip. Not part of a Correction.
@@ -342,6 +345,14 @@ pub struct CorrectionWord {
     pub logprob: Option<f64>,
 }
 
+/// The transcription the words of a save are from.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedTranscription {
+    /// The `transcription` of the transcript that was loaded; `None` if the clip had no transcript.
+    pub id: Option<String>,
+}
+
 /// A whole Correction save: every word and the Speakers' Persons. `extends`: the Correction this
 /// save builds on, `None` to start one.
 #[derive(Debug, Clone, PartialEq, Deserialize, Type)]
@@ -351,6 +362,9 @@ pub struct CorrectionSave {
     /// The revision of `extends` the save was made on. `None` when it starts a Correction, or when
     /// Fireshare keeps no revisions.
     pub revision: Option<u32>,
+    /// For a save that starts a Correction: what was loaded. `None` when Fireshare names no
+    /// transcriptions, so that it isn't told one either.
+    pub transcription: Option<LoadedTranscription>,
     pub words: Vec<CorrectionWord>,
     pub persons: std::collections::BTreeMap<String, Option<u32>>,
     /// For a save that starts a Correction: the Speakers whose name the editor left as it was. A

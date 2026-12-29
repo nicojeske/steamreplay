@@ -201,6 +201,7 @@ function troubleOf(kind: AppError["kind"]): Trouble | null | undefined {
     case "fireshare":
     case "correctionReset":
     case "correctionOutdated":
+    case "transcriptOutdated":
       return null;
     default:
       return undefined;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, type ClipContext, type ClipReview, type Person } from "../../bindings";
 import { createSavers, discard, dispose, flush, isDirty, settled, storeForReview, type Savers } from "../../lib/clipSavers";
-import type { SaveState } from "../../lib/correctionAutosave";
+import { loadedTranscription, type SaveState } from "../../lib/correctionAutosave";
 import {
   adoptSession,
   canRedo,
@@ -46,7 +46,7 @@ const finishTyping = () => {
  * the Speaker route; the first word or Speaker-label edit starts a Correction, and from then on
  * every edit autosaves as the whole Correction. An edit is kept until Fireshare has it; `clipEditor.ts`
  * is told, so that leaving can ask. A save refused because the Correction was reset, or because the
- * clip was changed since it was loaded, reloads the clip as a new session and sets `notice`. Without a
+ * clip was changed or transcribed again since it was loaded, reloads the clip as a new session and sets `notice`. Without a
  * transcript there is no doc, so nothing to edit; one that arrives later is loaded by itself
  * (`followTranscript`). Mount it keyed by the clip.
  */
@@ -118,6 +118,7 @@ export function useClipReview(videoId: string, url: string) {
         // A disposed saver calls nothing back, so these act on the clip as loaded here.
         const both: Savers = createSavers({
           correction: c.transcript?.correction ?? null,
+          transcription: loadedTranscription(c.transcript),
           persons: s?.doc.persons ?? {},
           fromTracks: c.transcript?.fromTracks ?? false,
           delay: AUTOSAVE_MS,

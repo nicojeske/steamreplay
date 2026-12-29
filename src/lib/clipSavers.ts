@@ -1,4 +1,4 @@
-import type { CorrectionSave, SavedCorrection } from "../bindings";
+import type { CorrectionSave, LoadedTranscription, SavedCorrection } from "../bindings";
 import { createAutosaver, type Autosaver, type Base, type SaveState } from "./correctionAutosave";
 import type { Persons } from "./correctionModel";
 import type { IpcError } from "./ipc";
@@ -16,6 +16,8 @@ export type Savers = {
 type Options = {
   /** The Correction the editor opened with. */
   correction: Base | null;
+  /** The `loadedTranscription` of the transcript the editor opened with. */
+  transcription?: LoadedTranscription | null;
   /** The Speakers' Persons as the editor opened with them. */
   persons: Persons;
   /** Fireshare made the Transcript from the clip's Tracks. */
@@ -30,7 +32,7 @@ type Options = {
 };
 
 /** The savers of one loaded clip. */
-export function createSavers({ correction, persons, fromTracks, delay, sendName, sendCorrection, onChange, onKept, onRefused }: Options): Savers {
+export function createSavers({ correction, transcription, persons, fromTracks, delay, sendName, sendCorrection, onChange, onKept, onRefused }: Options): Savers {
   const names: NameSaver = createNameSaver({
     send: async (label, personId) => {
       await sendName(label, personId);
@@ -41,6 +43,7 @@ export function createSavers({ correction, persons, fromTracks, delay, sendName,
   const saver: Autosaver = createAutosaver({
     send: sendCorrection,
     correction,
+    transcription,
     persons,
     fromTracks,
     // A name still on its way would overwrite the one in this Correction if it came later, and make
@@ -75,7 +78,7 @@ export const settled = (s: Savers) => Promise.all([s.correction.settled(), s.nam
 
 /**
  * Sends the edits of `s` and waits for them before a review action. "go": the action may run.
- * "refused": Fireshare refused a save, as the Correction was reset or the clip changed meanwhile.
+ * "refused": Fireshare refused a save, as the Correction was reset, or the clip changed or transcribed again meanwhile.
  * "unsaved": an edit or a name was not stored. "gone": the editor was closed, its edits discarded or
  * the clip loaded again meanwhile, so nothing is to be done. Without `requireStored` an unstored edit
  * does not stop the action. `current` gives the savers of the open clip.

@@ -406,7 +406,8 @@ export const commands = {
 	/**
 	 *  Saves a clip's whole Correction. A save extending a Correction that is gone fails with the
 	 *  `correctionReset` kind, one made on an older state of the clip with `correctionOutdated` and
-	 *  who changed it; a refusal for missing edit rights carries Fireshare's message.
+	 *  who changed it, one that starts a Correction on an older transcription with `transcriptOutdated`;
+	 *  a refusal for missing edit rights carries Fireshare's message.
 	 */
 	fireshareSaveCorrection: (videoId: string, save: CorrectionSave) => typedError<SavedCorrection, AppError>(__TAURI_INVOKE("fireshare_save_correction", { videoId, save })),
 	/**
@@ -492,7 +493,7 @@ export type AppError = {
 	changedBy?: ChangedBy | null,
 };
 
-export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "correctionOutdated" | "unreachable" | "serverError" | "tokenRejected" | "cancelled";
+export type AppErrorKind = "notFound" | "io" | "parse" | "store" | "ffmpeg" | "refused" | "fireshare" | "model" | "conflict" | "correctionReset" | "correctionOutdated" | "transcriptOutdated" | "unreachable" | "serverError" | "tokenRejected" | "cancelled";
 
 /**
  *  The approve step of [`publish_highlight`]: record `highlight`, which the app read as `expected`,
@@ -605,6 +606,11 @@ export type ClipTranscript = {
 	 */
 	fromTracks: boolean,
 	correction: CorrectionMeta | null,
+	/**
+	 *  Names the transcription these words are, for the save that starts a Correction. `None` when they
+	 *  are a Correction's, and from a Fireshare before 1.22, which names none.
+	 */
+	transcription: string | null,
 };
 
 /**  A started connection: the code to show and the page to approve it on. */
@@ -648,6 +654,11 @@ export type CorrectionSave = {
 	 *  Fireshare keeps no revisions.
 	 */
 	revision: number | null,
+	/**
+	 *  For a save that starts a Correction: what was loaded. `None` when Fireshare names no
+	 *  transcriptions, so that it isn't told one either.
+	 */
+	transcription: LoadedTranscription | null,
 	words: CorrectionWord[],
 	persons: { [key in string]: number | null },
 	/**
@@ -1145,6 +1156,12 @@ export type Listing_Serialize = {
 	staleGagVideos: string[],
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
+};
+
+/**  The transcription the words of a save are from. */
+export type LoadedTranscription = {
+	/**  The `transcription` of the transcript that was loaded; `None` if the clip had no transcript. */
+	id: string | null,
 };
 
 /**  What a Clip has for its sound. */

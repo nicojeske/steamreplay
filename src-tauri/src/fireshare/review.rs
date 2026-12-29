@@ -28,6 +28,10 @@ const CORRECTION_RESET: &str = "correction_reset";
 /// The `code` of Fireshare's refusal of a save or revert based on an older state of the clip.
 const CORRECTION_OUTDATED: &str = "correction_outdated";
 
+/// The `code` of Fireshare's refusal of a save that starts a Correction on a transcript that was
+/// replaced by a new transcription.
+const TRANSCRIPT_OUTDATED: &str = "transcript_outdated";
+
 /// Who has the current Correction, as an outdated refusal says it.
 #[derive(Deserialize, Default)]
 struct RawOutdated {
@@ -39,7 +43,7 @@ struct RawOutdated {
 
 /// What a non-success answer of a clip's Transcript or review route means. Fireshare's own message
 /// (missing edit rights, unknown clip, malformed save) goes to the UI as it is; the reset and the
-/// outdated refusal are kinds of their own, and so are the ones of [`Answer::error`].
+/// outdated refusals are kinds of their own, and so are the ones of [`Answer::error`].
 pub(super) fn clip_error(answer: &Answer) -> AppError {
     let reply = serde_json::from_str::<ServerMessage>(&answer.body).ok();
     let text = reply.as_ref().and_then(|m| m.error.clone().or_else(|| m.message.clone()));
@@ -55,6 +59,9 @@ pub(super) fn clip_error(answer: &Answer) -> AppError {
             at: theirs.saved_at,
         });
     }
+    if status == 409 && reply.as_ref().and_then(|m| m.code.as_deref()) == Some(TRANSCRIPT_OUTDATED) {
+        return AppError::TranscriptOutdated(text.unwrap_or_else(|| "The clip was transcribed again.".into()));
+    }
     let refused = |text: &str| AppError::Fireshare(answer.says(text));
     match (status, text) {
         (401 | 413, _) => answer.error(),
@@ -68,7 +75,8 @@ pub(super) fn clip_error(answer: &Answer) -> AppError {
 
 /// Fireshare's body of a Correction save; a word's `logprob` only when it has one. `revisions`:
 /// Fireshare keeps them, so the save states the one it was made on (`null`: there was no
-/// Correction), and one that starts a Correction leaves out the names nobody changed.
+/// Correction), and one that starts a Correction leaves out the names nobody changed. That one also states the
+/// transcription its words are from, if Fireshare named it.
 fn correction_body(save: &CorrectionSave, revisions: bool) -> serde_json::Value {
     let words: Vec<serde_json::Value> = save
         .words
@@ -88,6 +96,9 @@ fn correction_body(save: &CorrectionSave, revisions: bool) -> serde_json::Value 
     let mut body = serde_json::json!({ "extends": save.extends, "words": words, "persons": persons });
     if revisions {
         body["revision"] = save.revision.into();
+    }
+    if let (None, Some(transcription)) = (&save.extends, &save.transcription) {
+        body["transcription"] = transcription.id.clone().into();
     }
     body
 }
@@ -135,6 +146,8 @@ struct RawTranscript {
     /// `"tracks"`, or `null` for the Mix.
     made_from: Option<String>,
     correction: Option<RawCorrection>,
+    /// Older Fireshares don't send it.
+    transcription: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -257,6 +270,7 @@ impl From<RawContext> for ClipContext {
                 .collect(),
             from_tracks: t.made_from.as_deref() == Some("tracks"),
             correction: t.correction.map(CorrectionMeta::from),
+            transcription: t.transcription,
         });
         Self {
             title: raw.clip.title,
@@ -428,7 +442,8 @@ impl Client {
 
     /// Saves the whole Correction: starts one (`extends: None`) or extends the one named. A save
     /// that extends a Correction that is gone is refused with [`AppError::CorrectionReset`], one
-    /// made on an older state of the clip with [`AppError::CorrectionOutdated`].
+    /// made on an older state of the clip with [`AppError::CorrectionOutdated`], one that starts a
+    /// Correction on an older transcription with [`AppError::TranscriptOutdated`].
     pub async fn save_correction(&self, video_id: &str, save: &CorrectionSave) -> AppResult<SavedCorrection> {
         let req = self.clip_request(reqwest::Method::PUT, video_id, "/correction")?;
         let revisions = match save.extends {
@@ -510,8 +525,8 @@ impl Client {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::super::CorrectionWord;
     use super::super::test_server::{HOLD, message, mock, test_client};
+    use super::super::{CorrectionWord, LoadedTranscription};
     use super::*;
 
     #[tokio::test]
@@ -872,6 +887,7 @@ mod tests {
         CorrectionSave {
             extends: extends.map(String::from),
             revision: None,
+            transcription: None,
             untouched: Vec::new(),
             words: vec![
                 CorrectionWord {
@@ -973,6 +989,55 @@ mod tests {
         let body = body_of(&seen, 1);
         assert_eq!(body.get("revision"), Some(&serde_json::Value::Null));
         assert_eq!(body["persons"], serde_json::json!({ "speaker_2": null }));
+    }
+
+    #[tokio::test]
+    async fn a_start_states_the_transcription_it_was_made_on_as_it_was_loaded() {
+        let stored = (201, r#"{"id": "c9", "revision": 1}"#);
+        let (base, seen) = mock(vec![
+            (200, REVISIONS),
+            stored,
+            (200, REVISIONS),
+            stored,
+            (200, REVISIONS),
+            stored,
+            (200, r#"{"id": "c9", "revision": 2}"#),
+        ])
+        .await;
+        let client = test_client(&base);
+        let with = |id: Option<&str>| CorrectionSave {
+            transcription: Some(LoadedTranscription { id: id.map(String::from) }),
+            ..save_body(None)
+        };
+        let extending = CorrectionSave { extends: Some("c9".into()), revision: Some(1), ..with(Some("9f2c")) };
+        for save in [with(Some("9f2c")), with(None), save_body(None), extending] {
+            client.save_correction("ab12", &save).await.unwrap();
+        }
+        assert_eq!(body_of(&seen, 1)["transcription"], "9f2c");
+        assert_eq!(body_of(&seen, 3).get("transcription"), Some(&serde_json::Value::Null));
+        assert_eq!(body_of(&seen, 5).get("transcription"), None);
+        assert_eq!(body_of(&seen, 6).get("transcription"), None, "it extends a Correction");
+    }
+
+    #[tokio::test]
+    async fn reads_which_transcription_the_words_are() {
+        let named = r#"{"transcript": {"words": [], "transcription": "9f2c", "correction": null}}"#;
+        let (base, _) = mock(vec![(200, named), (200, CONTEXT)]).await;
+        let client = test_client(&base);
+        let mut read = Vec::new();
+        for _ in 0..2 {
+            read.push(client.clip_context("ab12").await.unwrap().transcript.unwrap().transcription);
+        }
+        assert_eq!(read, [Some("9f2c".to_owned()), None], "an older Fireshare names none");
+    }
+
+    #[tokio::test]
+    async fn a_start_on_an_older_transcription_is_its_own_error_kind() {
+        let refusal = r#"{"error": "The clip was transcribed again since this version was loaded.", "code": "transcript_outdated"}"#;
+        let (base, _) = mock(vec![(200, REVISIONS), (409, refusal)]).await;
+        let e = test_client(&base).save_correction("ab12", &save_body(None)).await.unwrap_err();
+        assert!(matches!(&e, AppError::TranscriptOutdated(_)), "{e:?}");
+        assert_eq!(serde_json::to_value(&e).unwrap()["kind"], "transcriptOutdated");
     }
 
     #[tokio::test]
@@ -1242,8 +1307,14 @@ mod tests {
             .collect();
         words[0].text = "corrected".into();
         words[0].logprob = None;
-        let save =
-            CorrectionSave { extends: None, revision: None, words, persons: Default::default(), untouched: Vec::new() };
+        let save = CorrectionSave {
+            extends: None,
+            revision: None,
+            transcription: None,
+            words,
+            persons: Default::default(),
+            untouched: Vec::new(),
+        };
         let started = client.save_correction(&video, &save).await.unwrap().correction;
 
         let corrected = client.clip_context(&video).await.unwrap().transcript.unwrap();
@@ -1322,7 +1393,14 @@ mod tests {
         words[1].speaker = "speaker_2".into();
         words[1].logprob = None;
         let persons = [("speaker_1".to_owned(), Some(person.id)), ("speaker_2".to_owned(), Some(person.id))].into();
-        let save = CorrectionSave { extends: None, revision: None, words, persons, untouched: Vec::new() };
+        let save = CorrectionSave {
+            extends: None,
+            revision: None,
+            transcription: None,
+            words,
+            persons,
+            untouched: Vec::new(),
+        };
         let started = client.save_correction(&video, &save).await.unwrap().correction;
         let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
         assert_eq!(t.words[1].speaker, "speaker_2");

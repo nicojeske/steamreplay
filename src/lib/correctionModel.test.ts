@@ -90,6 +90,7 @@ const transcript: ClipTranscript = {
   ],
   fromTracks: false,
   correction: null,
+  transcription: null,
 };
 
 const doc = fromTranscript(transcript);

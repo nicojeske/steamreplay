@@ -23,8 +23,9 @@ type Options<T> = {
   delay: number;
   onChange?: (state: SaverState) => void;
   /**
-   * The save was refused because its Correction is gone (`correctionReset`) or the clip was changed
-   * since it was loaded (`correctionOutdated`): the edit is dropped and nothing more is sent.
+   * The save was refused because its Correction is gone (`correctionReset`), or the clip was changed
+   * (`correctionOutdated`) or transcribed again (`transcriptOutdated`) since it was loaded: the edit is
+   * dropped and nothing more is sent.
    */
   onRefused?: (refusal: IpcError) => void;
 };
@@ -32,7 +33,8 @@ type Options<T> = {
 /** Fireshare's message for a refusal (missing edit rights, malformed save), else what went wrong. */
 const failure = (e: unknown) => ({ error: errorMessage(e) || "Fireshare did not store it.", details: errorDetails(e) });
 const NO_FAILURE = { error: null, details: undefined };
-const isRefusal = (e: unknown): e is IpcError => e instanceof IpcError && (e.kind === "correctionReset" || e.kind === "correctionOutdated");
+const REFUSALS: IpcError["kind"][] = ["correctionReset", "correctionOutdated", "transcriptOutdated"];
+const isRefusal = (e: unknown): e is IpcError => e instanceof IpcError && REFUSALS.includes(e.kind);
 
 export function createSaver<T>({ send, merge, delay, onChange = () => {}, onRefused = () => {} }: Options<T>) {
   /** What is not yet stored and not in flight. */

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CorrectionSave, SavedCorrection } from "../bindings";
+import type { ClipTranscript, CorrectionSave, SavedCorrection } from "../bindings";
 import { IpcError } from "./ipc";
-import { createAutosaver } from "./correctionAutosave";
+import { createAutosaver, loadedTranscription } from "./correctionAutosave";
 import { fromTranscript, record, redo, startSession, toSave, undo, editWord, type SaveBody } from "./correctionModel";
 
 const body = (n: number): SaveBody => ({ words: [{ text: `v${n}`, start: 0, end: 1, speaker: "speaker_0", logprob: null }], persons: {} });
@@ -14,7 +14,7 @@ const saved = (id: string, revision: number | null = 1, keptPersons: Record<stri
 /** The Correction an editor opened with. */
 const opened = (revision: number | null = 1) => ({ id: "c0", revision });
 /** A save as sent: what it extends at which revision, and the body. */
-const sent = (extending: string | null, revision: number | null, n: number) => ({ extends: extending, revision, untouched: [], ...body(n) });
+const sent = (extending: string | null, revision: number | null, n: number) => ({ extends: extending, revision, transcription: null, untouched: [], ...body(n) });
 
 type Call = { body: CorrectionSave; resolve: (answer: SavedCorrection) => void; reject: (e: unknown) => void };
 
@@ -103,7 +103,7 @@ describe("createAutosaver", () => {
       const saver = createAutosaver({ send, correction: null, persons: { speaker_0: 3 }, delay: 10 });
       saver.edit(spoken(1, { speaker_0: 3 }));
       await vi.advanceTimersByTimeAsync(10);
-      expect(calls[0].body).toEqual({ extends: null, revision: null, ...spoken(1, { speaker_0: 3 }), untouched: ["speaker_0"] });
+      expect(calls[0].body).toEqual({ extends: null, revision: null, transcription: null, ...spoken(1, { speaker_0: 3 }), untouched: ["speaker_0"] });
     });
 
     it("counts a name stored by itself as known to Fireshare", async () => {
@@ -125,9 +125,39 @@ describe("createAutosaver", () => {
       // Meanwhile somebody cleared speaker_0 and named speaker_1.
       calls[0].resolve(saved("c1", 1, { speaker_1: 5 }));
       await vi.advanceTimersByTimeAsync(0);
-      expect(calls[1].body).toEqual({ extends: "c1", revision: 1, ...spoken(2, { speaker_1: 5 }), untouched: [] });
+      expect(calls[1].body).toEqual({ extends: "c1", revision: 1, transcription: null, ...spoken(2, { speaker_1: 5 }), untouched: [] });
       const adopt = onKept.mock.calls[0][0] as (persons: Record<string, number | null>) => unknown;
       expect(adopt({ speaker_0: 3 })).toEqual({ speaker_1: 5 });
+    });
+  });
+
+  describe("on a clip loaded from a Fireshare that names its transcriptions", () => {
+    const loaded = (transcription: string | null): ClipTranscript => ({ language: null, speakers: [], words: [], fromTracks: false, correction: null, transcription });
+    /** The first save of an editor that loaded `transcript`, and the one after it. */
+    const twoSaves = async (transcript: ClipTranscript | null) => {
+      const { send, calls } = fakeServer();
+      const saver = createAutosaver({ send, correction: null, transcription: loadedTranscription(transcript), delay: 10 });
+      saver.edit(body(1));
+      await vi.advanceTimersByTimeAsync(10);
+      calls[0].resolve(saved("c1"));
+      await vi.advanceTimersByTimeAsync(0);
+      saver.edit(body(2));
+      await vi.advanceTimersByTimeAsync(10);
+      return calls.map((c) => c.body);
+    };
+
+    it("starts a Correction with the transcription it loaded, and doesn't state it again", async () => {
+      const [first, second] = await twoSaves(loaded("9f2c"));
+      expect(first).toEqual({ ...sent(null, null, 1), transcription: { id: "9f2c" } });
+      expect(second).toEqual(sent("c1", 1, 2));
+    });
+
+    it("states null for a clip that had no transcript", async () => {
+      expect((await twoSaves(null))[0].transcription).toEqual({ id: null });
+    });
+
+    it("states nothing when Fireshare named none", async () => {
+      expect((await twoSaves(loaded(null)))[0].transcription).toBeNull();
     });
   });
 
@@ -237,6 +267,7 @@ describe("createAutosaver", () => {
   describe.each([
     ["was reset", new IpcError({ kind: "correctionReset", message: "The correction was reset." })],
     ["is outdated", new IpcError({ kind: "correctionOutdated", message: "Changed.", changedBy: { name: "Tim", byYou: false, at: null } })],
+    ["was made on an older transcription", new IpcError({ kind: "transcriptOutdated", message: "Transcribed again." })],
   ])("when the Correction %s", (_, refusal) => {
     it("reports the refusal once and sends nothing more", async () => {
       const { send, calls } = fakeServer();
