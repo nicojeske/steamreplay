@@ -4,7 +4,7 @@
 import type { FireshareMock, Transcript } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
 import { type Page, check, until } from "../ui-driver.ts";
-import { clipBarButton, clipTracks, menuItem, mergeSpeakerButton, openMenu, pickSpeakerPerson, reviewEntry, seer, stayingPerson, tab, transcript } from "../ui-finders.ts";
+import { clipBarButton, clipTracks, menuItem, mergeSpeakerButton, openMenu, openReviewEntry, pickSpeakerPerson, reviewEntry, seer, stayingPerson, tab, transcript } from "../ui-finders.ts";
 import { PUT_CORRECTION, PUT_SPEAKER, clip, correctionSaves, line, removeWord, savedAfter, speaker } from "../ui-review.ts";
 
 const [TRACKS, OTHER, MIX] = ["d1", "d2", "d3"];
@@ -32,6 +32,8 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const remove = (word: string) => () => removeWord(page, word);
   const open = async (title: string) => {
     await page.click(reviewEntry(title, OTHERS));
+    // The clip before stays until Fireshare said who has this one open, and it looks the same.
+    await see(`${title} to be the open clip`, openReviewEntry(title, OTHERS));
     await see(`the transcript of ${title}`, transcript("hello"));
   };
   /** Opens another clip and this one again, which loads it from Fireshare. */
