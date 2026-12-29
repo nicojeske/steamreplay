@@ -143,6 +143,8 @@ struct RawTranscript {
     #[serde(default)]
     speakers: Vec<RawSpeaker>,
     words: Option<Vec<RawWord>>,
+    /// `"tracks"`, or `null` for the Mix.
+    made_from: Option<String>,
     correction: Option<RawCorrection>,
     /// Older Fireshares don't send it.
     transcription: Option<String>,
@@ -266,6 +268,7 @@ impl From<RawContext> for ClipContext {
                     unsure: w.unsure,
                 })
                 .collect(),
+            from_tracks: t.made_from.as_deref() == Some("tracks"),
             correction: t.correction.map(CorrectionMeta::from),
             transcription: t.transcription,
         });
@@ -849,6 +852,21 @@ mod tests {
                 saved_at: Some("2026-12-01T10:05:00Z".into()),
             }
         );
+    }
+
+    #[tokio::test]
+    async fn a_transcript_says_whether_it_was_made_from_the_tracks() {
+        let context = |made_from: &str| {
+            let body = format!(r#"{{"transcript": {{"language": "de", "speakers": [], "words": []{made_from}}}}}"#);
+            &*Box::leak(body.into_boxed_str())
+        };
+        let answers = [r#", "made_from": "tracks""#, r#", "made_from": null"#, ""].map(|m| (200, context(m)));
+        let (base, _) = mock(answers.to_vec()).await;
+        let client = test_client(&base);
+        for expected in [true, false, false] {
+            let ctx = client.clip_context("ab12").await.unwrap();
+            assert_eq!(ctx.transcript.unwrap().from_tracks, expected);
+        }
     }
 
     #[tokio::test]

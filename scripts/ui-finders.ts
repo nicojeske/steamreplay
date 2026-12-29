@@ -995,6 +995,9 @@ export const mergeSpeakerButton = (name: string) => `${speakerTrack(name)}//butt
 /** The open menu, once it says `saying`. */
 export const openMenu = (saying: string) => `//*[@role="menu"][contains(.,"${saying}")]`;
 
+/** The Person `name` in the merge menu's question who stays. */
+export const stayingPerson = (name: string) => `${openMenu("Which Person stays?")}//*[@role="menuitem"][normalize-space(.)="${name}"]`;
+
 export const addSpeakerButton = `${speakerTrack("Add Speaker")}//button`;
 export const acceptAllButton = `//section[@aria-label="Speaker tracks"]//button[normalize-space(.)="Accept all"]`;
 
@@ -1081,7 +1084,7 @@ export const clipSoundHz = (page: Page) =>
     })()`);
 
 /** Picks the Person in the header of the Speaker called `name`, as choosing it in the list does. */
-export const pickSpeakerPerson = (page: Page, name: string, personId: number) =>
+export const pickSpeakerPerson = (page: Page, name: string, personId: number | null) =>
   page.js(`const s = document.querySelector('section[aria-label="Speaker tracks"] select[aria-label="Person of ' + arguments[0] + '"]');
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, arguments[1]);
-    s.dispatchEvent(new Event("change", { bubbles: true }))`, name, String(personId));
+    s.dispatchEvent(new Event("change", { bubbles: true }))`, name, String(personId ?? ""));

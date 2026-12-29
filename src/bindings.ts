@@ -600,6 +600,11 @@ export type ClipTranscript = {
 	language: string | null,
 	speakers: TranscriptSpeaker[],
 	words: TranscriptWord[],
+	/**
+	 *  Fireshare made it from the clip's Tracks, so its `mic` is the clip's Recorder. `false` from the
+	 *  Mix, and from a Fireshare before 1.22, which doesn't say.
+	 */
+	fromTracks: boolean,
 	correction: CorrectionMeta | null,
 	/**
 	 *  Names the transcription these words are, for the save that starts a Correction. `None` when they
