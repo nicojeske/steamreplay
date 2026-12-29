@@ -57,7 +57,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult};
-use crate::highlights::{Gag, HighlightRecord, Kind, Status};
+use crate::highlights::{Gag, HighlightRecord, Status};
 use crate::signals::{BIN_S, Event, Signal, Signals};
 use crate::speakers::{RECORDER, Speakers};
 use crate::steam::recordings::file_stem;
@@ -408,7 +408,7 @@ fn record_line(r: &HighlightRecord) -> Line {
         times.join(" + "),
         r.id,
         status_name(r.status),
-        kind_name(r.kind),
+        r.kind.name(),
         one_line(&r.title)
     );
     Line { at_s: r.start_s(), marked: true, text }
@@ -467,16 +467,6 @@ fn status_name(s: Status) -> &'static str {
         Status::Suggested => "suggested",
         Status::Kept => "kept",
         Status::Ignored => "ignored",
-    }
-}
-
-fn kind_name(k: Kind) -> &'static str {
-    match k {
-        Kind::Funny => "funny",
-        Kind::Hype => "hype",
-        Kind::Fail => "fail",
-        Kind::Story => "story",
-        Kind::Other => "other",
     }
 }
 

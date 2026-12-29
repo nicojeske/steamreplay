@@ -1,11 +1,11 @@
-// What the checks of cutting share (`ui-check-cuts.ts`, `ui-check-export-cuts.ts`): seeking, the export log, and comparing a joined clip with the recording it was cut from.
+// What the checks of cutting and of clips share: seeking, exporting, approving, seeding a suggestion, the export log, and comparing a joined clip with the recording it was cut from.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CROSSFADE_S } from "../src/bindings.ts";
-import { type Page, RECORDING_ID, check, dataDir, runDir, until } from "./ui-driver.ts";
-import { playheadSeconds, trackPoint, videoStandsStill, waveformPoint } from "./ui-finders.ts";
+import { type Page, bin, check, combo, CTRL, dataDir, ENTER, profile, RECORDING_ID, runDir, until } from "./ui-driver.ts";
+import { focusedTitle, highlightRow, highlightRowByTitle, playheadSeconds, trackPoint, videoStandsStill, waveformPoint } from "./ui-finders.ts";
 
 export type Segment = { startS: number; endS: number };
 type Logged = { path: string; inS: number; outS: number; segments: Segment[]; fireshareUrl?: string };
@@ -31,6 +31,42 @@ export async function seek(page: Page, t: number) {
   });
   await until(`the video paused at ${t} s`, async () => (await videoStandsStill(page)) && close(await playheadSeconds(page), t, 0.1));
   return playheadSeconds(page);
+}
+
+/**
+ * Exports what is between `from` and `to`, without what is between the times of `cut`, into `exportsDir`; the path
+ * of the new clip.
+ */
+export async function exportClip(page: Page, exportsDir: string, from: number, to: number, cut: number[] = []) {
+  const clips = () => (existsSync(exportsDir) ? readdirSync(exportsDir) : []).filter((f) => f.endsWith(".mp4") && !f.endsWith(".part.mp4"));
+  const before = clips();
+  await seek(page, from);
+  await page.key("i");
+  await seek(page, to);
+  await page.key("o");
+  for (const t of cut) {
+    await seek(page, t);
+    await page.key("c");
+  }
+  await combo(page, CTRL, "e");
+  return join(exportsDir, await until("the clip", () => clips().find((f) => !before.includes(f)), 60_000));
+}
+
+/** Approves the highlight `title` of the open Highlights tab by keys, without Fireshare: it is kept, with its clip. */
+export async function approveByKeys(page: Page, title: string) {
+  await page.click(highlightRow(title));
+  await page.key("a");
+  await until("the title field to take the focus", () => focusedTitle(page));
+  await page.key(ENTER);
+  await until("the highlight to be kept", async () => (await highlightRowByTitle(page, title))?.status === "kept", 60_000);
+}
+
+/** Puts one suggestion on `recording` with the CLI, as a gather run does, in the app's environment `env`. */
+export function suggest(recording: string, env: NodeJS.ProcessEnv, title: string, startS: number, endS: number) {
+  execFileSync(bin("steamreplay-cli"), ["highlights", "suggest", "--recording", recording, "--model", "ui-check"], {
+    input: JSON.stringify([{ startS, endS, kind: "funny", title, reason: "Seeded by ui-check", rank: 3 }]),
+    env: { ...process.env, ...profile, ...env },
+  });
 }
 
 /** Clicks at `t` in the timeline of a recording that is `lengthS` long, paused. Where that lands isn't waited for: it can be missing footage. */

@@ -9,7 +9,6 @@ import {
   type HighlightRecord,
   type ExportedClip_Serialize as ExportedClip,
   type Segment,
-  type TrackVolumes,
   type UploadMeta,
   type UploadResult,
 } from "../bindings";
@@ -21,6 +20,7 @@ import { fileName } from "../lib/format";
 import { Failure, unwrap } from "../lib/ipc";
 import { deedOfJob, fileOfJob, isActive } from "../lib/jobList";
 import { jobError, runJob } from "../lib/jobs";
+import { mixAlone } from "../lib/nightcap";
 import { sameExport, sameRequest } from "../lib/sameExport";
 import { fireshareJob, isConfigured, useFireshare, type UploadRequest } from "./fireshare";
 import { useHighlights } from "./highlights";
@@ -42,8 +42,8 @@ export type ExportSpec = {
   opts: EncodeOpts;
   /** The preset `opts` come from. */
   preset: ExportPreset;
-  /** The volumes of the Recording's Tracks when it was asked for; `null`: the Mix. */
-  tracks: TrackVolumes | null;
+  /** The clip will hold the recording's Tracks: they are separate. */
+  hasTracks: boolean;
 };
 
 export type JobStatus =
@@ -219,12 +219,12 @@ function jobNow(job: Job): Job {
 }
 
 /** Looks the clip of `spec` up in the Clip ledger; nothing found when that can't be asked. */
-async function exportedBefore({ sessionId, offsetS, segments, name, dir, opts, tracks }: ExportSpec): Promise<Before> {
+async function exportedBefore({ sessionId, offsetS, segments, name, dir, opts, hasTracks }: ExportSpec): Promise<Before> {
   let defaultDir = "";
   try {
     defaultDir = await unwrap(commands.defaultExportDir(sessionId));
     const logged = await unwrap(commands.getLoggedClips(sessionId, offsetS));
-    const existing = sameExport(logged, { segments, name, opts, tracks, dir: dir ?? defaultDir });
+    const existing = sameExport(logged, { segments, name, opts, dir: dir ?? defaultDir, hasTracks });
     return { existing, logged: logged.map((r) => r.entry), defaultDir };
   } catch (e) {
     console.warn("could not look for the same export", e);
@@ -245,7 +245,7 @@ function alreadyClipped(jobs: readonly Job[], { sessionId, segments }: ExportSpe
 
 /** A queued or running job of `jobs` that writes the clip `spec` asks for. */
 function onTheWay(jobs: readonly Job[], spec: ExportSpec, defaultDir: string): boolean {
-  const asked = (s: ExportSpec) => ({ segments: s.segments, name: s.name, opts: s.opts, tracks: s.tracks, dir: s.dir ?? defaultDir });
+  const asked = (s: ExportSpec) => ({ segments: s.segments, name: s.name, opts: s.opts, dir: s.dir ?? defaultDir, hasTracks: s.hasTracks });
   return jobs.some(
     (j) => isActive(j) && j.export !== null && j.export.sessionId === spec.sessionId && sameRequest(asked(j.export), asked(spec)),
   );
@@ -265,8 +265,8 @@ function toastSameExport(spec: ExportSpec, existing: ExportedClip | null, again:
 const rowOfFile = (jobs: readonly Job[], path: string) =>
   jobs.find((j) => !isActive(j) && fileOfJob(j) === path);
 
-function toExportRequest({ sessionId, offsetS, segments, name, dir, opts, preset, tracks }: ExportSpec): ExportRequest {
-  return { id: sessionId, offsetS, segments: [...segments], name, dir, opts, preset, tracks };
+function toExportRequest({ sessionId, offsetS, segments, name, dir, opts, preset }: ExportSpec): ExportRequest {
+  return { id: sessionId, offsetS, segments: [...segments], name, dir, opts, preset };
 }
 
 /** What the Rust job is asked to do for `job`. */
@@ -303,7 +303,7 @@ export const useExports = create<ExportsState>((set, get) => {
       if (e.phase === "upload" && now?.kind === "running" && now.phase === "export") bumpRecent();
       const file = e.exported ?? (now?.kind === "running" ? now.file : undefined);
       update(job.jobId, { kind: "running", phase: e.phase, fraction: e.fraction, file });
-    });
+    }, () => void toast.info(mixAlone(clipName({ job }, { withGame: true }))));
     const end = await fireshareJob(running);
     // A Clip was written, or a link attached; a job that did neither (cancelled, a failed export) changes nothing.
     if (end.kind === "done" || (end.kind === "failed" && end.path !== null)) bumpRecent();

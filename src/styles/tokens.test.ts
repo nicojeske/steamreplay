@@ -62,7 +62,7 @@ const TEXT_ON: [text: string, grounds: string[]][] = [
   ["--export-mark", PANELS],
   ["--on-accent", ["--accent-fill", "--accent-fill-hover", "--window-close"]],
   ["--active-fg", ["--active-bg"]],
-  ["--on-fill", [...KINDS.map((k) => `--fill-${k}`), ...Array.from({ length: 9 }, (_, i) => `--speaker-${i + 1}`), "--speaker-new"]],
+  ["--on-fill", [...KINDS.map((k) => `--fill-${k}`), ...Array.from({ length: 9 }, (_, i) => `--speaker-${i + 1}`), "--speaker-mic", "--speaker-new"]],
   ["--video-text", ["--video-bg"]],
   ["--video-warn", ["--video-bg"]],
 ];
@@ -84,7 +84,7 @@ function difference(a: Rgb, b: Rgb): number {
 }
 
 describe("the Speakers' colours", () => {
-  const speakers = Array.from({ length: 9 }, (_, i) => `--speaker-${i + 1}`);
+  const speakers = [...Array.from({ length: 9 }, (_, i) => `--speaker-${i + 1}`), "--speaker-mic"];
   const tooClose = (others: string[], least: number) =>
     speakers.flatMap((s) => others.filter((o) => o !== s && difference(colour("dark", s), colour("dark", o)) < least).map((o) => `${s} and ${o}`));
 

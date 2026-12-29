@@ -15,6 +15,7 @@ const clip = (over: Partial<ExportedClip>): ExportedClip => {
     mode: "fast",
     sizeBytes: 1000,
     finishedAt: "2026-12-12T20:00:00+01:00",
+    sound: "mix",
     removedFromRecent: false,
     ...over,
   };
@@ -23,7 +24,7 @@ const clip = (over: Partial<ExportedClip>): ExportedClip => {
 const job = (status: JobStatus, over: Partial<Job> = {}, sessionId = "rec1"): Job => ({
   jobId: "j1",
   gameName: "Game",
-  export: { sessionId, offsetS: 0, segments: [{ startS: 30, endS: 50 }], name: "Ace", dir: null, opts: ORIGINAL_OPTS, preset: "original", tracks: null },
+  export: { sessionId, offsetS: 0, segments: [{ startS: 30, endS: 50 }], name: "Ace", dir: null, opts: ORIGINAL_OPTS, preset: "original", hasTracks: false },
   path: null,
   upload: null,
   defaultTitle: "t",

@@ -23,7 +23,6 @@ vi.mock("./reviewStates", () => reviewStates);
 import { cancelHighlightJob, confirmApprove, editSegments, retryFailed, selectHighlight, selectSegment, uploadKept, useHighlights } from "./highlights";
 import { useFireshare } from "./fireshare";
 import { useToasts } from "./toasts";
-import { useTrackVolumes } from "./trackVolumes";
 import { useView } from "./view";
 
 const ok = <T>(data: T) => Promise.resolve({ status: "ok" as const, data });
@@ -99,7 +98,7 @@ describe("approving a suggestion runs one publish job", () => {
     expect(mocks.publishHighlight).toHaveBeenCalledWith(
       "rec", 0,
       "h1",
-      { expected: "suggested", saved: { segments: [{ startS: 12, endS: 18 }], title: "Ace!" }, people: ["anna"], tracks: null },
+      { expected: "suggested", saved: { segments: [{ startS: 12, endS: 18 }], title: "Ace!" }, people: ["anna"] },
       { steamGame: "Deadlock", game: 2 },
       expect.any(String),
       expect.anything(),
@@ -113,6 +112,33 @@ describe("approving a suggestion runs one publish job", () => {
       { steamGame: "Deadlock", game: 0 },
       { steamGame: "Deadlock", game: null },
     ]);
+  });
+
+  it("says that the clip has only the Mix, unless it was undone meanwhile", () => {
+    approveWithUpload(2);
+    jobs[0].send({ kind: "tracksUnreadable" });
+    const told = "“Ace!” has only the Mix, because a Track of the recording couldn't be read.";
+    expect(toastTexts()).toEqual(["Saving “Ace!”…", told]);
+    useHighlights.setState((s) => ({ inFlight: s.inFlight.map((j) => ({ ...j, undone: true })) }));
+    jobs[0].send({ kind: "tracksUnreadable" });
+    expect(toastTexts()).toHaveLength(2);
+  });
+
+  it("says nothing of the Mix for an undone approval, also once its job has ended", async () => {
+    approveWithUpload(2);
+    useHighlights.setState((s) => ({ inFlight: s.inFlight.map((j) => ({ ...j, undone: true })) }));
+    jobs[0].end({ kind: "cancelled" });
+    await flush();
+    jobs[0].send({ kind: "tracksUnreadable" });
+    expect(toastTexts().filter((t) => t.includes("only the Mix"))).toEqual([]);
+  });
+
+  it("says that the clip has only the Mix when that arrives after the job's end", async () => {
+    approveWithUpload(2);
+    jobs[0].end({ kind: "done", record: kept, export: null, upload: null });
+    await flush();
+    jobs[0].send({ kind: "tracksUnreadable" });
+    expect(toastTexts().filter((t) => t.includes("only the Mix"))).toHaveLength(1);
   });
 
   it("asks for no upload without Fireshare", () => {
@@ -228,17 +254,6 @@ describe("Retry of a failed job", () => {
     expect(mocks.getHighlights).toHaveBeenLastCalledWith("rec", 0);
     expect(mocks.publishHighlight.mock.calls[1].slice(0, 3)).toEqual(["rec", 0, "h1"]);
     expect(useHighlights.getState().id).toBe("other");
-  });
-
-  it("keeps the Track volumes it was approved with, whatever the sliders say by then", async () => {
-    const quiet = { game: 20, mic: 100, voice: 100, other: 100 };
-    useTrackVolumes.setState({ recording: "rec", volumes: quiet });
-    approveWithUpload(2);
-    useTrackVolumes.setState({ recording: "other", volumes: { ...quiet, mic: 0 } });
-    await failSaving();
-    await retry();
-    expect(mocks.publishHighlight.mock.calls.map((c) => c[3].tracks)).toEqual([quiet, quiet]);
-    useTrackVolumes.setState({ recording: null });
   });
 
   it("saves a trim made since the failure, whichever recording is open by then", async () => {
@@ -454,7 +469,6 @@ describe("approving a suggestion with segments", () => {
         title: "Feed",
       },
       people: [],
-      tracks: null,
     });
   });
 

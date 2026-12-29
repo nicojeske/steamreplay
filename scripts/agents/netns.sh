@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs a command in its own network and mount namespace: ports 1420/4544/4545/4999 are free in there,
 # and no sound can come out (the PipeWire/PulseAudio sockets and /dev/snd are hidden). No internet.
-# Runs under capped.sh --ui: three at a time, at most 4 GB each.
+# Runs under capped.sh --ui: at most 4 GB, one heavy command at a time.
 # With CAPPED_ALONE=--alone: one at a time, at most 6 GB (the trial app, whose laughter analysis needs over 3 GB beside the rest).
 # Usage: netns.sh node scripts/ui-check.ts
 # Reach a trial app's port 4999 from outside with

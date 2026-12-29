@@ -25,9 +25,13 @@ export function presetLabel(p: ExportPreset): string {
 
 export const CODEC_LABELS: Record<VideoCodec, string> = { h264: "H.264", hevc: "HEVC", av1: "AV1" };
 
-/** Mirrors `encoders::AUDIO_KBPS` and `MIN_VIDEO_KBPS` in Rust. */
+/** Mirrors `encoders::AUDIO_KBPS`, `TRACK_KBPS` and `MIN_VIDEO_KBPS` in Rust. */
 const AUDIO_KBPS = 160;
+const TRACK_KBPS = 128;
 export const MIN_VIDEO_KBPS = 300;
+
+/** The bitrate of a clip's sound: the Mix alone, or with Tracks the five streams. Mirrors `ClipSound::kbps`. */
+export const soundKbps = (hasTracks: boolean) => (hasTracks ? 5 * TRACK_KBPS : AUDIO_KBPS);
 
 /** Video bitrate that keeps `mb` megabytes for `durS`. Mirrors `encoders::size_kbps`. */
 export function videoKbps(mb: number, durS: number, audioKbps = AUDIO_KBPS): number {

@@ -11,8 +11,11 @@ mod review_video;
 pub(crate) mod test_server;
 pub mod you;
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use steamreplay_core::highlights::Kind;
 
 pub use client::Client;
 pub use review_video::ETAG;
@@ -49,6 +52,8 @@ pub struct FireshareOptions {
     pub games: Vec<Game>,
     pub tags: Vec<Tag>,
     pub folder_rules: Vec<FolderRule>,
+    /// Every Person, by name; empty from a Fireshare that lists none.
+    pub persons: Vec<Person>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Type)]
@@ -59,6 +64,38 @@ pub struct UploadMeta {
     pub tag_ids: Vec<u32>,
     /// The folder of the game's folder rule; `None` for the server's default folder.
     pub folder: Option<String>,
+    /// Not the window's to say: the job that uploads fills it in.
+    #[serde(skip)]
+    #[specta(skip)]
+    pub facts: ClipFacts,
+}
+
+/// What SteamReplay knows of a Clip by itself and tells Fireshare with its upload. Each is optional.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClipFacts {
+    /// The "You are" Person's id on this server, for a Clip with Tracks: who is on its Mic.
+    pub recorder_id: Option<u32>,
+    /// When the first frame was recorded ([`steamreplay_core::steam::recordings::recorded_at`]).
+    pub recorded_at: Option<String>,
+    /// Why it was picked, Fireshare's Source Note: a Highlight's own, of a gag video only the reason.
+    pub kind: Option<Kind>,
+    pub reason: Option<String>,
+    pub quote: Option<String>,
+}
+
+impl ClipFacts {
+    /// The form fields, by the names Fireshare gives them; what is unknown or blank is left out.
+    pub fn fields(&self) -> impl Iterator<Item = (&'static str, Cow<'_, str>)> {
+        [
+            ("recorder_id", self.recorder_id.map(|id| Cow::from(id.to_string()))),
+            ("recordedAt", self.recorded_at.as_deref().map(Cow::from)),
+            ("kind", self.kind.map(|kind| Cow::from(kind.name()))),
+            ("reason", self.reason.as_deref().map(Cow::from)),
+            ("quote", self.quote.as_deref().map(Cow::from)),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value.filter(|v| !v.trim().is_empty())?)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]

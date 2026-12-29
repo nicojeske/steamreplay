@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, TimeDelta};
 use regex::Regex;
 use serde::Serialize;
 use specta::Type;
@@ -102,6 +102,12 @@ impl SessionSummary {
         (self.zone)(self.started_utc + seconds(video_s))
     }
 
+    /// The Recording's start in UTC. `None` while `offset_known` is false: what is counted from it
+    /// can't be trusted then.
+    pub fn recording_start(&self) -> Option<NaiveDateTime> {
+        self.offset_known.then(|| self.started_utc - seconds(self.offset_s))
+    }
+
     /// The evening this recording belongs to: one that starts before 06:00 counts to the day before.
     pub fn gaming_night(&self) -> NaiveDate {
         let day = self.started.date();
@@ -182,6 +188,21 @@ pub fn parse_folder_name(name: &str, prefix: &str) -> Option<(u64, NaiveDateTime
     let rest = name.get(..prefix.len()).filter(|p| p.eq_ignore_ascii_case(prefix)).map(|_| &name[prefix.len()..])?;
     let (appid, ts) = rest.split_once('_')?;
     Some((appid.parse().ok()?, NaiveDateTime::parse_from_str(ts, NAME_TS_FORMAT).ok()?))
+}
+
+/// The start in UTC of background Recording `id`, on disk or gone: its folder is named after it. `None`
+/// for a saved clip, whose name has the time it was cut at ([`SessionSummary::recording_start`] tells
+/// its start while it is there).
+pub fn background_start(id: &str) -> Option<NaiveDateTime> {
+    let (_, rest) = id.split_once('/')?;
+    let (kind, name) = rest.split_once('/')?;
+    (SessionKind::from_tag(kind)? == SessionKind::Background).then(|| parse_folder_name(name, "bg_"))?.map(|(_, ts)| ts)
+}
+
+/// When the footage `start_s` seconds after a Recording's start (`recording_start`, UTC) was recorded, as
+/// ISO 8601 with a UTC offset.
+pub fn recorded_at(recording_start: NaiveDateTime, start_s: f64) -> String {
+    (recording_start + seconds(start_s)).and_utc().to_rfc3339_opts(SecondsFormat::Millis, false)
 }
 
 /// Lists the folder once: video chunk numbers and the total size of all files.
@@ -556,6 +577,45 @@ mod tests {
     }
 
     #[test]
+    fn when_a_moment_was_recorded_is_right_across_a_clock_change() {
+        // Berlin: 02:59:50 CEST, then 02:00:20 CET half a minute on. And 01:59:50 CET, then 03:00:20 CEST.
+        for (id, at) in [
+            ("1/bg/bg_1_20261025_005950", "2026-10-25T01:00:20.250+00:00"),
+            ("nightcap/bg/bg_1_20260329_005950", "2026-03-29T01:00:20.250+00:00"),
+        ] {
+            assert_eq!(recorded_at(background_start(id).unwrap(), 30.25), at);
+        }
+    }
+
+    #[test]
+    fn only_the_id_of_a_background_recording_tells_its_start() {
+        assert_eq!(background_start("1/bg/bg_1_20261025_005950"), Some(ts(2026, 10, 25, 0, 59, 50)));
+        for id in ["1/clip/clip_1_20261025_005950", "1/bg/bg_1", "bg_1_20261025_005950", ""] {
+            assert_eq!(background_start(id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_recordings_start_stays_when_its_oldest_footage_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = account_with(dir.path(), &["bg_1_20261025_005950"], 10);
+        let start = || {
+            let found =
+                get_session(std::slice::from_ref(&account), &HashMap::new(), "1/bg/bg_1_20261025_005950", berlin);
+            let summary = found.unwrap().summary;
+            (summary.offset_s, summary.recording_start())
+        };
+        assert_eq!(start(), (0.0, Some(ts(2026, 10, 25, 0, 59, 50))));
+        for n in 1..=4 {
+            fs::remove_file(
+                account.recordings_root.join(format!("video/bg_1_20261025_005950/chunk-stream0-{n:05}.m4s")),
+            )
+            .unwrap();
+        }
+        assert_eq!(start(), (12.0, Some(ts(2026, 10, 25, 0, 59, 50))));
+    }
+
+    #[test]
     fn markers_keep_their_place_whatever_the_zone_does() {
         let dir = tempfile::tempdir().unwrap();
         // The timeline starts before the change to summer time (01:00 UTC), the recording after it.
@@ -708,6 +768,7 @@ mod tests {
         assert_eq!(c.id, "1/clip/clip_1478500_20260913_011121");
         assert_eq!(c.started_at, "2026-09-13T01:11:20"); // 22:53:41 + 2:17:39.841, matches the clip folder name
         assert_eq!(c.duration_s, 6.0);
+        assert_eq!(c.recording_start(), Some(ts(2026, 9, 12, 22, 53, 41)), "of the session it was cut from");
 
         let d = get_session(std::slice::from_ref(&account), &names, &main.id, utc).unwrap();
         assert_eq!(d.markers.len(), 2);

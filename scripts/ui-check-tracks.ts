@@ -1,12 +1,13 @@
 // The volumes of a Nightcap Recording's Tracks: heard in the preview at once and in time with the picture,
-// in the clips, kept for that Recording only unless saved as default, and none of it for other recordings.
+// kept for that Recording only unless saved as default, and none of it for other recordings. Clips take no
+// notice of them: exports, joined ones too, and approved highlights have the full Mix and all four Tracks.
 //
 //   (cd src-tauri && cargo build --workspace) && node scripts/ui-check-tracks.ts [--visible]
 
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { clickTimeline, seek } from "./ui-cutting.ts";
-import { type Page, check, combo, CTRL, dataDir, ESC, KEYS, runDir, sleep, until, withApp, withFakeOpeners } from "./ui-driver.ts";
+import { approveByKeys, clickTimeline, exportClip, seek, suggest } from "./ui-cutting.ts";
+import { type Page, check, dataDir, ESC, KEYS, runDir, sleep, storedRecords, until, withApp, withFakeOpeners } from "./ui-driver.ts";
 import {
   button,
   catchTracks,
@@ -26,15 +27,19 @@ import {
   recordingIsOpen,
   trackStates,
   trackVolumesButton,
+  trackVolumesNote,
   videoStandsStill,
 } from "./ui-finders.ts";
-import { type NightcapRecording, makeNightcap, pointAt, trackLevels } from "./ui-nightcap.ts";
+import { type NightcapRecording, audioStreams, makeNightcap, pointAt, trackLevels } from "./ui-nightcap.ts";
 import { canListen, heardLevels, startSound } from "./ui-sound.ts";
 
 const nightcapRoot = join(runDir, "nightcap");
 const exportsDir = join(runDir, "exports");
 const steamRoot = join(runDir, "home/.local/share/Steam");
 const STEAM = "bg_70_20261226_180000";
+const SUGGESTION = "A moment on the Mix";
+const NOTE = "For the preview only. Clips keep every Track as it was recorded.";
+const NO_TRACKS = "The Tracks can't be played here, so you hear the Mix.";
 let first: NightcapRecording;
 let second: NightcapRecording;
 let broken: NightcapRecording;
@@ -63,7 +68,9 @@ function seed(): NodeJS.ProcessEnv {
   pointAt(nightcapRoot);
   mkdirSync(dataDir, { recursive: true });
   writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ exportDirOverride: exportsDir, youAre: YOU }));
-  return { HOME: join(runDir, "home"), PATH: withFakeOpeners(), ...sound };
+  const env = { HOME: join(runDir, "home"), PATH: withFakeOpeners(), ...sound };
+  suggest(idOf(first), env, SUGGESTION, 30, 38);
+  return env;
 }
 
 const open = async (page: Page, id: string) => {
@@ -102,33 +109,40 @@ const allButGame = (l: Levels) => gone(l.game) && [l.mic, l.voice, l.other].ever
 /** Early sound shows from about 45 ms on, late sound from about 125 ms; a busy machine gets some more room. */
 const isInTime = (ms: number) => ms > -125 && ms < 90;
 
-/** The middle one of ten looks, as a single one can be off by 50 ms. The app may need a few tries. `rate`: the playback speed. */
+/**
+ * The middle one of ten looks, as a single one can be off by 50 ms. The app may need a few tries, as long as the video
+ * runs. `rate`: the playback speed. A failure shows every try.
+ */
 const inTime = async (page: Page, what: string, rate = 1) => {
-  let got: number[] = [];
-  for (let tries = 0; tries < 4 && (tries === 0 || !got.every(isInTime)); tries++) {
+  const tries: number[][] = [];
+  while (tries.length < 4 && !tries.at(-1)?.every(isInTime)) {
     await sleep(2_000);
     const looks: number[][] = [];
     for (let i = 0; i < 10; i++) {
-      looks.push(await trackOffsets(page));
+      const look = await trackOffsets(page);
+      if (!look) break;
+      looks.push(look);
       await sleep(100);
     }
-    got = [0, 1, 2, 3].map((track) => Math.round(looks.map((l) => l[track]).sort((x, y) => x - y)[5] / rate));
+    if (looks.length < 10) break;
+    tries.push([0, 1, 2, 3].map((track) => Math.round(looks.map((l) => l[track]).sort((x, y) => x - y)[5] / rate)));
   }
-  check(`${what}, the Tracks are in time with the picture: ${got.join(", ")} ms`, got.every(isInTime));
+  const got = tries.map((t) => t.join(", ")).join(" ms, then ");
+  check(`${what}, the Tracks are in time with the picture: ${got || "the video stopped at once"} ms`, !!tries.at(-1)?.every(isInTime));
 };
 
-async function exportClip(page: Page, from: number, to: number, meanwhile?: () => Promise<void>): Promise<string> {
-  const before = existsSync(exportsDir) ? readdirSync(exportsDir) : [];
-  await page.key("k");
-  await seek(page, from);
-  await page.key("i");
-  await seek(page, to);
-  await page.key("o");
-  await combo(page, CTRL, "e");
-  await meanwhile?.();
-  const isNew = () => (existsSync(exportsDir) ? readdirSync(exportsDir) : []).find((f) => f.endsWith(".mp4") && !f.endsWith(".part.mp4") && !before.includes(f));
-  const file = await until("the clip", isNew, 60_000);
-  return join(exportsDir, file);
+/** Checks that the clip has the full Mix and every Track, alone and as loud as it was recorded. */
+function checkTracks(what: string, clip: string) {
+  const names = audioStreams(clip).join();
+  check(`${what} has the Mix and the four Tracks: ${names}`, names === "Mix*,Game,Mic,Voice,Other");
+  // The start of a joined clip, before its first crossfade.
+  const mix = trackLevels(clip, 0, 2);
+  check(`its Mix is the full one: ${say(mix)}`, all(mix));
+  for (const [i, track] of (["game", "mic", "voice", "other"] as const).entries()) {
+    const levels = trackLevels(clip, i + 1, 2);
+    const alone = Object.entries(levels).every(([name, db]) => (name === track ? there(db) : gone(db)));
+    check(`and its ${track} is there alone, at full level: ${say(levels)}`, alone);
+  }
 }
 
 async function steps(page: Page) {
@@ -143,6 +157,7 @@ async function steps(page: Page) {
   await page.click(button("Track volumes"));
   await until("the sliders", () => shows(page, trackSlider("Game")));
   check("they start at 100 %", (await trackSliderValues(page)).join() === "100,100,100,100");
+  check("they say that they are for the preview only", (await trackVolumesNote(page)) === NOTE);
   await page.screenshot("sliders");
   await inTime(page, "once the sliders are open");
   await listen("all Tracks at 100 % sound like the Mix", all);
@@ -189,16 +204,19 @@ async function steps(page: Page) {
   await page.key(ESC);
   check("Esc closes the sliders", !(await shows(page, trackSlider("Game"))));
 
-  const clip = trackLevels(await exportClip(page, 10, 14));
-  check(`the clip has no Game and the others at their level: ${say(clip)}`, allButGame(clip));
+  checkTracks("a clip exported with Game at 0 %", await exportClip(page, exportsDir, 10, 14));
+  checkTracks("a joined one", await exportClip(page, exportsDir, 16, 26, [19, 22]));
 
-  // Asked for with other volumes, then another Recording is opened at once.
+  await page.click(tab("Highlights"));
+  await approveByKeys(page, SUGGESTION);
+  checkTracks("a highlight approved with it", storedRecords(idOf(first))[0].clip!);
+  await page.click(tab("Export"));
+
+  // A change that isn't saved, then another Recording is opened.
   await page.click(button("Track volumes (changed)"));
   await setTrack(page, "Voice", KEYS.Home);
   await page.key(ESC);
-  const kept = await exportClip(page, 5, 25, () => open(page, idOf(second)));
-  const both = trackLevels(kept);
-  check(`a clip keeps the volumes it was asked for with, also with another Recording open: ${say(both)}`, gone(both.game) && gone(both.voice) && there(both.mic));
+  await open(page, idOf(second));
   await open(page, idOf(first));
   await page.click(button("Track volumes"));
   check("a change is forgotten when the Recording closes", (await trackSliderValues(page)).join() === "100,100,100,100");
@@ -274,27 +292,39 @@ async function steps(page: Page) {
     // A click outside the player's column closed the sliders.
     await page.click(trackVolumesButton);
   };
-  growing.append(4);
+  // Enough of it for the tries of `inTime` on a busy machine: the video has to run for each.
+  growing.append(10);
   growing.age("recording");
-  await refreshed("1:21");
+  await refreshed("1:39");
   check("after Refresh its volumes are as they were set", (await trackSliderValues(page)).join() === "0,100,100,0");
-  await clickTimeline(page, 70, 81);
+  await clickTimeline(page, 70, 99);
   await leaveFocus(page);
   await page.key(" ");
   await inTime(page, "in new footage");
-  await clickTimeline(page, 70, 81);
+  await clickTimeline(page, 70, 99);
   await page.key(" ");
   await listen("in new footage, the Tracks are heard at their volumes", onlyMicAndVoice);
-  await clickTimeline(page, 62, 81);
+  await clickTimeline(page, 96, 99);
+  await page.key(" ");
+  await until("the recording to end", () => videoStandsStill(page), 30_000);
+  await page.key(" ");
+  const playsFromStart = async () => !(await videoStandsStill(page)) && (await playheadSeconds(page)) < 8;
+  await until("it to play from the start again", playsFromStart, 30_000).catch(async (e) => {
+    console.log(await states());
+    throw e;
+  });
+  await inTime(page, "played again from the start");
+  await listen("and from there they are heard", onlyMicAndVoice);
+  await clickTimeline(page, 62, 99);
   growing.trim(6);
-  await clickTimeline(page, 5, 81);
+  await clickTimeline(page, 5, 99);
   await page.key(" ");
   await inTime(page, "behind footage deleted since");
   await listen("and there they are heard", onlyMicAndVoice);
   await page.key("k");
   // Trimming leaves it finished, so its newest chunk counts too.
-  await refreshed("1:06");
-  await clickTimeline(page, 2, 66);
+  await refreshed("1:24");
+  await clickTimeline(page, 2, 84);
   await page.key(" ");
   await inTime(page, "after Refresh, with other times");
   await listen("and there they are heard", onlyMicAndVoice);
@@ -310,11 +340,13 @@ async function steps(page: Page) {
   await page.key("k");
 
   await open(page, idOf(broken));
-  await until("the message", () => shows(page, toast("so you hear the Mix")), 30_000);
+  await until("the message", () => shows(page, toast(NO_TRACKS)), 30_000);
+  check("it promises nothing about clips", !(await shows(page, toast("Clips"))));
   await seek(page, 5);
   await page.key(" ");
   await listen("a Recording whose Tracks can't be played plays the Mix", all);
   await page.click(trackVolumesButton);
+  check("and the sliders say the same", (await trackVolumesNote(page)) === NO_TRACKS);
   await page.screenshot("cannot be played");
   await page.key(ESC);
   await page.key("k");
@@ -326,11 +358,14 @@ async function steps(page: Page) {
     await page.key(" ");
     await listen("and plays its one sound, whatever the defaults", all);
     await page.click(tab("Export"));
-    const levels = trackLevels(await exportClip(page, 10, 14));
-    check(`and exports it: ${say(levels)}`, all(levels));
+    const clip = await exportClip(page, exportsDir, 10, 14);
+    check(`and exports it: ${say(trackLevels(clip))}`, all(trackLevels(clip)) && audioStreams(clip).length === 1);
   }
-  const logs = readdirSync(join(dataDir, "exports")).map((f) => readFileSync(join(dataDir, "exports", f), "utf8"));
-  check("only the clips with changed volumes have them in their records", logs.filter((l) => l.includes('"tracks"')).length === 1 && logs.some((l) => /"game": ?0/.test(l) && /"voice": ?0/.test(l)));
+  type Log = { clips: { sound: string; tracks?: unknown }[] };
+  const logs = readdirSync(join(dataDir, "exports")).map((f) => JSON.parse(readFileSync(join(dataDir, "exports", f), "utf8")) as Log);
+  const clips = logs.flatMap((l) => l.clips);
+  check("no clip's record holds volumes", clips.length === 4 && clips.every((c) => c.tracks === undefined));
+  check("and the two of the Nightcap Recording say that they have Tracks", clips.filter((c) => c.sound === "tracks").length === 2);
 }
 
 await withApp(steps, { seed });

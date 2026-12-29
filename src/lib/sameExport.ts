@@ -1,4 +1,4 @@
-import type { EncodeOpts, ExportedClip_Serialize as ExportedClip, RecentEntry_Serialize as RecentEntry, Segment, TrackVolumes } from "../bindings";
+import type { EncodeOpts, ExportedClip_Serialize as ExportedClip, RecentEntry_Serialize as RecentEntry, Segment } from "../bindings";
 
 /** What an export was asked to write. */
 export type AskedExport = {
@@ -7,10 +7,10 @@ export type AskedExport = {
   /** The name asked for, before it is made unique; `null`: the default name. */
   name: string | null;
   opts: EncodeOpts;
-  /** The volumes of its Tracks; `null`: the Mix. */
-  tracks: TrackVolumes | null;
   /** The folder, the default one as its path. */
   dir: string;
+  /** The clip holds the Tracks beside the Mix, as every new one of a recording with separate Tracks does. */
+  hasTracks: boolean;
 };
 
 /** How far two times of the same segment can be apart after a round trip through the ledger's JSON. */
@@ -30,8 +30,9 @@ export function sameExport(logged: readonly RecentEntry[], asked: AskedExport): 
           segments: entry.segments,
           name: entry.name ?? null,
           opts: entry.opts,
-          tracks: entry.tracks ?? null,
           dir: entry.path.slice(0, Math.max(entry.path.lastIndexOf("/"), entry.path.lastIndexOf("\\")) + 1),
+          // One that had to do without the Tracks is what a new export would give: the damage is on disk.
+          hasTracks: entry.sound === "tracksUnreadable" ? asked.hasTracks : entry.sound === "tracks",
         },
         asked,
       ),
@@ -43,9 +44,9 @@ export function sameExport(logged: readonly RecentEntry[], asked: AskedExport): 
 export function sameRequest(a: AskedExport, b: AskedExport): boolean {
   return (
     a.name === b.name &&
+    a.hasTracks === b.hasTracks &&
     sameSegments(a.segments, b.segments) &&
     sameValue(a.opts, b.opts) &&
-    sameValue(a.tracks, b.tracks) &&
     folderKey(a.dir) === folderKey(b.dir)
   );
 }

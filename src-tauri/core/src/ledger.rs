@@ -24,7 +24,6 @@ use crate::error::{AppError, AppResult};
 use crate::highlights::{self, Segment, file_error, moved_segments, read, write_atomic};
 use crate::steam::recordings::file_stem;
 use crate::stored_ranges::{self, moved};
-use crate::tracks::TrackVolumes;
 
 /// The newest file format version this build reads, and the one it writes. Version 1 has ranges in video
 /// time, version 2 counts them from the Recording's start.
@@ -108,6 +107,20 @@ pub struct EncodeOpts {
     pub target: Quality,
 }
 
+/// What a Clip has for its sound.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum LoggedSound {
+    /// The Mix alone. What an entry that doesn't say has.
+    #[default]
+    Mix,
+    /// The Mix and the four Tracks.
+    Tracks,
+    /// The Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
+    /// this Clip counts as the same.
+    TracksUnreadable,
+}
+
 /// One Clip exported from a Recording.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -136,9 +149,9 @@ pub struct ExportedClip {
     /// before the ledger kept it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opts: Option<EncodeOpts>,
-    /// The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tracks: Option<TrackVolumes>,
+    /// What it has for its sound. Not named `tracks`: older entries have Track volumes under that.
+    #[serde(default)]
+    pub sound: LoggedSound,
     #[specta(type = specta_typescript::Number)]
     pub size_bytes: u64,
     /// RFC 3339 local time.
@@ -395,13 +408,58 @@ pub fn attach_link(
     }
 }
 
+/// Where a logged Clip starts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipStart {
+    pub recording: String,
+    /// Where its first segment starts, counted from the Recording's start.
+    pub start_s: f64,
+}
+
+/// Where the Clip at `clip_path` starts, by its newest entry: in the log of `recording` when it is known,
+/// else in any. `None` when no log that can be read has it, or when that log is still in video time.
+pub fn start_of(data_dir: &Path, clip_path: &Path, recording: Option<&str>) -> Option<ClipStart> {
+    let warn = |what: &str, e: AppError| log::warn!("not looking for a clip's start in {what}: {}", e.full());
+    let ids = match recording {
+        Some(id) => vec![id.to_owned()],
+        None => logged_recordings(data_dir).unwrap_or_else(|e| {
+            warn("the export logs", e);
+            Vec::new()
+        }),
+    };
+    let mut newest = None;
+    for id in ids {
+        let file = match load(&log_path(data_dir, &id)) {
+            Ok(Some(file)) => file,
+            Ok(None) => continue,
+            Err(e) => {
+                warn(&format!("the exports of {id}"), e);
+                continue;
+            }
+        };
+        for clip in file.clips.iter().filter(|c| c.path == clip_path) {
+            let finished = finished(clip);
+            if newest.as_ref().is_none_or(|(at, _)| finished >= *at) {
+                let start_s = clip.segments.first().map_or(clip.in_s, |s| s.start_s);
+                let start = (file.version > VIDEO_TIME_VERSION).then(|| ClipStart { recording: id.clone(), start_s });
+                newest = Some((finished, start));
+            }
+        }
+    }
+    newest?.1
+}
+
 // --- Recent exports ------------------------------------------------------------------------------
+
+/// When the Clip was finished; `None`, the oldest, for a time that can't be read.
+fn finished(clip: &ExportedClip) -> Option<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(&clip.finished_at).ok()
+}
 
 /// The newest [`RECENT_LIMIT`] Clips across all logs, newest first, each with whether its file still
 /// exists. Their times are the stored ones, from their Recording's start (video time in a log that
 /// [`migrate`] hasn't converted yet). A Clip removed from Recent is left out of those, not replaced by an older one; a file exported to again shows its newest Clip once.
 pub fn recent(data_dir: &Path) -> AppResult<Vec<RecentEntry>> {
-    let finished = |c: &ExportedClip| DateTime::<FixedOffset>::parse_from_rfc3339(&c.finished_at).ok();
     let mut clips: Vec<(String, ExportedClip)> = all_logged(data_dir)?
         .into_iter()
         .flat_map(|(id, clips)| clips.into_iter().map(move |c| (id.clone(), c)))
@@ -562,7 +620,7 @@ pub fn import_recent_exports(data_dir: &Path, legacy: &serde_json::Value) -> App
                     clips.push(ExportedClip {
                         preset: None,
                         opts: None,
-                        tracks: None,
+                        sound: LoggedSound::Mix,
                         path: entry.path,
                         name: entry.name,
                         game_name: entry.game_name,

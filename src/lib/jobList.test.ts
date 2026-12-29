@@ -13,7 +13,7 @@ const RANGE = "0:01–0:08";
 const queued = (name: string, status: JobStatus, over: Partial<Job> = {}): Job => ({
   jobId: name,
   gameName: "Goblin Tunnels",
-  export: { sessionId: "rec", offsetS: 0, segments, name, dir: null, opts: {} as never, preset: "original", tracks: null },
+  export: { sessionId: "rec", offsetS: 0, segments, name, dir: null, opts: {} as never, preset: "original", hasTracks: false },
   path: null,
   upload: null,
   defaultTitle: "Goblin Tunnels",

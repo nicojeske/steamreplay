@@ -13,18 +13,20 @@ pub mod queue;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use chrono::NaiveDateTime;
 use futures_util::future::BoxFuture;
 use serde::Serialize;
 use specta::Type;
 use tokio_util::sync::CancellationToken;
 
-use crate::fireshare::{Client, UploadResult};
+use crate::fireshare::{Client, ClipFacts, FireshareOptions, UploadResult, you};
 use crate::media::clip_export::{self, Clip, Request};
 use crate::media::export::{ExportResult, Exported};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{HighlightRecord, moved_segments};
-use steamreplay_core::media::ffmpeg::ProgressFn;
-use steamreplay_core::steam::recordings::SessionDetail;
+use steamreplay_core::media::ffmpeg::{FfmpegPaths, ProgressFn};
+use steamreplay_core::steam::recordings::{self, SessionDetail};
+use steamreplay_core::tracks;
 
 /// The step a job is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -52,6 +54,9 @@ pub enum JobEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         exported: Option<PathBuf>,
     },
+    /// The clip was exported with the Mix alone, as a Track of its Recording couldn't be read. Said once, before the
+    /// job ends or goes on.
+    TracksUnreadable,
     /// The job ended well.
     Done {
         /// A Highlight publish: the record as stored at the end (`None` if it is gone).
@@ -98,6 +103,11 @@ fn not_connected() -> AppError {
 /// Where a job's events go.
 pub type Report = Arc<dyn Fn(JobEvent) + Send + Sync>;
 
+/// The start of the Recording with this id ([`SessionSummary::recording_start`]), if it is on disk.
+///
+/// [`SessionSummary::recording_start`]: steamreplay_core::steam::recordings::SessionSummary::recording_start
+pub type FindStart = Arc<dyn Fn(&str) -> Option<NaiveDateTime> + Send + Sync>;
+
 /// What every job is given.
 pub struct Ctx {
     /// The app's data folder: highlights files and export logs.
@@ -106,6 +116,12 @@ pub struct Ctx {
     pub work_dir: PathBuf,
     /// The connected Fireshare server; `None` when Fireshare isn't connected.
     pub fireshare: Option<Client>,
+    /// The "You are" setting.
+    pub you: Arc<dyn you::Choice>,
+    /// This machine's ffmpeg, by which an upload tells whether a Clip has Tracks; `None` if there is none.
+    pub ffmpeg: Option<FfmpegPaths>,
+    /// Asked about a Recording whose id doesn't tell its start: a saved clip.
+    pub find_start: FindStart,
     pub cancel: CancellationToken,
     pub report: Report,
 }
@@ -125,6 +141,67 @@ impl Ctx {
         }
     }
 
+    /// The server's upload options, read with [`you::options`].
+    async fn upload_options(&self, client: &Client) -> AppResult<FireshareOptions> {
+        self.cancellable(you::options(self.you.as_ref(), client)).await
+    }
+
+    /// What the app knows by itself of the Clip `file`, for its upload to `client`'s server: who is on its Mic
+    /// (see [`Ctx::recorder_id`], also for `options`) and, from `start`, its Recording and how long after that
+    /// one's start it starts, when it was recorded.
+    async fn clip_facts(
+        &self,
+        client: &Client,
+        file: &Path,
+        start: Option<(&str, f64)>,
+        options: Option<&FireshareOptions>,
+    ) -> AppResult<ClipFacts> {
+        let recorded_at = match start {
+            Some((recording, start_s)) => self.recorded_at(recording, start_s).await,
+            None => None,
+        };
+        let recorder_id = self.recorder_id(client, file, options).await?;
+        Ok(ClipFacts { recorded_at, recorder_id, ..Default::default() })
+    }
+
+    /// The id `client`'s server has for the "You are" Person, by which an upload of the Clip `file` names who
+    /// is on its Mic. `None`: the Clip has no Tracks, nobody is chosen, or the server doesn't list them.
+    /// `options` are the server's, if the job has read them; else they are read here, for a Clip with Tracks.
+    async fn recorder_id(
+        &self,
+        client: &Client,
+        file: &Path,
+        options: Option<&FireshareOptions>,
+    ) -> AppResult<Option<u32>> {
+        let (Some(you), Some(ffmpeg)) = (self.you.stored(), &self.ffmpeg) else { return Ok(None) };
+        // A file that is gone is the upload's to report.
+        if !file.is_file() || !tracks::has_tracks(ffmpeg, file, &self.cancel).await? {
+            return Ok(None);
+        }
+        let read;
+        let options = match options {
+            Some(options) => options,
+            None => {
+                read = self.upload_options(client).await?;
+                &read
+            }
+        };
+        Ok(you::found(&you, &options.persons, client.server()).map(|you| you.person_id))
+    }
+
+    /// When a Clip of `recording` was recorded that starts `start_s` after the Recording's start, as an
+    /// upload says it; `None` where that can't be known.
+    async fn recorded_at(&self, recording: &str, start_s: f64) -> Option<String> {
+        let start = match recordings::background_start(recording) {
+            Some(start) => start,
+            None => {
+                let (find, id) = (self.find_start.clone(), recording.to_owned());
+                blocking(move || Ok(find(&id))).await.ok()??
+            }
+        };
+        Some(recordings::recorded_at(start, start_s))
+    }
+
     /// `step`, or [`AppError::Cancelled`] as soon as the job is cancelled.
     async fn cancellable<T>(&self, step: impl Future<Output = AppResult<T>>) -> AppResult<T> {
         tokio::select! {
@@ -132,6 +209,11 @@ impl Ctx {
             r = step => r,
         }
     }
+}
+
+/// Runs filesystem work off the async runtime.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}").into()))?
 }
 
 /// Writes clips. The app's is [`ClipExporter`]; tests pass a stub.
@@ -207,10 +289,14 @@ impl Joiner for ClipJoiner {
 pub(crate) mod stub {
     use super::*;
     use crate::media::clip_export::Target;
+    use steamreplay_core::app::You;
+    use steamreplay_core::ledger::LoggedSound;
 
     pub enum Stub {
         /// Writes `bytes` as the clip, reporting half way and done.
         Writes(&'static [u8]),
+        /// Writes a clip with the Mix alone, as from a Recording with a broken Track.
+        WritesMixAlone,
         Fails,
         /// Reports that it started, then runs until it is cancelled.
         Hangs,
@@ -229,7 +315,8 @@ pub(crate) mod stub {
                 };
                 (job.progress)(0.5);
                 match self {
-                    Stub::Writes(bytes) => {
+                    Stub::Writes(_) | Stub::WritesMixAlone => {
+                        let bytes = if let Stub::Writes(bytes) = self { bytes } else { &b"clip"[..] };
                         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                         std::fs::write(&path, bytes).unwrap();
                     }
@@ -254,10 +341,38 @@ pub(crate) mod stub {
                     Target::Folder { name, .. } => name.map(str::to_owned),
                     Target::File { .. } => None,
                 };
-                Ok(Clip { result, name })
+                let sound =
+                    if matches!(self, Stub::WritesMixAlone) { LoggedSound::TracksUnreadable } else { LoggedSound::Mix };
+                Ok(Clip { result, name, sound })
             })
         }
     }
+
+    /// The "You are" setting in memory.
+    pub struct Chosen(std::sync::Mutex<Option<You>>);
+
+    impl you::Choice for Chosen {
+        fn stored(&self) -> Option<You> {
+            self.0.lock().unwrap().clone()
+        }
+
+        fn keep(&self, you: Option<You>) -> AppResult<()> {
+            *self.0.lock().unwrap() = you;
+            Ok(())
+        }
+    }
+
+    pub fn chosen(you: You) -> Arc<Chosen> {
+        chosen_or_nobody(Some(you))
+    }
+
+    pub fn chosen_or_nobody(you: Option<You>) -> Arc<Chosen> {
+        Arc::new(Chosen(std::sync::Mutex::new(you)))
+    }
+
+    /// Upload options with the Persons Ana (3) and Ben (4), and no games or tags.
+    pub const PERSONS: &str = r#"{"games":[],"tags":[],"folder_rules":{"video":[],"image":[]},
+        "persons":[{"id":3,"name":"Ana"},{"id":4,"name":"Ben"}]}"#;
 
     /// A context on `data_dir` whose events land in the returned list.
     pub fn ctx(data_dir: &std::path::Path, fireshare: Option<Client>) -> (Ctx, Arc<std::sync::Mutex<Vec<JobEvent>>>) {
@@ -267,6 +382,9 @@ pub(crate) mod stub {
             data_dir: data_dir.to_owned(),
             work_dir: data_dir.join("job"),
             fireshare,
+            you: Arc::new(Chosen(Default::default())),
+            ffmpeg: None,
+            find_start: Arc::new(|_| None),
             cancel: CancellationToken::new(),
             report: Arc::new(move |e| seen.lock().unwrap().push(e)),
         };

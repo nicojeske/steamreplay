@@ -150,7 +150,7 @@ export function Player({ id, onInfo, playingOn }: Props) {
       },
       onFailed: (message) => {
         useTrackVolumes.setState({ failed: true });
-        toast.error(new Failure("The Tracks of this recording can't be played, so you hear the Mix. Clips still get the volumes you set.", message));
+        toast.error(new Failure("The Tracks can't be played here, so you hear the Mix.", message));
       },
     });
     trackSoundRef.current = sound;
@@ -264,13 +264,19 @@ export function Player({ id, onInfo, playingOn }: Props) {
   const ready = load.kind === "ready";
   const fps = ready ? load.info.fps : 60;
 
+  // Play at the end starts from the beginning, the Tracks with it. Left to the element, it goes to 0, which is not
+  // loaded any more, and on from where the buffer starts, while the Tracks play from 0.
+  const play = () => {
+    if (videoRef.current?.ended) useView.getState().seek(0);
+    playerRef.current?.play();
+  };
   // Through the player, which also knows of a seek that is still loading.
   const togglePlay = () => {
     const player = playerRef.current;
     if (!player) return;
     setReverse(0);
     if (player.playing) player.pause();
-    else player.play();
+    else play();
   };
   const pause = () => {
     setReverse(0);
@@ -283,7 +289,7 @@ export function Player({ id, onInfo, playingOn }: Props) {
     setReverse(0);
     if (!player.playing) {
       video.playbackRate = 1;
-      player.play();
+      play();
     } else {
       video.playbackRate = RATES[(RATES.indexOf(video.playbackRate) + 1) % RATES.length] ?? 1;
     }

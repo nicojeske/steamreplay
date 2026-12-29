@@ -1534,3 +1534,38 @@ describe("typedRange (what is selected after typing)", () => {
       expect(undo(record(startSession(d), next)).doc).toBe(d);
   });
 });
+
+describe("the Mic's Speaker (label `mic`)", () => {
+  const speaker = (label: string) => ({ label, name: null, personId: null, status: "anonymous" as const, score: null, hasVoice: false });
+  const clip = (...labels: string[]) =>
+    fromTranscript({
+      language: "en",
+      speakers: labels.map(speaker),
+      words: labels.map((l, i) => ({ text: l, start: i, end: i + 0.5, speaker: l, logprob: -0.1, unsure: false })),
+      correction: null,
+    } as unknown as ClipTranscript);
+
+  it("is the first Speaker, whatever the others are", () => {
+    expect(speakerLabels(clip("speaker_2", "mic", "speaker_1"))).toEqual(["mic", "speaker_1", "speaker_2"]);
+    expect(speakerLabels(clip("speaker_0", "mic"))).toEqual(["mic", "speaker_0"]);
+  });
+
+  it("leaves `speaker_1` to the Speaker added next to it alone, as Fireshare's editor does", () => {
+    expect(speakerLabels(addSpeaker(clip("mic")))).toEqual(["mic", "speaker_1"]);
+    expect(speakerLabels(addSpeaker(addSpeaker(clip("mic"))))).toEqual(["mic", "speaker_1", "speaker_2"]);
+  });
+
+  it("counts on from the highest number when there are others", () => {
+    expect(nextLabel(clip("mic", "speaker_3"))).toBe("speaker_4");
+  });
+
+  it("still counts as one of the clip's once it is merged away", () => {
+    const d = clip("mic", "speaker_0");
+    expect(nextLabel(mergeSpeakers(d, "speaker_0", "mic", null))).toBe("speaker_1");
+  });
+
+  it("changes no label of a clip without it", () => {
+    expect(nextLabel(clip())).toBe("speaker_0");
+    expect(nextLabel(clip("speaker_0"))).toBe("speaker_1");
+  });
+});

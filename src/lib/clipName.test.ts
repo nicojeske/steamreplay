@@ -23,6 +23,7 @@ const logged = (over: Partial<ExportedClip> = {}): ExportedClip => ({
   mode: "fast",
   sizeBytes: 1000,
   finishedAt: "2026-12-24T21:10:00+01:00",
+  sound: "mix",
   removedFromRecent: false,
   ...over,
 });
@@ -33,7 +34,7 @@ const exporting: JobStatus = { kind: "running", phase: "export", fraction: 0.4 }
 const job = (status: JobStatus, over: Partial<Job> = {}, name: string | null = null): Job => ({
   jobId: "j1",
   gameName: "Goblin Tunnels",
-  export: { sessionId: "rec", offsetS: 0, segments, name, dir: null, opts: ORIGINAL_OPTS, preset: "original", tracks: null },
+  export: { sessionId: "rec", offsetS: 0, segments, name, dir: null, opts: ORIGINAL_OPTS, preset: "original", hasTracks: false },
   path: null,
   upload: null,
   defaultTitle: "Goblin Tunnels, Dec 24",

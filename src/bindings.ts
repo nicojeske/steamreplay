@@ -233,8 +233,6 @@ export const commands = {
 	expected: Status,
 	saved: TitledSegments,
 	people: string[],
-	/**  The volumes of the recording's Tracks in the clip; null: the Mix. */
-	tracks: TrackVolumes | null,
 } | null, upload: {
 	/**  The recording's Steam game, whose remembered Fireshare game the upload uses when `game` is null. */
 	steamGame: string,
@@ -391,8 +389,6 @@ export const commands = {
 	id: number,
 	name: string,
 } | null) => typedError<null, AppError>(__TAURI_INVOKE("set_you_are", { person })),
-	/**  Every Person on the connected Fireshare. Brings the name in "You are" up to date. */
-	firesharePersons: () => typedError<Person[], AppError>(__TAURI_INVOKE("fireshare_persons")),
 	/**  Every clip SteamReplay uploaded, across all recordings: highlights and exports with a share link. */
 	listUploadedClips: () => typedError<UploadedClip[], AppError>(__TAURI_INVOKE("list_uploaded_clips")),
 	/**
@@ -506,8 +502,6 @@ export type ApproveRequest = {
 	expected: Status,
 	saved: TitledSegments,
 	people: string[],
-	/**  The volumes of the recording's Tracks in the clip; null: the Mix. */
-	tracks: TrackVolumes | null,
 };
 
 /**  How a segment is decoded, scaled and encoded. */
@@ -759,8 +753,6 @@ export type ExportRequest = {
 	opts: EncodeOpts,
 	/**  The preset `opts` come from, kept in the Clip ledger. */
 	preset: ExportPreset,
-	/**  The volumes of a Nightcap Recording's Tracks; `None`: the Recording's one sound, the Mix. */
-	tracks: TrackVolumes | null,
 };
 
 export type ExportResult = {
@@ -802,8 +794,8 @@ export type ExportedClip_Deserialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
-	/**  The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix. */
-	tracks?: TrackVolumes | null,
+	/**  What it has for its sound. Not named `tracks`: older entries have Track volumes under that. */
+	sound?: LoggedSound,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -838,8 +830,8 @@ export type ExportedClip_Serialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
-	/**  The volumes of a Nightcap Recording's Tracks in it. `None`: it has the Recording's one sound, the Mix. */
-	tracks?: TrackVolumes | null,
+	/**  What it has for its sound. Not named `tracks`: older entries have Track volumes under that. */
+	sound: LoggedSound,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -873,6 +865,8 @@ export type FireshareOptions = {
 	games: Game[],
 	tags: Tag[],
 	folderRules: FolderRule[],
+	/**  Every Person, by name; empty from a Fireshare that lists none. */
+	persons: Person[],
 };
 
 /**  Uploads of this game go to `folder` on the server. */
@@ -910,6 +904,11 @@ export type Gag_Deserialize = {
 	 *  now to tell a video that is out of date.
 	 */
 	videoMembers?: string[],
+	/**
+	 *  Where the video starts, in seconds from the Recording's start: where the first of `video_members`
+	 *  did when it was made. `None` when that wasn't known, or by an earlier version.
+	 */
+	videoStartS?: number | null,
 	fireshareUrl?: string | null,
 };
 
@@ -935,6 +934,11 @@ export type Gag_Serialize = {
 	 *  now to tell a video that is out of date.
 	 */
 	videoMembers?: string[],
+	/**
+	 *  Where the video starts, in seconds from the Recording's start: where the first of `video_members`
+	 *  did when it was made. `None` when that wasn't known, or by an earlier version.
+	 */
+	videoStartS?: number | null,
 	fireshareUrl?: string | null,
 };
 
@@ -1036,6 +1040,11 @@ export type JobEvent_Deserialize =
 ({ kind: "running"; phase: JobPhase; fraction: number; 
 /**  The clip an export-queue job exported, said once as its upload starts. */
 exported: string | null }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
+/**
+ *  The clip was exported with the Mix alone, as a Track of its Recording couldn't be read. Said once, before the
+ *  job ends or goes on.
+ */
+({ kind: "tracksUnreadable" }) & { error?: never; export?: never; exported?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never } | 
 /**  The job ended well. */
 ({ kind: "done"; 
 /**  A Highlight publish: the record as stored at the end (`None` if it is gone). */
@@ -1060,6 +1069,11 @@ export type JobEvent_Serialize =
 ({ kind: "running"; phase: JobPhase; fraction: number; 
 /**  The clip an export-queue job exported, said once as its upload starts. */
 exported?: string | null }) & { error?: never; export?: never; path?: never; record?: never; upload?: never } | 
+/**
+ *  The clip was exported with the Mix alone, as a Track of its Recording couldn't be read. Said once, before the
+ *  job ends or goes on.
+ */
+({ kind: "tracksUnreadable" }) & { error?: never; export?: never; exported?: never; fraction?: never; path?: never; phase?: never; record?: never; upload?: never } | 
 /**  The job ended well. */
 ({ kind: "done"; 
 /**  A Highlight publish: the record as stored at the end (`None` if it is gone). */
@@ -1127,6 +1141,18 @@ export type Listing_Serialize = {
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
 };
+
+/**  What a Clip has for its sound. */
+export type LoggedSound = 
+/**  The Mix alone. What an entry that doesn't say has. */
+"mix" | 
+/**  The Mix and the four Tracks. */
+"tracks" | 
+/**
+ *  The Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
+ *  this Clip counts as the same.
+ */
+"tracksUnreadable";
 
 export type Marker = {
 	/**  Steam's `type` field, e.g. `usermarker`, `achievement`, `error`. */
@@ -1460,7 +1486,10 @@ export type TrackChunks = {
 	v0: number,
 };
 
-/**  The volumes of the four Tracks in percent, 100 being the Track as it was recorded. */
+/**
+ *  The volumes of the four Tracks in the preview, in percent, 100 being the Track as it was recorded.
+ *  Clips take no notice of them.
+ */
 export type TrackVolumes = {
 	game: number,
 	mic: number,

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { commands, type EncodeOpts, type ExportFolder, type ExportPreset, type SessionDetail, type VideoCodec } from "../../bindings";
 import { joinedLength } from "../../lib/cuts";
-import { MIN_VIDEO_KBPS, PRESETS, presetLabel, videoKbps } from "../../lib/exportPresets";
+import { MIN_VIDEO_KBPS, PRESETS, presetLabel, soundKbps, videoKbps } from "../../lib/exportPresets";
 import { fileName } from "../../lib/format";
 import { errorMessage, unwrap } from "../../lib/ipc";
 import { useShortcut } from "../../lib/shortcuts";
@@ -11,7 +11,6 @@ import { useExports, type NewExport } from "../../state/exports";
 import { defaultTitle } from "../../state/fireshare";
 import { openPanel } from "../../state/panels";
 import { toast } from "../../state/toasts";
-import { tracksFor } from "../../state/trackVolumes";
 import { videoStart } from "../../state/videoStart";
 import { useView } from "../../state/view";
 
@@ -113,7 +112,7 @@ export function useExportForm(detail: SessionDetail) {
 
   const hasSelection = segments !== null;
   const durS = segments ? joinedLength(segments) : 0;
-  const kbps = opts.target.kind === "maxSizeMb" ? videoKbps(opts.target.mb, durS) : null;
+  const kbps = opts.target.kind === "maxSizeMb" ? videoKbps(opts.target.mb, durS, soundKbps(detail.separateTracks)) : null;
   const tooLong = hasSelection && kbps !== null && kbps < MIN_VIDEO_KBPS;
   const codecMissing = codecs !== null && !codecs.includes(opts.codec);
   const canExport = hasSelection && !tooLong && !codecMissing;
@@ -155,7 +154,7 @@ export function useExportForm(detail: SessionDetail) {
     const title = clipName ?? defaultTitle(game, new Date(new Date(detail.summary.startedAt).getTime() + segments[0].startS * 1000));
     return {
       gameName: game,
-      export: { sessionId: id, offsetS: videoStart(id), segments, name: clipName, dir: folder, opts, preset, tracks: tracksFor(id) },
+      export: { sessionId: id, offsetS: videoStart(id), segments, name: clipName, dir: folder, opts, preset, hasTracks: detail.separateTracks },
       upload: null,
       defaultTitle: title,
       label: presetLabel(preset),

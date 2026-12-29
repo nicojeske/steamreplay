@@ -1,10 +1,10 @@
-// The volumes of the open Recording's Tracks, for its preview and for what is exported of it.
+// The volumes of the open Recording's Tracks, for its preview only: clips take no notice of them.
 
 import { create } from "zustand";
 import { commands, type SessionDetail, type TrackVolumes } from "../bindings";
 import { failedTo } from "../lib/failure";
 import { unwrap } from "../lib/ipc";
-import { FULL_VOLUMES, isMix, type TrackKey } from "../lib/tracks";
+import { FULL_VOLUMES, type TrackKey } from "../lib/tracks";
 import { toast } from "./toasts";
 
 type TrackVolumesState = {
@@ -56,10 +56,4 @@ export async function saveAsDefault() {
   } catch (e) {
     toast.error(failedTo("save the Track volumes", e));
   }
-}
-
-/** The volumes that a clip of `recording` asked for now gets; `null` for the Mix. */
-export function tracksFor(recording: string): TrackVolumes | null {
-  const s = useTrackVolumes.getState();
-  return s.recording === recording && !isMix(s.volumes) ? s.volumes : null;
 }

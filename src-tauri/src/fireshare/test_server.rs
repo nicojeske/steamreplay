@@ -118,9 +118,31 @@ pub async fn mock(script: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<St
     serve(script, Some("Bearer fsk_test")).await
 }
 
+/// The value of form field `name` in a recorded request; `None` when it wasn't sent.
+pub fn field(req: &str, name: &str) -> Option<String> {
+    let at = req.find(&format!("name=\"{name}\""))?;
+    let start = at + req[at..].find("\r\n\r\n")? + 4;
+    Some(req[start..].split("\r\n").next()?.to_owned())
+}
+
+/// The value of form field `name` in the chunks among `requests`: the same in each.
+pub fn chunks_field(requests: &[String], name: &str) -> Option<String> {
+    let chunks = requests.iter().filter(|r| r.starts_with("POST /api/upload/token/chunked "));
+    let mut values: Vec<_> = chunks.map(|r| field(r, name)).collect();
+    values.dedup();
+    assert_eq!(values.len(), 1, "{name} differs between the chunks, or there are none: {values:?}");
+    values.remove(0)
+}
+
 /// A client for the scripted server.
 pub fn test_client(base: &str) -> Client {
     Client::for_test(base)
+}
+
+/// A client for the scripted server that sends `file` in two chunks.
+pub fn in_two_chunks(base: &str, file: &std::path::Path) -> Client {
+    let size = std::fs::metadata(file).unwrap().len();
+    Client::for_test(base).with_chunks_of(size.div_ceil(2))
 }
 
 /// The message of an error from Fireshare, whichever of its kinds.

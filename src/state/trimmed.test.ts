@@ -178,7 +178,7 @@ describe("a decision made before a trim", () => {
 });
 
 describe("the exports of a trimmed recording", () => {
-  const spec = { sessionId: REC, name: "ace", dir: null, opts: {} as never, preset: "original" as const, tracks: null };
+  const spec = { sessionId: REC, name: "ace", dir: null, opts: {} as never, preset: "original" as const, hasTracks: false };
   const newExport = (segments: Segment[], from: number) => ({
     gameName: "G",
     upload: null,

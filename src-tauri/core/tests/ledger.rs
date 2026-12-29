@@ -7,9 +7,9 @@ use serde_json::json;
 use steamreplay_core::error::AppError;
 use steamreplay_core::highlights::{self, ClipRequest, Segment, Status, Suggestion, TitledSegments};
 use steamreplay_core::ledger::{
-    self, EncodeOpts, ExportModeKind, ExportedClip, Quality, RECENT_LIMIT, UploadKind, UploadedClip, VideoCodec,
+    self, EncodeOpts, ExportModeKind, ExportedClip, LoggedSound, Quality, RECENT_LIMIT, UploadKind, UploadedClip,
+    VideoCodec,
 };
-use steamreplay_core::tracks::TrackVolumes;
 
 const BG: &str = "115461900/bg/bg_1445790_20261015_210120";
 const CLIP: &str = "115461900/clip/clip_1623730_20261010_164846";
@@ -27,7 +27,7 @@ fn clip(file: &str, in_s: f64) -> ExportedClip {
         mode: ExportModeKind::Precise,
         preset: None,
         opts: None,
-        tracks: None,
+        sound: LoggedSound::Mix,
         size_bytes: 1_234_567,
         finished_at: "2026-12-12T20:15:00+01:00".to_owned(),
         fireshare_url: Some("https://fireshare.example/w/abc".to_owned()),
@@ -55,6 +55,44 @@ fn write_log(data: &Path, id: &str, content: &str) -> PathBuf {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, content).unwrap();
     path
+}
+
+// --- Where a Clip starts ----------------------------------------------------------------------
+
+#[test]
+fn a_clips_start_counts_from_its_recordings_start_with_or_without_naming_the_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    ledger::record(dir.path(), BG, 0.0, &clip("other.mp4", 3.0)).unwrap();
+    // 100 s of footage were gone when it was exported; the first of its segments counts.
+    let segments = vec![Segment { start_s: 5.0, end_s: 7.0 }, Segment { start_s: 9.0, end_s: 17.5 }];
+    ledger::record(dir.path(), CLIP, 100.0, &ExportedClip { segments, ..clip("a.mp4", 5.0) }).unwrap();
+    let start = |file: &str, recording| ledger::start_of(dir.path(), Path::new(file), recording);
+    let found = Some(ledger::ClipStart { recording: CLIP.to_owned(), start_s: 105.0 });
+    assert_eq!(start("a.mp4", Some(CLIP)), found);
+    assert_eq!(start("a.mp4", None), found);
+    assert_eq!(start("b.mp4", None), None);
+    assert_eq!(start("b.mp4", Some(BG)), None);
+}
+
+#[test]
+fn the_start_of_a_file_exported_to_again_is_that_of_the_newest_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    ledger::record(dir.path(), BG, 0.0, &finished("same.mp4", 2)).unwrap();
+    ledger::record(dir.path(), CLIP, 0.0, &finished("same.mp4", 7)).unwrap();
+    ledger::record(dir.path(), BG, 0.0, &finished("same.mp4", 4)).unwrap();
+    let start = ledger::start_of(dir.path(), Path::new("same.mp4"), None).unwrap();
+    assert_eq!((start.recording.as_str(), start.start_s), (CLIP, 7.0));
+}
+
+#[test]
+fn a_clips_start_is_unknown_in_a_log_that_is_still_in_video_time_or_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = json!({"version": 1, "clips": [clip("a.mp4", 5.0)]});
+    write_log(dir.path(), BG, &old.to_string());
+    write_log(dir.path(), CLIP, "{ broken");
+    for recording in [None, Some(BG), Some(CLIP)] {
+        assert_eq!(ledger::start_of(dir.path(), Path::new("a.mp4"), recording), None, "{recording:?}");
+    }
 }
 
 // --- Recording a Clip ------------------------------------------------------------------------
@@ -108,18 +146,34 @@ fn a_clip_keeps_its_encode_options_and_one_logged_without_them_has_none() {
 }
 
 #[test]
-fn a_clip_keeps_the_volumes_of_its_tracks() {
+fn a_clip_logged_with_track_volumes_keeps_everything_but_them() {
     let dir = tempfile::tempdir().unwrap();
-    let tracks = Some(TrackVolumes { game: 0, voice: 60, ..Default::default() });
-    ledger::record(dir.path(), BG, 0.0, &clip("mix.mp4", 1.0)).unwrap();
-    ledger::record(dir.path(), BG, 0.0, &ExportedClip { tracks, ..clip("quiet.mp4", 20.0) }).unwrap();
+    // As v0.17.0 wrote it.
+    let before = json!({"version": 1, "clips": [{
+        "path": "quiet.mp4", "name": "Clip quiet.mp4", "gameName": "Deep Rock", "inS": 5.0, "outS": 17.5,
+        "segments": [{"startS": 5.0, "endS": 17.5}], "mode": "precise",
+        "tracks": {"game": 0, "mic": 100, "voice": 60, "other": 100},
+        "sizeBytes": 1_234_567, "finishedAt": "2026-12-12T20:15:00+01:00",
+        "fireshareUrl": "https://fireshare.example/w/abc", "removedFromRecent": false,
+    }]});
+    write_log(dir.path(), BG, &before.to_string());
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap(), [clip("quiet.mp4", 5.0)]);
+}
 
-    let clips = ledger::clips_of(dir.path(), BG, 0.0).unwrap();
-    assert_eq!(clips.iter().map(|c| c.tracks).collect::<Vec<_>>(), [None, tracks]);
-    let stored: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(ledger::log_path(dir.path(), BG)).unwrap()).unwrap();
-    assert!(stored["clips"][0].get("tracks").is_none(), "{stored}");
-    assert_eq!(stored["clips"][1]["tracks"], json!({"game": 0, "mic": 100, "voice": 60, "other": 100}));
+/// An entry from before Clips had Tracks beside a new export of the same selection.
+#[test]
+fn a_clip_says_whether_it_has_tracks_and_one_that_does_not_say_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = clip("old.mp4", 5.0);
+    ledger::record(dir.path(), BG, 0.0, &old).unwrap();
+    let log = ledger::log_path(dir.path(), BG);
+    let mut stored: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
+    stored["clips"][0].as_object_mut().unwrap().remove("sound").unwrap();
+    write_log(dir.path(), BG, &stored.to_string());
+
+    let new = ExportedClip { sound: LoggedSound::Tracks, ..clip("new.mp4", 5.0) };
+    ledger::record(dir.path(), BG, 0.0, &new).unwrap();
+    assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap(), [old, new]);
 }
 
 #[test]
@@ -597,7 +651,7 @@ fn the_import_adds_an_entry_whose_clip_is_missing_from_its_log() {
             mode: ExportModeKind::Fast,
             preset: None,
             opts: None,
-            tracks: None,
+            sound: LoggedSound::Mix,
             size_bytes: 77,
             finished_at: "2026-11-01T18:00:00+01:00".to_owned(),
             fireshare_url: Some("https://x/w/1".to_owned()),

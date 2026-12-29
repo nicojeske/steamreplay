@@ -161,7 +161,7 @@ function DoneMeta({ job: { status }, clip, range }: { job: Job; clip: RecentEntr
       {clip ? <ClipMeta clip={clip} range={range} /> : known.length > 0 && <span className="num">{known.join(" · ")}</span>}
       {upload && !clip?.entry.fireshareUrl && `${clip || known.length > 0 ? " · " : ""}${upload.duplicate ? "already on Fireshare" : "on Fireshare"}`}
       {result?.fellBack && (
-        <span className="warn" title="The hardware encoder failed (e.g. the GPU's session limit while Steam records)">
+        <span className="warn" title="The hardware encoder failed (e.g. the GPU's session limit while Steam records) or made the file larger than its size limit">
           {" "}
           · <TriangleAlert size={12} className="inline-icon" aria-hidden /> software fallback
         </span>

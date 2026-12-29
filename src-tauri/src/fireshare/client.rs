@@ -13,7 +13,7 @@ use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
-use super::{FireshareOptions, FolderRule, Game, Tag, TokenCheck, UploadMeta, UploadResult, hash};
+use super::{FireshareOptions, FolderRule, Game, Person, Tag, TokenCheck, UploadMeta, UploadResult, hash};
 use steamreplay_core::error::{AppError, AppResult, FILE_GONE, Message, error_chain};
 use steamreplay_core::fireshare_answer::{TOO_LARGE, is_web_page, status_details};
 use steamreplay_core::media::ffmpeg::ProgressFn;
@@ -178,6 +178,8 @@ struct RawOptions {
     tags: Vec<Tag>,
     #[serde(default)]
     folder_rules: RawFolderRules,
+    #[serde(default)]
+    persons: Vec<Person>,
 }
 
 #[derive(Deserialize, Default)]
@@ -262,6 +264,12 @@ impl Client {
         c
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_chunks_of(mut self, bytes: u64) -> Self {
+        self.chunk_bytes = bytes;
+        self
+    }
+
     /// The address of the Fireshare this talks to.
     pub fn server(&self) -> &str {
         &self.base
@@ -303,7 +311,7 @@ impl Client {
         Err(Answer::read(resp).await?.error())
     }
 
-    /// Games, tags and folder rules an upload may use.
+    /// Games, tags and folder rules an upload may use, and the Persons of the server.
     pub async fn options(&self) -> AppResult<FireshareOptions> {
         let resp = self.send(self.get("/api/upload/token/options"), &CancellationToken::new()).await?;
         let raw: RawOptions = self.json(resp).await?;
@@ -317,6 +325,7 @@ impl Client {
                 .into_iter()
                 .map(|r| FolderRule { folder: r.folder, game_id: r.game_id })
                 .collect(),
+            persons: raw.persons,
         })
     }
 
@@ -523,6 +532,9 @@ impl Chunk<'_> {
         if let Some(f) = meta.folder.as_deref().filter(|f| !f.is_empty()) {
             form = form.text("folder", f.to_owned());
         }
+        for (name, value) in meta.facts.fields() {
+            form = form.text(name, value.into_owned());
+        }
         Ok(form.part("blob", blob))
     }
 }
@@ -531,8 +543,10 @@ impl Chunk<'_> {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::super::test_server::{message, mock, test_client};
+    use super::super::ClipFacts;
+    use super::super::test_server::{field, message, mock, test_client};
     use super::*;
+    use steamreplay_core::highlights::Kind;
 
     #[test]
     fn completes_a_server_address() {
@@ -669,13 +683,6 @@ mod tests {
         (dir, path)
     }
 
-    fn field(req: &str, name: &str) -> String {
-        let marker = format!("name=\"{name}\"");
-        let at = req.find(&marker).unwrap_or_else(|| panic!("no {name} in {req}"));
-        let start = at + req[at..].find("\r\n\r\n").unwrap() + 4;
-        req[start..].split("\r\n").next().unwrap().to_owned()
-    }
-
     use std::path::PathBuf;
 
     #[tokio::test]
@@ -694,6 +701,13 @@ mod tests {
             game_id: Some(7),
             tag_ids: vec![1, 3],
             folder: Some("Deadlock".into()),
+            facts: ClipFacts {
+                recorder_id: Some(3),
+                recorded_at: Some("2026-10-25T01:00:20.250+00:00".into()),
+                kind: Some(Kind::Hype),
+                reason: Some("Fünf auf einmal".into()),
+                quote: Some("  ".into()),
+            },
         };
         let fractions = Arc::new(Mutex::new(Vec::new()));
         let f = fractions.clone();
@@ -705,20 +719,24 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 5);
         assert!(seen[0].starts_with(&format!("GET /api/upload/token/exists?video_id={id} ")));
-        let parts: Vec<String> = seen[1..].iter().map(|r| field(r, "chunkPart")).collect();
+        let parts: Vec<String> = seen[1..].iter().map(|r| field(r, "chunkPart").unwrap()).collect();
         assert_eq!(parts, ["1", "2", "2", "3"]);
         for r in &seen[1..] {
             assert!(r.starts_with("POST /api/upload/token/chunked "));
-            assert_eq!(field(r, "totalChunks"), "3");
-            assert_eq!(field(r, "fileSize"), "10");
-            assert_eq!(field(r, "fileName"), "Deadlock_2026.mp4");
-            assert_eq!(field(r, "title"), "Ace");
-            assert_eq!(field(r, "game_id"), "7");
-            assert_eq!(field(r, "tag_ids"), "1,3");
-            assert_eq!(field(r, "folder"), "Deadlock");
-            assert_eq!(field(r, "checkSum"), field(&seen[1], "checkSum"));
+            assert_eq!(field(r, "totalChunks").unwrap(), "3");
+            assert_eq!(field(r, "fileSize").unwrap(), "10");
+            assert_eq!(field(r, "fileName").unwrap(), "Deadlock_2026.mp4");
+            assert_eq!(field(r, "title").unwrap(), "Ace");
+            assert_eq!(field(r, "game_id").unwrap(), "7");
+            assert_eq!(field(r, "tag_ids").unwrap(), "1,3");
+            assert_eq!(field(r, "folder").unwrap(), "Deadlock");
+            assert_eq!(field(r, "recordedAt").unwrap(), "2026-10-25T01:00:20.250+00:00");
+            assert_eq!(field(r, "kind").unwrap(), "hype");
+            assert_eq!(field(r, "reason").unwrap(), "Fünf auf einmal");
+            assert!(!r.contains("name=\"quote\""), "a blank one is left out");
+            assert_eq!(field(r, "checkSum").unwrap(), field(&seen[1], "checkSum").unwrap());
         }
-        assert_eq!(field(&seen[4], "blob"), "89");
+        assert_eq!(field(&seen[4], "blob").unwrap(), "89");
         assert_eq!(fractions.lock().unwrap().last(), Some(&1.0));
     }
 
@@ -744,7 +762,7 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 7);
         assert!(seen[3].starts_with("GET /api/upload/token/exists"));
-        assert_ne!(field(&seen[1], "checkSum"), field(&seen[4], "checkSum"));
+        assert_ne!(field(&seen[1], "checkSum").unwrap(), field(&seen[4], "checkSum").unwrap());
         assert!(!seen[1].contains("name=\"title\""), "an empty title is not sent");
     }
 
@@ -865,7 +883,8 @@ mod tests {
             r##"{"default_folder":"uploads","folders":{"video":["Deadlock"],"image":[]},
                 "folder_rules":{"video":[{"folder":"Deadlock","game_id":2,"game":"Deadlock"}],"image":[]},
                 "games":[{"id":2,"name":"Deadlock","steamgriddb_id":5}],
-                "tags":[{"id":1,"name":"ace","color":"#f00"},{"id":2,"name":"fail","color":null}]}"##,
+                "tags":[{"id":1,"name":"ace","color":"#f00"},{"id":2,"name":"fail","color":null}],
+                "persons":[{"id":3,"name":"Ana"}]}"##,
         )])
         .await;
         let o = test_client(&base).options().await.unwrap();
@@ -873,6 +892,13 @@ mod tests {
         assert_eq!(o.games, vec![Game { id: 2, name: "Deadlock".into() }]);
         assert_eq!(o.tags[1], Tag { id: 2, name: "fail".into(), color: None });
         assert_eq!(o.folder_rules, vec![FolderRule { folder: "Deadlock".into(), game_id: 2 }]);
+        assert_eq!(o.persons, vec![Person { id: 3, name: "Ana".into() }]);
+    }
+
+    #[tokio::test]
+    async fn options_without_persons_list_nobody() {
+        let (base, _) = mock(vec![(200, r#"{"default_folder":null}"#)]).await;
+        assert!(test_client(&base).options().await.unwrap().persons.is_empty());
     }
 
     #[tokio::test]
@@ -923,7 +949,7 @@ mod tests {
             title: Some("SteamReplay live test".into()),
             game_id: options.games.first().map(|g| g.id),
             tag_ids: options.tags.iter().map(|t| t.id).take(1).collect(),
-            folder: None,
+            ..Default::default()
         };
         let calls = Arc::new(Mutex::new(0u32));
         let c = calls.clone();

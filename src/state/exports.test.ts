@@ -36,7 +36,7 @@ let runs: Run[] = [];
 let logged: RecentEntry[] = [];
 
 const opts: EncodeOpts = { codec: "hevc", maxHeight: null, fps: null, crop16x9: false, target: { kind: "crf", q: 22 } };
-const spec: ExportSpec = { sessionId: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original", tracks: null };
+const spec: ExportSpec = { sessionId: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original", hasTracks: false };
 const meta: UploadMeta = { title: "Ace", gameId: 2, tagIds: [1], folder: null };
 const result: ExportResult = { path: "/videos/ace.mp4", actualInS: 0, actualOutS: 9, segments: [{ startS: 0, endS: 9 }], sizeBytes: 10, encoder: "copy", fellBack: false };
 const URL = "https://clips.example.com/w/abc";
@@ -72,6 +72,23 @@ beforeEach(() => {
   useFireshare.setState({ config: { url: "https://clips.example.com", hasToken: true } });
   useToasts.setState({ toasts: [] });
   useHighlights.setState({ id: null, state: { kind: "loading" }, inFlight: [] });
+});
+
+describe("a clip with the Mix alone, as a Track couldn't be read", () => {
+  it("is told, also when that comes after the end", async () => {
+    enqueue();
+    enqueue({ export: { ...spec, name: "late" } });
+    runs[0].send({ kind: "tracksUnreadable" });
+    expect(toastTexts()).toEqual(["“ace” has only the Mix, because a Track of the recording couldn't be read."]);
+    expect(status().kind).toBe("running");
+    runs[0].end({ kind: "done", record: null, export: result, upload: null });
+    await flush();
+    expect(status().kind).toBe("done");
+    runs[1].end({ kind: "done", record: null, export: result, upload: null });
+    await flush();
+    runs[1].send({ kind: "tracksUnreadable" });
+    expect(toastTexts()[1]).toContain("“late” has only the Mix");
+  });
 });
 
 describe("Copy file", () => {
@@ -160,7 +177,7 @@ describe("the export queue runs each job as one job and shows its events", () =>
     enqueue({ upload: meta });
     const [run] = runs;
     expect(run.args.slice(0, 2)).toEqual([
-      { export: { id: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original", tracks: null }, path: null, recording: null, upload: meta },
+      { export: { id: "rec", offsetS: 0, segments: [{ startS: 1, endS: 8 }], name: "ace", dir: null, opts, preset: "original" }, path: null, recording: null, upload: meta },
       useExports.getState().jobs[0].jobId,
     ]);
   });
@@ -358,6 +375,7 @@ const entry: ExportedClip = {
   mode: "precise",
   preset: "original",
   opts,
+  sound: "mix",
   sizeBytes: 10,
   finishedAt: "2026-12-23T10:00:00+01:00",
   removedFromRecent: false,
@@ -411,7 +429,6 @@ describe("exporting the same clip again", () => {
     ["name", { name: "ace 2" }],
     ["no name", { name: null }],
     ["folder", { dir: "/videos/other" }],
-    ["the volume of a Track", { tracks: { game: 0, mic: 100, voice: 100, other: 100 } }],
   ];
   it.each(differs)("exports when only %s differs", async (_, over) => {
     logged = [onDisk()];
@@ -419,6 +436,39 @@ describe("exporting the same clip again", () => {
     exportAnyway();
     expect(runs).toHaveLength(1);
     expect(toastTexts()).toEqual([]);
+  });
+
+  it("finds a clip logged with Track volumes, whatever they were", async () => {
+    logged = [onDisk({ tracks: { game: 0, mic: 100, voice: 100, other: 100 } } as Partial<ExportedClip>)];
+    await exportClip();
+    expect(runs).toHaveLength(0);
+    expect(toastTexts().join()).toContain("Already exported");
+  });
+
+  it("counts a clip only when it has Tracks as the new one would", async () => {
+    const withTracks = onDisk({ sound: "tracks", path: "/videos/tracks.mp4" });
+    // From before clips had Tracks.
+    logged = [onDisk()];
+    await exportClip({ hasTracks: true });
+    exportAnyway();
+    logged = [withTracks];
+    await exportClip({ hasTracks: false, name: "ace" });
+    exportAnyway();
+    expect(toastTexts()).toEqual([]);
+    expect(useExports.getState().jobs).toHaveLength(2);
+    useExports.setState({ jobs: [] });
+    // The older one is the newest that fits.
+    logged = [withTracks, onDisk()];
+    await exportClip({ hasTracks: true });
+    expect(useExports.getState().jobs).toHaveLength(0);
+    expect(toastTexts()).toEqual(["Already exported as tracks.mp4"]);
+  });
+
+  it("finds a clip that had to do without the Tracks, as a new one would have to", async () => {
+    logged = [onDisk({ sound: "tracksUnreadable" })];
+    for (const hasTracks of [true, false]) await exportClip({ hasTracks });
+    expect(useExports.getState().jobs).toHaveLength(0);
+    expect(toastTexts()).toEqual(["Already exported as ace.mp4", "Already exported as ace.mp4"]);
   });
 
   it("exports when the file is gone", async () => {

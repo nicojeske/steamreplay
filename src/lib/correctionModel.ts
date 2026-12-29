@@ -675,7 +675,14 @@ export const labelNumber = (l: string) => {
   const m = /(\d+)$/.exec(l);
   return m ? Number(m[1]) : -1;
 };
-const byLabel = (a: string, b: string) => labelNumber(a) - labelNumber(b) || (a < b ? -1 : a > b ? 1 : 0);
+/**
+ * The Speaker of the Mic Track, whom Fireshare labels like this and every other `speaker_<n>`. It is the first
+ * Speaker, and `speaker_0` isn't handed out next to it: the others are `speaker_1` and on, as in Fireshare's editor.
+ */
+export const MIC_LABEL = "mic";
+
+const micFirst = (l: string) => (l === MIC_LABEL ? 0 : 1);
+const byLabel = (a: string, b: string) => micFirst(a) - micFirst(b) || labelNumber(a) - labelNumber(b) || (a < b ? -1 : a > b ? 1 : 0);
 
 /** The doc's Speakers in label order: every word label plus every key of `persons`, as the server counts them. */
 export function speakerLabels(doc: Doc): string[] {
@@ -715,7 +722,8 @@ export function wouldClash(doc: Doc, ids: readonly string[], label: string): boo
 
 /** The label a new Speaker gets: one past every label the doc has or the clip had. */
 export function nextLabel(doc: Doc): string {
-  return `speaker_${Math.max(-1, ...[...doc.known, ...speakerLabels(doc)].map(labelNumber)) + 1}`;
+  const labels = [...doc.known, ...speakerLabels(doc)];
+  return `speaker_${Math.max(labels.includes(MIC_LABEL) ? 0 : -1, ...labels.map(labelNumber)) + 1}`;
 }
 
 const withLabel = (doc: Doc, label: string): Doc => ({ ...doc, known: [...new Set([...doc.known, label])] });

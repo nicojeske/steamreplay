@@ -736,8 +736,6 @@ pub struct ApproveRequest {
     pub expected: highlights::Status,
     pub saved: highlights::TitledSegments,
     pub people: Vec<String>,
-    /// The volumes of the recording's Tracks in the clip; null: the Mix.
-    pub tracks: Option<TrackVolumes>,
 }
 
 /// The upload step of [`publish_highlight`].
@@ -752,16 +750,24 @@ pub struct HighlightUpload {
 
 /// What a job needs of the app: the data folder, its job folder in the export cache, the cancel
 /// token of job `job_id` (for `cancel_job`), and its events going down `events`.
-fn job_ctx(
+async fn job_ctx(
+    app: &AppHandle,
     job: &steamreplay_core::media::JobGuard<'_>,
     job_id: &str,
     fireshare: Option<fireshare::Client>,
     events: Channel<JobEvent>,
 ) -> AppResult<jobs::Ctx> {
+    let ffmpeg = ffmpeg_paths(app, &app.state::<MediaState>()).await;
     Ok(jobs::Ctx {
+        ffmpeg: ffmpeg.inspect_err(|e| log::warn!("uploads go without the Recorder: {}", e.full())).ok(),
         data_dir: app_dirs::data_dir()?,
         work_dir: export_cache_dir()?.join(job_id),
         fireshare,
+        you: Arc::new(app.clone()),
+        find_start: Arc::new({
+            let app = app.clone();
+            move |id| session(&app, id).ok()?.summary.recording_start()
+        }),
         cancel: job.token.clone(),
         report: Arc::new(move |e| {
             let _ = events.send(e);
@@ -802,18 +808,18 @@ pub async fn publish_highlight(
             remembered: fireshare::config::game(&app, &u.steam_game, Some(&recording)),
         });
         let approve = match approve {
-            Some(ApproveRequest { expected, saved, people, tracks }) => {
+            Some(ApproveRequest { expected, saved, people }) => {
                 let detail = {
                     let (app, id) = (app.clone(), recording.clone());
                     blocking(move || session(&app, &id)).await?
                 };
                 let deps = clip_deps(&app, &state, &preview, &detail).await?;
                 let exporter = Arc::new(ClipExporter { deps, detail, offset_s });
-                Some(Approval { exporter, expected, saved, people, tracks })
+                Some(Approval { exporter, expected, saved, people })
             }
             None => None,
         };
-        let ctx = job_ctx(&job, &job_id, fireshare, events)?;
+        let ctx = job_ctx(&app, &job, &job_id, fireshare, events).await?;
         Ok((ctx, Publish { recording: recording.clone(), offset_s, id: highlight.clone(), approve, upload: game }))
     };
     // A job that could not start failed in its first step; the command itself never fails.
@@ -871,7 +877,7 @@ pub async fn publish_gag_video(
         } else {
             None
         };
-        let ctx = job_ctx(&job, &job_id, fireshare, events)?;
+        let ctx = job_ctx(&app, &job, &job_id, fireshare, events).await?;
         Ok((ctx, GagVideo { recording: recording.clone(), gag: gag.clone(), make, upload: game }))
     };
     // A job that could not start failed in its first step; the command itself never fails.
@@ -1359,14 +1365,13 @@ pub async fn run_export_job(
                     dir,
                     opts: spec.opts,
                     preset: spec.preset,
-                    tracks: spec.tracks.filter(|t| detail.separate_tracks && !t.is_mix()),
                     exporter: Arc::new(ClipExporter { deps, detail, offset_s: spec.offset_s }),
                 })
             }
             None => None,
         };
         let fireshare = upload.as_ref().and_then(|_| fireshare_client(&app).ok());
-        let ctx = job_ctx(&job, &job_id, fireshare, events)?;
+        let ctx = job_ctx(&app, &job, &job_id, fireshare, events).await?;
         Ok((ctx, QueueJob { export, path, recording, upload }))
     };
     // A job that could not start failed in its first step; the command itself never fails.
@@ -1553,7 +1558,7 @@ pub async fn fireshare_check(app: AppHandle) -> AppResult<TokenCheck> {
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_options(app: AppHandle) -> AppResult<FireshareOptions> {
-    fireshare_client(&app)?.options().await
+    fireshare::you::options(&app, &fireshare_client(&app)?).await
 }
 
 /// Starts connecting to the server at `url` (M12) and stores the URL. The user approves
@@ -1643,7 +1648,7 @@ pub async fn get_guessed_people(
         let detail = session(&app, &id)?;
         let ranges = highlights::moved_segments(&ranges, offset_s - detail.offset_s);
         let ranges: Vec<(f64, f64)> = ranges.iter().map(|s| (s.start_s, s.end_s)).collect();
-        let you = fireshare::you::stored(&app);
+        let you = fireshare::you::Choice::stored(&app);
         let people = steamreplay_core::speakers::people_in(&app_dirs::cache_root()?, &detail, you.as_ref(), &ranges);
         // A tag id Fireshare's `Tag` can't hold can't be offered either.
         Ok(people
@@ -1717,25 +1722,17 @@ pub async fn fireshare_revert_correction(
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_speakers(app: AppHandle, video_id: String) -> AppResult<SpeakerList> {
-    let list = fireshare_client(&app)?.speakers(&video_id).await?;
-    fireshare::you::refresh(&app, &list.persons);
+    let client = fireshare_client(&app)?;
+    let list = client.speakers(&video_id).await?;
+    fireshare::you::refresh(&app, &list.persons, client.server());
     Ok(list)
-}
-
-/// Every Person on the connected Fireshare. Brings the name in "You are" up to date.
-#[tauri::command]
-#[specta::specta]
-pub async fn fireshare_persons(app: AppHandle) -> AppResult<Vec<fireshare::Person>> {
-    let persons = fireshare::you::persons(&fireshare_client(&app)?).await?;
-    fireshare::you::refresh(&app, &persons);
-    Ok(persons)
 }
 
 /// The "You are" Person, who speaks on the Mic Track; `null` when nobody is chosen.
 #[tauri::command]
 #[specta::specta]
 pub async fn get_you_are(app: AppHandle) -> AppResult<Option<app_dirs::You>> {
-    Ok(fireshare::you::stored(&app))
+    Ok(fireshare::you::Choice::stored(&app))
 }
 
 /// Chooses the "You are" Person among those of the connected Fireshare, or nobody.

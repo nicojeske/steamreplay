@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 
 use tokio_util::sync::CancellationToken;
 
-use super::{Ctx, Exporter, JobEvent, JobPhase, not_connected};
-use crate::fireshare::{Client, FireshareOptions, UploadMeta, UploadResult};
+use super::{Ctx, Exporter, JobEvent, JobPhase, blocking, not_connected};
+use crate::fireshare::{Client, ClipFacts, FireshareOptions, UploadMeta, UploadResult};
 use crate::media::clip_export::{self, highlight_request};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{self, HighlightRecord, Status, TitledSegments, Unapproved};
-use steamreplay_core::tracks::TrackVolumes;
+use steamreplay_core::ledger::LoggedSound;
 
 /// The approve step: what the person confirmed in the picker.
 pub struct Approval {
@@ -25,8 +25,6 @@ pub struct Approval {
     pub saved: TitledSegments,
     /// Fireshare tag names.
     pub people: Vec<String>,
-    /// The volumes of the Recording's Tracks in the clip; `None`: the Mix.
-    pub tracks: Option<TrackVolumes>,
 }
 
 /// The upload step's Fireshare game.
@@ -138,7 +136,7 @@ impl Publishing {
         let (data_dir, recording, id, before) =
             (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
         self.in_turn(&key, move || match find(&data_dir, &recording, offset_s, &id)? {
-            Some(r) if r.status == Status::Kept => {
+            Some((r, _)) if r.status == Status::Kept => {
                 highlights::restore(&data_dir, &recording, offset_s, &id, Some(&before)).map(Some)
             }
             _ => Ok(None),
@@ -223,11 +221,15 @@ async fn send(
     if ctx.cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
-    let current = blocking({
+    let found = blocking({
         let (data_dir, recording, id) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned());
         move || find(&data_dir, &recording, offset_s, &id)
     })
     .await?;
+    let (current, start_s) = match found {
+        Some((record, start_s)) => (Some(record), start_s),
+        None => (None, None),
+    };
     let clip = match &current {
         Some(HighlightRecord { status: Status::Kept, clip: Some(clip), .. }) => PathBuf::from(clip),
         _ => {
@@ -237,8 +239,10 @@ async fn send(
     };
     let current = current.expect("a kept record");
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
-    let options = ctx.cancellable(client.options()).await?;
-    let meta = upload_meta(&options, &current, game);
+    let options = ctx.upload_options(client).await?;
+    let start = start_s.map(|start_s| (recording, start_s));
+    let known = ctx.clip_facts(client, &clip, start, Some(&options)).await?;
+    let meta = upload_meta(&options, &current, game, facts(&current, known));
     let started = std::time::Instant::now();
     let upload = client.upload(&clip, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
     log::info!(
@@ -265,24 +269,49 @@ async fn send(
     Ok(Sent { record, upload: Some(upload) })
 }
 
-/// The record as stored now; `None` if it is gone.
-fn find(data_dir: &Path, recording: &str, offset_s: f64, id: &str) -> AppResult<Option<HighlightRecord>> {
-    match highlights::list(data_dir, recording, offset_s) {
-        Ok(listing) => Ok(listing.records.into_iter().find(|r| r.id == id)),
-        Err(AppError::NotFound(_)) => Ok(None),
-        Err(e) => Err(e),
-    }
+/// The record as stored now, and how long after the Recording's start it starts (`None` where the file doesn't
+/// say); `None` if the record is gone.
+fn find(
+    data_dir: &Path,
+    recording: &str,
+    offset_s: f64,
+    id: &str,
+) -> AppResult<Option<(HighlightRecord, Option<f64>)>> {
+    let mut file = match highlights::load(data_dir, recording, offset_s) {
+        Ok(file) => file,
+        Err(AppError::NotFound(_)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let Some(at) = file.records.iter().position(|r| r.id == id) else { return Ok(None) };
+    let start_s = file.stored_start(&file.records[at], offset_s);
+    Ok(Some((file.records.swap_remove(at), start_s)))
+}
+
+/// What the upload of a Highlight says besides what the person chose.
+fn facts(record: &HighlightRecord, known: ClipFacts) -> ClipFacts {
+    ClipFacts { kind: Some(record.kind), reason: Some(record.reason.clone()), quote: record.quote.clone(), ..known }
 }
 
 /// The upload details of a Highlight: its title; the picked game, else the one remembered for the
 /// Steam game, if the server still has it, with that game's folder rule; the people as the server's
 /// current tag ids. A person the server has no tag for any more is skipped.
-pub fn upload_meta(options: &FireshareOptions, record: &HighlightRecord, game: GameChoice) -> UploadMeta {
-    upload_meta_of(options, &record.title, &record.people, game)
+pub fn upload_meta(
+    options: &FireshareOptions,
+    record: &HighlightRecord,
+    game: GameChoice,
+    facts: ClipFacts,
+) -> UploadMeta {
+    upload_meta_of(options, &record.title, &record.people, game, facts)
 }
 
 /// [`upload_meta`] of something that isn't a record, such as a running gag's video.
-pub fn upload_meta_of(options: &FireshareOptions, title: &str, people: &[String], game: GameChoice) -> UploadMeta {
+pub fn upload_meta_of(
+    options: &FireshareOptions,
+    title: &str,
+    people: &[String],
+    game: GameChoice,
+    facts: ClipFacts,
+) -> UploadMeta {
     let game_id = game.picked.or(game.remembered).filter(|g| options.games.iter().any(|known| known.id == *g));
     let folder = game_id.and_then(|g| options.folder_rules.iter().find(|r| r.game_id == g)).map(|r| r.folder.clone());
     let tag_ids = people
@@ -295,27 +324,29 @@ pub fn upload_meta_of(options: &FireshareOptions, title: &str, people: &[String]
             tag.map(|t| t.id)
         })
         .collect();
-    UploadMeta { title: Some(title.to_owned()), game_id, tag_ids, folder }
-}
-
-/// Runs filesystem work off the async runtime.
-pub(super) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Io(format!("background task failed: {e}").into()))?
+    UploadMeta { title: Some(title.to_owned()), game_id, tag_ids, folder, facts }
 }
 
 /// Exports the clip and keeps the record (see [`highlights::approve`]); a failed or cancelled export
 /// changes nothing.
 async fn keep(ctx: &Ctx, recording: &str, offset_s: f64, id: &str, approval: Approval) -> AppResult<HighlightRecord> {
     (ctx.report)(JobEvent::running(JobPhase::Export, 0.0));
-    let Approval { exporter, expected, saved, people, tracks } = approval;
+    let Approval { exporter, expected, saved, people } = approval;
     let (data_dir, recording, id, job) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned(), ctx.export_job());
+    let report = ctx.report.clone();
     // `approve` calls its exporter on this thread and keeps the record once the clip is written.
     let runtime = tokio::runtime::Handle::current();
     blocking(move || {
         let out = highlights::clip_path(&data_dir, &recording, &id);
+        let mut tracks_unreadable = false;
         let kept = highlights::approve(&data_dir, &recording, offset_s, &id, expected, &saved, &people, |clip| {
-            runtime.block_on(exporter.export(&highlight_request(clip, tracks), &job)).map(|_| ())
+            let clip = runtime.block_on(exporter.export(&highlight_request(clip), &job))?;
+            tracks_unreadable = clip.sound == LoggedSound::TracksUnreadable;
+            Ok(())
         });
+        if kept.is_ok() && tracks_unreadable {
+            report(JobEvent::TracksUnreadable);
+        }
         // Also what goes wrong around the export, e.g. the drive being full.
         kept.map_err(|e| clip_export::plain_error(e, out.parent().expect("a clip path has a folder")))
     })
@@ -326,8 +357,12 @@ async fn keep(ctx: &Ctx, recording: &str, offset_s: f64, id: &str, approval: App
 mod tests {
     use super::super::stub::{self, Stub};
     use super::*;
-    use crate::fireshare::test_server::{HOLD, mock, test_client};
+    use crate::fireshare::test_server::{HOLD, chunks_field, field, mock, test_client};
+    use crate::fireshare::you::Choice;
+    use crate::media::clip_export::tests::with_ffmpeg;
+    use steamreplay_core::app::You;
     use steamreplay_core::highlights::{Kind, Segment, Suggestion};
+    use steamreplay_testkit::clip_file::{self, CLIP_WITH_TRACKS};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
     const CLIP: &[u8] = b"0123456789";
@@ -358,7 +393,6 @@ mod tests {
             expected: Status::Suggested,
             saved: saved(),
             people: people.iter().map(|p| (*p).to_owned()).collect(),
-            tracks: None,
         }
     }
 
@@ -393,6 +427,16 @@ mod tests {
         assert!(!events.iter().any(|e| matches!(e, JobEvent::Running { phase: JobPhase::Upload, .. })), "{events:?}");
     }
 
+    #[tokio::test]
+    async fn approving_says_that_the_clip_has_only_the_mix_once_it_is_kept() {
+        let data = with_suggestion();
+        let (ctx, events) = stub::ctx(data.path(), None);
+        let end = Publishing::default().publish(&ctx, approve(Stub::WritesMixAlone, None)).await;
+        assert!(matches!(end, JobEvent::Done { record: Some(_), .. }), "{end:?}");
+        let told = events.lock().unwrap().iter().filter(|e| matches!(e, JobEvent::TracksUnreadable)).count();
+        assert_eq!(told, 1);
+    }
+
     /// The server's games, tags and folder rules: game 2 "Deadlock" with folder "Deadlock", tags anna (1) and ben (2).
     const OPTIONS: &str = r#"{"default_folder":"uploads","games":[{"id":2,"name":"Deadlock"}],
         "tags":[{"id":1,"name":"anna","color":null},{"id":2,"name":"ben","color":null}],
@@ -404,13 +448,6 @@ mod tests {
         (202, r#"{"received":2,"total":3}"#),
         (201, r#"{"status":"accepted"}"#),
     ];
-
-    /// The value of multipart field `name` in a recorded request.
-    fn field(req: &str, name: &str) -> Option<String> {
-        let at = req.find(&format!("name=\"{name}\""))?;
-        let start = at + req[at..].find("\r\n\r\n")? + 4;
-        Some(req[start..].split("\r\n").next()?.to_owned())
-    }
 
     fn picked(game: u32) -> Option<GameChoice> {
         Some(GameChoice { picked: Some(game), remembered: None })
@@ -450,6 +487,61 @@ mod tests {
                 && phases[first_upload..].iter().all(|p| *p == JobPhase::Upload),
             "{phases:?}"
         );
+    }
+
+    /// Uploads the clip of `h1` as it is stored now, with video time starting `offset_s` in; what the server got.
+    async fn sent(data: &Path, offset_s: f64) -> Vec<String> {
+        let (base, seen) = mock([vec![(200, OPTIONS)], UPLOAD.to_vec()].concat()).await;
+        let (ctx, _) = stub::ctx(data, Some(test_client(&base)));
+        let end = Publishing::default().publish(&ctx, Publish { offset_s, ..upload_only() }).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        seen.lock().unwrap().clone()
+    }
+
+    /// Writes `h1`'s fields `changes` straight into the file.
+    fn store(data: &Path, changes: serde_json::Value) {
+        let path = highlights::path(data, RECORDING);
+        let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let record = file["records"][0].as_object_mut().unwrap();
+        record.extend(changes.as_object().unwrap().clone());
+        std::fs::write(&path, file.to_string()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_upload_says_when_the_highlight_was_recorded_and_why_it_was_picked() {
+        let data = with_suggestion();
+        store(data.path(), serde_json::json!({"quote": "Was war das denn?"}));
+        let (ctx, _) = stub::ctx(data.path(), None);
+        Publishing::default().publish(&ctx, approve(Stub::Writes(b"why  picked"), None)).await;
+        // Trimmed by 6 s since, which moves video time and nothing else.
+        let seen = sent(data.path(), 6.0).await;
+        assert_eq!(chunks_field(&seen, "recordedAt").as_deref(), Some("2026-10-15T21:01:22.000+00:00"));
+        assert_eq!(chunks_field(&seen, "kind").as_deref(), Some("funny"));
+        assert_eq!(chunks_field(&seen, "reason").as_deref(), Some("laughter"));
+        assert_eq!(chunks_field(&seen, "quote").as_deref(), Some("Was war das denn?"));
+    }
+
+    #[tokio::test]
+    async fn an_upload_leaves_out_what_the_highlight_does_not_say() {
+        let data = with_suggestion();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        Publishing::default().publish(&ctx, approve(Stub::Writes(b"no   reason"), None)).await;
+        store(data.path(), serde_json::json!({"kind": "hype", "reason": " "}));
+        let seen = sent(data.path(), 0.0).await;
+        assert_eq!(chunks_field(&seen, "kind").as_deref(), Some("hype"), "as stored now");
+        assert_eq!((chunks_field(&seen, "reason"), chunks_field(&seen, "quote")), (None, None));
+    }
+
+    #[tokio::test]
+    async fn the_options_of_an_upload_bring_the_name_of_you_are_up_to_date() {
+        let data = with_suggestion();
+        let renamed: &str = r#"{"default_folder":null,"persons":[{"id":3,"name":"Anna"}]}"#;
+        let (base, _) = mock(vec![(200, renamed), (200, r#"{"exists":true,"url":"/w/abc"}"#)]).await;
+        let (mut ctx, _) = stub::ctx(data.path(), Some(test_client(&base)));
+        let chosen = stub::chosen(You { person_id: 3, name: "Ana".into(), server: base.clone() });
+        ctx.you = chosen.clone();
+        Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), Some(GameChoice::default()))).await;
+        assert_eq!(chosen.stored(), Some(You { person_id: 3, name: "Anna".into(), server: base }));
     }
 
     #[tokio::test]
@@ -492,6 +584,24 @@ mod tests {
         assert!(message.text.starts_with("ffmpeg couldn't write the clip."), "{message}");
         assert_eq!(std::fs::read(highlights::path(data.path(), RECORDING)).unwrap(), before);
         assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_highlight_with_tracks_is_uploaded_naming_the_you_are_person() {
+        let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
+        let data = with_suggestion();
+        let (ctx, _) = stub::ctx(data.path(), None);
+        Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
+        let clip = PathBuf::from(record(data.path()).clip.unwrap());
+        clip_file::with_streams(&paths.ffmpeg, &clip, 1.0, &CLIP_WITH_TRACKS);
+        let (base, seen) =
+            mock(vec![(200, stub::PERSONS), (200, r#"{"exists":false}"#), (201, r#"{"status":"accepted"}"#)]).await;
+        let (mut ctx, _) = stub::ctx(data.path(), Some(test_client(&base).with_chunks_of(1 << 20)));
+        ctx.ffmpeg = Some(paths);
+        ctx.you = stub::chosen(You { person_id: 4, name: "Ben".into(), server: base });
+        let end = Publishing::default().publish(&ctx, upload_only()).await;
+        assert!(matches!(end, JobEvent::Done { upload: Some(_), .. }), "{end:?}");
+        assert_eq!(chunks_field(&seen.lock().unwrap(), "recorder_id").as_deref(), Some("4"));
     }
 
     /// Upload or Retry from a row: the job from the upload step, with the game remembered for the Steam game.
@@ -583,6 +693,7 @@ mod tests {
                 games: vec![game(2, "Deadlock"), game(3, "Dota 2")],
                 tags: vec![tag(1, "anna"), tag(2, "ben")],
                 folder_rules: vec![FolderRule { folder: "Deadlock".into(), game_id: 2 }],
+                persons: Vec::new(),
             }
         }
 
@@ -598,7 +709,8 @@ mod tests {
 
         #[test]
         fn a_picked_game_wins_over_the_remembered_one_and_brings_its_folder() {
-            let meta = upload_meta(&options(), &highlight(&["anna", "ben"]), game(Some(2), Some(3)));
+            let meta =
+                upload_meta(&options(), &highlight(&["anna", "ben"]), game(Some(2), Some(3)), ClipFacts::default());
             assert_eq!(meta.title.as_deref(), Some("Ace!"));
             assert_eq!((meta.game_id, meta.folder.as_deref()), (Some(2), Some("Deadlock")));
             assert_eq!(meta.tag_ids, [1, 2]);
@@ -606,13 +718,13 @@ mod tests {
 
         #[test]
         fn picking_no_game_uploads_without_one() {
-            let meta = upload_meta(&options(), &highlight(&[]), game(Some(0), Some(2)));
+            let meta = upload_meta(&options(), &highlight(&[]), game(Some(0), Some(2)), ClipFacts::default());
             assert_eq!((meta.game_id, meta.folder), (None, None));
         }
 
         #[test]
         fn without_a_pick_the_remembered_game_is_used() {
-            let meta = upload_meta(&options(), &highlight(&[]), game(None, Some(3)));
+            let meta = upload_meta(&options(), &highlight(&[]), game(None, Some(3)), ClipFacts::default());
             // Dota 2 has no folder rule: the server's default folder.
             assert_eq!((meta.game_id, meta.folder), (Some(3), None));
         }
@@ -622,14 +734,14 @@ mod tests {
             let mut opts = options();
             opts.folder_rules.push(FolderRule { folder: "Old".into(), game_id: 9 });
             for choice in [game(Some(9), None), game(None, Some(9)), game(None, None)] {
-                let meta = upload_meta(&opts, &highlight(&[]), choice);
+                let meta = upload_meta(&opts, &highlight(&[]), choice, ClipFacts::default());
                 assert_eq!((meta.game_id, meta.folder), (None, None), "{choice:?}");
             }
         }
 
         #[test]
         fn a_person_who_is_no_longer_a_tag_is_skipped() {
-            let meta = upload_meta(&options(), &highlight(&["carl", "ben"]), game(None, None));
+            let meta = upload_meta(&options(), &highlight(&["carl", "ben"]), game(None, None), ClipFacts::default());
             assert_eq!(meta.tag_ids, [2]);
         }
     }
