@@ -1,4 +1,4 @@
-import type { CorrectionSave, SavedCorrection } from "../bindings";
+import type { CorrectionSave, LoadedTranscription, SavedCorrection } from "../bindings";
 import { createAutosaver, type Autosaver, type Base, type SaveState } from "./correctionAutosave";
 import type { Persons } from "./correctionModel";
 import type { IpcError } from "./ipc";
@@ -17,7 +17,7 @@ type Options = {
   /** The Correction the editor opened with. */
   correction: Base | null;
   /** The `loadedTranscription` of the transcript the editor opened with. */
-  transcription?: string | null;
+  transcription?: LoadedTranscription | null;
   /** The Speakers' Persons as the editor opened with them. */
   persons: Persons;
   /** How long the Correction saver waits for further edits (ms). */

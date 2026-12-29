@@ -98,7 +98,7 @@ fn correction_body(save: &CorrectionSave, revisions: bool) -> serde_json::Value 
         body["revision"] = save.revision.into();
     }
     if let (None, Some(transcription)) = (&save.extends, &save.transcription) {
-        body["transcription"] = transcription.clone().into();
+        body["transcription"] = transcription.id.clone().into();
     }
     body
 }
@@ -522,8 +522,8 @@ impl Client {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use super::super::CorrectionWord;
     use super::super::test_server::{HOLD, message, mock, test_client};
+    use super::super::{CorrectionWord, LoadedTranscription};
     use super::*;
 
     #[tokio::test]
@@ -973,7 +973,6 @@ mod tests {
         assert_eq!(body["persons"], serde_json::json!({ "speaker_2": null }));
     }
 
-    /// The editor's save as the app gets it: a transcription can be left out, `null` or named.
     #[tokio::test]
     async fn a_start_states_the_transcription_it_was_made_on_as_it_was_loaded() {
         let stored = (201, r#"{"id": "c9", "revision": 1}"#);
@@ -988,18 +987,13 @@ mod tests {
         ])
         .await;
         let client = test_client(&base);
-        let start =
-            serde_json::json!({ "extends": null, "revision": null, "words": [], "persons": {}, "untouched": [] });
-        let with = |transcription: serde_json::Value| {
-            let mut save = start.clone();
-            save["transcription"] = transcription;
-            save
+        let with = |id: Option<&str>| CorrectionSave {
+            transcription: Some(LoadedTranscription { id: id.map(String::from) }),
+            ..save_body(None)
         };
-        let mut extending = with("9f2c".into());
-        extending["extends"] = "c9".into();
-        extending["revision"] = 1.into();
-        for save in [with("9f2c".into()), with(serde_json::Value::Null), start.clone(), extending] {
-            client.save_correction("ab12", &serde_json::from_value(save).unwrap()).await.unwrap();
+        let extending = CorrectionSave { extends: Some("c9".into()), revision: Some(1), ..with(Some("9f2c")) };
+        for save in [with(Some("9f2c")), with(None), save_body(None), extending] {
+            client.save_correction("ab12", &save).await.unwrap();
         }
         assert_eq!(body_of(&seen, 1)["transcription"], "9f2c");
         assert_eq!(body_of(&seen, 3).get("transcription"), Some(&serde_json::Value::Null));
@@ -1295,8 +1289,14 @@ mod tests {
             .collect();
         words[0].text = "corrected".into();
         words[0].logprob = None;
-        let save =
-            CorrectionSave { extends: None, revision: None, words, persons: Default::default(), untouched: Vec::new() };
+        let save = CorrectionSave {
+            extends: None,
+            revision: None,
+            transcription: None,
+            words,
+            persons: Default::default(),
+            untouched: Vec::new(),
+        };
         let started = client.save_correction(&video, &save).await.unwrap().correction;
 
         let corrected = client.clip_context(&video).await.unwrap().transcript.unwrap();
@@ -1375,7 +1375,14 @@ mod tests {
         words[1].speaker = "speaker_2".into();
         words[1].logprob = None;
         let persons = [("speaker_1".to_owned(), Some(person.id)), ("speaker_2".to_owned(), Some(person.id))].into();
-        let save = CorrectionSave { extends: None, revision: None, words, persons, untouched: Vec::new() };
+        let save = CorrectionSave {
+            extends: None,
+            revision: None,
+            transcription: None,
+            words,
+            persons,
+            untouched: Vec::new(),
+        };
         let started = client.save_correction(&video, &save).await.unwrap().correction;
         let t = client.clip_context(&video).await.unwrap().transcript.unwrap();
         assert_eq!(t.words[1].speaker, "speaker_2");

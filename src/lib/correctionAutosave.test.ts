@@ -14,7 +14,7 @@ const saved = (id: string, revision: number | null = 1, keptPersons: Record<stri
 /** The Correction an editor opened with. */
 const opened = (revision: number | null = 1) => ({ id: "c0", revision });
 /** A save as sent: what it extends at which revision, and the body. */
-const sent = (extending: string | null, revision: number | null, n: number) => ({ extends: extending, revision, untouched: [], ...body(n) });
+const sent = (extending: string | null, revision: number | null, n: number) => ({ extends: extending, revision, transcription: null, untouched: [], ...body(n) });
 
 type Call = { body: CorrectionSave; resolve: (answer: SavedCorrection) => void; reject: (e: unknown) => void };
 
@@ -103,7 +103,7 @@ describe("createAutosaver", () => {
       const saver = createAutosaver({ send, correction: null, persons: { speaker_0: 3 }, delay: 10 });
       saver.edit(spoken(1, { speaker_0: 3 }));
       await vi.advanceTimersByTimeAsync(10);
-      expect(calls[0].body).toEqual({ extends: null, revision: null, ...spoken(1, { speaker_0: 3 }), untouched: ["speaker_0"] });
+      expect(calls[0].body).toEqual({ extends: null, revision: null, transcription: null, ...spoken(1, { speaker_0: 3 }), untouched: ["speaker_0"] });
     });
 
     it("counts a name stored by itself as known to Fireshare", async () => {
@@ -125,7 +125,7 @@ describe("createAutosaver", () => {
       // Meanwhile somebody cleared speaker_0 and named speaker_1.
       calls[0].resolve(saved("c1", 1, { speaker_1: 5 }));
       await vi.advanceTimersByTimeAsync(0);
-      expect(calls[1].body).toEqual({ extends: "c1", revision: 1, ...spoken(2, { speaker_1: 5 }), untouched: [] });
+      expect(calls[1].body).toEqual({ extends: "c1", revision: 1, transcription: null, ...spoken(2, { speaker_1: 5 }), untouched: [] });
       const adopt = onKept.mock.calls[0][0] as (persons: Record<string, number | null>) => unknown;
       expect(adopt({ speaker_0: 3 })).toEqual({ speaker_1: 5 });
     });
@@ -148,16 +148,16 @@ describe("createAutosaver", () => {
 
     it("starts a Correction with the transcription it loaded, and doesn't state it again", async () => {
       const [first, second] = await twoSaves(loaded("9f2c"));
-      expect(first).toEqual({ ...sent(null, null, 1), transcription: "9f2c" });
-      expect("transcription" in second).toBe(false);
+      expect(first).toEqual({ ...sent(null, null, 1), transcription: { id: "9f2c" } });
+      expect(second).toEqual(sent("c1", 1, 2));
     });
 
     it("states null for a clip that had no transcript", async () => {
-      expect((await twoSaves(null))[0].transcription).toBeNull();
+      expect((await twoSaves(null))[0].transcription).toEqual({ id: null });
     });
 
     it("states nothing when Fireshare named none", async () => {
-      expect((await twoSaves(loaded(null)))[0].transcription).toBeUndefined();
+      expect((await twoSaves(loaded(null)))[0].transcription).toBeNull();
     });
   });
 

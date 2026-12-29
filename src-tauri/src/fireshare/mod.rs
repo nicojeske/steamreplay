@@ -342,6 +342,14 @@ pub struct CorrectionWord {
     pub logprob: Option<f64>,
 }
 
+/// The transcription the words of a save are from.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedTranscription {
+    /// The `transcription` of the transcript that was loaded; `None` if the clip had no transcript.
+    pub id: Option<String>,
+}
+
 /// A whole Correction save: every word and the Speakers' Persons. `extends`: the Correction this
 /// save builds on, `None` to start one.
 #[derive(Debug, Clone, PartialEq, Deserialize, Type)]
@@ -351,21 +359,14 @@ pub struct CorrectionSave {
     /// The revision of `extends` the save was made on. `None` when it starts a Correction, or when
     /// Fireshare keeps no revisions.
     pub revision: Option<u32>,
-    /// For a save that starts a Correction: the `transcription` of the transcript that was loaded, `null`
-    /// if the clip had none. Left out when Fireshare named none, so that it isn't told one either.
-    #[serde(default, deserialize_with = "stated")]
-    #[specta(optional, type = Option<String>)]
-    pub transcription: Option<Option<String>>,
+    /// For a save that starts a Correction: what was loaded. `None` when Fireshare names no
+    /// transcriptions, so that it isn't told one either.
+    pub transcription: Option<LoadedTranscription>,
     pub words: Vec<CorrectionWord>,
     pub persons: std::collections::BTreeMap<String, Option<u32>>,
     /// For a save that starts a Correction: the Speakers whose name the editor left as it was. A
     /// Fireshare that keeps revisions isn't told them, so each keeps the name it has by then.
     pub untouched: Vec<String>,
-}
-
-/// Tells a stated `null` (`Some(None)`) from a field that was left out, which `default` makes `None`.
-fn stated<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
-    Option::deserialize(value).map(Some)
 }
 
 /// Whether `id` can be a clip's video id, which goes into URLs and file names.

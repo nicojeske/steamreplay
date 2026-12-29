@@ -1,4 +1,4 @@
-import type { ClipTranscript, CorrectionSave, SavedCorrection } from "../bindings";
+import type { ClipTranscript, CorrectionSave, LoadedTranscription, SavedCorrection } from "../bindings";
 import { adoptPersons, firstSave, type Persons, type SaveBody } from "./correctionModel";
 import type { IpcError } from "./ipc";
 import { createSaver, type SaverState } from "./saver";
@@ -26,11 +26,13 @@ export type SaveState = SaverState & { correctionId: string | null };
 export type Base = { id: string; revision: number | null };
 
 /**
- * What the save that starts a Correction states as the transcription its words are from: `null` for a
- * clip that had no transcript, `undefined` (nothing is stated) if Fireshare named none, as before 1.22.
+ * What the save that starts a Correction states as the transcription its words are from: an `id` of
+ * `null` for a clip that had no transcript, and nothing at all if Fireshare named none, as before 1.22.
  */
-export const loadedTranscription = (transcript: ClipTranscript | null): string | null | undefined =>
-  transcript === null ? null : (transcript.transcription ?? undefined);
+export const loadedTranscription = (transcript: ClipTranscript | null): LoadedTranscription | null => {
+  if (transcript === null) return { id: null };
+  return transcript.transcription === null ? null : { id: transcript.transcription };
+};
 
 type Options = {
   /** Stores a save. */
@@ -38,7 +40,7 @@ type Options = {
   /** The Correction the editor opened with. */
   correction: Base | null;
   /** The `loadedTranscription` of the transcript the editor opened with. */
-  transcription?: string | null;
+  transcription?: LoadedTranscription | null;
   /** The Speakers' Persons as the editor opened with them. */
   persons?: Persons;
   /** Resolves once a save may be built and sent. */
@@ -50,7 +52,7 @@ type Options = {
   onRefused?: (refusal: IpcError) => void;
 };
 
-export function createAutosaver({ send, correction, transcription, persons = {}, ready, delay = 1500, onChange = () => {}, onKept = () => {}, onRefused }: Options) {
+export function createAutosaver({ send, correction, transcription = null, persons = {}, ready, delay = 1500, onChange = () => {}, onKept = () => {}, onRefused }: Options) {
   let base: Base | null = correction && { id: correction.id, revision: correction.revision };
   /** The names as Fireshare has them, as far as the editor knows. */
   let known = persons;
@@ -80,7 +82,7 @@ export function createAutosaver({ send, correction, transcription, persons = {},
     send: async (body) => {
       if (ready) await ready();
       if (base === null) await start(body);
-      else stored(await send({ extends: base.id, revision: base.revision, untouched: [], ...body }));
+      else stored(await send({ extends: base.id, revision: base.revision, transcription: null, untouched: [], ...body }));
     },
     merge: (_older, newer) => newer,
     delay,

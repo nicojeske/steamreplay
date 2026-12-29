@@ -650,10 +650,10 @@ export type CorrectionSave = {
 	 */
 	revision: number | null,
 	/**
-	 *  For a save that starts a Correction: the `transcription` of the transcript that was loaded, `null`
-	 *  if the clip had none. Left out when Fireshare named none, so that it isn't told one either.
+	 *  For a save that starts a Correction: what was loaded. `None` when Fireshare names no
+	 *  transcriptions, so that it isn't told one either.
 	 */
-	transcription?: string | null,
+	transcription: LoadedTranscription | null,
 	words: CorrectionWord[],
 	persons: { [key in string]: number | null },
 	/**
@@ -1151,6 +1151,12 @@ export type Listing_Serialize = {
 	staleGagVideos: string[],
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
+};
+
+/**  The transcription the words of a save are from. */
+export type LoadedTranscription = {
+	/**  The `transcription` of the transcript that was loaded; `None` if the clip had no transcript. */
+	id: string | null,
 };
 
 /**  What a Clip has for its sound. */
