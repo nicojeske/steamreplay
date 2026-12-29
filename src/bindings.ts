@@ -794,13 +794,8 @@ export type ExportedClip_Deserialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
-	/**  Its file holds the Tracks beside the Mix. Not named `tracks`: older entries have Track volumes under that. */
-	hasTracks?: boolean,
-	/**
-	 *  It has the Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
-	 *  this Clip counts as the same.
-	 */
-	tracksUnreadable?: boolean,
+	/**  What it has for its sound. Not named `tracks`: older entries have Track volumes under that. */
+	sound?: LoggedSound,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -835,13 +830,8 @@ export type ExportedClip_Serialize = {
 	 *  before the ledger kept it.
 	 */
 	opts?: EncodeOpts | null,
-	/**  Its file holds the Tracks beside the Mix. Not named `tracks`: older entries have Track volumes under that. */
-	hasTracks: boolean,
-	/**
-	 *  It has the Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
-	 *  this Clip counts as the same.
-	 */
-	tracksUnreadable?: boolean,
+	/**  What it has for its sound. Not named `tracks`: older entries have Track volumes under that. */
+	sound: LoggedSound,
 	sizeBytes: number,
 	/**  RFC 3339 local time. */
 	finishedAt: string,
@@ -1151,6 +1141,18 @@ export type Listing_Serialize = {
 	/**  Whether a gather run has finished; tells "never gathered" from "gathered, no suggestions". */
 	gathered: boolean,
 };
+
+/**  What a Clip has for its sound. */
+export type LoggedSound = 
+/**  The Mix alone. What an entry that doesn't say has. */
+"mix" | 
+/**  The Mix and the four Tracks. */
+"tracks" | 
+/**
+ *  The Mix alone because a Track of the Recording couldn't be read. A new export would do no better, so
+ *  this Clip counts as the same.
+ */
+"tracksUnreadable";
 
 export type Marker = {
 	/**  Steam's `type` field, e.g. `usermarker`, `achievement`, `error`. */

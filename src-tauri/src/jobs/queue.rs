@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::{Ctx, Exporter, JobEvent, JobPhase, blocking, not_connected};
-use crate::fireshare::{ClipFacts, UploadMeta, UploadResult};
+use crate::fireshare::{UploadMeta, UploadResult};
 use crate::media::clip_export::{self, Request, Target};
 use crate::media::export::{EncodeOpts, ExportModeKind, ExportPreset, ExportResult};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::Segment;
-use steamreplay_core::ledger::{self, ClipStart, ExportedClip};
+use steamreplay_core::ledger::{self, ClipStart, ExportedClip, LoggedSound};
 
 /// The export step: the selection of a Recording, written into `dir`.
 pub struct QueueExport {
@@ -71,13 +71,7 @@ pub async fn run(ctx: &Ctx, job: QueueJob) -> JobEvent {
         let (data_dir, path, recording) = (ctx.data_dir.clone(), path.clone(), recording.clone());
         start = blocking(move || Ok(ledger::start_of(&data_dir, &path, recording.as_deref()))).await.unwrap_or(None);
     }
-    let recorded_at = match start {
-        Some(start) => ctx.recorded_at(&start.recording, Some(start.start_s)).await,
-        None => None,
-    };
-    // Nobody said why this one was picked.
-    let meta = UploadMeta { facts: ClipFacts { recorded_at, ..Default::default() }, ..meta };
-    match upload_clip(ctx, &path, recording, meta).await {
+    match upload_clip(ctx, &path, recording, start, meta).await {
         Ok(upload) => JobEvent::Done { record: None, export: exported, upload: Some(upload) },
         Err(e) => JobEvent::stopped(JobPhase::Upload, e, Some(path)),
     }
@@ -89,13 +83,16 @@ async fn upload_clip(
     ctx: &Ctx,
     path: &Path,
     recording: Option<String>,
+    start: Option<ClipStart>,
     mut meta: UploadMeta,
 ) -> AppResult<UploadResult> {
     let Some(client) = &ctx.fireshare else {
         return Err(not_connected());
     };
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
-    meta.facts.recorder_id = ctx.recorder_id(client, path, None).await?;
+    // Nobody said why this one was picked, so there is nothing to add to what the app knows.
+    let start = start.as_ref().map(|start| (start.recording.as_str(), start.start_s));
+    meta.facts = ctx.clip_facts(client, path, start, None).await?;
     let started = std::time::Instant::now();
     let upload = client.upload(path, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
     log::info!(
@@ -132,8 +129,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         mode: ExportModeKind::Precise,
         preset: Some(preset),
         opts: Some(opts),
-        has_tracks: clip.has_tracks,
-        tracks_unreadable: clip.tracks_unreadable,
+        sound: clip.sound,
         size_bytes: *size_bytes,
         finished_at: chrono::Local::now().to_rfc3339(),
         fireshare_url: None,
@@ -145,7 +141,7 @@ async fn export_clip(ctx: &Ctx, spec: QueueExport) -> AppResult<ExportResult> {
         ledger::record(&data_dir, &recording, offset_s, &logged)
     })
     .await;
-    if clip.tracks_unreadable {
+    if clip.sound == LoggedSound::TracksUnreadable {
         (ctx.report)(JobEvent::TracksUnreadable);
     }
     Ok(clip.result)
@@ -168,7 +164,7 @@ mod tests {
     use crate::media::clip_export::tests::with_ffmpeg;
     use steamreplay_core::app::You;
     use steamreplay_core::media::ffmpeg::FfmpegPaths;
-    use steamreplay_testkit::clip_file::{self, Stream, TRACK_STREAMS};
+    use steamreplay_testkit::clip_file::{self, CLIP_WITH_TRACKS, Stream};
 
     /// A whole upload of a 10-byte clip in 4-byte chunks.
     const UPLOAD: [(u16, &str); 4] = [
@@ -240,7 +236,7 @@ mod tests {
     async fn a_clip_with_tracks_is_uploaded_naming_the_you_are_person_as_the_server_has_them() {
         let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
         let options = [(200, stub::PERSONS)];
-        let sent = async |you| recorder_sent(&paths, &TRACK_STREAMS, you, &options).await;
+        let sent = async |you| recorder_sent(&paths, &CLIP_WITH_TRACKS, you, &options).await;
         // Chosen on this server, and renamed since.
         assert_eq!(sent(you(3, "Anna", "")).await.as_deref(), Some("3"));
         // Deleted and made again.
@@ -255,8 +251,8 @@ mod tests {
     async fn an_upload_names_nobody_with_nobody_chosen_or_for_a_clip_with_one_sound() {
         let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
         // Neither asks the server for its options.
-        assert_eq!(recorder_sent(&paths, &TRACK_STREAMS, None, &[]).await, None);
-        assert_eq!(recorder_sent(&paths, &TRACK_STREAMS[..1], you(3, "Ana", ""), &[]).await, None);
+        assert_eq!(recorder_sent(&paths, &CLIP_WITH_TRACKS, None, &[]).await, None);
+        assert_eq!(recorder_sent(&paths, &CLIP_WITH_TRACKS[..1], you(3, "Ana", ""), &[]).await, None);
     }
 
     #[tokio::test]
@@ -415,7 +411,12 @@ mod tests {
             let told = events.lock().unwrap().iter().filter(|e| matches!(e, JobEvent::TracksUnreadable)).count();
             assert_eq!(told, usize::from(unreadable), "{i}");
             let logged = &ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0];
-            assert_eq!((logged.has_tracks, logged.tracks_unreadable), (i == 0, unreadable), "{i}");
+            let sound = match (i, unreadable) {
+                (0, _) => LoggedSound::Tracks,
+                (_, true) => LoggedSound::TracksUnreadable,
+                _ => LoggedSound::Mix,
+            };
+            assert_eq!(logged.sound, sound, "{i}");
         }
     }
 
@@ -423,7 +424,7 @@ mod tests {
     async fn a_logged_clip_says_whether_it_has_tracks() {
         let Some(paths) = with_ffmpeg::ffmpeg_or_skip() else { return };
         let deps = with_ffmpeg::real_deps(paths.clone()).await;
-        for tracks in [false, true] {
+        for (tracks, sound) in [(false, LoggedSound::Mix), (true, LoggedSound::Tracks)] {
             let data = tempfile::tempdir().unwrap();
             let detail = match tracks {
                 false => with_ffmpeg::footage(data.path(), &paths).await,
@@ -433,7 +434,7 @@ mod tests {
             let spec = QueueExport { exporter, ..export(Stub::Fails, data.path()) };
             let (ctx, _) = stub::ctx(data.path(), None);
             run(&ctx, job(Some(spec), None)).await;
-            assert_eq!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0].has_tracks, tracks);
+            assert_eq!(ledger::clips_of(data.path(), RECORDING, 0.0).unwrap()[0].sound, sound);
         }
     }
 

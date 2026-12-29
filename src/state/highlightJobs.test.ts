@@ -124,6 +124,23 @@ describe("approving a suggestion runs one publish job", () => {
     expect(toastTexts()).toHaveLength(2);
   });
 
+  it("says nothing of the Mix for an undone approval, also once its job has ended", async () => {
+    approveWithUpload(2);
+    useHighlights.setState((s) => ({ inFlight: s.inFlight.map((j) => ({ ...j, undone: true })) }));
+    jobs[0].end({ kind: "cancelled" });
+    await flush();
+    jobs[0].send({ kind: "tracksUnreadable" });
+    expect(toastTexts().filter((t) => t.includes("only the Mix"))).toEqual([]);
+  });
+
+  it("says that the clip has only the Mix when that arrives after the job's end", async () => {
+    approveWithUpload(2);
+    jobs[0].end({ kind: "done", record: kept, export: null, upload: null });
+    await flush();
+    jobs[0].send({ kind: "tracksUnreadable" });
+    expect(toastTexts().filter((t) => t.includes("only the Mix"))).toHaveLength(1);
+  });
+
   it("asks for no upload without Fireshare", () => {
     confirmApprove(suggestion, "Ace!", null);
     expect(mocks.publishHighlight.mock.calls[0][4]).toBeNull();

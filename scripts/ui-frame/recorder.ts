@@ -22,6 +22,7 @@ import {
   mergeSpeakerButton,
   newLineSpeakers,
   openMenu,
+  pickClipAudioTrack,
   pickSpeakerPerson,
   reviewEntry,
   seer,
@@ -80,8 +81,10 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const colors = (await speakerHeaders(page)).map((h) => h.color);
   check(`each in its own colour: ${colors.join(" and ")}`, colors[0] !== colors[1] && colors[0] === "rgb(229, 56, 59)");
   check("there is nothing to accept", !(await shows(page, acceptAllButton)));
+  // WebKitGTK picks the first stream by itself; another webview need not, so the app says it.
+  await pickClipAudioTrack(page, 2);
   const playing = await clipAudioTracks(page);
-  check(`the video plays the first audio stream alone: ${playing}`, playing?.join() === "true,false,false,false,false");
+  check(`the video plays the first audio stream alone, also when the player had picked the third: ${playing}`, playing?.join() === "true,false,false,false,false");
   await screenshotThemes(page, "recorder ");
   const hz = await clipSoundHz(page);
   check(`what plays is the first stream's 400 Hz tone: ${hz} Hz`, Math.abs(hz - 400) < 10);

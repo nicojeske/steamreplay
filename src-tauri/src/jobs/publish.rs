@@ -15,6 +15,7 @@ use crate::fireshare::{Client, ClipFacts, FireshareOptions, UploadMeta, UploadRe
 use crate::media::clip_export::{self, highlight_request};
 use steamreplay_core::error::{AppError, AppResult};
 use steamreplay_core::highlights::{self, HighlightRecord, Status, TitledSegments, Unapproved};
+use steamreplay_core::ledger::LoggedSound;
 
 /// The approve step: what the person confirmed in the picker.
 pub struct Approval {
@@ -135,7 +136,7 @@ impl Publishing {
         let (data_dir, recording, id, before) =
             (data_dir.to_owned(), recording.to_owned(), id.to_owned(), before.clone());
         self.in_turn(&key, move || match find(&data_dir, &recording, offset_s, &id)? {
-            Some(r) if r.status == Status::Kept => {
+            Some((r, _)) if r.status == Status::Kept => {
                 highlights::restore(&data_dir, &recording, offset_s, &id, Some(&before)).map(Some)
             }
             _ => Ok(None),
@@ -220,16 +221,15 @@ async fn send(
     if ctx.cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
-    let (current, start_s) = blocking({
+    let found = blocking({
         let (data_dir, recording, id) = (ctx.data_dir.clone(), recording.to_owned(), id.to_owned());
-        move || {
-            let mut file = highlights::load(&data_dir, &recording, offset_s)?;
-            let Some(at) = file.records.iter().position(|r| r.id == id) else { return Ok((None, None)) };
-            let start_s = file.stored_start(&file.records[at], offset_s);
-            Ok((Some(file.records.swap_remove(at)), start_s))
-        }
+        move || find(&data_dir, &recording, offset_s, &id)
     })
     .await?;
+    let (current, start_s) = match found {
+        Some((record, start_s)) => (Some(record), start_s),
+        None => (None, None),
+    };
     let clip = match &current {
         Some(HighlightRecord { status: Status::Kept, clip: Some(clip), .. }) => PathBuf::from(clip),
         _ => {
@@ -240,10 +240,9 @@ async fn send(
     let current = current.expect("a kept record");
     (ctx.report)(JobEvent::running(JobPhase::Upload, 0.0));
     let options = ctx.upload_options(client).await?;
-    let recorded_at = ctx.recorded_at(recording, start_s).await;
-    let recorder_id = ctx.recorder_id(client, &clip, Some(&options)).await?;
-    let facts = ClipFacts { recorder_id, ..facts(&current, recorded_at) };
-    let meta = UploadMeta { facts, ..upload_meta(&options, &current, game) };
+    let start = start_s.map(|start_s| (recording, start_s));
+    let known = ctx.clip_facts(client, &clip, start, Some(&options)).await?;
+    let meta = upload_meta(&options, &current, game, facts(&current, known));
     let started = std::time::Instant::now();
     let upload = client.upload(&clip, &meta, &ctx.progress(JobPhase::Upload), &ctx.cancel).await?;
     log::info!(
@@ -270,35 +269,49 @@ async fn send(
     Ok(Sent { record, upload: Some(upload) })
 }
 
-/// The record as stored now; `None` if it is gone.
-fn find(data_dir: &Path, recording: &str, offset_s: f64, id: &str) -> AppResult<Option<HighlightRecord>> {
-    match highlights::list(data_dir, recording, offset_s) {
-        Ok(listing) => Ok(listing.records.into_iter().find(|r| r.id == id)),
-        Err(AppError::NotFound(_)) => Ok(None),
-        Err(e) => Err(e),
-    }
+/// The record as stored now, and how long after the Recording's start it starts (`None` where the file doesn't
+/// say); `None` if the record is gone.
+fn find(
+    data_dir: &Path,
+    recording: &str,
+    offset_s: f64,
+    id: &str,
+) -> AppResult<Option<(HighlightRecord, Option<f64>)>> {
+    let mut file = match highlights::load(data_dir, recording, offset_s) {
+        Ok(file) => file,
+        Err(AppError::NotFound(_)) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let Some(at) = file.records.iter().position(|r| r.id == id) else { return Ok(None) };
+    let start_s = file.stored_start(&file.records[at], offset_s);
+    Ok(Some((file.records.swap_remove(at), start_s)))
 }
 
 /// What the upload of a Highlight says besides what the person chose.
-fn facts(record: &HighlightRecord, recorded_at: Option<String>) -> ClipFacts {
-    ClipFacts {
-        recorded_at,
-        kind: Some(record.kind),
-        reason: Some(record.reason.clone()),
-        quote: record.quote.clone(),
-        ..Default::default()
-    }
+fn facts(record: &HighlightRecord, known: ClipFacts) -> ClipFacts {
+    ClipFacts { kind: Some(record.kind), reason: Some(record.reason.clone()), quote: record.quote.clone(), ..known }
 }
 
 /// The upload details of a Highlight: its title; the picked game, else the one remembered for the
 /// Steam game, if the server still has it, with that game's folder rule; the people as the server's
 /// current tag ids. A person the server has no tag for any more is skipped.
-pub fn upload_meta(options: &FireshareOptions, record: &HighlightRecord, game: GameChoice) -> UploadMeta {
-    upload_meta_of(options, &record.title, &record.people, game)
+pub fn upload_meta(
+    options: &FireshareOptions,
+    record: &HighlightRecord,
+    game: GameChoice,
+    facts: ClipFacts,
+) -> UploadMeta {
+    upload_meta_of(options, &record.title, &record.people, game, facts)
 }
 
 /// [`upload_meta`] of something that isn't a record, such as a running gag's video.
-pub fn upload_meta_of(options: &FireshareOptions, title: &str, people: &[String], game: GameChoice) -> UploadMeta {
+pub fn upload_meta_of(
+    options: &FireshareOptions,
+    title: &str,
+    people: &[String],
+    game: GameChoice,
+    facts: ClipFacts,
+) -> UploadMeta {
     let game_id = game.picked.or(game.remembered).filter(|g| options.games.iter().any(|known| known.id == *g));
     let folder = game_id.and_then(|g| options.folder_rules.iter().find(|r| r.game_id == g)).map(|r| r.folder.clone());
     let tag_ids = people
@@ -311,7 +324,7 @@ pub fn upload_meta_of(options: &FireshareOptions, title: &str, people: &[String]
             tag.map(|t| t.id)
         })
         .collect();
-    UploadMeta { title: Some(title.to_owned()), game_id, tag_ids, folder, facts: ClipFacts::default() }
+    UploadMeta { title: Some(title.to_owned()), game_id, tag_ids, folder, facts }
 }
 
 /// Exports the clip and keeps the record (see [`highlights::approve`]); a failed or cancelled export
@@ -328,7 +341,7 @@ async fn keep(ctx: &Ctx, recording: &str, offset_s: f64, id: &str, approval: App
         let mut tracks_unreadable = false;
         let kept = highlights::approve(&data_dir, &recording, offset_s, &id, expected, &saved, &people, |clip| {
             let clip = runtime.block_on(exporter.export(&highlight_request(clip), &job))?;
-            tracks_unreadable = clip.tracks_unreadable;
+            tracks_unreadable = clip.sound == LoggedSound::TracksUnreadable;
             Ok(())
         });
         if kept.is_ok() && tracks_unreadable {
@@ -349,7 +362,7 @@ mod tests {
     use crate::media::clip_export::tests::with_ffmpeg;
     use steamreplay_core::app::You;
     use steamreplay_core::highlights::{Kind, Segment, Suggestion};
-    use steamreplay_testkit::clip_file::{self, TRACK_STREAMS};
+    use steamreplay_testkit::clip_file::{self, CLIP_WITH_TRACKS};
 
     const RECORDING: &str = "1/bg/bg_1_20261015_210120";
     const CLIP: &[u8] = b"0123456789";
@@ -580,7 +593,7 @@ mod tests {
         let (ctx, _) = stub::ctx(data.path(), None);
         Publishing::default().publish(&ctx, approve(Stub::Writes(CLIP), None)).await;
         let clip = PathBuf::from(record(data.path()).clip.unwrap());
-        clip_file::with_streams(&paths.ffmpeg, &clip, 1.0, &TRACK_STREAMS);
+        clip_file::with_streams(&paths.ffmpeg, &clip, 1.0, &CLIP_WITH_TRACKS);
         let (base, seen) =
             mock(vec![(200, stub::PERSONS), (200, r#"{"exists":false}"#), (201, r#"{"status":"accepted"}"#)]).await;
         let (mut ctx, _) = stub::ctx(data.path(), Some(test_client(&base).with_chunks_of(1 << 20)));
@@ -696,7 +709,8 @@ mod tests {
 
         #[test]
         fn a_picked_game_wins_over_the_remembered_one_and_brings_its_folder() {
-            let meta = upload_meta(&options(), &highlight(&["anna", "ben"]), game(Some(2), Some(3)));
+            let meta =
+                upload_meta(&options(), &highlight(&["anna", "ben"]), game(Some(2), Some(3)), ClipFacts::default());
             assert_eq!(meta.title.as_deref(), Some("Ace!"));
             assert_eq!((meta.game_id, meta.folder.as_deref()), (Some(2), Some("Deadlock")));
             assert_eq!(meta.tag_ids, [1, 2]);
@@ -704,13 +718,13 @@ mod tests {
 
         #[test]
         fn picking_no_game_uploads_without_one() {
-            let meta = upload_meta(&options(), &highlight(&[]), game(Some(0), Some(2)));
+            let meta = upload_meta(&options(), &highlight(&[]), game(Some(0), Some(2)), ClipFacts::default());
             assert_eq!((meta.game_id, meta.folder), (None, None));
         }
 
         #[test]
         fn without_a_pick_the_remembered_game_is_used() {
-            let meta = upload_meta(&options(), &highlight(&[]), game(None, Some(3)));
+            let meta = upload_meta(&options(), &highlight(&[]), game(None, Some(3)), ClipFacts::default());
             // Dota 2 has no folder rule: the server's default folder.
             assert_eq!((meta.game_id, meta.folder), (Some(3), None));
         }
@@ -720,14 +734,14 @@ mod tests {
             let mut opts = options();
             opts.folder_rules.push(FolderRule { folder: "Old".into(), game_id: 9 });
             for choice in [game(Some(9), None), game(None, Some(9)), game(None, None)] {
-                let meta = upload_meta(&opts, &highlight(&[]), choice);
+                let meta = upload_meta(&opts, &highlight(&[]), choice, ClipFacts::default());
                 assert_eq!((meta.game_id, meta.folder), (None, None), "{choice:?}");
             }
         }
 
         #[test]
         fn a_person_who_is_no_longer_a_tag_is_skipped() {
-            let meta = upload_meta(&options(), &highlight(&["carl", "ben"]), game(None, None));
+            let meta = upload_meta(&options(), &highlight(&["carl", "ben"]), game(None, None), ClipFacts::default());
             assert_eq!(meta.tag_ids, [2]);
         }
     }

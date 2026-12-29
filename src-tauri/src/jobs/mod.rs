@@ -19,7 +19,7 @@ use serde::Serialize;
 use specta::Type;
 use tokio_util::sync::CancellationToken;
 
-use crate::fireshare::{Client, FireshareOptions, UploadResult, you};
+use crate::fireshare::{Client, ClipFacts, FireshareOptions, UploadResult, you};
 use crate::media::clip_export::{self, Clip, Request};
 use crate::media::export::{ExportResult, Exported};
 use steamreplay_core::error::{AppError, AppResult};
@@ -146,6 +146,24 @@ impl Ctx {
         self.cancellable(you::options(self.you.as_ref(), client)).await
     }
 
+    /// What the app knows by itself of the Clip `file`, for its upload to `client`'s server: who is on its Mic
+    /// (see [`Ctx::recorder_id`], also for `options`) and, from `start`, its Recording and how long after that
+    /// one's start it starts, when it was recorded.
+    async fn clip_facts(
+        &self,
+        client: &Client,
+        file: &Path,
+        start: Option<(&str, f64)>,
+        options: Option<&FireshareOptions>,
+    ) -> AppResult<ClipFacts> {
+        let recorded_at = match start {
+            Some((recording, start_s)) => self.recorded_at(recording, start_s).await,
+            None => None,
+        };
+        let recorder_id = self.recorder_id(client, file, options).await?;
+        Ok(ClipFacts { recorded_at, recorder_id, ..Default::default() })
+    }
+
     /// The id `client`'s server has for the "You are" Person, by which an upload of the Clip `file` names who
     /// is on its Mic. `None`: the Clip has no Tracks, nobody is chosen, or the server doesn't list them.
     /// `options` are the server's, if the job has read them; else they are read here, for a Clip with Tracks.
@@ -173,8 +191,7 @@ impl Ctx {
 
     /// When a Clip of `recording` was recorded that starts `start_s` after the Recording's start, as an
     /// upload says it; `None` where that can't be known.
-    async fn recorded_at(&self, recording: &str, start_s: Option<f64>) -> Option<String> {
-        let start_s = start_s?;
+    async fn recorded_at(&self, recording: &str, start_s: f64) -> Option<String> {
         let start = match recordings::background_start(recording) {
             Some(start) => start,
             None => {
@@ -273,6 +290,7 @@ pub(crate) mod stub {
     use super::*;
     use crate::media::clip_export::Target;
     use steamreplay_core::app::You;
+    use steamreplay_core::ledger::LoggedSound;
 
     pub enum Stub {
         /// Writes `bytes` as the clip, reporting half way and done.
@@ -323,7 +341,9 @@ pub(crate) mod stub {
                     Target::Folder { name, .. } => name.map(str::to_owned),
                     Target::File { .. } => None,
                 };
-                Ok(Clip { result, name, has_tracks: false, tracks_unreadable: matches!(self, Stub::WritesMixAlone) })
+                let sound =
+                    if matches!(self, Stub::WritesMixAlone) { LoggedSound::TracksUnreadable } else { LoggedSound::Mix };
+                Ok(Clip { result, name, sound })
             })
         }
     }

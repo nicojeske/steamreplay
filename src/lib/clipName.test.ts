@@ -23,7 +23,7 @@ const logged = (over: Partial<ExportedClip> = {}): ExportedClip => ({
   mode: "fast",
   sizeBytes: 1000,
   finishedAt: "2026-12-24T21:10:00+01:00",
-  hasTracks: false,
+  sound: "mix",
   removedFromRecent: false,
   ...over,
 });

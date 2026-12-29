@@ -544,7 +544,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::super::ClipFacts;
-    use super::super::test_server::{message, mock, test_client};
+    use super::super::test_server::{field, message, mock, test_client};
     use super::*;
     use steamreplay_core::highlights::Kind;
 
@@ -683,13 +683,6 @@ mod tests {
         (dir, path)
     }
 
-    fn field(req: &str, name: &str) -> String {
-        let marker = format!("name=\"{name}\"");
-        let at = req.find(&marker).unwrap_or_else(|| panic!("no {name} in {req}"));
-        let start = at + req[at..].find("\r\n\r\n").unwrap() + 4;
-        req[start..].split("\r\n").next().unwrap().to_owned()
-    }
-
     use std::path::PathBuf;
 
     #[tokio::test]
@@ -726,24 +719,24 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 5);
         assert!(seen[0].starts_with(&format!("GET /api/upload/token/exists?video_id={id} ")));
-        let parts: Vec<String> = seen[1..].iter().map(|r| field(r, "chunkPart")).collect();
+        let parts: Vec<String> = seen[1..].iter().map(|r| field(r, "chunkPart").unwrap()).collect();
         assert_eq!(parts, ["1", "2", "2", "3"]);
         for r in &seen[1..] {
             assert!(r.starts_with("POST /api/upload/token/chunked "));
-            assert_eq!(field(r, "totalChunks"), "3");
-            assert_eq!(field(r, "fileSize"), "10");
-            assert_eq!(field(r, "fileName"), "Deadlock_2026.mp4");
-            assert_eq!(field(r, "title"), "Ace");
-            assert_eq!(field(r, "game_id"), "7");
-            assert_eq!(field(r, "tag_ids"), "1,3");
-            assert_eq!(field(r, "folder"), "Deadlock");
-            assert_eq!(field(r, "recordedAt"), "2026-10-25T01:00:20.250+00:00");
-            assert_eq!(field(r, "kind"), "hype");
-            assert_eq!(field(r, "reason"), "Fünf auf einmal");
+            assert_eq!(field(r, "totalChunks").unwrap(), "3");
+            assert_eq!(field(r, "fileSize").unwrap(), "10");
+            assert_eq!(field(r, "fileName").unwrap(), "Deadlock_2026.mp4");
+            assert_eq!(field(r, "title").unwrap(), "Ace");
+            assert_eq!(field(r, "game_id").unwrap(), "7");
+            assert_eq!(field(r, "tag_ids").unwrap(), "1,3");
+            assert_eq!(field(r, "folder").unwrap(), "Deadlock");
+            assert_eq!(field(r, "recordedAt").unwrap(), "2026-10-25T01:00:20.250+00:00");
+            assert_eq!(field(r, "kind").unwrap(), "hype");
+            assert_eq!(field(r, "reason").unwrap(), "Fünf auf einmal");
             assert!(!r.contains("name=\"quote\""), "a blank one is left out");
-            assert_eq!(field(r, "checkSum"), field(&seen[1], "checkSum"));
+            assert_eq!(field(r, "checkSum").unwrap(), field(&seen[1], "checkSum").unwrap());
         }
-        assert_eq!(field(&seen[4], "blob"), "89");
+        assert_eq!(field(&seen[4], "blob").unwrap(), "89");
         assert_eq!(fractions.lock().unwrap().last(), Some(&1.0));
     }
 
@@ -769,7 +762,7 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 7);
         assert!(seen[3].starts_with("GET /api/upload/token/exists"));
-        assert_ne!(field(&seen[1], "checkSum"), field(&seen[4], "checkSum"));
+        assert_ne!(field(&seen[1], "checkSum").unwrap(), field(&seen[4], "checkSum").unwrap());
         assert!(!seen[1].contains("name=\"title\""), "an empty title is not sent");
     }
 

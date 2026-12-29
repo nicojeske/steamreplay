@@ -7,7 +7,8 @@ use serde_json::json;
 use steamreplay_core::error::AppError;
 use steamreplay_core::highlights::{self, ClipRequest, Segment, Status, Suggestion, TitledSegments};
 use steamreplay_core::ledger::{
-    self, EncodeOpts, ExportModeKind, ExportedClip, Quality, RECENT_LIMIT, UploadKind, UploadedClip, VideoCodec,
+    self, EncodeOpts, ExportModeKind, ExportedClip, LoggedSound, Quality, RECENT_LIMIT, UploadKind, UploadedClip,
+    VideoCodec,
 };
 
 const BG: &str = "115461900/bg/bg_1445790_20261015_210120";
@@ -26,8 +27,7 @@ fn clip(file: &str, in_s: f64) -> ExportedClip {
         mode: ExportModeKind::Precise,
         preset: None,
         opts: None,
-        has_tracks: false,
-        tracks_unreadable: false,
+        sound: LoggedSound::Mix,
         size_bytes: 1_234_567,
         finished_at: "2026-12-12T20:15:00+01:00".to_owned(),
         fireshare_url: Some("https://fireshare.example/w/abc".to_owned()),
@@ -168,10 +168,10 @@ fn a_clip_says_whether_it_has_tracks_and_one_that_does_not_say_has_none() {
     ledger::record(dir.path(), BG, 0.0, &old).unwrap();
     let log = ledger::log_path(dir.path(), BG);
     let mut stored: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
-    stored["clips"][0].as_object_mut().unwrap().remove("hasTracks").unwrap();
+    stored["clips"][0].as_object_mut().unwrap().remove("sound").unwrap();
     write_log(dir.path(), BG, &stored.to_string());
 
-    let new = ExportedClip { has_tracks: true, ..clip("new.mp4", 5.0) };
+    let new = ExportedClip { sound: LoggedSound::Tracks, ..clip("new.mp4", 5.0) };
     ledger::record(dir.path(), BG, 0.0, &new).unwrap();
     assert_eq!(ledger::clips_of(dir.path(), BG, 0.0).unwrap(), [old, new]);
 }
@@ -651,8 +651,7 @@ fn the_import_adds_an_entry_whose_clip_is_missing_from_its_log() {
             mode: ExportModeKind::Fast,
             preset: None,
             opts: None,
-            has_tracks: false,
-            tracks_unreadable: false,
+            sound: LoggedSound::Mix,
             size_bytes: 77,
             finished_at: "2026-11-01T18:00:00+01:00".to_owned(),
             fireshare_url: Some("https://x/w/1".to_owned()),
