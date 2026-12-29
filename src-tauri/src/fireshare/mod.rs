@@ -277,6 +277,9 @@ pub struct ClipTranscript {
     pub speakers: Vec<TranscriptSpeaker>,
     pub words: Vec<TranscriptWord>,
     pub correction: Option<CorrectionMeta>,
+    /// Names the transcription these words are, for the save that starts a Correction. `None` when they
+    /// are a Correction's, and from a Fireshare before 1.22, which names none.
+    pub transcription: Option<String>,
 }
 
 /// Laughter Scribe heard, in seconds of the clip. Not part of a Correction.
@@ -348,11 +351,21 @@ pub struct CorrectionSave {
     /// The revision of `extends` the save was made on. `None` when it starts a Correction, or when
     /// Fireshare keeps no revisions.
     pub revision: Option<u32>,
+    /// For a save that starts a Correction: the `transcription` of the transcript that was loaded, `null`
+    /// if the clip had none. Left out when Fireshare named none, so that it isn't told one either.
+    #[serde(default, deserialize_with = "stated")]
+    #[specta(optional, type = Option<String>)]
+    pub transcription: Option<Option<String>>,
     pub words: Vec<CorrectionWord>,
     pub persons: std::collections::BTreeMap<String, Option<u32>>,
     /// For a save that starts a Correction: the Speakers whose name the editor left as it was. A
     /// Fireshare that keeps revisions isn't told them, so each keeps the name it has by then.
     pub untouched: Vec<String>,
+}
+
+/// Tells a stated `null` (`Some(None)`) from a field that was left out, which `default` makes `None`.
+fn stated<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(value).map(Some)
 }
 
 /// Whether `id` can be a clip's video id, which goes into URLs and file names.

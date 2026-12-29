@@ -1695,7 +1695,8 @@ pub async fn fireshare_clip_context(app: AppHandle, video_id: String) -> AppResu
 
 /// Saves a clip's whole Correction. A save extending a Correction that is gone fails with the
 /// `correctionReset` kind, one made on an older state of the clip with `correctionOutdated` and
-/// who changed it; a refusal for missing edit rights carries Fireshare's message.
+/// who changed it, one that starts a Correction on an older transcription with `transcriptOutdated`;
+/// a refusal for missing edit rights carries Fireshare's message.
 #[tauri::command]
 #[specta::specta]
 pub async fn fireshare_save_correction(

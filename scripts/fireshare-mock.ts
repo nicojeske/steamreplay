@@ -2,8 +2,9 @@
 // starts the app connected to it. See `ui-check-fireshare.ts` for a check that uses it.
 //
 // It covers every route SteamReplay calls and keeps state: what the app uploads, corrects or marks
-// reviewed is there on the next read. Like Fireshare 1.19 it keeps a Correction's revision and refuses
-// an outdated save; `saveAs` plays a second person. A check changes what the app gets in three ways:
+// reviewed is there on the next read. Like Fireshare 1.22 it keeps a Correction's revision, names the
+// transcription a transcript is from and refuses an outdated save; `saveAs` plays a second person, and
+// `clips.get(id)!.transcript = {...}` transcribes a clip again. A check changes what the app gets in three ways:
 //
 // - the start data: `mockFireshare({ tags, games, persons, clips, uploadedClip })`;
 // - the live data: `fireshare.tags.push(...)`, `fireshare.clips.get(id)!.reviewState = "skipped"`;
@@ -126,6 +127,8 @@ export type MockOptions = {
   uploadedClip?: (upload: Upload) => Partial<Clip>;
   /** `false`: a Fireshare from before v1.19, which doesn't let a token read the clips awaiting review. */
   tokenQueue?: boolean;
+  /** `false`: a Fireshare from before v1.22, which doesn't name the transcription of a transcript. */
+  namesTranscriptions?: boolean;
 };
 
 /** Two Speakers: one named, one with a suggested name, and an unsure word. Fits a clip of 5 s or more. */
@@ -260,6 +263,8 @@ export class FireshareMock {
   tokenRevoked = false;
   /** Whether a token may read the queue; `false` as before v1.19, also in what the review states say. */
   tokenQueue: boolean;
+  /** Whether a transcript says which transcription it is; `false` as before v1.22. Without `tokenQueue` none does. */
+  namesTranscriptions: boolean;
   readonly #uploadedClip: NonNullable<MockOptions["uploadedClip"]>;
   readonly #answers: { route: string; answer: Answer | ((req: Request) => Answer); left: number }[] = [];
   /** Parts received of each unfinished upload, by its check sum. */
@@ -275,6 +280,7 @@ export class FireshareMock {
     this.folderRules = o.folderRules ?? [];
     this.#uploadedClip = o.uploadedClip ?? (() => ({}));
     this.tokenQueue = o.tokenQueue ?? true;
+    this.namesTranscriptions = o.namesTranscriptions ?? true;
     for (const [id, clip] of Object.entries(o.clips ?? {})) this.clips.set(id, newClip(clip, this.username));
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((e: unknown) => {
@@ -457,6 +463,13 @@ export class FireshareMock {
     return this.tokenQueue ? { ...meta, revision } : meta;
   }
 
+  /** Names what Scribe heard by its words; `null` without a transcript. */
+  #transcription(clip: Clip): string | null {
+    if (!clip.transcript) return null;
+    const words = clip.transcript.words.map((w) => [w.text, w.start, w.end, w.speaker]);
+    return createHash("sha256").update(JSON.stringify(words)).digest("hex").slice(0, 16);
+  }
+
   /** The refusal of a save or revert based on anything but the current Correction. */
   #outdated(clip: Clip): Reply {
     const meta = this.#meta(clip) ?? { id: null, revision: null, created_at: null, saved_by: null, saved_at: null };
@@ -525,19 +538,28 @@ export class FireshareMock {
       case "GET context":
         return ok({
           clip: { id, title: clip.title, duration: clip.duration },
-          transcript: effective ? { ...effective, correction: this.#meta(clip) } : {},
+          transcript: effective
+            ? {
+                ...effective,
+                // With a Correction the words are not the transcription's.
+                ...(this.tokenQueue && this.namesTranscriptions ? { transcription: clip.correction ? null : this.#transcription(clip) } : {}),
+                correction: this.#meta(clip),
+              }
+            : {},
           audio_cues: clip.laughter.map(({ start, end }) => ({ t: start, end, source: "scribe", kind: "laughter" })),
           steps: clip.scribe ? { scribe: { status: clip.scribe } } : {},
           review: review(),
         });
       case "PUT correction": {
-        const save = body as Save & { extends: string | null; revision?: number | null };
+        const save = body as Save & { extends: string | null; revision?: number | null; transcription?: string | null };
         const current = clip.correction?.meta;
         if (save.extends && save.extends !== current?.id) return refuse(409, "The correction was reset.", "correction_reset");
         if (this.tokenQueue && save.revision !== undefined) {
           if (save.extends === null ? save.revision !== null : !Number.isInteger(save.revision)) return refuse(400, "revision must be that of the Correction in extends, or null with extends null.");
           if (save.revision !== (current?.revision ?? null)) return this.#outdated(clip);
         }
+        if (this.tokenQueue && this.namesTranscriptions && save.extends === null && save.transcription !== undefined && save.transcription !== this.#transcription(clip))
+          return refuse(409, "The clip was transcribed again since this version was loaded.", "transcript_outdated");
         const created = !current;
         // The save that starts a Correction keeps the name of every Speaker with words that it leaves out.
         const kept = Object.fromEntries(

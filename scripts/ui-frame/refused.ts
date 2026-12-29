@@ -140,6 +140,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await until("the save to the older Fireshare", () => fireshare.requestsTo(PUT).length === sent + 1);
   await until("it to be stored", () => shows(page, clipBar("Saved")));
   check("it states no revision", !("revision" in (fireshare.requestsTo(PUT).at(-1)!.body as object)));
+  check("and no transcription", !("transcription" in (fireshare.requestsTo(PUT).at(-1)!.body as object)));
   await noNotice("by an older Fireshare");
 }
 

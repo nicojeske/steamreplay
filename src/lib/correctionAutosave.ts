@@ -1,4 +1,4 @@
-import type { CorrectionSave, SavedCorrection } from "../bindings";
+import type { ClipTranscript, CorrectionSave, SavedCorrection } from "../bindings";
 import { adoptPersons, firstSave, type Persons, type SaveBody } from "./correctionModel";
 import type { IpcError } from "./ipc";
 import { createSaver, type SaverState } from "./saver";
@@ -10,8 +10,9 @@ import { createSaver, type SaverState } from "./saver";
  *
  * Fireshare refuses a save that extends a Correction that no longer exists (reverted, or replaced
  * by a forced re-run) with the `correctionReset` error kind, and one made on an older state of the
- * clip with `correctionOutdated`: the saver stops and calls `onRefused`. A Fireshare before 1.19
- * keeps no revisions: its answers have none, so none are stated.
+ * clip with `correctionOutdated`; one that starts a Correction on a transcript that was replaced by
+ * a new transcription is refused with `transcriptOutdated`. Then the saver stops and calls
+ * `onRefused`. A Fireshare before 1.19 keeps no revisions: its answers have none, so none are stated.
  *
  * Where it differs from the web editor, which forgets a save once it is sent: a failed save is kept
  * until it or a newer one is stored, it is repeated by itself after network and server errors, and
@@ -24,11 +25,20 @@ export type SaveState = SaverState & { correctionId: string | null };
 /** The Correction a save or a revert is based on; `revision` `null`: Fireshare keeps none. */
 export type Base = { id: string; revision: number | null };
 
+/**
+ * What the save that starts a Correction states as the transcription its words are from: `null` for a
+ * clip that had no transcript, `undefined` (nothing is stated) if Fireshare named none, as before 1.22.
+ */
+export const loadedTranscription = (transcript: ClipTranscript | null): string | null | undefined =>
+  transcript === null ? null : (transcript.transcription ?? undefined);
+
 type Options = {
   /** Stores a save. */
   send: (save: CorrectionSave) => Promise<SavedCorrection>;
   /** The Correction the editor opened with. */
   correction: Base | null;
+  /** The `loadedTranscription` of the transcript the editor opened with. */
+  transcription?: string | null;
   /** The Speakers' Persons as the editor opened with them. */
   persons?: Persons;
   /** Resolves once a save may be built and sent. */
@@ -40,7 +50,7 @@ type Options = {
   onRefused?: (refusal: IpcError) => void;
 };
 
-export function createAutosaver({ send, correction, persons = {}, ready, delay = 1500, onChange = () => {}, onKept = () => {}, onRefused }: Options) {
+export function createAutosaver({ send, correction, transcription, persons = {}, ready, delay = 1500, onChange = () => {}, onKept = () => {}, onRefused }: Options) {
   let base: Base | null = correction && { id: correction.id, revision: correction.revision };
   /** The names as Fireshare has them, as far as the editor knows. */
   let known = persons;
@@ -53,7 +63,7 @@ export function createAutosaver({ send, correction, persons = {}, ready, delay =
   const start = async (body: SaveBody) => {
     const at = known;
     const first = firstSave(body, at);
-    const answer = await send({ extends: null, revision: null, words: body.words, ...first });
+    const answer = await send({ extends: null, revision: null, transcription, words: body.words, ...first });
     stored(answer);
     // Without a revision Fireshare was told every name.
     if (answer.correction.revision === null) return;

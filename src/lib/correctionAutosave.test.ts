@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CorrectionSave, SavedCorrection } from "../bindings";
+import type { ClipTranscript, CorrectionSave, SavedCorrection } from "../bindings";
 import { IpcError } from "./ipc";
-import { createAutosaver } from "./correctionAutosave";
+import { createAutosaver, loadedTranscription } from "./correctionAutosave";
 import { fromTranscript, record, redo, startSession, toSave, undo, editWord, type SaveBody } from "./correctionModel";
 
 const body = (n: number): SaveBody => ({ words: [{ text: `v${n}`, start: 0, end: 1, speaker: "speaker_0", logprob: null }], persons: {} });
@@ -131,9 +131,40 @@ describe("createAutosaver", () => {
     });
   });
 
+  describe("on a clip loaded from a Fireshare that names its transcriptions", () => {
+    const loaded = (transcription: string | null): ClipTranscript => ({ language: null, speakers: [], words: [], correction: null, transcription });
+    /** The first save of an editor that loaded `transcript`, and the one after it. */
+    const twoSaves = async (transcript: ClipTranscript | null) => {
+      const { send, calls } = fakeServer();
+      const saver = createAutosaver({ send, correction: null, transcription: loadedTranscription(transcript), delay: 10 });
+      saver.edit(body(1));
+      await vi.advanceTimersByTimeAsync(10);
+      calls[0].resolve(saved("c1"));
+      await vi.advanceTimersByTimeAsync(0);
+      saver.edit(body(2));
+      await vi.advanceTimersByTimeAsync(10);
+      return calls.map((c) => c.body);
+    };
+
+    it("starts a Correction with the transcription it loaded, and doesn't state it again", async () => {
+      const [first, second] = await twoSaves(loaded("9f2c"));
+      expect(first).toEqual({ ...sent(null, null, 1), transcription: "9f2c" });
+      expect("transcription" in second).toBe(false);
+    });
+
+    it("states null for a clip that had no transcript", async () => {
+      expect((await twoSaves(null))[0].transcription).toBeNull();
+    });
+
+    it("states nothing when Fireshare named none", async () => {
+      expect((await twoSaves(loaded(null)))[0].transcription).toBeUndefined();
+    });
+  });
+
   describe.each([
     ["was reset", new IpcError({ kind: "correctionReset", message: "The correction was reset." })],
     ["is outdated", new IpcError({ kind: "correctionOutdated", message: "Changed.", changedBy: { name: "Tim", byYou: false, at: null } })],
+    ["was made on an older transcription", new IpcError({ kind: "transcriptOutdated", message: "Transcribed again." })],
   ])("when the Correction %s", (_, refusal) => {
     it("reports the refusal once and sends nothing more", async () => {
       const { send, calls } = fakeServer();
