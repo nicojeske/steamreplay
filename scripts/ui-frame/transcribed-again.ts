@@ -3,9 +3,8 @@
 
 import { type FireshareMock, type Speaker, type Transcript, sampleTranscript } from "../fireshare-mock.ts";
 import type { Part } from "../ui-check-frame.ts";
-import { type Page, RECORDING_ID, check, until, DELETE } from "../ui-driver.ts";
+import { type Page, check, until } from "../ui-driver.ts";
 import {
-  clipBar,
   clipBarButton,
   clipBarButtonDisabled,
   clipNotice,
@@ -14,23 +13,17 @@ import {
   dismissNotice,
   menuItem,
   pickSpeakerPerson,
-  recording,
   recordingIsReady,
-  reviewChip,
   reviewEntry,
   seer,
   shows,
   speakerSuggestion,
   tab,
   transcript,
-  transcriptWord,
 } from "../ui-finders.ts";
-import { approve, clip as clipOf } from "../ui-review.ts";
+import { PUT_SPEAKER, approveSeeded, clip as clipOf, correctionSaves, noNotice, openFromChip, removeWord, savedAfter } from "../ui-review.ts";
 
 const TITLE = "First seeded moment";
-const PUT = "PUT /api/clips/*/correction";
-const NAME = "PUT /api/clips/*/speakers/*";
-type Save = { extends: string | null; transcription?: string | null; persons: Record<string, number | null> };
 const [ANA, BEN] = [1, 2];
 
 /** "I am <word> here" by Speaker `label`: the Recorder on one from the Tracks, else Ana. */
@@ -42,10 +35,7 @@ const said = (word: string, label: string, made_from: Transcript["made_from"]): 
 
 async function steps(page: Page, fireshare: FireshareMock) {
   const see = seer(page);
-  await page.click(recording(RECORDING_ID));
-  await until("the recording", () => recordingIsReady(page));
-  await page.click(tab("Highlights"));
-  await approve(page, TITLE);
+  await approveSeeded(page, TITLE);
 
   const clip = () => fireshare.clips.get(fireshare.uploads.find((u) => u.title === TITLE)!.videoId)!;
   /** Fireshare hears `word` in place of "knap" this time. */
@@ -54,25 +44,17 @@ async function steps(page: Page, fireshare: FireshareMock) {
     again.words[2].text = word;
     clip().transcript = again;
   };
-  const open = async (word: string) => {
-    await page.click(reviewChip(TITLE));
-    await see("the clip", clipBar(TITLE));
-    await see(`its transcript with "${word}"`, transcript(word));
-  };
-  const remove = async (word: string) => {
-    await page.click(transcriptWord(word));
-    await page.key(DELETE);
-  };
-  const saves = () => fireshare.requestsTo(PUT).map((r) => r.body as Save);
+  const open = (word: string) => openFromChip(page, TITLE, word);
+  const remove = (word: string) => removeWord(page, word);
+  const saves = () => correctionSaves(fireshare);
   const words = () => clip().correction?.transcript.words.map((w) => w.text).join(" ");
   const stored = (what: string, revision: number) => until(what, () => clip().correction?.meta.revision === revision);
-  const noNotice = async (when: string) => check(`no save is refused ${when}`, !(await shows(page, clipNotice(""))));
 
   await open("knap");
   transcribeAgain("knapp");
   await remove("Ja");
   await see("the notice says that the clip was transcribed again", clipNotice("This clip was transcribed again since you loaded it."));
-  await see("and that the edit was not saved", clipNotice("The editor loaded the new transcript; your last edit was not saved."));
+  await see("and that the changes were not saved", clipNotice("The editor loaded the new transcript; your last changes were not saved."));
   await see("the new transcript is loaded", transcript("knapp"));
   await until("nothing of the old session is left to undo", () => shows(page, clipBarButtonDisabled("Undo")));
   await page.screenshot("transcribed again");
@@ -83,7 +65,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   // A name alone starts no Correction, and the next word starts one from the new transcript.
   await page.click(dismissNotice);
   await page.click(speakerSuggestion("Speaker 2", "Ben? 79%"));
-  await until("the name to be stored by itself", () => fireshare.requestsTo(NAME).length === 1 && clip().correction === null);
+  await until("the name to be stored by itself", () => fireshare.requestsTo(PUT_SPEAKER).length === 1 && clip().correction === null);
   await remove("Ja");
   await stored("the next edit to be saved", 1);
   check(`it has the new words: ${words()}`, words() === "Das war knapp Mann");
@@ -92,7 +74,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   const [refused, first, second] = saves();
   check("both starts named what was loaded, each another one", !!refused.transcription && !!first.transcription && refused.transcription !== first.transcription);
   check("a save that extends the Correction names none", second.extends !== null && !("transcription" in second));
-  await noNotice("after that");
+  await noNotice(page, "after that");
 
   // Transcribed again beside the Correction: after the revert, the next start is from that one.
   transcribeAgain("knappe");
@@ -103,7 +85,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await remove("Ja");
   await stored("the first edit after the revert to be saved", 1);
   check(`it is from the third transcript: ${words()}`, words() === "Das war knappe Mann" && saves().at(-1)!.transcription !== first.transcription);
-  await noNotice("after a revert");
+  await noNotice(page, "after a revert");
 
   // A Fireshare before 1.22 names no transcription, and is told none.
   await page.click(clipBarButton("Recording"));
@@ -115,7 +97,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await remove("Ja");
   await until("the save to the older Fireshare", () => saves().length === before + 1 && clip().correction !== null);
   check("it names no transcription", saves().at(-1)!.extends === null && !("transcription" in saves().at(-1)!));
-  await noNotice("by an older Fireshare");
+  await noNotice(page, "by an older Fireshare");
   fireshare.namesTranscriptions = true;
 
   // From the Mix first, then from the Tracks, then from them again with another Recorder: what a save
@@ -130,13 +112,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
     await page.click(dismissNotice);
   };
   /** Does `edit`; what the save it leads to says about Persons. */
-  const persons = async (edit: () => Promise<unknown>) => {
-    const count = saves().length;
-    await edit();
-    await until("the edit to be saved", () => saves().length > count);
-    await see("Saved", clipBar("Saved"));
-    return JSON.stringify(saves().at(-1)!.persons);
-  };
+  const persons = async (edit: () => Promise<unknown>) => JSON.stringify((await savedAfter(page, fireshare, edit)).persons);
   await page.click(tab("To review"));
   await page.click(reviewEntry("Theirs", "From others"));
   await see("the transcript from the Mix", transcript("mixed"));
@@ -145,13 +121,13 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await refusedAfter(said("retracked", "mic", "tracks"), BEN, "retracked");
   await speakerIs("Ben");
   const start = await persons(() => remove("am"));
-  const word = await persons(() => remove("here"));
-  check(`saves that change words leave the Recorder out: ${start} ${word}`, start === "{}" && word === "{}");
+  const wordEdit = await persons(() => remove("here"));
+  check(`saves that change words leave the Recorder out: ${start} ${wordEdit}`, start === "{}" && wordEdit === "{}");
   const named = await persons(() => pickSpeakerPerson(page, "Ben", ANA));
   check(`naming who it was before the last transcription is stated: ${named}`, named === JSON.stringify({ mic: ANA }));
   const cleared = await persons(() => pickSpeakerPerson(page, "Ana", null));
   check(`and so is clearing it: ${cleared}`, cleared === JSON.stringify({ mic: null }));
-  await noNotice("with the new Recorder");
+  await noNotice(page, "with the new Recorder");
 }
 
 export default {

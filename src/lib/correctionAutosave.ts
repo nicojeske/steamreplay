@@ -29,10 +29,13 @@ export type Base = { id: string; revision: number | null };
  * What the save that starts a Correction states as the transcription its words are from: an `id` of
  * `null` for a clip that had no transcript, and nothing at all if Fireshare named none, as before 1.22.
  */
-export const loadedTranscription = (transcript: ClipTranscript | null): LoadedTranscription | null => {
+export const loadedTranscription = (transcript: Pick<ClipTranscript, "transcription"> | null): LoadedTranscription | null => {
   if (transcript === null) return { id: null };
   return transcript.transcription === null ? null : { id: transcript.transcription };
 };
+
+/** What a loaded transcript decides about its saves. A Clip Context's transcript is one. */
+export type Loaded = { correction: Base | null; transcription: string | null; fromTracks: boolean };
 
 type Options = {
   /** Stores a save. */

@@ -1,5 +1,5 @@
-import type { CorrectionSave, LoadedTranscription, SavedCorrection } from "../bindings";
-import { createAutosaver, type Autosaver, type Base, type SaveState } from "./correctionAutosave";
+import type { CorrectionSave, SavedCorrection } from "../bindings";
+import { createAutosaver, loadedTranscription, type Autosaver, type Loaded, type SaveState } from "./correctionAutosave";
 import type { Persons } from "./correctionModel";
 import type { IpcError } from "./ipc";
 import type { SaverState } from "./saver";
@@ -14,14 +14,10 @@ export type Savers = {
 };
 
 type Options = {
-  /** The Correction the editor opened with. */
-  correction: Base | null;
-  /** The `loadedTranscription` of the transcript the editor opened with. */
-  transcription?: LoadedTranscription | null;
+  /** The transcript the editor opened with. */
+  transcript: Loaded | null;
   /** The Speakers' Persons as the editor opened with them. */
   persons: Persons;
-  /** Fireshare made the Transcript from the clip's Tracks. */
-  fromTracks: boolean;
   /** How long the Correction saver waits for further edits (ms). */
   delay: number;
   sendName: (label: string, personId: number | null) => Promise<void>;
@@ -32,7 +28,7 @@ type Options = {
 };
 
 /** The savers of one loaded clip. */
-export function createSavers({ correction, transcription, persons, fromTracks, delay, sendName, sendCorrection, onChange, onKept, onRefused }: Options): Savers {
+export function createSavers({ transcript, persons, delay, sendName, sendCorrection, onChange, onKept, onRefused }: Options): Savers {
   const names: NameSaver = createNameSaver({
     send: async (label, personId) => {
       await sendName(label, personId);
@@ -42,10 +38,10 @@ export function createSavers({ correction, transcription, persons, fromTracks, d
   });
   const saver: Autosaver = createAutosaver({
     send: sendCorrection,
-    correction,
-    transcription,
+    correction: transcript?.correction ?? null,
+    transcription: loadedTranscription(transcript),
     persons,
-    fromTracks,
+    fromTracks: transcript?.fromTracks ?? false,
     // A name still on its way would overwrite the one in this Correction if it came later, and make
     // the save after it outdated.
     ready: () => names.settled(),

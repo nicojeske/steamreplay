@@ -24,6 +24,7 @@ import {
   moveTo as to,
   press,
   openMenu,
+  stayingPerson,
   recording,
   recordingIsReady,
   reviewChip,
@@ -138,7 +139,7 @@ async function steps(page: Page, fireshare: FireshareMock) {
   await page.click(menuItem("Ana"));
   await see("the question which Person stays", openMenu("Which Person stays?"));
   await page.screenshot("merge");
-  await page.click(`${openMenu("Which Person stays?")}${menuItem("Ben")}`);
+  await page.click(stayingPerson("Ben"));
   await tracksAre("Ben, Add Speaker, Audio, Laughter");
   console.log("ok  merging two named Speakers asks which Person stays");
 
