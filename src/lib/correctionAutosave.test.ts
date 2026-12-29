@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CorrectionSave, SavedCorrection } from "../bindings";
+import type { ClipTranscript, CorrectionSave, SavedCorrection } from "../bindings";
 import { IpcError } from "./ipc";
-import { createAutosaver } from "./correctionAutosave";
-import { fromTranscript, record, redo, startSession, toSave, undo, editWord, type SaveBody } from "./correctionModel";
+import { createAutosaver, loadedTranscription } from "./correctionAutosave";
+import { deleteWords, editWord, fromTranscript, mergeSpeakers, moveWords, record, redo, setPerson, startSession, toSave, undo, type Doc, type SaveBody } from "./correctionModel";
 
 const body = (n: number): SaveBody => ({ words: [{ text: `v${n}`, start: 0, end: 1, speaker: "speaker_0", logprob: null }], persons: {} });
 
@@ -14,7 +14,7 @@ const saved = (id: string, revision: number | null = 1, keptPersons: Record<stri
 /** The Correction an editor opened with. */
 const opened = (revision: number | null = 1) => ({ id: "c0", revision });
 /** A save as sent: what it extends at which revision, and the body. */
-const sent = (extending: string | null, revision: number | null, n: number) => ({ extends: extending, revision, untouched: [], ...body(n) });
+const sent = (extending: string | null, revision: number | null, n: number) => ({ extends: extending, revision, transcription: null, untouched: [], ...body(n) });
 
 type Call = { body: CorrectionSave; resolve: (answer: SavedCorrection) => void; reject: (e: unknown) => void };
 
@@ -103,7 +103,7 @@ describe("createAutosaver", () => {
       const saver = createAutosaver({ send, correction: null, persons: { speaker_0: 3 }, delay: 10 });
       saver.edit(spoken(1, { speaker_0: 3 }));
       await vi.advanceTimersByTimeAsync(10);
-      expect(calls[0].body).toEqual({ extends: null, revision: null, ...spoken(1, { speaker_0: 3 }), untouched: ["speaker_0"] });
+      expect(calls[0].body).toEqual({ extends: null, revision: null, transcription: null, ...spoken(1, { speaker_0: 3 }), untouched: ["speaker_0"] });
     });
 
     it("counts a name stored by itself as known to Fireshare", async () => {
@@ -125,15 +125,209 @@ describe("createAutosaver", () => {
       // Meanwhile somebody cleared speaker_0 and named speaker_1.
       calls[0].resolve(saved("c1", 1, { speaker_1: 5 }));
       await vi.advanceTimersByTimeAsync(0);
-      expect(calls[1].body).toEqual({ extends: "c1", revision: 1, ...spoken(2, { speaker_1: 5 }), untouched: [] });
+      expect(calls[1].body).toEqual({ extends: "c1", revision: 1, transcription: null, ...spoken(2, { speaker_1: 5 }), untouched: [] });
       const adopt = onKept.mock.calls[0][0] as (persons: Record<string, number | null>) => unknown;
       expect(adopt({ speaker_0: 3 })).toEqual({ speaker_1: 5 });
+    });
+  });
+
+  describe("on a clip loaded from a Fireshare that names its transcriptions", () => {
+    const loaded = (transcription: string | null): ClipTranscript => ({ language: null, speakers: [], words: [], fromTracks: false, correction: null, transcription });
+    /** The first save of an editor that loaded `transcript`, and the one after it. */
+    const twoSaves = async (transcript: ClipTranscript | null) => {
+      const { send, calls } = fakeServer();
+      const saver = createAutosaver({ send, correction: null, transcription: loadedTranscription(transcript), delay: 10 });
+      saver.edit(body(1));
+      await vi.advanceTimersByTimeAsync(10);
+      calls[0].resolve(saved("c1"));
+      await vi.advanceTimersByTimeAsync(0);
+      saver.edit(body(2));
+      await vi.advanceTimersByTimeAsync(10);
+      return calls.map((c) => c.body);
+    };
+
+    it("starts a Correction with the transcription it loaded, and doesn't state it again", async () => {
+      const [first, second] = await twoSaves(loaded("9f2c"));
+      expect(first).toEqual({ ...sent(null, null, 1), transcription: { id: "9f2c" } });
+      expect(second).toEqual(sent("c1", 1, 2));
+    });
+
+    it("states null for a clip that had no transcript", async () => {
+      expect((await twoSaves(null))[0].transcription).toEqual({ id: null });
+    });
+
+    it("states nothing when Fireshare named none", async () => {
+      expect((await twoSaves(loaded(null)))[0].transcription).toBeNull();
+    });
+  });
+
+  describe("the Recorder's name on a Transcript made from the Tracks", () => {
+    type Names = Record<string, number | null>;
+    const says = (persons: Names, speakers = ["mic", "speaker_1"]): SaveBody => ({
+      words: speakers.map((speaker, i) => ({ text: `w${i}`, start: i, end: i + 1, speaker, logprob: null })),
+      persons,
+    });
+    /** A saver whose saves are stored at once; `store` makes an edit and gives what was sent about Persons. */
+    const editor = (options: { correction?: { id: string; revision: number } | null; persons?: Names; fromTracks?: boolean; keptPersons?: Record<string, number> } = {}) => {
+      const { correction = { id: "c0", revision: 1 }, persons = {}, fromTracks = true, keptPersons = {} } = options;
+      let revision = correction?.revision ?? 0;
+      const sent: CorrectionSave[] = [];
+      const send = (save: CorrectionSave) => {
+        sent.push(save);
+        return Promise.resolve(saved("c0", ++revision, save.extends === null ? keptPersons : {}));
+      };
+      const saver = createAutosaver({ send, correction, persons, fromTracks, delay: 10 });
+      const store = async (body: SaveBody) => {
+        saver.edit(body);
+        await vi.advanceTimersByTimeAsync(10);
+        return sent[sent.length - 1].persons;
+      };
+      return { saver, sent, store };
+    };
+
+    it("is stated as null once cleared, and left out from then on", async () => {
+      const { store } = editor({ persons: { mic: 1, speaker_1: 2 } });
+      expect(await store(says({ speaker_1: 2 }))).toEqual({ mic: null, speaker_1: 2 });
+      expect(await store(says({ speaker_1: 2 }))).toEqual({ speaker_1: 2 });
+    });
+
+    it("is left out while only words change, also after it was named", async () => {
+      const { store } = editor({ persons: { mic: 1 } });
+      expect(await store(says({ mic: 1 }))).toEqual({});
+      expect(await store(says({ mic: 3 }))).toEqual({ mic: 3 });
+      expect(await store(says({ mic: 3 }))).toEqual({});
+    });
+
+    it("comes back when the clearing is undone after the save, and is never touched when undone before", async () => {
+      const after = editor({ persons: { mic: 1 } });
+      expect(await after.store(says({}))).toEqual({ mic: null });
+      expect(await after.store(says({ mic: 1 }))).toEqual({ mic: 1 });
+
+      const before = editor({ persons: { mic: 1 } });
+      before.saver.edit(says({}));
+      expect(await before.store(says({ mic: 1 }))).toEqual({});
+      expect(before.sent).toHaveLength(1);
+    });
+
+    it("comes back when the clearing is undone while its save is on the way", async () => {
+      const { send, calls } = fakeServer();
+      const saver = createAutosaver({ send, correction: opened(), persons: { mic: 1 }, fromTracks: true, delay: 10 });
+      saver.edit(says({}));
+      await vi.advanceTimersByTimeAsync(10);
+      saver.edit(says({ mic: 1 }));
+      calls[0].resolve(saved("c0", 2));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(calls.map((c) => c.body.persons)).toEqual([{ mic: null }, { mic: 1 }]);
+    });
+
+    it("is stated again when the save that changed it failed", async () => {
+      const { send, calls } = fakeServer();
+      const saver = createAutosaver({ send, correction: opened(), persons: { mic: 1 }, fromTracks: true, delay: 10 });
+      saver.edit(says({}));
+      await vi.advanceTimersByTimeAsync(10);
+      calls[0].reject(new IpcError({ kind: "serverError", message: "Busy." }));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(calls.map((c) => c.body.persons)).toEqual([{ mic: null }, { mic: null }]);
+    });
+
+    it("counts what the first save said, a name stored by itself and one Fireshare kept as known", async () => {
+      const cleared = editor({ correction: null, persons: { mic: 1 } });
+      expect(await cleared.store(says({}))).toEqual({ mic: null });
+      expect(await cleared.store(says({}))).toEqual({});
+      expect(await cleared.store(says({ mic: 1 }))).toEqual({ mic: 1 });
+
+      const alone = editor({ correction: null, keptPersons: { mic: 2 } });
+      alone.saver.named("mic", 2);
+      await alone.store(says({ mic: 2 }));
+      expect(alone.sent[0].untouched).toEqual(["mic"]);
+      expect(await alone.store(says({ mic: 2 }))).toEqual({});
+
+      const kept = editor({ correction: null, persons: { mic: 1 }, keptPersons: { mic: 4 } });
+      await kept.store(says({ mic: 1 }));
+      expect(await kept.store(says({ mic: 4 }))).toEqual({});
+    });
+
+    it("says nothing when the Recorder was merged away, so the Recorder stays who it is", async () => {
+      const { store } = editor({ persons: { mic: 1, speaker_1: 2 } });
+      expect(await store(says({ speaker_1: 1 }, ["speaker_1"]))).toEqual({ speaker_1: 1 });
+    });
+
+    it("goes along for a Recorder without words, who would be gone from the clip otherwise", async () => {
+      const { store } = editor({ persons: { mic: 1 } });
+      expect(await store(says({ mic: 1 }, ["speaker_1"]))).toEqual({ mic: 1 });
+    });
+
+    /** The editor's doc with the Recorder, Person 1, and Speaker 1, Person 2, and what it saves after `ops`. */
+    const loaded = fromTranscript({
+      language: null,
+      speakers: ["mic", "speaker_1"].map((label, i) => ({ label, name: null, personId: i + 1, status: "confirmed" as const, score: null, hasVoice: true, chosen: false })),
+      words: ["mic", "speaker_1"].map((speaker, i) => ({ text: `w${i}`, start: i, end: i + 1, speaker, logprob: null, unsure: false })),
+      fromTracks: true,
+      correction: null,
+      transcription: "t1",
+    });
+    const after = (...ops: ((doc: Doc) => Doc)[]) => toSave(ops.reduce((doc, op) => op(doc), loaded));
+    const clear = (doc: Doc) => setPerson(doc, "mic", null);
+    const deleteTheirs = (doc: Doc) => deleteWords(doc, ["w0"]);
+    const moveTheirs = (doc: Doc) => moveWords(doc, ["w0"], "speaker_1");
+    const mergeAway = (doc: Doc) => mergeSpeakers(doc, "mic", "speaker_1", 2);
+    const names = { mic: 1, speaker_1: 2 };
+
+    it.each([
+      ["deleted", deleteTheirs],
+      ["moved away", moveTheirs],
+      ["merged away with their Speaker", mergeAway],
+    ])("is stated as null when the Recorder's words are %s before the clearing is saved", async (_, gone) => {
+      for (const correction of [undefined, null]) {
+        const { store } = editor({ correction, persons: names });
+        expect(await store(after(clear, gone))).toEqual({ mic: null, speaker_1: 2 });
+      }
+    });
+
+    it("is stated as null when their words go while the clearing's save fails", async () => {
+      const { send, calls } = fakeServer();
+      const saver = createAutosaver({ send, correction: opened(), persons: names, fromTracks: true, delay: 10 });
+      saver.edit(after(clear));
+      await vi.advanceTimersByTimeAsync(10);
+      calls[0].reject(new IpcError({ kind: "serverError", message: "Busy." }));
+      await vi.advanceTimersByTimeAsync(0);
+      saver.edit(after(clear, deleteTheirs));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(calls[1].body.persons).toEqual({ mic: null, speaker_1: 2 });
+    });
+
+    it("says nothing of a clearing that is undone, or named over", async () => {
+      const { store } = editor({ persons: names });
+      expect(await store(after(clear, (doc) => setPerson(doc, "mic", 1), mergeAway))).toEqual({ speaker_1: 2 });
+      expect(await store(toSave(undo(record(startSession(loaded), clear(loaded))).doc))).toEqual({ speaker_1: 2 });
+    });
+
+    it("goes without the Recorder's words, as null when cleared and then undoing brings the name back", async () => {
+      const { store } = editor({ persons: names });
+      const session = record(record(startSession(loaded), clear(loaded)), deleteTheirs(clear(loaded)));
+      expect(await store(toSave(session.doc))).toEqual({ mic: null, speaker_1: 2 });
+      expect(await store(toSave(undo(session).doc))).toEqual({ speaker_1: 2 });
+      expect(await store(toSave(undo(undo(session)).doc))).toEqual({ mic: 1, speaker_1: 2 });
+    });
+
+    it("is left out for a Recorder without words whom nobody named", async () => {
+      for (const correction of [undefined, null]) {
+        const { store } = editor({ correction, persons: { mic: null, speaker_1: 2 } });
+        expect(await store(says({ mic: null, speaker_1: 2 }, ["speaker_1"]))).toEqual({ speaker_1: 2 });
+      }
+    });
+
+    it("is sent as it is on any other Transcript", async () => {
+      const { store } = editor({ persons: { mic: 1 }, fromTracks: false });
+      expect(await store(says({ mic: 1 }))).toEqual({ mic: 1 });
+      expect(await store(says({}))).toEqual({});
     });
   });
 
   describe.each([
     ["was reset", new IpcError({ kind: "correctionReset", message: "The correction was reset." })],
     ["is outdated", new IpcError({ kind: "correctionOutdated", message: "Changed.", changedBy: { name: "Tim", byYou: false, at: null } })],
+    ["was made on an older transcription", new IpcError({ kind: "transcriptOutdated", message: "Transcribed again." })],
   ])("when the Correction %s", (_, refusal) => {
     it("reports the refusal once and sends nothing more", async () => {
       const { send, calls } = fakeServer();

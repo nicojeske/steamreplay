@@ -101,6 +101,9 @@ pub enum AppError {
     /// Fireshare refused a Correction save or a revert: the clip was changed since it was loaded.
     #[error("The clip was changed since you loaded it.")]
     CorrectionOutdated(ChangedBy),
+    /// Fireshare refused to start a Correction: the clip was transcribed again since it was loaded.
+    #[error("{0}")]
+    TranscriptOutdated(String),
     /// No answer came from Fireshare: the same request may work later.
     #[error("{0}")]
     Unreachable(Message),
@@ -130,6 +133,7 @@ pub enum AppErrorKind {
     Conflict,
     CorrectionReset,
     CorrectionOutdated,
+    TranscriptOutdated,
     Unreachable,
     ServerError,
     TokenRejected,
@@ -184,6 +188,7 @@ impl AppError {
             Self::Conflict(s) => Self::Conflict(m(s)),
             Self::CorrectionReset(s) => Self::CorrectionReset(m(s)),
             Self::CorrectionOutdated(c) => Self::CorrectionOutdated(c),
+            Self::TranscriptOutdated(s) => Self::TranscriptOutdated(m(s)),
             Self::Unreachable(s) => Self::Unreachable(s.prefixed(prefix)),
             Self::ServerError(s) => Self::ServerError(s.prefixed(prefix)),
             Self::TokenRejected(s) => Self::TokenRejected(s.prefixed(prefix)),
@@ -208,6 +213,7 @@ impl AppError {
             | Self::Conflict(_)
             | Self::CorrectionReset(_)
             | Self::CorrectionOutdated(_)
+            | Self::TranscriptOutdated(_)
             | Self::Cancelled => None,
         }
     }
@@ -233,6 +239,7 @@ impl AppError {
             Self::Conflict(_) => AppErrorKind::Conflict,
             Self::CorrectionReset(_) => AppErrorKind::CorrectionReset,
             Self::CorrectionOutdated(_) => AppErrorKind::CorrectionOutdated,
+            Self::TranscriptOutdated(_) => AppErrorKind::TranscriptOutdated,
             Self::Unreachable(_) => AppErrorKind::Unreachable,
             Self::ServerError(_) => AppErrorKind::ServerError,
             Self::TokenRejected(_) => AppErrorKind::TokenRejected,

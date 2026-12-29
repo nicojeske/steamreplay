@@ -88,7 +88,9 @@ const transcript: ClipTranscript = {
     { text: "wrld", start: 0.6, end: 1, speaker: "speaker_0", logprob: -2, unsure: true },
     { text: "hi", start: 3, end: 3.4, speaker: "speaker_1", logprob: -0.2, unsure: false },
   ],
+  fromTracks: false,
   correction: null,
+  transcription: null,
 };
 
 const doc = fromTranscript(transcript);

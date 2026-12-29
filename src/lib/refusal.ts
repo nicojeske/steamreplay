@@ -9,8 +9,15 @@ export const RESET_NOTICE =
  * `outdatedNotice`. The connected account is never named to itself: `other` is somebody else known
  * to have changed the clip, whose Correction a name of yours was written into.
  */
-export function refusalNotice(refusal: IpcError, other: string | null, outcome = "your last edit was not saved", now?: Date): string {
+export function refusalNotice(
+  refusal: IpcError,
+  other: string | null,
+  // A new transcription can also follow saves that failed for a while, so more than one edit is lost.
+  outcome = refusal.kind === "transcriptOutdated" ? "your last changes were not saved" : "your last edit was not saved",
+  now?: Date,
+): string {
   if (refusal.kind === "correctionReset") return RESET_NOTICE;
+  if (refusal.kind === "transcriptOutdated") return `This clip was transcribed again since you loaded it. The editor loaded the new transcript; ${outcome}.`;
   const { name, byYou, at } = refusal.changedBy ?? { name: null, byYou: false, at: null };
   const who = !byYou
     ? `${name ?? "Someone"} changed this clip${at ? ` (${formatRelativeDate(at, now)})` : ""}`

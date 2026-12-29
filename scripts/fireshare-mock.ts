@@ -2,8 +2,9 @@
 // starts the app connected to it. See `ui-check-fireshare.ts` for a check that uses it.
 //
 // It covers every route SteamReplay calls and keeps state: what the app uploads, corrects or marks
-// reviewed is there on the next read. Like Fireshare 1.19 it keeps a Correction's revision and refuses
-// an outdated save; `saveAs` plays a second person. A check changes what the app gets in three ways:
+// reviewed is there on the next read. Like Fireshare 1.22 it keeps a Correction's revision, names the
+// transcription a transcript is from and refuses an outdated save; `saveAs` plays a second person, and
+// `clips.get(id)!.transcript = {...}` transcribes a clip again. A check changes what the app gets in three ways:
 //
 // - the start data: `mockFireshare({ tags, games, persons, clips, uploadedClip })`;
 // - the live data: `fireshare.tags.push(...)`, `fireshare.clips.get(id)!.reviewState = "skipped"`;
@@ -40,7 +41,8 @@ export type Speaker = {
   score: number | null;
   has_voice: boolean;
 };
-export type Transcript = { language: string; speakers: Speaker[]; words: Word[] };
+/** `made_from` `"tracks"`: Fireshare 1.22 made it from the clip's Tracks, and its Speaker `mic` is the clip's Recorder. */
+export type Transcript = { language: string; speakers: Speaker[]; words: Word[]; made_from?: "tracks" | null };
 type Correction = { id: string; revision: number; created_at: string; saved_by: { username: string }; saved_at: string };
 type Save = { words: Word[]; persons: Record<string, number | null> };
 
@@ -64,6 +66,10 @@ export type Clip = {
   heldAt: Date;
   /** Its video file, `null` for none. Default: `sampleVideo()`, whatever was uploaded. */
   video?: Buffer | null;
+  /** On a Transcript from the Tracks: the Person Fireshare takes for the Recorder, by the upload or the account. */
+  recorder: number | null;
+  /** The Recorder as a Reviewer named them (`null`: nobody), which counts instead until a revert. */
+  recorderChoice?: number | null;
   /** The other people who have it open for review now, by user name. The app's own reports are in `reportedAt`. */
   reviewing: string[];
 };
@@ -126,6 +132,8 @@ export type MockOptions = {
   uploadedClip?: (upload: Upload) => Partial<Clip>;
   /** `false`: a Fireshare from before v1.19, which doesn't let a token read the clips awaiting review. */
   tokenQueue?: boolean;
+  /** `false`: a Fireshare from before v1.22, whose transcripts name no transcription and aren't said to be from the Tracks. */
+  namesTranscriptions?: boolean;
 };
 
 /** Two Speakers: one named, one with a suggested name, and an unsure word. Fits a clip of 5 s or more. */
@@ -182,6 +190,7 @@ const newClip = (given: Partial<Clip>, uploader: string): Clip => ({
   uploader,
   game: null,
   heldAt: new Date(),
+  recorder: null,
   reviewing: [],
   ...given,
 });
@@ -189,6 +198,7 @@ const newClip = (given: Partial<Clip>, uploader: string): Clip => ({
 /** A `Buffer` as `body` is sent as it is. */
 type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
 const ok = (body: unknown): Reply => ({ status: 200, body });
+const MIC = "mic";
 const refuse = (status: number, error: string, code?: string): Reply => ({ status, body: { error, ...(code ? { code } : {}) } });
 
 /** Every route the mock serves under `/api/`; the app gets a 404 for any other. `*` is one path segment. */
@@ -260,6 +270,8 @@ export class FireshareMock {
   tokenRevoked = false;
   /** Whether a token may read the queue; `false` as before v1.19, also in what the review states say. */
   tokenQueue: boolean;
+  /** `false`: before v1.22, with no transcription and no `made_from`. So is every Fireshare without `tokenQueue`. */
+  namesTranscriptions: boolean;
   readonly #uploadedClip: NonNullable<MockOptions["uploadedClip"]>;
   readonly #answers: { route: string; answer: Answer | ((req: Request) => Answer); left: number }[] = [];
   /** Parts received of each unfinished upload, by its check sum. */
@@ -275,6 +287,7 @@ export class FireshareMock {
     this.folderRules = o.folderRules ?? [];
     this.#uploadedClip = o.uploadedClip ?? (() => ({}));
     this.tokenQueue = o.tokenQueue ?? true;
+    this.namesTranscriptions = o.namesTranscriptions ?? true;
     for (const [id, clip] of Object.entries(o.clips ?? {})) this.clips.set(id, newClip(clip, this.username));
     this.#server = createServer((req, res) => {
       this.#handle(req, res).catch((e: unknown) => {
@@ -311,7 +324,7 @@ export class FireshareMock {
   /** Somebody else saves the clip's Correction (starting one if there is none): `change` edits its words. */
   saveAs(videoId: string, username: string, change: (words: Word[]) => Word[]) {
     const clip = this.clips.get(videoId);
-    const current = clip?.correction?.transcript ?? clip?.transcript;
+    const current = clip && this.#effective(clip);
     if (!clip || !current) throw new Error(`the mock has no transcript of ${videoId}`);
     const persons = Object.fromEntries(current.speakers.filter((s) => s.status === "confirmed").map((s) => [s.label, s.person_id]));
     this.#store(clip, { words: change(current.words), persons }, username);
@@ -457,6 +470,23 @@ export class FireshareMock {
     return this.tokenQueue ? { ...meta, revision } : meta;
   }
 
+  /** Whether this is Fireshare 1.22 or later. */
+  get #is122() {
+    return this.tokenQueue && this.namesTranscriptions;
+  }
+
+  /** Who Fireshare takes for the Recorder: a Reviewer's choice over its own. */
+  #recorder(clip: Clip) {
+    return clip.recorderChoice === undefined ? clip.recorder : clip.recorderChoice;
+  }
+
+  /** Names what Scribe heard by its words and what they were made from; `null` without a transcript. */
+  #transcription(clip: Clip): string | null {
+    if (!clip.transcript) return null;
+    const words = clip.transcript.words.map((w) => [w.text, w.start, w.end, w.speaker]);
+    return createHash("sha256").update(JSON.stringify([clip.transcript.made_from ?? null, words])).digest("hex").slice(0, 16);
+  }
+
   /** The refusal of a save or revert based on anything but the current Correction. */
   #outdated(clip: Clip): Reply {
     const meta = this.#meta(clip) ?? { id: null, revision: null, created_at: null, saved_by: null, saved_at: null };
@@ -464,10 +494,24 @@ export class FireshareMock {
     return { status: 409, body };
   }
 
+  /** The transcript as the clip has it now. Who `mic` is on one from the Tracks is worked out on every read. */
+  #effective(clip: Clip): Transcript | null {
+    const transcript = clip.correction?.transcript ?? clip.transcript;
+    if (transcript?.made_from !== "tracks") return transcript;
+    // Before 1.22 a transcript is just a transcript.
+    if (!this.#is122) return { ...transcript, made_from: undefined };
+    return { ...transcript, speakers: transcript.speakers.map((s) => (s.label === MIC ? this.#named(s, this.#recorder(clip)) : s)) };
+  }
+
+  /** A Reviewer says who the Recorder is; naming who it is anyway chooses nothing. */
+  #chooseRecorder(clip: Clip, personId: number | null) {
+    if (personId !== this.#recorder(clip)) clip.recorderChoice = personId;
+  }
+
   /** Stores a whole save as `username`'s Correction. */
   #store(clip: Clip, save: Save, username: string) {
     const before = clip.correction?.meta;
-    const effective = clip.correction?.transcript ?? clip.transcript;
+    const effective = this.#effective(clip);
     const now = new Date().toISOString();
     const meta: Correction = {
       id: before?.id ?? `c${++this.#corrections}`,
@@ -482,7 +526,9 @@ export class FireshareMock {
       // A Correction has its own names: a Speaker it names nobody for has none.
       return this.#named(known, save.persons[label] ?? null);
     });
-    clip.correction = { meta, transcript: { language: effective?.language ?? "de", speakers, words: save.words } };
+    // Left out, `mic` keeps its Person in every save.
+    if (effective?.made_from === "tracks" && MIC in save.persons) this.#chooseRecorder(clip, save.persons[MIC]);
+    clip.correction = { meta, transcript: { language: effective?.language ?? "de", speakers, words: save.words, made_from: (clip.correction?.transcript ?? clip.transcript)?.made_from } };
     if (clip.reviewState === "reviewed") {
       clip.reviewState = "awaiting_review";
       clip.heldAt = new Date();
@@ -517,7 +563,7 @@ export class FireshareMock {
   }
 
   #clipReply(clip: Clip, id: string, rest: string, { method, query, body }: Request): Reply {
-    const effective = clip.correction?.transcript ?? clip.transcript;
+    const effective = this.#effective(clip);
     const me = { username: this.username };
     const now = new Date().toISOString();
     const review = () => ({ state: clip.reviewState, by: null, at: null, automatic: false, saved_by: clip.correction?.meta.saved_by ?? null, saved_at: clip.correction?.meta.saved_at ?? null });
@@ -525,19 +571,28 @@ export class FireshareMock {
       case "GET context":
         return ok({
           clip: { id, title: clip.title, duration: clip.duration },
-          transcript: effective ? { ...effective, correction: this.#meta(clip) } : {},
+          transcript: effective
+            ? {
+                ...effective,
+                // With a Correction the words are not the transcription's.
+                ...(this.#is122 ? { transcription: clip.correction ? null : this.#transcription(clip) } : {}),
+                correction: this.#meta(clip),
+              }
+            : {},
           audio_cues: clip.laughter.map(({ start, end }) => ({ t: start, end, source: "scribe", kind: "laughter" })),
           steps: clip.scribe ? { scribe: { status: clip.scribe } } : {},
           review: review(),
         });
       case "PUT correction": {
-        const save = body as Save & { extends: string | null; revision?: number | null };
+        const save = body as Save & { extends: string | null; revision?: number | null; transcription?: string | null };
         const current = clip.correction?.meta;
         if (save.extends && save.extends !== current?.id) return refuse(409, "The correction was reset.", "correction_reset");
         if (this.tokenQueue && save.revision !== undefined) {
           if (save.extends === null ? save.revision !== null : !Number.isInteger(save.revision)) return refuse(400, "revision must be that of the Correction in extends, or null with extends null.");
           if (save.revision !== (current?.revision ?? null)) return this.#outdated(clip);
         }
+        if (this.#is122 && save.extends === null && save.transcription !== undefined && save.transcription !== this.#transcription(clip))
+          return refuse(409, "The clip was transcribed again since this version was loaded.", "transcript_outdated");
         const created = !current;
         // The save that starts a Correction keeps the name of every Speaker with words that it leaves out.
         const kept = Object.fromEntries(
@@ -553,6 +608,7 @@ export class FireshareMock {
         const based = this.tokenQueue && query.revision !== undefined;
         if (based && current && (query.revision !== String(current.revision) || (query.extends ?? current.id) !== current.id)) return this.#outdated(clip);
         clip.correction = null;
+        clip.recorderChoice = undefined;
         clip.reviewState = "awaiting_review";
         return { status: 204 };
       }
@@ -579,7 +635,11 @@ export class FireshareMock {
     if (!speaker) return refuse(404, "Speaker not found.");
     const personId = (body as { person_id: number | null }).person_id;
     if (personId !== null && !this.persons.some((p) => p.id === personId)) return refuse(404, "Person not found.");
+    // On a Transcript from the Tracks `speaker` is a copy, and `mic` the Recorder.
+    const stored = (clip.correction?.transcript ?? clip.transcript)!.speakers.find((s) => s.label === label)!;
+    if (effective?.made_from === "tracks" && label === MIC) this.#chooseRecorder(clip, personId);
     Object.assign(speaker, this.#named(speaker, personId));
+    Object.assign(stored, speaker);
     if (!this.tokenQueue) return ok(speaker);
     // A name written into a Correction is a save of it.
     const meta = clip.correction?.meta;

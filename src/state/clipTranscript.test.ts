@@ -16,7 +16,7 @@ const ok = <T>(data: T) => Promise.resolve({ status: "ok" as const, data });
 const context = (scribe: StepStatus | null, words: string[] | null = null): ClipContext => ({
   title: null,
   duration: null,
-  transcript: words && { language: null, speakers: [], correction: null, words: words.map((text, i) => ({ text, start: i, end: i + 1, speaker: "speaker_0", unsure: false })) as never },
+  transcript: words && { language: null, speakers: [], fromTracks: false, correction: null, transcription: null, words: words.map((text, i) => ({ text, start: i, end: i + 1, speaker: "speaker_0", unsure: false })) as never },
   laughter: [],
   steps: scribe ? [{ name: "scribe", status: scribe }] : [],
   review: { state: null, by: null, at: null, automatic: false, savedBy: null, savedAt: null },

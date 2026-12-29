@@ -1,5 +1,5 @@
 import type { CorrectionSave, SavedCorrection } from "../bindings";
-import { createAutosaver, type Autosaver, type Base, type SaveState } from "./correctionAutosave";
+import { createAutosaver, loadedTranscription, type Autosaver, type Loaded, type SaveState } from "./correctionAutosave";
 import type { Persons } from "./correctionModel";
 import type { IpcError } from "./ipc";
 import type { SaverState } from "./saver";
@@ -14,8 +14,8 @@ export type Savers = {
 };
 
 type Options = {
-  /** The Correction the editor opened with. */
-  correction: Base | null;
+  /** The transcript the editor opened with. */
+  transcript: Loaded | null;
   /** The Speakers' Persons as the editor opened with them. */
   persons: Persons;
   /** How long the Correction saver waits for further edits (ms). */
@@ -28,7 +28,7 @@ type Options = {
 };
 
 /** The savers of one loaded clip. */
-export function createSavers({ correction, persons, delay, sendName, sendCorrection, onChange, onKept, onRefused }: Options): Savers {
+export function createSavers({ transcript, persons, delay, sendName, sendCorrection, onChange, onKept, onRefused }: Options): Savers {
   const names: NameSaver = createNameSaver({
     send: async (label, personId) => {
       await sendName(label, personId);
@@ -38,8 +38,10 @@ export function createSavers({ correction, persons, delay, sendName, sendCorrect
   });
   const saver: Autosaver = createAutosaver({
     send: sendCorrection,
-    correction,
+    correction: transcript?.correction ?? null,
+    transcription: loadedTranscription(transcript),
     persons,
+    fromTracks: transcript?.fromTracks ?? false,
     // A name still on its way would overwrite the one in this Correction if it came later, and make
     // the save after it outdated.
     ready: () => names.settled(),
@@ -72,7 +74,7 @@ export const settled = (s: Savers) => Promise.all([s.correction.settled(), s.nam
 
 /**
  * Sends the edits of `s` and waits for them before a review action. "go": the action may run.
- * "refused": Fireshare refused a save, as the Correction was reset or the clip changed meanwhile.
+ * "refused": Fireshare refused a save, as the Correction was reset, or the clip changed or transcribed again meanwhile.
  * "unsaved": an edit or a name was not stored. "gone": the editor was closed, its edits discarded or
  * the clip loaded again meanwhile, so nothing is to be done. Without `requireStored` an unstored edit
  * does not stop the action. `current` gives the savers of the open clip.
